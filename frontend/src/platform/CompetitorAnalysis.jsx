@@ -20,17 +20,24 @@ const daTone = (v) => (v == null ? 'bg-slate-100 text-slate-400' : v >= 60 ? 'bg
 const COST = (n) => (0.021 + 0.003 * n).toFixed(2);
 
 /** What was last read for each competitor domain (and for your own site), kept on the server. */
+/** The figures kept on the competitor itself (saved by its last analysis): used for whatever the live request did not bring, so a row is never empty while the database holds its figures. */
+export const recordMetrics = (reg) => (reg && reg.analysis_status ? { da: reg.da, pa: reg.pa, spam: reg.spam_score, rd: reg.ref_domains, keywords: reg.kw_count, traffic: reg.traffic_est, top3: reg.top3, top10: reg.top10, avg_position: reg.avg_position, status: reg.analysis_status, site_read_at: reg.analyzed_at, kw_read_at: reg.analyzed_at, from_record: true } : null);
+
 export function useAnalysis(b, domains) {
   const [data, setData] = useState({ metrics: {}, own: null });
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState(false);
   const key = domains.slice().sort().join('|');
   const load = useCallback(async () => {
     setLoading(true);
-    try { setData(await api(`/businesses/${b.id}/keyword-workspace/competitor-analysis`, { method: 'POST', body: { domains } })); } catch { /* the table still shows without the figures */ } finally { setLoading(false); setLoaded(true); }
+    const ask = () => api(`/businesses/${b.id}/keyword-workspace/competitor-analysis`, { method: 'POST', body: { domains } });
+    try { setData(await ask()); setError(false); }
+    catch { try { await new Promise(r => setTimeout(r, 2500)); setData(await ask()); setError(false); } catch { setError(true); } } // asked once more after a short wait (the server may have been busy or restarting); the saved record of each competitor fills the table meanwhile
+    finally { setLoading(false); setLoaded(true); }
   }, [b.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
-  return { ...data, loading, loaded, reload: load };
+  return { ...data, loading, loaded, error, reload: load };
 }
 
 /** Distance from the chosen place and the match score of every saved competitor, worked out from the saved list (no research run needed). Read again when the place or the list changes. */

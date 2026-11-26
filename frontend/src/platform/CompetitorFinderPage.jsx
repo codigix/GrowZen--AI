@@ -11,7 +11,7 @@ import { ComparisonResult } from './CompetitorAuditCompare';
 import CompetitorPagesTab from './CompetitorPagesTab';
 import MyCompetitors from './MyCompetitors';
 import { MapsTable, Pos as RankPos, RankingsTable } from './CompetitorTables';
-import { AnalysisStats, AutoControls, AutoNotices, BacklinkTab, CompetitorsPanel, TopPagesTab, TrafficTab, useAnalysis, useAutoAnalysis, useRatings } from './CompetitorAnalysis';
+import { AnalysisStats, AutoControls, AutoNotices, BacklinkTab, CompetitorsPanel, TopPagesTab, TrafficTab, recordMetrics, useAnalysis, useAutoAnalysis, useRatings } from './CompetitorAnalysis';
 import PlacePicker from './PlacePicker';
 import Select from '../components/Select';
 import { CompetitorKeywordsTab, KeywordGapTab } from './CompetitorKeywordTabs';
@@ -1118,7 +1118,12 @@ function Research({ b }) {
   const nearRows = useMemo(() => tableRows.filter(isNearRow), [tableRows, radius]); // eslint-disable-line react-hooks/exhaustive-deps
   const poolRows = scope === 'near' ? nearRows : tableRows;
   const chosenPool = useMemo(() => tableRows.filter(c => isChosenRow(c) && c.host), [tableRows]); // the tabs after Competitors use only the chosen ones
-  const analysis = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean));
+  const live = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean));
+  const analysis = useMemo(() => { // what the request brought, else the figures kept on the competitor itself
+    const metrics = { ...live.metrics };
+    for (const c of tableRows) { const kept = recordMetrics(c.reg); if (c.host && kept && (!metrics[c.host] || metrics[c.host].status === 'pending')) metrics[c.host] = { ...(metrics[c.host] || {}), ...kept }; }
+    return { ...live, metrics };
+  }, [live, tableRows]);
   const statusOf = (c) => analysis.metrics[c.host]?.status || 'pending';
   // the competitors around the place that are not analyzed yet are analyzed by themselves
   const pendingHosts = poolRows.filter(c => c.host && statusOf(c) !== 'analyzed').map(c => c.host);
