@@ -4,6 +4,7 @@ import { CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, Responsive
 import { Loader2 } from 'lucide-react';
 import { useApi } from './seoApi';
 import { Change, Tile } from './TrackingInsightsTab';
+import DataTable from './DataTable';
 
 const PALETTE = ['#2563eb', '#f97316', '#22c55e', '#a855f7', '#ec4899', '#14b8a6'];
 const METRICS = [['visibility', 'Visibility', '%'], ['average', 'Average Position', ''], ['traffic', 'Traffic', '']];
@@ -84,22 +85,17 @@ export default function CompetitorsTab({ b, keyword }) {
 
           <div className="grid gap-4 xl:grid-cols-[1.25fr_1fr]">
             <Card title="Competitor Rankings" subtitle="Estimated visibility, and how many searches each site has in the top 3 and top 10">
-              <div className="overflow-x-auto mt-2">
-                <table className="w-full text-13">
-                  <thead><tr className="text-12 text-slate-500 bg-slate-50/70"><th className="px-4 py-2 text-left font-medium">Domain</th><th className="px-3 py-2  font-medium">Visibility</th><th className="px-3 py-2  font-medium">Avg pos.</th><th className="px-3 py-2  font-medium">Top 3</th><th className="px-3 py-2  font-medium">Top 10</th><th className="px-3 py-2  font-medium">Keywords</th><th className="px-3 py-2 text-left font-medium">Trend</th></tr></thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {d.table.map(r => (
-                      <tr key={r.domain} className={r.you ? 'bg-blue-50/50' : ''}>
-                        <td className="px-4 py-2.5"><span className="inline-flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.domains.includes(r.domain) ? color(r.domain) : '#cbd5e1' }} />{r.you ? <span className="font-semibold text-slate-900">{r.domain} <span className="text-11 text-blue-700">You</span></span> : <a href={`https://${r.domain}`} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">{r.domain}</a>}{r.competitor && <span className="text-11 font-semibold text-rose-700">Competitor</span>}</span></td>
-                        <td className="px-3 py-2.5  tabular-nums font-semibold">{r.visibility}%</td>
-                        <td className="px-3 py-2.5  tabular-nums">{r.average != null ? `#${r.average}` : '—'}</td>
-                        <td className="px-3 py-2.5  tabular-nums">{r.top3}</td><td className="px-3 py-2.5  tabular-nums">{r.top10}</td><td className="px-3 py-2.5  tabular-nums">{r.keywords}</td>
-                        <td className="px-3 py-2.5"><Mini data={r.trend} color={d.domains.includes(r.domain) ? color(r.domain) : '#94a3b8'} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable bare rows={d.table} rowKey={r => r.domain} pageSize={25} sizes={[25, 50]} exportName="competitor-rankings" label="competitors" search={false} minWidth={520}
+                rowClass={r => (r.you ? 'bg-blue-50/50' : 'hover:bg-slate-50')} serial={false}
+                columns={[
+                  { id: 'domain', header: 'Domain', first: 'asc', value: r => r.domain, className: 'px-4 py-3', cell: r => <span className="inline-flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.domains.includes(r.domain) ? color(r.domain) : '#cbd5e1' }} />{r.you ? <span className="font-semibold text-slate-900">{r.domain} <span className="text-11 text-blue-700">You</span></span> : <a href={`https://${r.domain}`} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">{r.domain}</a>}{r.competitor && <span className="text-11 font-semibold text-rose-700">Competitor</span>}</span> },
+                  { id: 'visibility', header: 'Visibility', first: 'desc', value: r => r.visibility ?? null, className: 'px-3 py-3 tabular-nums font-semibold', cell: r => `${r.visibility}%` },
+                  { id: 'average', header: 'Avg pos.', value: r => r.average ?? null, className: 'px-3 py-3 tabular-nums', cell: r => (r.average != null ? `#${r.average}` : '—') },
+                  { id: 'top3', header: 'Top 3', first: 'desc', value: r => r.top3 ?? null, className: 'px-3 py-3 tabular-nums' },
+                  { id: 'top10', header: 'Top 10', first: 'desc', value: r => r.top10 ?? null, className: 'px-3 py-3 tabular-nums' },
+                  { id: 'keywords', header: 'Keywords', first: 'desc', value: r => r.keywords ?? null, className: 'px-3 py-3 tabular-nums' },
+                  { id: 'trend', header: 'Trend', csv: false, className: 'px-3 py-3', cell: r => <Mini data={r.trend} color={d.domains.includes(r.domain) ? color(r.domain) : '#94a3b8'} /> },
+                ]} />
             </Card>
 
             <Card title="Top Competitors by Keyword" subtitle="Sites that most often rank in the top 10 next to you">
