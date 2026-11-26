@@ -75,10 +75,10 @@ def test_building_the_business_summary_holds_no_connection_while_the_site_is_rea
 
 def test_the_relevance_check_holds_no_connection_while_the_ai_judges(client, bid, seen, monkeypatch):
     monkeypatch.setattr(keyword_metrics, "enabled", lambda: False)
+    base = f"/api/v1/businesses/{bid}/keyword-workspace"
+    client.post(f"{base}/add", json={"ideas": [{"keyword": "dentist in pune", "kind": "google_ideas", "detail": "x"}]})  # a keyword the AI has not judged yet (no AI yet, so adding does not judge it)
     monkeypatch.setattr(ai, "is_configured", lambda: True)
     monkeypatch.setattr(ai, "complete_json", seen.record({"results": [{"i": 0, "fit": "yes", "why": "a service", "for": "patients"}]}))
-    base = f"/api/v1/businesses/{bid}/keyword-workspace"
-    client.post(f"{base}/add", json={"ideas": [{"keyword": "dentist in pune", "kind": "google_ideas", "detail": "x"}]})  # a keyword the AI has not judged yet
     r = client.post(f"{base}/collect", json={"sources": ["website"]})
     assert r.status_code == 200 and r.json()["report"]["fit"]["found"] == 1
     assert seen.counts and max(seen.counts) == 0

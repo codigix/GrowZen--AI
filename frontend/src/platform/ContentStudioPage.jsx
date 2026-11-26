@@ -839,14 +839,13 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   // The unsent draft is kept in the browser after a pause in typing (not on every key: the whole article is written each time), and at once when the page is left or closed.
   const backupNow = useRef(null);
   useEffect(() => {
-    if (!bk || restore) return;
+    if (!bk || restore) return undefined;
     // the draft is still being loaded from a newer saved copy (an older cached copy came first): that is not the user's edit, so nothing is kept
     if (syncingTo.current !== null) {
-      if (draft !== syncingTo.current) return;
+      if (draft !== syncingTo.current) return undefined;
       syncingTo.current = null;
     }
     backupNow.current = null;
-    if (!bk || restore) return undefined;
     const same = draft === (selectedArticle.body || '') && meta.title === (selectedArticle.title || '') && meta.meta_description === (selectedArticle.meta_description || '');
     if (same) return undefined;
     const save = () => { backupNow.current = null; try { localStorage.setItem(bk, JSON.stringify({ draft, meta, at: Date.now() })); } catch { /* not kept */ } };

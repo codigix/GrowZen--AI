@@ -52,8 +52,6 @@ STATUSES = {"not_mapped": "Not mapped", "mapped": "Mapped", "optimization": "Opt
 BY_HAND = ("optimization", "new_page", "completed")  # the statuses a person sets: the others are worked out
 
 
-def plan(db: Session, b: Business) -> dict[str, Any]:
-    crawl = gc._crawl(db, b)
 def plan(db: Session, b: Business, kws: list[Any] | None = None, crawl: dict[str, Any] | None = None) -> dict[str, Any]:
     """`kws` / `crawl` (optional): the project's tracked keywords and its crawl (as `growth_content._crawl` returns it) when the caller has already read them.
     The keywords then only need keyword, volume, intent, target_url and role. By default both are read here, as before."""
@@ -102,7 +100,7 @@ def plan(db: Session, b: Business, kws: list[Any] | None = None, crawl: dict[str
             if is_blog(k.keyword, k.intent):
                 blog.append(item | {"title": k.keyword[:1].upper() + k.keyword[1:], "slug": _slug(k.keyword)})
             else:
-                pg = ((k.source or {}) if isinstance(k.source, dict) else {}).get("page")  # the page the Strategy Builder planned for it
+                pg = k.planned_page if hasattr(k, "planned_page") else ((k.source or {}) if isinstance(k.source, dict) else {}).get("page")  # the page the Strategy Builder planned for it
                 if pg:
                     e = plan_pages.setdefault(pg, {"keyword": pg, "volume": 0, "intent": k.intent, "title": pg.title(), "slug": "/" + _slug(pg), "keywords": [], "planned": True})
                     e["keywords"].append(k.keyword)
