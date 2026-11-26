@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, ChevronsUpDown, Download, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, ChevronsUpDown, Download, ExternalLink, ListFilter, Search, Settings2 } from 'lucide-react';
 import { Head } from './TableBits';
 import Select from '../components/Select';
 
@@ -10,6 +10,81 @@ import Select from '../components/Select';
  */
 
 const SIZES = [10, 25, 50, 100];
+
+// ---------------------------------------------------------------------------------------------------------------------------------- how a value is drawn
+const URL_RE = /^(https?:\/\/|www\.)\S+$|^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+\.?[a-z]{2,}(\/\S*)?$/i;
+export const looksLikeUrl = (v) => typeof v === 'string' && v.length > 3 && v.length < 400 && !/\s/.test(v) && URL_RE.test(v);
+
+/** An address as a link: blue, opens in a new tab, shown without the scheme and wrapped on up to two lines. */
+export function UrlLink({ href, children }) {
+  const text = String(children ?? href).replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+  const to = /^https?:\/\//i.test(href) ? href : `https://${href}`;
+  return <a href={to} target="_blank" rel="noreferrer" title={`Open ${text} in a new tab`} className="inline-flex items-start gap-1 max-w-[22rem] text-blue-700 hover:underline break-all [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden">{text}<ExternalLink size={12} className="inline shrink-0 mt-0.5 text-slate-400" /></a>;
+}
+
+const INTENT = { informational: ['I', 'bg-sky-100 text-sky-700'], navigational: ['N', 'bg-violet-100 text-violet-700'], commercial: ['C', 'bg-amber-100 text-amber-700'], transactional: ['T', 'bg-emerald-100 text-emerald-700'], local: ['L', 'bg-rose-100 text-rose-700'] };
+/** Search intent as a small coloured letter (I informational, N navigational, C commercial, T transactional, L local); the word is the hover text. */
+export function IntentChip({ value }) {
+  const k = String(value || '').toLowerCase();
+  const m = INTENT[k];
+  if (!m) return null;
+  return <span title={k.charAt(0).toUpperCase() + k.slice(1)} aria-label={k} className={`inline-flex items-center justify-center w-5 h-5 rounded text-11 font-bold ${m[1]}`}>{m[0]}</span>;
+}
+
+/** Keyword difficulty as the number with a dot: green up to 30, amber up to 60, red above. */
+export function KdDot({ value }) {
+  const n = Number(value);
+  return <span title={`Difficulty ${n} of 100: ${n <= 30 ? 'easier' : n <= 60 ? 'a fair fight' : 'hard'}`} className="inline-flex items-center gap-2 tabular-nums">{n}<span className={`w-2.5 h-2.5 rounded-full ${n <= 30 ? 'bg-emerald-500' : n <= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} /></span>;
+}
+
+/** What a column's values look like, from the rows: numbers (a range), a few different words (a list to tick), or neither (no filter). */
+function shapeOf(rows, c) {
+  if (!c.value || c.filter === false) return null;
+  const seen = [];
+  for (const r of rows) { const v = c.value(r); if (v != null && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) seen.push(v); }
+  if (seen.length < 2) return null;
+  if (seen.every(v => typeof v === 'number')) { const lo = Math.min(...seen); const hi = Math.max(...seen); return lo === hi ? null : { kind: 'range', lo, hi }; }
+  const counts = new Map();
+  for (const v of seen) { const k = String(v); counts.set(k, (counts.get(k) || 0) + 1); }
+  return counts.size >= 2 && counts.size <= 12 ? { kind: 'list', options: [...counts.entries()].sort((a, b) => b[1] - a[1]) } : null;
+}
+
+/** The small filter button in a column heading: a range (from / to) for numbers, ticks for a few words. */
+function HeaderFilter({ c, shape, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+  const on = shape.kind === 'range' ? (value?.min !== '' && value?.min != null) || (value?.max !== '' && value?.max != null) : (value?.in || []).length > 0;
+  const name = typeof c.header === 'string' ? c.header : c.label || c.id;
+  return (
+    <span ref={box} className="relative inline-block align-middle">
+      <button type="button" aria-label={`Filter ${name}`} aria-expanded={open} title={`Filter by ${name}`} onClick={() => setOpen(o => !o)} className={`ml-0.5 p-0.5 rounded cursor-pointer ${on ? 'text-indigo-600 bg-indigo-50' : 'text-slate-300 hover:text-slate-600'}`}><ListFilter size={12} /></button>
+      {open && (
+        <div role="dialog" aria-label={`Filter ${name}`} className="absolute left-0 top-full mt-1 z-30 w-52 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-2.5 normal-case font-normal text-13 text-slate-700 cursor-default">
+          {shape.kind === 'range' ? (
+            <div className="space-y-2">
+              <div className="text-12 text-slate-500">{name}: {shape.lo.toLocaleString('en-US')} to {shape.hi.toLocaleString('en-US')}</div>
+              <div className="flex items-center gap-1.5">
+                <input type="number" inputMode="decimal" placeholder="From" aria-label={`${name} from`} value={value?.min ?? ''} onChange={e => onChange({ ...(value || {}), min: e.target.value })} className="h-8 w-full rounded-md border border-slate-200 px-2 text-13" />
+                <input type="number" inputMode="decimal" placeholder="To" aria-label={`${name} to`} value={value?.max ?? ''} onChange={e => onChange({ ...(value || {}), max: e.target.value })} className="h-8 w-full rounded-md border border-slate-200 px-2 text-13" />
+              </div>
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-0.5">
+              {shape.options.map(([v, n]) => <label key={v} className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" checked={(value?.in || []).includes(v)} onChange={() => { const cur = new Set(value?.in || []); cur.has(v) ? cur.delete(v) : cur.add(v); onChange({ in: [...cur] }); }} /><span className="flex-1 truncate">{v}</span><span className="text-12 text-slate-400 tabular-nums">{n}</span></label>)}
+            </div>
+          )}
+          <div className="mt-2 pt-2 border-t border-slate-100 flex justify-end"><button type="button" onClick={() => onChange(null)} disabled={!on} className="text-12.5 font-semibold text-indigo-700 hover:underline disabled:text-slate-300 disabled:no-underline cursor-pointer">Clear</button></div>
+        </div>
+      )}
+    </span>
+  );
+}
 
 /** Pages of a list. The page goes back to 1 when `resetKey` changes (a filter, a search) and never points past the end. */
 export function usePager(rows, { size = 25, resetKey = '' } = {}) {
@@ -81,7 +156,7 @@ export function useSorted(rows, valueOf, initial = null) {
 }
 
 /** A heading that sorts when pressed, with the arrow of the current order. `tip` carries what/why/from for the hover text. */
-export function SortTh({ id, sort, onSort, right = false, first, children, className = 'px-3 py-3', tip = {}, ...rest }) {
+export function SortTh({ id, sort, onSort, right = false, first, children, className = 'px-3 py-3', tip = {}, filterNode = null, ...rest }) {
   const on = sort?.key === id;
   return (
     <th scope="col" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={`${className} font-semibold ${right ? 'text-left' : 'text-left'}`} {...rest}>
@@ -89,6 +164,7 @@ export function SortTh({ id, sort, onSort, right = false, first, children, class
         <Head right={right} {...tip}>{children}</Head>
         {on ? (sort.dir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />) : <ChevronsUpDown size={12} className="text-slate-300" />}
       </button>
+      {filterNode}
     </th>
   );
 }
@@ -119,6 +195,7 @@ export default function DataTable({
 }) {
   const [q, setQ] = useState(initialSearch);
   const [fv, setFv] = useState(initialFilters);
+  const [hf, setHf] = useState({}); // filters set from a column heading: {columnId: {min, max} | {in: [...]}}
   const [showF, setShowF] = useState(() => Object.values(initialFilters).some(Boolean)); // with collapseFilters the filters (and filtersExtra) sit behind one button
   const defaultHidden = () => new Set(columns.filter(c => c.hide === true).map(c => c.id));
   // the columns a person ticks are remembered on this device for tables that pass columnsKey, and come back after a reload
@@ -138,11 +215,23 @@ export default function DataTable({
   const valueOf = useMemo(() => (r, key) => { const c = byId[key]; return c?.value ? c.value(r) : undefined; }, [byId]);
   const text = (r) => columns.map(c => { const v = c.value ? c.value(r) : undefined; return v == null ? '' : String(v); }).join(' ').toLowerCase();
   const needle = q.trim().toLowerCase();
-  const kept = useMemo(() => rows.filter(r => (!needle || text(r).includes(needle)) && filters.every(f => !fv[f.id] || f.test(r, fv[f.id]))), [rows, needle, fv]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shapes = useMemo(() => Object.fromEntries(columns.map(c => [c.id, shapeOf(rows, c)])), [rows, columns]); // eslint-disable-line react-hooks/exhaustive-deps
+  const passesHeader = (r) => Object.entries(hf).every(([id, f]) => {
+    const c = byId[id];
+    if (!f || !c?.value) return true;
+    const v = c.value(r);
+    if (f.in) return !f.in.length || f.in.includes(String(v));
+    const lo = f.min === '' || f.min == null ? null : Number(f.min);
+    const hi = f.max === '' || f.max == null ? null : Number(f.max);
+    if (lo == null && hi == null) return true;
+    if (typeof v !== 'number') return false; // a row with no figure is not within a range
+    return (lo == null || v >= lo) && (hi == null || v <= hi);
+  });
+  const kept = useMemo(() => rows.filter(r => (!needle || text(r).includes(needle)) && filters.every(f => !fv[f.id] || f.test(r, fv[f.id])) && passesHeader(r)), [rows, needle, fv, hf]); // eslint-disable-line react-hooks/exhaustive-deps
   const { sorted, sort, onSort } = useSorted(kept, valueOf, initialSort);
-  const pager = usePager(sorted, { size: pageSize, resetKey: `${needle}|${JSON.stringify(fv)}|${sort?.key}|${sort?.dir}` });
+  const pager = usePager(sorted, { size: pageSize, resetKey: `${needle}|${JSON.stringify(fv)}|${JSON.stringify(hf)}|${sort?.key}|${sort?.dir}` });
   useEffect(() => { onState?.({ rows: sorted, pager }); }, [sorted, pager.page, pager.size]); // eslint-disable-line react-hooks/exhaustive-deps
-  const active = Object.values(fv).filter(Boolean).length + (needle ? 1 : 0);
+  const active = Object.values(fv).filter(Boolean).length + Object.values(hf).filter(Boolean).length + (needle ? 1 : 0);
   const exportable = columns.filter(c => c.csv !== false && c.value);
   const bar = search || filters.length > 0 || exportName || columnsMenu || toolbar;
   const filterEls = filters.map(f => (
@@ -160,33 +249,42 @@ export default function DataTable({
           {!collapseFilters && filterEls}
           {toolbar}
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {active > 0 && <span className="text-12.5 text-slate-500" role="status">{sorted.length} of {rows.length} · <button type="button" onClick={() => { setQ(''); setFv({}); }} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button></span>}
+            {active > 0 && <span className="text-12.5 text-slate-500" role="status">{sorted.length} of {rows.length} · <button type="button" onClick={() => { setQ(''); setFv({}); setHf({}); }} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button></span>}
             {columnsMenu && columns.length > 3 && (
               <details ref={colsMenu} className="relative">
-                <summary className="h-8 px-3 inline-flex items-center rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer list-none hover:bg-slate-50">Columns{hidden.size ? ` (${columns.length - hidden.size} of ${columns.length})` : ''}</summary>
+                <summary className="h-8 px-3 inline-flex items-center rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer list-none hover:bg-slate-50 gap-1.5"><Settings2 size={13} />Manage columns<span className="ml-1 rounded-full bg-slate-100 px-1.5 text-11.5 tabular-nums text-slate-600">{columns.length - hidden.size}/{columns.length}</span></summary>
                 <div className="absolute right-0 z-20 mt-1 w-60 max-h-80 overflow-y-auto rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-2">
                   <div className="flex items-center justify-between px-2 pb-1.5 mb-1 border-b border-slate-100 text-12.5"><button type="button" onClick={() => setHidden(new Set())} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Show all</button><button type="button" onClick={() => setHidden(defaultHidden())} className="font-semibold text-slate-600 hover:underline cursor-pointer">Reset</button></div>
                   {columns.map(c => <label key={c.id} className="flex items-center gap-2 px-2 py-1.5 text-13 text-slate-700 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" checked={!hidden.has(c.id)} onChange={() => setHidden(h => { const x = new Set(h); x.has(c.id) ? x.delete(c.id) : x.add(c.id); return x; })} />{typeof c.header === 'string' ? c.header : c.label || c.id}</label>)}
                 </div>
               </details>)}
-            {exportName && exportable.length > 0 && <button type="button" onClick={() => downloadCsv(exportName, exportable.map(c => (typeof c.header === 'string' ? c.header : c.label || c.id)), sorted.map(r => exportable.map(c => c.value(r))))} className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer hover:bg-slate-50" title="Download the rows shown (with the search and filters applied) as a CSV file"><Download size={13} />Export CSV</button>}
+            {exportName && exportable.length > 0 && <button type="button" onClick={() => downloadCsv(exportName, exportable.map(c => (typeof c.header === 'string' ? c.header : c.label || c.id)), sorted.map(r => exportable.map(c => c.value(r))))} className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer hover:bg-slate-50" title="Download the rows shown (with the search and filters applied) as a CSV file"><Download size={13} />Export</button>}
           </span>
         </div>)}
       {collapseFilters && showF && (filters.length > 0 || filtersExtra) && <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/60 flex flex-wrap items-center gap-x-4 gap-y-2">{filterEls}{filtersExtra}</div>}
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[75vh]">
         <table className={`w-full text-13 ${dense ? '[&_td]:!px-2 [&_th]:!px-2' : ''}`} style={{ minWidth }}>
-          <thead className={`${headClass} text-12 uppercase tracking-wide`}>
+          <thead className={`${headClass} text-12.5 sticky top-0 z-10 shadow-[0_1px_0_0_rgb(226_232_240)]`}>
             <tr>{serial && <th scope="col" className="pl-4 pr-1 py-3 w-10 text-left font-semibold" title="Row number">#</th>}{cols.map(c => (c.value
-              ? <SortTh key={c.id} id={c.id} sort={sort} onSort={onSort} right={c.right} first={c.first} tip={c.tip} className={c.thClass || 'px-3 py-3'}>{c.header}</SortTh>
+              ? <SortTh key={c.id} id={c.id} sort={sort} onSort={onSort} right={c.right} first={c.first} tip={c.tip} className={c.thClass || 'px-3 py-3'} filterNode={shapes[c.id] ? <HeaderFilter c={c} shape={shapes[c.id]} value={hf[c.id]} onChange={v => setHf(x => { const n = { ...x }; if (v) n[c.id] = v; else delete n[c.id]; return n; })} /> : null}>{c.header}</SortTh>
               : <th key={c.id} scope="col" className={`${c.thClass || 'px-3 py-3'} font-semibold ${c.right ? 'text-right' : 'text-left'}`}><Head right={c.right} {...(c.tip || {})}>{c.header}</Head></th>))}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pager.rows.map((r, i) => (
               <tr key={rowKey(r, pager.from + i)} className={rowClass ? rowClass(r) : 'hover:bg-slate-50'}>
-                {serial && <td className="pl-4 pr-1 py-2.5 text-12 text-slate-400 tabular-nums">{pager.from + i + 1}</td>}
-                {cols.map(c => <td key={c.id} className={c.className || `px-3 py-2.5 ${c.right ? ' tabular-nums' : ''}`}>{c.cell ? c.cell(r) : (c.value ? (c.value(r) ?? '—') : '')}</td>)}
+                {serial && <td className="pl-4 pr-1 py-3 text-12 text-slate-400 tabular-nums">{pager.from + i + 1}</td>}
+                {cols.map(c => {
+                  const v = c.value ? c.value(r) : undefined;
+                  let content;
+                  if (c.id === 'intent' && INTENT[String(v || '').toLowerCase()]) content = <IntentChip value={v} />;
+                  else if ((c.id === 'kd' || c.id === 'seokd') && typeof v === 'number') content = <KdDot value={v} />;
+                  else if (c.cell) content = c.cell(r);
+                  else if (looksLikeUrl(v)) content = <UrlLink href={v}>{v}</UrlLink>;
+                  else content = c.value ? (v ?? '—') : '';
+                  return <td key={c.id} className={c.className || `px-3 py-3 ${c.right ? ' tabular-nums' : ''}`}>{content}</td>;
+                })}
               </tr>))}
-            {!pager.rows.length && <tr><td colSpan={Math.max(1, cols.length + (serial ? 1 : 0))} className="px-5 py-10 text-center text-13 text-slate-500">{active ? <>Nothing matches. <button type="button" onClick={() => { setQ(''); setFv({}); }} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button></> : empty}</td></tr>}
+            {!pager.rows.length && <tr><td colSpan={Math.max(1, cols.length + (serial ? 1 : 0))} className="px-5 py-10 text-center text-13 text-slate-500">{active ? <>Nothing matches. <button type="button" onClick={() => { setQ(''); setFv({}); setHf({}); }} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button></> : empty}</td></tr>}
           </tbody>
         </table>
       </div>
