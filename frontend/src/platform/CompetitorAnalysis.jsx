@@ -314,6 +314,31 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
     }
     if (ok) toast(`${ok} competitor${ok === 1 ? '' : 's'} analyzed`);
   };
+  // Bulk analysis: many competitors one after the other, with the scope chosen first, the cost shown, progress, and a Stop. A competitor read in the last days is skipped (its saved figures stay), unless refresh is ticked.
+  const [bulk, setBulk] = useState(null); // {scope, refresh, running, done, total, failed, finished}
+  const stopBulk = useRef(false);
+  const bulkLists = { new: data.filter(c => c.host && c.status !== 'analyzed'), chosen: data.filter(c => c.host && c.chosen), shown: shown.filter(c => c.host), all: data.filter(c => c.host) };
+  const runBulk = async () => {
+    const list = bulkLists[bulk.scope] || [];
+    if (!list.length) return;
+    stopBulk.current = false;
+    setBulk(x => ({ ...x, running: true, done: 0, total: list.length, failed: 0, finished: false }));
+    let done = 0, failed = 0;
+    for (const c of list) {
+      if (stopBulk.current) break;
+      setRunning(r => ({ ...r, [c.host]: 'running' }));
+      try {
+        const r = await api(`/businesses/${b.id}/keyword-workspace/competitor-analysis/analyze`, { method: 'POST', body: { domain: c.host, limit: 100, force: Boolean(bulk.refresh) }, timeout: 240000 });
+        if (r.run && r.run.status !== 'analyzed' && !r.cached) failed += 1;
+      } catch { failed += 1; }
+      setRunning(x => { const n = { ...x }; delete n[c.host]; return n; });
+      done += 1;
+      setBulk(x => ({ ...x, done, failed }));
+      await reload();
+    }
+    setBulk(x => ({ ...x, running: false, finished: true, done, failed }));
+    toast(`${done} competitor${done === 1 ? '' : 's'} processed${failed ? `, ${failed} could not be read fully` : ''}.`);
+  };
   const choose = async (list, on) => {
     for (const c of list) await onChoose({ ...(c.reg || {}), id: c.reg?.id, name: c.name, website: c.website, maps: c.maps }, on);
     setSel(new Set());
@@ -404,6 +429,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
         {[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} of ${placeName || 'the place'} (${nearCount})`], ['all', `Everywhere (${allCount})`]].map(([k, l]) => <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${scope === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
       </div>
       <Button size="sm" icon={MapPin} busy={findBusy} onClick={onFindMaps} title="Find more competitors on Google Maps around the place">Find more</Button>
+      <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
       <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
     </>
   );
@@ -435,6 +461,31 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
           </div>
         </div></div>
       )}
+      <Modal open={Boolean(bulk)} onClose={() => { if (bulk?.running) return; setBulk(null); }} title="Bulk analysis" width="max-w-lg"
+        footer={bulk?.running ? <Button onClick={() => { stopBulk.current = true; }}>Stop after this one</Button> : bulk?.finished ? <Button variant="primary" onClick={() => setBulk(null)}>Done</Button>
+          : <><Button onClick={() => setBulk(null)}>Cancel</Button><Button variant="primary" icon={BarChart3} disabled={!(bulkLists[bulk?.scope] || []).length} onClick={runBulk}>Analyze {(bulkLists[bulk?.scope] || []).length || ''}</Button></>}>
+        {bulk && (() => {
+          const list = bulkLists[bulk.scope] || [];
+          const opts = [['new', 'Not analyzed yet', bulkLists.new.length], ['chosen', 'The ones I chose', bulkLists.chosen.length], ['shown', 'Everything in this list', bulkLists.shown.length], ['all', 'All found', bulkLists.all.length]];
+          return (
+            <div className="space-y-3 text-13">
+              {!bulk.running && !bulk.finished && <>
+                <div role="radiogroup" aria-label="Which competitors" className="space-y-1.5">
+                  {opts.map(([k, l, n]) => <label key={k} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 ring-1 cursor-pointer ${bulk.scope === k ? 'ring-indigo-400 bg-indigo-50/50' : 'ring-slate-200'} ${n ? '' : 'opacity-50'}`}><span className="inline-flex items-center gap-2"><input type="radio" name="bulk-scope" checked={bulk.scope === k} disabled={!n} onChange={() => setBulk(x => ({ ...x, scope: k }))} />{l}</span><span className="tabular-nums text-slate-500">{n}</span></label>)}
+                </div>
+                <label className="flex items-start gap-2 text-slate-700"><input type="checkbox" className="mt-0.5" checked={bulk.refresh} onChange={e => setBulk(x => ({ ...x, refresh: e.target.checked }))} /><span>Read again even if analyzed recently. Otherwise a competitor read in the last few days is skipped and its saved figures stay.</span></label>
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-slate-600">Each competitor read uses Apify credit: up to about ${COST(100)} for its authority and 100 keywords. {list.length} selected: up to about <b>${(list.length * Number(COST(100))).toFixed(2)}</b> if all are read. Competitors already analyzed recently cost nothing unless you tick the box above.</p>
+              </>}
+              {(bulk.running || bulk.finished) && <>
+                <div className="flex items-center justify-between"><span className="font-medium text-slate-900">{bulk.finished ? 'Finished' : 'Analyzing…'}</span><span className="tabular-nums text-slate-600">{bulk.done} of {bulk.total}</span></div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={bulk.done} aria-valuemax={bulk.total}><div className="h-full bg-indigo-500 transition-all" style={{ width: `${bulk.total ? Math.round((bulk.done / bulk.total) * 100) : 0}%` }} /></div>
+                {bulk.failed > 0 && <p className="text-amber-700">{bulk.failed} could not be read fully (for example, Apify credit). Their saved figures stay; try them again later.</p>}
+                {bulk.running && <p className="text-slate-500">You can leave this window open; each row shows its own state. Stop ends it after the one being read.</p>}
+              </>}
+            </div>
+          );
+        })()}
+      </Modal>
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Remove competitors?" width="max-w-md" footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" onClick={remove}>Remove {picked.filter(c => c.reg).length}</Button></>}>
         <p className="text-13 text-slate-600">These saved competitors are deleted from your list, with their kept keywords: {picked.filter(c => c.reg).map(c => c.name).join(', ')}. Businesses only found on Google Maps are not saved and stay as they are.</p>
       </Modal>
