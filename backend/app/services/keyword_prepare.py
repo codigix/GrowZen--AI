@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Business, Keyword
 from . import google_ads_client as ads
-from . import keyword_metrics, keyword_quality, market
+from . import countries, keyword_metrics, keyword_quality, market
 
 NEAR = "near me"
 
@@ -69,6 +69,113 @@ def related(db: Session, b: Business, seed: str, limit: int = 30) -> dict[str, A
         rows.append({"keyword": n, "form": "idea", "volume": vol, "cpc": i.get("high_top_of_page_bid"), "competition": i.get("competition"), "difficulty": i.get("competition_index"), "saved": False})
     rows.sort(key=lambda r: -(r["volume"] or 0))
     return {"rows": rows[:limit], "note": None}
+
+WAYS = [
+    ("near", "Near me", "The ways people ask for it close to where they are"),
+    ("location", "In a place", "With your areas and the places around the business"),
+    ("service", "With your services", "Joined with what the business offers"),
+    ("trend", "Rising searches", "Searches that grew over the last months"),
+    ("questions", "What people type", "Google's own suggestions: questions, comparisons, extra words"),
+    ("buying", "Buying and comparing", "Price, best, online, cheap: words people use when they are ready to choose"),
+    ("related", "Related searches", "From Google Keyword Planner"),
+]
+PER_WAY = 12
+RISING = 0.30  # the last three months have at least this much more searches than the three before
+
+
+def _growth(series: list[int]) -> float | None:
+    """How much the last three months grew against the three before, from the last twelve months of searches; None when the figures are too small to say."""
+    if len(series) < 6:
+        return None
+    before, now = sum(series[-6:-3]), sum(series[-3:])
+    return None if before < 30 else (now - before) / before
+
+
+def ways(db: Session, b: Business, seed: str) -> dict[str, Any]:
+    """All the ways a picked keyword can be used, by kind, to choose the primary and secondary keywords from: near me, in a place (your areas and the localities around), with your services,
+    rising searches, what people really type (Google suggestions), buying words and related searches. Each is a real wording with its Planner figures; the picked keyword is only the start."""
+    from . import keywords as kwsvc  # noqa: PLC0415
+    from .keyword_workspace import merge_key  # noqa: PLC0415
+    from .providers.base import intent_of  # noqa: PLC0415
+    base = _norm(seed).replace(NEAR, "").strip() or _norm(seed)
+    country = market.serp_country(b)
+    cand: dict[str, str] = {}  # phrase -> the way it was found
+
+    def add(way: str, phrase: str) -> None:
+        p = _norm(phrase)
+        if p and p != base and p not in cand and len(p) <= 90 and len(set(p.split())) == len(p.split()):
+            cand[p] = way
+    for p in (f"{base} {NEAR}", f"{base} nearby", f"best {base} {NEAR}", f"cheap {base} {NEAR}", f"{base} open now", f"{base} shop {NEAR}"):
+        add("near", p)
+    places = [a for a in dict.fromkeys([*market.places(b), *(b.target_areas or [])]) if a and place_like(a)]
+    try:
+        places += [a for a in kwsvc.nearby_areas(b) if place_like(a)]
+    except Exception:  # noqa: BLE001 -- the places around are a bonus
+        pass
+    for a in list(dict.fromkeys(_norm(str(x).split(",")[0]) for x in places))[:14]:  # "Wagholi, Pune" is the place Wagholi
+        if a and a not in base:
+            add("location", f"{base} in {a}")
+    own = [x.get("name") if isinstance(x, dict) else x for x in (b.services or [])] + [b.primary_category]
+    for sv in [_norm(str(x)) for x in own if x][:6]:
+        if not sv or set(sv.split()) <= set(base.split()):
+            continue
+        if set(base.split()) <= set(sv.split()):  # the service already says the picked keyword: it is the wording
+            add("service", sv)
+            continue
+        add("service", f"{base} {sv}")
+        add("service", f"{sv} {base}")
+    for p in (f"{base} price", f"{base} online", f"buy {base}", f"best {base}", f"cheap {base}", f"{base} for sale", f"{base} cost", f"top {base}"):
+        add("buying", p)
+    gl = (countries.gl(country) or "in").lower()
+    for q in (base, f"how to {base}", f"best {base}", f"{base} for", f"{base} vs"):
+        try:
+            for text, _rel in kwsvc.autocomplete(q, gl)[:8]:
+                add("questions", text)
+        except Exception:  # noqa: BLE001 -- Google suggestions not reachable
+            break
+    rel = related(db, b, base, limit=40)
+    related_rows = {r["keyword"]: r for r in rel["rows"]}
+    for k in related_rows:
+        add("related", k)
+    saved = _saved(db, b)
+    junk = keyword_quality.check_all(b, [p for p in cand if cand[p] != "related"])
+    for p in [p for p in cand if p in junk or p in saved]:
+        cand.pop(p, None)
+    found, why = keyword_metrics.lookup([p for p in cand if p not in related_rows], country)
+    metric = {p: {"volume": (found.get(p) or {}).get("volume"), "cpc": (found.get(p) or {}).get("cpc"), "difficulty": (found.get(p) or {}).get("difficulty"), "competition": (found.get(p) or {}).get("competition")} for p in cand if p not in related_rows}
+    for p, r in related_rows.items():
+        if p in cand:
+            metric[p] = {"volume": r["volume"], "cpc": r["cpc"], "difficulty": r.get("difficulty"), "competition": r.get("competition")}
+    ranked = sorted(cand, key=lambda p: -(metric.get(p, {}).get("volume") or 0))
+    series = _trend_of(ranked[:60], country)
+    grow = {p: _growth(series.get(p) or []) for p in ranked[:60]}
+    rivals: dict[str, list[str]] = {}
+    from ..models import KeywordCandidate  # noqa: PLC0415
+    for c in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)):
+        names = [str(x.get("domain") if isinstance(x, dict) else x) for x in (c.competitors or []) if x]
+        if names:
+            rivals[c.norm] = names[:3]
+
+    def row(p: str, way: str) -> dict[str, Any]:
+        m = metric.get(p, {})
+        g = grow.get(p)
+        return {"keyword": p, "form": way, "volume": m.get("volume"), "cpc": m.get("cpc"), "difficulty": m.get("difficulty"), "competition": m.get("competition"), "intent": intent_of(p), "saved": False,
+                "competitors": rivals.get(merge_key(p), []), "trend": "rising" if g is not None and g >= RISING else "falling" if g is not None and g <= -RISING else ("steady" if g is not None else None),
+                "growth": round(g * 100) if g is not None else None}
+    out = []
+    for way, title, hint in WAYS:
+        if way == "trend":
+            members = [p for p in ranked if grow.get(p) is not None and grow[p] >= RISING and (metric.get(p, {}).get("volume") or 0) >= 50]
+            members.sort(key=lambda p: -grow[p])
+        else:
+            members = [p for p in ranked if cand[p] == way]
+            if way in ("service", "buying"):
+                members = [p for p in members if (metric.get(p, {}).get("volume") or 0) > 0]  # a made-up wording nobody searches is no help
+        rows = [row(p, way) for p in members[:PER_WAY]]
+        if rows:
+            out.append({"id": way, "title": title, "hint": hint, "rows": rows})
+    return {"keyword": seed, "ways": out, "note": rel["note"] or (why if not found else None)}
+
 
 def prepare(db: Session, b: Business, keywords: list[str], areas: list[str] | None = None) -> dict[str, Any]:
     """Every picked keyword with its variants and the real Planner figures. The variant with the most searches among the local ones is suggested as primary."""

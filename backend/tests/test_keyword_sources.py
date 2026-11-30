@@ -101,3 +101,22 @@ def test_prepare_offers_related_searches_to_choose_the_primary_from(client, monk
     assert [r["keyword"] for r in g["ideas"]] == ["fashion clothes for women", "fashion cloth shop"]  # related, on topic, most searched first
     roles = {r["keyword"]: r["role"] for r in [*g["rows"], *g["ideas"]]}
     assert roles["fashion clothes for women"] == "primary" and sum(1 for v in roles.values() if v == "primary") == 1  # the picked keyword is a suggestion: the best of all is the primary
+
+
+def test_ways_of_a_picked_keyword_are_listed_by_kind_with_real_figures(client, monkeypatch):
+    from app.services import keyword_metrics, keyword_prepare as kp, keywords as kwsvc
+    bid = client.post("/api/v1/businesses", json={"name": "Ways Co", "website": "https://ways.example", "city": "Pune", "services": [{"name": "fashion cloth rental"}, {"name": "tailoring"}]}).json()["id"]
+    monkeypatch.setattr(kp.ads, "geo_target_for", lambda c: None)
+    monkeypatch.setattr(kp.ads, "keyword_ideas", lambda seeds, limit=300, geo_target=None: [{"keyword": "fashion cloth shop", "avg_monthly_searches": 1200, "high_top_of_page_bid": 8, "competition": "LOW", "competition_index": 15}])
+    monkeypatch.setattr(kwsvc, "autocomplete", lambda q, gl="in": [("fashion cloth for women", 600), ("how to choose fashion cloth", 500)] if q == "fashion cloth" else [])
+    monkeypatch.setattr(kwsvc, "nearby_areas", lambda b, limit=16: ["Wakad", "Baner"])
+    vols = {"fashion cloth near me": 90, "fashion cloth in wakad": 40, "fashion cloth rental": 20, "fashion cloth tailoring": 15, "fashion cloth price": 300, "fashion cloth for women": 2000, "how to choose fashion cloth": 70}
+    monkeypatch.setattr(keyword_metrics, "lookup", lambda words, country=None: ({w: {"volume": vols.get(w, 0), "cpc": 2, "competition": "LOW", "difficulty": 9} for w in words}, None))
+    rising = [100, 100, 100, 100, 100, 100, 100, 100, 100, 200, 220, 240]
+    monkeypatch.setattr(kp, "_trend_of", lambda words, country: {w: (rising if w == "fashion cloth for women" else [100] * 12) for w in words})
+    out = client.post(f"/api/v1/businesses/{bid}/keyword-workspace/ways", json={"keyword": "fashion cloth"}).json()
+    by = {w["id"]: [r["keyword"] for r in w["rows"]] for w in out["ways"]}
+    assert "fashion cloth near me" in by["near"] and "fashion cloth in wakad" in by["location"] and "fashion cloth in pune" in by["location"]
+    assert "fashion cloth rental" in by["service"] and "fashion cloth tailoring" in by["service"] and "fashion cloth price" in by["buying"] and "fashion cloth for women" in by["questions"]
+    assert by["trend"] == ["fashion cloth for women"]  # the one whose searches grew
+    assert by["related"] == ["fashion cloth shop"] and "fashion cloth" not in sum(by.values(), [])

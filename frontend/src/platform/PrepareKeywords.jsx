@@ -19,7 +19,7 @@ function Seg({ value, onChange, options, label }) {
 }
 
 /** Rows of one picked keyword: pick which ones to keep, make one primary, set priority. */
-function Group({ g, state, set }) {
+function Group({ g, state, set, ways, mine, addMine }) {
   const head = (
     <thead>
       <tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70">
@@ -30,18 +30,18 @@ function Group({ g, state, set }) {
     </thead>
   );
   const row = (r) => {
-    const s = state[r.keyword] || {};
+    const s = { role: 'secondary', priority: 'Medium', ...(state[r.keyword] || {}) };
     return (
       <tr key={r.keyword} className={s.on ? 'bg-indigo-50/40' : ''}>
-        <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
+        <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked, origin: g.keyword })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
         <td className="px-3 py-2 font-medium text-slate-900">{r.keyword} {r.saved && <Badge tone="green">In My Keywords</Badge>}</td>
-        <td className="px-3 py-2 text-slate-500">{FORM[r.form] || 'Related'}</td>
+        <td className="px-3 py-2 text-slate-500">{FORM[r.form] || 'Related'}{r.trend === 'rising' && <span className="ml-1.5 text-11 font-semibold text-emerald-700" title={`Searches grew ${r.growth}% over the last three months`}>▲ {r.growth}%</span>}{r.trend === 'falling' && <span className="ml-1.5 text-11 font-semibold text-rose-600" title={`Searches fell ${Math.abs(r.growth)}% over the last three months`}>▼ {Math.abs(r.growth)}%</span>}</td>
         <td className="px-3 py-2  tabular-nums">{r.volume == null ? '—' : r.volume === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : num(r.volume)}</td>
         <td className="px-3 py-2  tabular-nums">{r.difficulty ?? '—'}</td>
         <td className="px-3 py-2  tabular-nums">{r.cpc ? `₹${r.cpc}` : '—'}</td>
         <td className="px-3 py-2 text-12 text-slate-500">{r.competitors?.length ? <span title="Competitors found with this keyword in your workspace">{r.competitors.join(', ')}</span> : '—'}</td>
-        <td className="px-3 py-2"><Seg label="Role" value={s.role} onChange={v => set(r.keyword, { role: v, on: true })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /></td>
-        <td className="px-3 py-2"><Seg label="Priority" value={s.priority} onChange={v => set(r.keyword, { priority: v, on: true })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /></td>
+        <td className="px-3 py-2"><Seg label="Role" value={s.role} onChange={v => set(r.keyword, { role: v, on: true, origin: g.keyword })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /></td>
+        <td className="px-3 py-2"><Seg label="Priority" value={s.priority} onChange={v => set(r.keyword, { priority: v, on: true, origin: g.keyword })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /></td>
       </tr>
     );
   };
@@ -55,6 +55,21 @@ function Group({ g, state, set }) {
         {g.ideas_note && <p className="px-4 py-3 text-13 text-amber-800">{g.ideas_note}</p>}
         {!g.ideas_note && !g.ideas?.length && <p className="px-4 py-3 text-13 text-slate-500">Planner has no further on-topic searches around this keyword.</p>}
         {g.ideas?.length > 0 && <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{g.ideas.map(row)}</tbody></table>}
+        {(ways === undefined) && <div className="px-4 py-3 text-13 text-slate-500 inline-flex items-center gap-2"><Loader2 className="animate-spin" size={14} />Finding every way to use it: near me, places, your services, rising searches, what people type…</div>}
+        {ways?.note && <p className="px-4 py-2 text-13 text-amber-800">{ways.note}</p>}
+        {(ways?.ways || []).filter(w => w.id !== 'related').map(w => (
+          <div key={w.id}>
+            <div className="px-4 py-1.5 mt-1 text-12 bg-slate-50/70 flex flex-wrap items-baseline gap-x-2"><span className="font-semibold text-slate-600">{w.title} ({w.rows.length})</span><span className="text-slate-400">{w.hint}</span></div>
+            <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{w.rows.map(row)}</tbody></table>
+          </div>
+        ))}
+        <div className="px-4 py-1.5 mt-1 text-12 font-semibold text-slate-500 bg-slate-50/70">Your own wording{mine?.length ? ` (${mine.length})` : ''}</div>
+        {mine?.length > 0 && <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{mine.map(row)}</tbody></table>}
+        <form onSubmit={e => { e.preventDefault(); const v = e.currentTarget.elements.own.value; if (v.trim()) { addMine(g.keyword, v); e.currentTarget.reset(); } }} className="px-4 py-3 flex flex-wrap items-center gap-2">
+          <input name="own" aria-label={`Add your own wording of ${g.keyword}`} placeholder={`Type your own wording, e.g. ${g.keyword} for weddings`} className="ai-glass-input h-8 w-80 px-3 text-13 rounded" />
+          <Button size="sm" icon={Plus} type="submit">Add</Button>
+          <span className="text-12 text-slate-400">It is looked up on Keyword Planner and added to the choices above.</span>
+        </form>
       </div>
     </Card>
   );
@@ -68,6 +83,8 @@ function Body({ b }) {
   const [data, setData] = useState(null);
   const [state, setState] = useState({});
   const [sec, setSec] = useState({});
+  const [ways, setWays] = useState({}); // picked keyword -> every way to use it (undefined while it is being found)
+  const [mine, setMine] = useState({}); // picked keyword -> wordings typed here
   const [error, setError] = useState('');
   const [busy, , run] = useAction();
   const [toast, toastNode] = useToast();
@@ -88,11 +105,31 @@ function Body({ b }) {
     return () => { live = false; };
   }, [b.id, picked.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const set = (k, patch) => setState(s => ({ ...s, [k]: { ...s[k], ...patch } }));
+  const set = (k, patch) => setState(s => ({ ...s, [k]: { role: 'secondary', priority: 'Medium', ...s[k], ...patch } }));
+  // every way to use each picked keyword is found after the page is up (near me, places, services, rising, what people type, buying words, related)
+  useEffect(() => {
+    let live = true;
+    picked.slice(0, 4).forEach(k => {
+      setWays(w => (k in w ? w : { ...w, [k]: undefined }));
+      api(`/businesses/${b.id}/keyword-workspace/ways`, { method: 'POST', body: { keyword: k }, timeout: 180000 })
+        .then(r => live && setWays(w => ({ ...w, [k]: r })))
+        .catch(e => live && setWays(w => ({ ...w, [k]: { ways: [], note: e.message || 'The suggestions could not be read.' } })));
+    });
+    return () => { live = false; };
+  }, [b.id, picked.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const addMine = async (seed, text) => {
+    const kw = text.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!kw) return;
+    let m = {};
+    try { const r = await api(`/businesses/${b.id}/keyword-workspace/bulk-metrics`, { method: 'POST', body: { keywords: [kw] } }); m = (r.rows || r.metrics || [])[0] || (r.found || {})[kw] || {}; } catch { /* added without figures */ }
+    setMine(x => (x[seed]?.some(r => r.keyword === kw) ? x : { ...x, [seed]: [...(x[seed] || []), { keyword: kw, form: 'mine', volume: m.volume ?? null, cpc: m.cpc ?? null, difficulty: m.difficulty ?? null, competition: m.competition ?? null, saved: false, competitors: [] }] }));
+    set(kw, { on: true, role: 'secondary', priority: 'Medium', origin: seed });
+  };
   const addPicked = () => { const list = [...new Set([...picked, ...typed.split(/[,\n|]/).map(x => x.trim()).filter(Boolean)])].slice(0, 12); setTyped(''); setSp({ k: list.join('|') }); };
   const remove = (k) => setSp({ k: picked.filter(x => x !== k).join('|') });
 
-  const primaries = data ? data.groups.flatMap(g => [...g.rows, ...(g.ideas || [])]).filter(r => state[r.keyword]?.on && state[r.keyword]?.role === 'primary') : [];
+  const everyRow = (g) => [...g.rows, ...(g.ideas || []), ...(ways[g.keyword]?.ways || []).flatMap(w => w.rows), ...(mine[g.keyword] || [])];
+  const primaries = data ? data.groups.flatMap(g => everyRow(g).filter((r, i, all) => all.findIndex(x => x.keyword === r.keyword) === i)).filter(r => state[r.keyword]?.on && state[r.keyword]?.role === 'primary') : [];
   const askSecondary = (p) => run(`sec:${p}`, async () => {
     const r = await api(`/businesses/${b.id}/keyword-workspace/secondary`, { method: 'POST', body: { primary: p }, timeout: 120000 });
     setSec(s => ({ ...s, [p]: r }));
@@ -101,10 +138,10 @@ function Body({ b }) {
 
   const chosen = useMemo(() => {
     const out = [];
-    if (data) data.groups.forEach(g => [...g.rows, ...(g.ideas || [])].forEach(r => { const s = state[r.keyword]; if (s?.on && !r.saved && !out.some(o => o.keyword === r.keyword)) out.push({ ...r, ...s }); }));
+    if (data) data.groups.forEach(g => everyRow(g).forEach(r => { const s = state[r.keyword]; if (s?.on && !r.saved && !out.some(o => o.keyword === r.keyword)) out.push({ ...r, ...s }); }));
     Object.values(sec).forEach(x => (x.rows || []).forEach(r => { const s = state[r.keyword]; if (s?.on && s.extra && !out.some(o => o.keyword === r.keyword)) out.push({ ...r, ...s }); }));
     return out;
-  }, [data, state, sec]);
+  }, [data, state, sec, ways, mine]);
 
   const save = () => run('save', async () => {
     const body = chosen.map(r => ({ keyword: r.keyword, volume: r.volume ?? undefined, cpc: r.cpc ?? undefined, role: r.role, priority: r.priority, cluster: r.origin, source: { type: 'prepare', from: r.origin } }));
@@ -135,7 +172,7 @@ function Body({ b }) {
       {data && (
         <>
           <div className="text-13 text-slate-500">Target areas: {data.areas.length ? data.areas.join(', ') : 'none set on the project'}. Volumes are Google Keyword Planner's monthly searches for {data.country}. The one with the most searches among the local wordings is suggested as primary.</div>
-          {data.groups.map(g => <Group key={g.keyword} g={g} state={state} set={set} />)}
+          {data.groups.map(g => <Group key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} />)}
 
           <Card title="2 · Secondary keywords" subtitle="Searches around each primary keyword, from Keyword Planner, without off-topic words or ones you already have">
             {!primaries.length && <p className="text-13 text-slate-500">Mark a keyword as Primary above to get the secondary keywords around it.</p>}

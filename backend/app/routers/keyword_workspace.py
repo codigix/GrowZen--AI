@@ -194,6 +194,17 @@ def prepare_keywords(body: PrepareIn, b: Business = Depends(get_business), db: S
     return keyword_prepare.prepare(db, b, body.keywords, body.areas)
 
 
+class WaysIn(BaseModel):
+    keyword: str = Field(min_length=2, max_length=120)
+
+
+@router.post("/ways")
+def keyword_ways(body: WaysIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Every way a picked keyword can be used (near me, places, your services, rising, what people type, buying words, related), each with its Planner figures: to choose the primary and secondary keywords from."""
+    from ..services import keyword_prepare  # noqa: PLC0415
+    return keyword_prepare.ways(db, b, body.keyword)
+
+
 @router.post("/secondary")
 def secondary_keywords(body: SecondaryIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     from ..services import keyword_prepare  # noqa: PLC0415
