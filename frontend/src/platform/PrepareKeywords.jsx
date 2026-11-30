@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { IntentChip, intentOf } from './DataTable';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast } from './SeoUi';
 import { api } from './seoApi';
 
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
+const INTENT_WORD = intentOf;
+const IntentTag = ({ value, keyword }) => { const v = value || INTENT_WORD(keyword); return <span className="inline-flex items-center gap-1.5"><IntentChip value={v} /><span className="text-12 capitalize text-slate-600">{v}</span></span>; };
 const FORM = { base: 'Keyword', near: 'Near me', area: 'In an area' };
 const PRIO = ['High', 'Medium', 'Low'];
 
@@ -23,7 +26,7 @@ function Group({ g, state, set, ways, mine, addMine }) {
   const head = (
     <thead>
       <tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70">
-        <th className="px-4 py-2 w-8" /><th className="px-3 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">Kind</th>
+        <th className="px-4 py-2 w-8" /><th className="px-3 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">Kind</th><th className="px-3 py-2 text-left">Intent</th>
         <th className="px-3 py-2 ">Searches / mo</th><th className="px-3 py-2 ">Index</th><th className="px-3 py-2 ">CPC</th>
         <th className="px-3 py-2 text-left">Competitors</th><th className="px-3 py-2 text-left">Role</th><th className="px-3 py-2 text-left">Priority</th>
       </tr>
@@ -36,6 +39,7 @@ function Group({ g, state, set, ways, mine, addMine }) {
         <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked, origin: g.keyword })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
         <td className="px-3 py-2 font-medium text-slate-900">{r.keyword} {r.saved && <Badge tone="green">In My Keywords</Badge>}</td>
         <td className="px-3 py-2 text-slate-500">{FORM[r.form] || 'Related'}{r.trend === 'rising' && <span className="ml-1.5 text-11 font-semibold text-emerald-700" title={`Searches grew ${r.growth}% over the last three months`}>▲ {r.growth}%</span>}{r.trend === 'falling' && <span className="ml-1.5 text-11 font-semibold text-rose-600" title={`Searches fell ${Math.abs(r.growth)}% over the last three months`}>▼ {Math.abs(r.growth)}%</span>}</td>
+        <td className="px-3 py-2"><IntentTag value={r.intent} keyword={r.keyword} /></td>
         <td className="px-3 py-2  tabular-nums">{r.volume == null ? '—' : r.volume === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : num(r.volume)}</td>
         <td className="px-3 py-2  tabular-nums">{r.difficulty ?? '—'}</td>
         <td className="px-3 py-2  tabular-nums">{r.cpc ? `₹${r.cpc}` : '—'}</td>

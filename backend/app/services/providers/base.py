@@ -51,7 +51,7 @@ def intent_of(keyword: str) -> str:
     k = f" {keyword.lower()} "
     if " near me " in k or " in " in k or " nearby " in k:
         return "local"
-    if any(w in k for w in (" cost ", " price ", " book ", " hire ", " buy ")):
+    if any(w in k for w in (" cost ", " price ", " pricing ", " book ", " booking ", " hire ", " buy ", " order ", " rent ", " rental ", " rentals ", " rates ", " quote ", " cheap ", " affordable ")):
         return "transactional"
     if any(w in k for w in (" best ", " top ", " vs ", " review")):
         return "commercial"

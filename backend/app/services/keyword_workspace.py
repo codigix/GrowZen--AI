@@ -565,7 +565,7 @@ def score_of(r: KeywordCandidate, tag: str) -> int:
 def item(r: KeywordCandidate, saved: set[str]) -> dict[str, Any]:
     tag = tag_of(r)
     return {"id": r.id, "keyword": r.keyword, "variants": r.variants or [], "sources": r.sources or [], "competitors": r.competitors or [], "volume": r.volume, "difficulty": r.kd, "index": r.difficulty, "kd_detail": r.kd_detail, "trend": r.trend, "change": trend_change(r.trend), "gsc": {"views": r.impressions, "clicks": r.clicks, "position": r.own_rank, "ctr": round(100 * (r.clicks or 0) / r.impressions, 1) if r.impressions else None}, "cpc": r.cpc,
-            "intent": r.intent, "rank": r.own_rank, "impressions": r.impressions, "clicks": r.clicks, "fit": r.fit, "tag": tag, "score": score_of(r, tag), "picked": merge_key(r.keyword) in saved,
+            "intent": r.intent or intent_of(r.keyword), "rank": r.own_rank, "impressions": r.impressions, "clicks": r.clicks, "fit": r.fit, "tag": tag, "score": score_of(r, tag), "picked": merge_key(r.keyword) in saved,
             "dismissed": r.dismissed}
 
 

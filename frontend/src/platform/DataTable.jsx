@@ -23,6 +23,16 @@ export function UrlLink({ href, children }) {
 }
 
 const INTENT = { informational: ['I', 'bg-sky-100 text-sky-700'], navigational: ['N', 'bg-violet-100 text-violet-700'], commercial: ['C', 'bg-amber-100 text-amber-700'], transactional: ['T', 'bg-emerald-100 text-emerald-700'], local: ['L', 'bg-rose-100 text-rose-700'] };
+/** The intent of a keyword from its words (the same rules the server uses): local, transactional, commercial or informational. */
+export const intentOf = (keyword) => {
+  const x = ` ${String(keyword || '').toLowerCase()} `;
+  if (x.includes(' near me ') || x.includes(' in ') || x.includes(' nearby ')) return 'local';
+  if (/ (cost|price|pricing|book|booking|hire|buy|order|rent|rental|rentals|rates|quote|cheap|affordable) /.test(x)) return 'transactional';
+  if (/ (best|top|vs) /.test(x) || x.includes(' review')) return 'commercial';
+  if (/ (how|what|why|which|is) /.test(x)) return 'informational';
+  return 'commercial';
+};
+
 /** Search intent as a small coloured letter (I informational, N navigational, C commercial, T transactional, L local); the word is the hover text. */
 export function IntentChip({ value }) {
   const k = String(value || '').toLowerCase();
