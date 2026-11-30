@@ -2,6 +2,7 @@
 with a primary/secondary role and a priority for each, and secondary ideas around the primary. Nothing is saved here; My Keywords is saved by the page in one go."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -47,12 +48,69 @@ def _saved(db: Session, b: Business) -> set[str]:
     return {_norm(k) for k in db.scalars(select(Keyword.keyword).where(Keyword.business_id == b.id))}
 
 
+# Words that say what the customer does with the thing (rent, buy, hire...), not what the thing is. They belong to many businesses, so alone they do not make a phrase about THIS one.
+_ACTION = {"rent", "rental", "rentals", "renting", "hire", "hiring", "buy", "buying", "sale", "shop", "shops", "store", "stores", "online", "near", "nearby", "price", "prices", "pricing", "cost", "rates",
+           "service", "services", "best", "top", "cheap", "affordable", "company", "agency", "zone", "available", "open", "now", "today", "india", "me", "for", "in", "on", "at", "of", "the", "a"}
+_screened: dict[tuple[int, str], bool] = {}  # (project, phrase) -> kept; the AI verdicts are kept for the run of the server so a phrase is judged once
+
+
+def off_topic(db: Session, b: Business, seed: str, phrases: list[str], trusted: set[str] | None = None) -> set[str]:
+    """The phrases that are not about what THIS business sells or where it works, so they are not offered: another product or service that shares a word (bike rent for a clothing rental), another
+    brand, a place outside its areas. `trusted` are the wordings built here from the picked keyword and the business's own places and services: they stay. Of the rest, the ones without the picked
+    keyword must name something the business sells (its services, categories, offerings), and when an AI is set up it judges all of them against the whole profile (a place it does not serve, another
+    product). Nothing is hidden when too little is known about the business to say what is off topic."""
+    base = _norm(seed).replace(NEAR, "").strip()
+    own = set(trusted or ())
+    rest = [p for p in dict.fromkeys(phrases) if p not in own]
+    if not rest:
+        return set()
+    drop: set[str] = set()
+    vocab = keyword_quality.vocabulary(b)
+    topic = {w for w in vocab if w not in {keyword_quality._stem(a) for a in _ACTION}}
+    if len(topic) >= 2:
+        stem = keyword_quality._stem
+        drop |= {p for p in rest if base not in p and not ({stem(w) for w in p.split()} & topic)}  # no word of what the business sells, and not a variant of the picked keyword
+    left = [p for p in rest if p not in drop]
+    from . import ai  # noqa: PLC0415
+    if left and ai.is_configured():
+        todo = [p for p in left if (b.id, p) not in _screened][:60]
+        if todo:
+            try:
+                from . import keyword_fit  # noqa: PLC0415
+                ctx = keyword_fit._context(db, b)
+                system = ("You decide which search phrases belong to ONE business. Use ONLY the facts given. A phrase belongs when a customer of THIS business could type it to find what it sells, in the area it serves. "
+                          "It does not belong when it is about another product or service that only shares a word (bike rent or car rent for a clothing rental), another company's brand, a place outside the area it "
+                          "serves, a job, a complaint, or nothing the business offers. Reply with JSON only.")
+                user = (f"The business:\n{ctx}\n\nThe keyword they picked to work on: {seed}\n\nPhrases:\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(todo)) +
+                        '\n\nAnswer exactly: {"results": [{"i": 0, "belongs": true}]}')
+                data = ai.complete_json(system, user, temperature=0.1, max_tokens=min(3000, 40 * len(todo) + 200))
+                for r in data.get("results") or []:
+                    try:
+                        _screened[(b.id, todo[int(r["i"])])] = bool(r.get("belongs"))
+                    except (KeyError, ValueError, TypeError, IndexError):
+                        continue
+            except Exception:  # noqa: BLE001 -- without the AI the words of the business decide alone
+                pass
+        drop |= {p for p in left if _screened.get((b.id, p)) is False}
+    return drop
+
+
 def related(db: Session, b: Business, seed: str, limit: int = 30) -> dict[str, Any]:
     """Searches around a picked keyword, from Keyword Planner, to choose the primary and secondary keywords from: on topic for the business (no other brand, service or place), not already saved,
     sharing a word with the picked keyword, the ones with the most searches first. The picked keyword is only the starting point: any of these can be the primary."""
     p = _norm(seed).replace(NEAR, "").strip()
+    stem = keyword_quality._stem
+    topic = {w for w in keyword_quality.vocabulary(b) if w not in {stem(a) for a in _ACTION}}
+    seeds = [p]
+    if topic and not ({stem(w) for w in p.split()} & topic):  # "rent zone" does not say what the business rents: its own services are searched too, so the ideas are about them
+        own = []
+        for sv in [x.get("name") if isinstance(x, dict) else x for x in (b.services or [])]:
+            sv = re.sub(r"\s+(in|near|at)\s+.*$", "", _norm(str(sv or ""))).strip()  # "cloths on rent in wagholi" -> "cloths on rent"
+            if sv and sv not in own and sv != p:
+                own.append(sv)
+        seeds += own[:3]
     try:
-        ideas = ads.keyword_ideas([p], limit=300, geo_target=ads.geo_target_for(market.serp_country(b)))
+        ideas = ads.keyword_ideas(seeds, limit=300, geo_target=ads.geo_target_for(market.serp_country(b)))
     except ads.GoogleAdsError as exc:
         return {"rows": [], "note": "Google Ads did not answer: " + str(exc)[:160]}
     except Exception as exc:  # noqa: BLE001 -- Planner not set up
@@ -62,9 +120,10 @@ def related(db: Session, b: Business, seed: str, limit: int = 30) -> dict[str, A
     junk = keyword_quality.check_all(b, [n for n in names if n])
     words = {w for w in p.split() if len(w) >= 3}
     rows = []
+    off = off_topic(db, b, p, [n for n in names if n])
     for i, n in zip(ideas, names):
         vol = i.get("avg_monthly_searches") or 0
-        if not n or n == p or n in saved or n in junk or not vol or len(set(n.split())) < len(n.split()) or (words and not words & set(n.split())):
+        if not n or n == p or n in saved or n in junk or n in off or not vol or len(set(n.split())) < len(n.split()) or (words and not words & set(n.split()) and not ({stem(w) for w in n.split()} & topic)):
             continue
         rows.append({"keyword": n, "form": "idea", "volume": vol, "cpc": i.get("high_top_of_page_bid"), "competition": i.get("competition"), "difficulty": i.get("competition_index"), "saved": False})
     rows.sort(key=lambda r: -(r["volume"] or 0))
@@ -139,6 +198,7 @@ def ways(db: Session, b: Business, seed: str) -> dict[str, Any]:
         add("related", k)
     saved = _saved(db, b)
     junk = keyword_quality.check_all(b, [p for p in cand if cand[p] != "related"])
+    junk = {**junk, **{p: "off topic" for p in off_topic(db, b, base, list(cand), trusted={p for p in cand if cand[p] in ("near", "location", "service", "buying")})}}  # only what is about the business's own services and scope
     for p in [p for p in cand if p in junk or p in saved]:
         cand.pop(p, None)
     found, why = keyword_metrics.lookup([p for p in cand if p not in related_rows], country)

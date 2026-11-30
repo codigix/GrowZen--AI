@@ -120,3 +120,33 @@ def test_ways_of_a_picked_keyword_are_listed_by_kind_with_real_figures(client, m
     assert "fashion cloth rental" in by["service"] and "fashion cloth tailoring" in by["service"] and "fashion cloth price" in by["buying"] and "fashion cloth for women" in by["questions"]
     assert by["trend"] == ["fashion cloth for women"]  # the one whose searches grew
     assert by["related"] == ["fashion cloth shop"] and "fashion cloth" not in sum(by.values(), [])
+
+
+def test_suggestions_about_another_product_that_shares_a_word_are_not_offered(client, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Business
+    from app.services import ai, keyword_prepare as kp
+    monkeypatch.setattr(ai, "is_configured", lambda: False)  # the business's own words decide
+    bid = client.post("/api/v1/businesses", json={"name": "Wear Rent Co", "website": "https://wearrent.example", "city": "Pune", "services": [{"name": "designer lehenga rental"}, {"name": "bridal saree rental"}], "primary_category": "Clothes rental"}).json()["id"]
+    db = SessionLocal()
+    b = db.get(Business, bid)
+    phrases = ["bike rent", "car rent near me", "designer lehenga on rent", "wedding saree rental", "rent zone near me", "rent zone saree", "tempo traveller rent"]
+    off = kp.off_topic(db, b, "rent zone", phrases)
+    db.close()
+    assert off == {"bike rent", "car rent near me", "tempo traveller rent"}  # variants of the picked keyword and the ones about its own services stay
+
+
+def test_the_ai_can_also_rule_out_what_the_words_let_through(client, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Business
+    from app.services import ai, keyword_fit, keyword_prepare as kp
+    kp._screened.clear()
+    monkeypatch.setattr(ai, "is_configured", lambda: True)
+    monkeypatch.setattr(keyword_fit, "_context", lambda db, b: "A clothing rental")
+    monkeypatch.setattr(ai, "complete_json", lambda system, user, **k: {"results": [{"i": 0, "belongs": True}, {"i": 1, "belongs": False}]})
+    bid = client.post("/api/v1/businesses", json={"name": "Wear Rent Co2", "website": "https://wearrent2.example", "city": "Pune", "services": [{"name": "designer lehenga rental"}, {"name": "bridal saree rental"}], "primary_category": "Clothes rental"}).json()["id"]
+    db = SessionLocal()
+    b = db.get(Business, bid)
+    off = kp.off_topic(db, b, "rent zone", ["bridal lehenga hire", "saree stitching course jobs"])
+    db.close()
+    assert off == {"saree stitching course jobs"}
