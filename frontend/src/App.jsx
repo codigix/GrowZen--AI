@@ -83,6 +83,7 @@ const toolkit = (name) => lazy(() => import('./platform/SeoToolkit').then(m => (
 const DomainOverviewPage = toolkit('DomainOverviewPage');
 const KeywordOverviewPage = toolkit('KeywordOverviewPage');
 const PrepareKeywordsPage = lazy(() => import('./platform/PrepareKeywords').then(m => ({ default: m.PrepareKeywordsPage })));
+const KeywordUsePage = lazy(() => import('./platform/KeywordUsePage').then(m => ({ default: m.KeywordUsePage })));
 const KeywordMagicTool2Page = lazy(() => import('./platform/KeywordMagicTool2').then(m => ({ default: m.KeywordMagicTool2Page })));
 /** A moved page: the address it had, with its ?q= and other choices kept. */
 const KeepSearch = ({ to }) => { const { search } = useLocation(); const [path, own = ''] = to.split('?'); const p = new URLSearchParams(own); new URLSearchParams(search).forEach((v, k) => p.set(k, v)); return <Navigate to={`${path}?${p}`} replace />; };
@@ -183,6 +184,7 @@ export default function App() {
         <Route path="rank-tracking" element={<LocalRankTrackerPage />} />
         <Route path="rank-tracking/:tab" element={<LocalRankTrackerPage />} />
         <Route path="keyword-management" element={<KeywordResearchPage />} />
+        <Route path="keyword-management/use/:purpose" element={<KeywordUsePage />} />
         <Route path="keyword-management/:tab" element={<KeywordResearchPage />} />
         <Route path="competitor-finder" element={<CompetitorFinderPage />} />
         <Route path="competitor-watch" element={<CompetitorWatchPage />} />

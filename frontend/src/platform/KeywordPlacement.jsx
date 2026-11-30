@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ExternalLink, Eye, Copy, Check, Download, FileSearch, Sparkles } from 'lucide-react';
 import { Card, Badge, Button, ErrorNote, SkList, Modal } from './SeoUi';
 import { api, useApi } from './seoApi';
@@ -15,53 +15,15 @@ const STATUS_ORDER = { used: 0, weak: 1, unused: 2 };
 const placementValue = (k, key) => (key === 'keyword' ? k.keyword : key === 'volume' ? k.volume ?? null : key === 'status' ? (STATUS_ORDER[k.status] ?? null) : key === 'used' ? k.used_on.length : key === 'meant' ? (k.meant_for?.path ?? null) : null);
 const scopeTone = { home: 'blue', offer: 'green', blog: 'violet', info: 'gray', policy: 'gray' };
 
-const PURPOSE_TITLE = { aeo: 'FAQ: the question and its answer', meta: 'Page title and meta description', website: 'Create this page', page: 'Create this page' };
-
-/** The exact text to use a keyword for one purpose, written from the keyword and the business's own facts, for the keyword's own page; or, when it has no page yet, the page to create. */
-export function PreparedPanel({ b, target, onClose, onOpenPage }) {
-  const [res, setRes] = useState(null);
-  const [err, setErr] = useState('');
-  const [copied, setCopied] = useState('');
-  useEffect(() => {
-    if (!target) return undefined;
-    let live = true;
-    setRes(null); setErr('');
-    api(`/businesses/${b.id}/keyword-placement/prepare`, { method: 'POST', body: { keyword: target.keyword, purpose: target.purpose } }).then(r => { if (live) setRes(r); }).catch(e => { if (live) setErr(e.message); });
-    return () => { live = false; };
-  }, [target, b.id]);
-  const copy = async (text, id) => { try { await navigator.clipboard.writeText(text); setCopied(id); setTimeout(() => setCopied(''), 1800); } catch { /* the text is shown */ } };
-  const all = (res?.blocks || []).map(x => `${x.label}:\n${x.text}`).join('\n\n');
-  const path = target?.path;
-  return (
-    <Modal open={Boolean(target)} onClose={onClose} width="max-w-3xl" title={target ? `${PURPOSE_TITLE[target.purpose] || 'Prepared text'}: ${target.keyword}` : ''}
-      footer={<>{path && <Button onClick={() => onOpenPage(target)}>Open {path} and see where it goes</Button>}{!path && target && <Link to={`/ai-content-generation/blog?keyword=${encodeURIComponent(target.keyword)}`}><Button variant="primary">Write the whole page with the writer</Button></Link>}<Button onClick={onClose}>Close</Button></>}>
-      {target && !res && !err && <p className="text-13 text-slate-500">Preparing the text from your business facts…</p>}
-      {err && <ErrorNote>{err}</ErrorNote>}
-      {res && (
-        <div className="space-y-3">
-          <p className="text-12.5 text-slate-600">{path ? <>For the page <b>{path}</b>, the page this keyword is meant for.</> : <>This keyword has <b>no page yet</b>. Create one with these parts, then write it out in full.</>} Written only from what is known about your business ({[res.facts_used?.name && 'name', res.facts_used?.place && 'place', res.facts_used?.services?.length ? 'services' : null, res.facts_used?.phone && 'phone'].filter(Boolean).join(', ') || 'the keyword'}): read each line and change it to be true to you.</p>
-          {res.warning && <p className="text-12.5 text-amber-900 bg-amber-50 rounded px-3 py-1.5">{res.warning}</p>}
-          {res.blocks.map((x, i) => (
-            <div key={i} className="rounded-lg ring-1 ring-slate-200 px-3 py-2">
-              <div className="flex items-center justify-between gap-2"><span className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{x.label}</span>
-                <button type="button" onClick={() => copy(x.text, `b${i}`)} className="inline-flex items-center gap-1 text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">{copied === `b${i}` ? <Check size={13} /> : <Copy size={13} />}{copied === `b${i}` ? 'Copied' : 'Copy'}</button></div>
-              <pre className="mt-1 whitespace-pre-wrap text-13 text-slate-800 font-sans">{x.text}</pre>
-            </div>
-          ))}
-          <button type="button" onClick={() => copy(all, 'all')} className="inline-flex items-center gap-1 text-12.5 font-semibold text-slate-700 hover:underline cursor-pointer">{copied === 'all' ? <Check size={13} /> : <Copy size={13} />}{copied === 'all' ? 'All copied' : 'Copy everything'}</button>
-        </div>
-      )}
-    </Modal>
-  );
-}
-
 /** Every picked keyword: where it is used, the page it is meant for, and what to use it for (page, FAQ, meta data, blog, Google post, Google profile, AI questions) with the exact thing to add. */
 export function KeywordsView({ b, onOpen }) {
   const r = useApi(`/businesses/${b.id}/keyword-placement`);
   const [show, setShow] = useState('all');
+  const navigate = useNavigate();
+  const TAB = { website: 'page', aeo: 'faq', meta: 'meta', blog: 'blog', gmb_post: 'post', gbp_profile: 'profile', geo: 'ai' };
+  const toUse = (purpose, keyword) => navigate(`/keyword-management/use/${TAB[purpose] || 'page'}?keyword=${encodeURIComponent(keyword)}`); // each purpose has its own page, with the text prepared
   const [open, setOpen] = useState(() => new Set()); // 'id:key' of an already-used area whose text is being looked at (a chosen area always shows its text)
   const [note, setNote] = useState('');
-  const [prep, setPrep] = useState(null); // {keyword, purpose, path}: the prepared text for one purpose of one keyword
   const [busy, setBusy] = useState('');
   const [copied, setCopied] = useState('');
   const filtered = useMemo(() => (r.data ? r.data.keywords.filter(k => show === 'all' || k.status === show) : []), [r.data, show]);
@@ -87,8 +49,8 @@ export function KeywordsView({ b, onOpen }) {
   const toggleView = (k, p) => setOpen(s => { const x = new Set(s); const id = viewKey(k, p); x.has(id) ? x.delete(id) : x.add(id); return x; });
   const suggestion = (k, p) => {
     const id = `${k.id}-${p.key}`;
-    const prepared = (p.key === 'aeo' || p.key === 'meta' || (p.key === 'website' && !p.to.url));
-    const action = prepared ? <Act icon={FileSearch} tone="indigo" tip={`Open the prepared text for ${p.label} on ${k.meant_for ? k.meant_for.path : 'a new page'}`} onClick={() => setPrep({ keyword: k.keyword, purpose: p.key, path: k.meant_for?.path || null, url: k.meant_for?.url || null })}>{p.key === 'website' ? 'Create the page' : p.cta}</Act>
+    const prepared = ['aeo', 'meta', 'blog', 'gmb_post', 'gbp_profile'].includes(p.key) || (p.key === 'website' && !p.to.url);
+    const action = prepared ? <Act icon={FileSearch} tone="indigo" tip={`Open the page for ${p.label} with the text prepared`} onClick={() => toUse(p.key, k.keyword)}>{p.key === 'website' ? 'Create the page' : p.cta}</Act>
       : p.to.kind === 'page' ? <Act icon={Eye} tone="indigo" tip="Open the page overview and see exactly where it goes." onClick={() => onOpen(p.to.url, k.keyword)}>{p.cta}</Act>
       : p.to.kind === 'geo' ? <Act icon={Sparkles} tone="violet" busy={busy === `${k.id}-geo`} tip="Add this question to the AI search tracker." onClick={() => askAi(k)}>{p.cta}</Act>
         : p.to.kind === 'none' ? null : <Link to={p.to.href}><Act icon={ExternalLink} tone="indigo" tip={`${p.cta}: open the right place with the keyword ready.`}>{p.cta}</Act></Link>;
@@ -146,7 +108,7 @@ export function KeywordsView({ b, onOpen }) {
                         </button>
                       </td>);
                   })}
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">{target ? <Act icon={Eye} tone="indigo" tip="Where to add: open the page and see exactly where this keyword goes." onClick={() => onOpen(target, k.keyword)}>Where to add</Act> : k.kind === 'post' ? <Link to={`/ai-content-generation/blog?keyword=${encodeURIComponent(k.keyword)}`}><Act icon={FileSearch} tone="violet" tip="Write the blog post for this keyword.">Write it</Act></Link> : <Act icon={FileSearch} tone="violet" tip="Create this page: the address, title, heading, description, first paragraph, sections and FAQ, written from your business facts." onClick={() => setPrep({ keyword: k.keyword, purpose: 'page', path: null, url: null })}>Create the page</Act>}</td>
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap">{target ? <Act icon={Eye} tone="indigo" tip="Where to add: open the page and see exactly where this keyword goes." onClick={() => onOpen(target, k.keyword)}>Where to add</Act> : k.kind === 'post' ? <Link to={`/ai-content-generation/blog?keyword=${encodeURIComponent(k.keyword)}`}><Act icon={FileSearch} tone="violet" tip="Write the blog post for this keyword.">Write it</Act></Link> : <Act icon={FileSearch} tone="violet" tip="Create this page: the address, title, heading, description, first paragraph, sections and FAQ, written from your business facts." onClick={() => toUse('website', k.keyword)}>Create the page</Act>}</td>
                 </tr>
                 {shownNow.length > 0 && <tr><td colSpan={4 + areas.length} className="px-3 pb-3"><div className="grid grid-cols-1 xl:grid-cols-2 gap-2">{shownNow.map(p => suggestion(k, p))}</div></td></tr>}
               </tbody>);
@@ -155,7 +117,6 @@ export function KeywordsView({ b, onOpen }) {
         </table>
       </div>
       <Pager p={pager} label="keywords" />
-      <PreparedPanel b={b} target={prep} onClose={() => setPrep(null)} onOpenPage={(t) => { setPrep(null); onOpen(t.url, t.keyword); }} />
     </Card>
   );
 }

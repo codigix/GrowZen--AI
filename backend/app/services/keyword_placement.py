@@ -106,9 +106,9 @@ def prepared(db: Session, b: Business, keyword: str, purpose: str) -> dict[str, 
     kw = " ".join((keyword or "").lower().split())[:120]
     label = kw[:1].upper() + kw[1:]
     brand = (b.name or "").strip()
-    where = (b.city or (b.area or "").split(",")[0] or "").strip()
+    where = " ".join(w[:1].upper() + w[1:] for w in (b.city or (b.area or "").split(",")[0] or "").strip().split())  # Pune, not pune
     place = f" in {where}" if where and where.lower() not in kw.lower() else ""
-    svc = [str((x.get("name") if isinstance(x, dict) else x) or "").strip() for x in (b.services or [])]
+    svc = [re.sub(r"\s+(in|near|at)\s+.*$", "", str((x.get("name") if isinstance(x, dict) else x) or "").strip(), flags=re.I) for x in (b.services or [])]  # "cloths on rent in Wagholi" -> "cloths on rent"
     svc = [x for x in svc if x and x.lower() != kw][:3]
     phone = (b.phone or "").strip()
     what = f"{brand} offers {kw}{place}." if brand else f"We offer {kw}{place}."
