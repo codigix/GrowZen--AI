@@ -287,9 +287,40 @@ class GbpClient:
         self._req("DELETE", f"{PLACE_ACTIONS}/{name}")
 
     # Categories
-    def search_categories(self, term: str, region: str = "IN", language: str = "en") -> list[dict[str, Any]]:
-        d = self._req("GET", f"{INFO}/categories", params={"regionCode": region, "languageCode": language, "searchTerm": term, "view": "BASIC", "pageSize": 20})
-        return [{"name": c["name"], "displayName": c.get("displayName", "")} for c in d.get("categories", [])]
+    def search_categories(self, term: str, region: str = "IN", language: str = "en", pages: int = 3) -> list[dict[str, Any]]:
+        """Search Google's category list like a search box: any word, any order, partial words ("cloths" finds clothing), best matches first.
+        Google's own filter takes ONE word (a space makes it reject the request, a quoted phrase matches nothing), so each word is looked up on its own and the results are ranked by how many of the typed words they contain."""
+        from concurrent.futures import ThreadPoolExecutor
+        skip = {"and", "the", "for", "near", "from", "with", "shop", "store", "in", "of", "on", "at", "to", "a"}
+        words = list(dict.fromkeys(w for w in re.findall(r"[\w&'-]+", term.lower()) if len(w) >= 3 and w not in skip))
+        if not words:
+            words = [w for w in re.findall(r"[\w&'-]+", term.lower()) if len(w) >= 3][:1]
+        if not words:
+            return []
+        stem = {w: (w[:5] if len(w) > 5 else w) for w in words}  # the start of the word, so a typo or plural at the end still finds it
+
+        def look(w: str) -> list[dict[str, Any]]:
+            out, token = [], None
+            for _ in range(max(1, pages)):  # Google answers 20 at a time
+                d = self._req("GET", f"{INFO}/categories", params={"regionCode": region, "languageCode": language, "filter": f"displayName={stem[w]}", "view": "BASIC", "pageSize": 100, **({"pageToken": token} if token else {})})
+                out += [{"name": c["name"], "displayName": c.get("displayName", "")} for c in d.get("categories", [])]
+                token = d.get("nextPageToken")
+                if not token:
+                    break
+            return out
+        with ThreadPoolExecutor(max_workers=min(4, len(words))) as ex:
+            batches = list(ex.map(look, words[:4]))
+        found: dict[str, dict[str, Any]] = {}
+        for batch in batches:
+            for c in batch:
+                found.setdefault(c["name"], c)
+        scored = []
+        for c in found.values():
+            low = c["displayName"].lower()
+            hit = sum(1 for w in words if re.search(r"(?<![a-z0-9])" + re.escape(stem[w]), low))
+            if hit:
+                scored.append((-hit, len(c["displayName"]), c))
+        return [c for _, _, c in sorted(scored, key=lambda x: (x[0], x[1]))][:25]
 
     # Attributes: what Google offers for this location, and setting them
     def available_attributes(self, location: str, region: str = "IN", language: str = "en") -> list[dict[str, Any]]:

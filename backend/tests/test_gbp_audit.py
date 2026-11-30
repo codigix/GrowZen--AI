@@ -170,3 +170,20 @@ def test_scans_made_with_keywords_the_app_picked_are_not_shown_or_scored():
     assert sec["readable"] is False and "app picked" in sec["summary"]
     sec = gbp_audit.geogrid(make(), [mk("digital marketing agency in midc"), mk("seo company pune")], {"seo company pune"})
     assert sec["readable"] and [m["keyword"] for m in sec["maps"]] == ["seo company pune"] and sec["maps"][0]["source"] == "yours"
+
+
+def test_secondary_category_ideas_are_real_google_categories_not_service_names():
+    b = make(services=[{"name": "rental cloths"}, {"name": "cloths on rent in wagholi"}], primary_category="Clothes market", secondary_categories=[])
+    shown = lambda sec: " ".join((f.get("example") or "") + " " + " ".join(i["text"] for i in f["items"]) for f in sec["fixes"])  # noqa: E731
+    with_google = gbp_audit.categories(b, None, [], {"primary": None, "secondary": ["Wedding dress rental service", "Costume hire service"]})
+    assert [i["text"] for f in with_google["fixes"] for i in f["items"]] == ["Wedding dress rental service", "Costume hire service"]
+    assert "cloths on rent in wagholi" not in shown(with_google)
+    without = gbp_audit.categories(b, None, [], None)
+    assert "cloths on rent in wagholi" not in shown(without) and "Auto-optimize with AI" in shown(without)
+
+
+def test_service_ideas_and_drafts_come_as_a_list_of_items():
+    b = make(gbp_location="locations/1", services=[{"name": "Teeth whitening", "description": ""}])
+    sec = gbp_audit.services(b, {"new": [{"name": "Dental Cleaning", "description": "Scaling and polishing."}], "described": [{"name": "Teeth whitening", "description": "Brightens teeth."}]})
+    lists = [f["items"] for f in sec["fixes"] if f["items"]]
+    assert [{"text": "Dental Cleaning", "note": "Scaling and polishing."}] in lists and [{"text": "Teeth whitening", "note": "Brightens teeth."}] in lists

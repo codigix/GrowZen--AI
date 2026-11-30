@@ -19,7 +19,7 @@ def _setup(monkeypatch):
         if method == "POST" and url.endswith("/locations") and "accounts/111" in url:
             sent.append((url.split("/v1/")[-1], kw.get("params"), kw.get("json")))
             return {} if (kw.get("params") or {}).get("validateOnly") else {"name": NEW}
-        if "/categories" in url and method == "GET" and "searchTerm" in (kw.get("params") or {}):
+        if "/categories" in url and method == "GET" and "filter" in (kw.get("params") or {}):
             return {"categories": [{"name": "categories/gcid:clothing_rental_service", "displayName": "Clothing rental service"}]}
         return base(self, method, url, **kw)
     monkeypatch.setattr(gbp.GbpClient, "_req", req)

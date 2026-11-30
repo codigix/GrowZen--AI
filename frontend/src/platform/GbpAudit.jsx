@@ -280,7 +280,31 @@ function ParameterCard({ x, open, onToggle, toast, drafts }) {
                   <p className="text-slate-800 text-13 leading-relaxed">
                     <b className="text-slate-900 font-bold">Resolution Step: </b>{f.what}
                   </p>
-                  {f.example && (
+                  {f.items?.length > 0 && (
+                    <div className="p-3 rounded-lg bg-indigo-50/80 border border-indigo-100 text-12.5 text-indigo-900 mt-2 space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex gap-2.5 min-w-0">
+                          <Lightbulb size={16} className="text-indigo-600 shrink-0 mt-0.5" />
+                          <span className="break-words leading-relaxed">{f.example}</span>
+                        </div>
+                      </div>
+                      <ul className="space-y-1.5">
+                        {f.items.map((it, n) => (
+                          <li key={n} className="flex items-start justify-between gap-3 rounded-md bg-white/90 border border-indigo-100 px-3 py-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 break-words">{it.text}</div>
+                              {it.note && <div className="text-slate-600 mt-0.5 leading-relaxed break-words">{it.note}</div>}
+                            </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <Copyable text={it.text} toast={toast} label={it.note ? 'Copy name' : 'Copy'} />
+                              {it.note && <Copyable text={it.note} toast={toast} label="Copy description" />}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {f.example && !f.items?.length && (
                     <div className="flex items-start justify-between gap-3 p-3 rounded-lg bg-indigo-50/80 border border-indigo-100 text-12.5 text-indigo-900 mt-2">
                       <div className="flex gap-2.5 min-w-0">
                         <Lightbulb size={16} className="text-indigo-600 shrink-0 mt-0.5" />

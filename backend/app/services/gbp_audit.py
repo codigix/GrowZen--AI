@@ -107,9 +107,11 @@ def _idx(checks: list[dict[str, str]], *words: str) -> int:
     return len(checks) - 1
 
 
-def _fix(what: str, why: str, impact: str = "medium", example: str | None = None, go: str | None = None, apply: dict[str, Any] | None = None, check: int | None = None) -> dict[str, Any]:
-    """`go` names where it is fixed (TARGETS); `apply` is a value the edit form can be filled with (checked and saved by the person)."""
-    return {"what": what, "why": why, "impact": impact, "example": example, "go": go, "apply": apply, "check": check}
+def _fix(what: str, why: str, impact: str = "medium", example: str | None = None, go: str | None = None, apply: dict[str, Any] | None = None, check: int | None = None,
+         items: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """`go` names where it is fixed (TARGETS); `apply` is a value the edit form can be filled with (checked and saved by the person).
+    `items` is a list of suggestions ({"text", optional "note"}) shown one per line, each copyable; `example` is then the line that introduces them."""
+    return {"what": what, "why": why, "impact": impact, "example": example, "go": go, "apply": apply, "check": check, "items": [i for i in (items or []) if i.get("text")]}
 
 
 def _issues(checks: list[dict[str, str]], fixes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -152,7 +154,78 @@ def _services(b: Any) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the nine
-def categories(b: Any, p: dict[str, Any] | None, comps: list[Any]) -> dict[str, Any]:
+_CAT_CACHE: dict[tuple, tuple[float, dict[str, Any]]] = {}
+
+
+def ai_categories(b: Any) -> dict[str, Any]:
+    """Best-fit Google categories for this business: {"primary": name | None, "secondary": [names]}.
+    Google accepts only its own category names, so the AI never invents one: (1) it names search words for what the business is, (2) Google's list is searched with them
+    and with the business's own words, (3) the AI CHOOSES from that real list. Cached for a day per profile."""
+    import time
+    key = (getattr(b, "id", None), b.primary_category, tuple(s["name"] for s in _services(b)), (b.description or "")[:200])
+    hit = _CAT_CACHE.get(key)
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    empty: dict[str, Any] = {"primary": None, "secondary": []}
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from . import ai, gbp
+        if not ai.is_configured():
+            return {**empty, "error": "AI is not set up on this server"}
+        if not (getattr(b, "connection", None) and b.gbp_location):
+            return empty
+        facts = {"name": b.name, "primary_category": b.primary_category, "current_secondary": b.secondary_categories or [], "city": b.city,
+                 "services": [s["name"] for s in _services(b)][:12], "description": (b.description or "")[:600]}
+        system = "You help pick Google Business Profile categories for a local business. Use only the facts. Reply with one JSON object."
+        d = ai.complete_json(system, "Facts: " + str(facts) + " Return {\"search_words\": [8 to 12 short words or 2-word phrases a Google category for THIS business would contain, "
+                             "covering what it sells or does and the kind of shop or service it is]}.", temperature=0.2, max_tokens=300)
+        terms = [str(t).strip() for t in (d.get("search_words") or []) if str(t).strip()][:12]
+        terms += [s["name"] for s in _services(b)][:4] + [b.primary_category or ""]
+        client = gbp.GbpClient(b.connection)
+        region = (b.country or "IN").upper()
+
+        def look(t: str) -> list[dict[str, Any]]:
+            return _safe(client.search_categories, t, region, "en", 2) or []
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            batches = list(ex.map(look, [t for t in dict.fromkeys(terms) if t]))
+        have = {_plain(c) for c in [b.primary_category, *(b.secondary_categories or [])] if c}
+        pool: list[str] = []
+        for batch in batches:  # the best matches of every search first, so a long list does not push the good ones out
+            for c in batch[:12]:
+                if c["displayName"] not in pool:
+                    pool.append(c["displayName"])
+        pool = pool[:150]
+        if not pool:
+            return empty
+        listing = "\n".join(f"{i}. {n}" for i, n in enumerate(pool))
+        pick = ai.complete_json(system, "Facts: " + str(facts) + "\nThese are real Google categories:\n" + listing + "\nChoose ONLY from this numbered list. Return {\"primary\": number of the one category that best "
+                                "describes the business's MAIN offer (a better fit than the current primary, or null if the current one is already best), \"secondary\": [up to 5 numbers of other "
+                                "categories that also truly describe something the business offers, most fitting first]}. Do not choose a category the business does not clearly offer.", temperature=0.1, max_tokens=300)
+
+        def name_of(v: Any) -> str | None:
+            try:
+                n = pool[int(v)]
+            except (TypeError, ValueError, IndexError):
+                return None
+            return n if _plain(n) not in have else None
+        primary = name_of(pick.get("primary"))
+        secondary = [n for n in dict.fromkeys(name_of(v) for v in (pick.get("secondary") or [])) if n and n != primary][:5]
+        out = {"primary": primary, "secondary": secondary}
+    except Exception as exc:  # AI or Google unavailable: the audit says so instead of guessing, and does not cache the failure
+        return {**empty, "error": f"the AI or Google call failed ({str(exc)[:80]})"}
+    _CAT_CACHE[key] = (time.time(), out)
+    return out
+
+
+def _safe(fn: Any, *a: Any) -> Any:
+    try:
+        return fn(*a)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def categories(b: Any, p: dict[str, Any] | None, comps: list[Any], options: dict[str, Any] | None = None) -> dict[str, Any]:
     connected = bool(b.gbp_location)
     primary = (b.primary_category if connected else (p or {}).get("category") or b.primary_category) or ""
     secondary = list(b.secondary_categories or []) if connected else list((p or {}).get("additional_categories") or b.secondary_categories or [])
@@ -184,18 +257,22 @@ def categories(b: Any, p: dict[str, Any] | None, comps: list[Any]) -> dict[str, 
         top = max(count.items(), key=lambda kv: kv[1], default=None)
         if top and top[1] >= 2 and top[1] / len(services) >= 0.5:
             w = word_of[top[0]]
+            best = (options or {}).get("primary")
             checks.append(_chk("Category says what most of your services are about", WARN,
                                f"{top[1]} of your {len(services)} services are about “{w}”, but your category “{primary}” does not say that."))
-            fixes.append(_fix(f"Open the category picker and search “{w}”. If a category with that word describes your business, make it the primary category (keep “{primary}” as a secondary one if it is still true).",
+            fixes.append(_fix((f"Make “{best}” your primary category and keep “{primary}” as a secondary one if it is still true." if best else f"Open the category picker and search “{w}”. If a category with that word describes your business, make it the primary category (keep “{primary}” as a secondary one if it is still true)."),
                               "Google shows you for searches that match your categories. A category that leaves out what you mainly do hides you from those customers.", "high",
-                              f"Search these words in Edit profile → Basics: {w}" + (f", {primary.lower()}" if primary else "")))
+                              "Chosen from Google's real category list for your business. In Edit profile → Basics search it by name, then click “Make primary”:" if best else (f"AI category suggestions are not available right now: {options['error']}. Re-scan to try again." if (options or {}).get("error") else "Click “Auto-optimize with AI” at the top: it suggests categories and checks each one against Google's list."),
+                              items=[{"text": best}] if best else None))
         else:
             checks.append(_chk("Category says what most of your services are about", OK, "Your categories use the main words of your services."))
     n = len(secondary)
     checks.append(_chk("Secondary categories (2 to 5 recommended)", OK if 2 <= n <= 9 else (BAD if n == 0 else WARN), f"{n} secondary categories." if n else "No secondary categories" + (" shown." if not connected else ".")))
     if n < 2:
         fixes.append(_fix("Add 2 to 5 secondary categories, one for each other real service you offer.", "Secondary categories let you appear for related searches.", "medium",
-                          ("Ideas from your services: " + ", ".join(services[:5])) if services else None))
+                          "Chosen from Google's real category list for your business. Add only the ones that are true (Edit profile → Basics, “Add additional”):" if (options or {}).get("secondary")
+                          else (f"AI category suggestions are not available right now: {options['error']}. Re-scan to try again." if (options or {}).get("error") else "Click “Auto-optimize with AI” at the top: it suggests categories and checks each one against Google's list."),
+                          items=[{"text": c} for c in (options or {}).get("secondary", [])[:5]]))
     if primary and any(_plain(c) == _plain(primary) for c in secondary):
         checks.append(_chk("No repeat of the primary category", WARN, "The primary category is also listed as a secondary one."))
         fixes.append(_fix("Remove the primary category from the secondary list.", "It counts once and wastes a slot.", "low"))
@@ -328,7 +405,43 @@ def _draft_description(b: Any) -> str:
     return (s + " [Add: who you serve, how long you have been open, and what makes you different.]")[:750]
 
 
-def services(b: Any) -> dict[str, Any]:
+_SVC_CACHE: dict[tuple, tuple[float, dict[str, Any]]] = {}
+
+
+def ai_services(b: Any) -> dict[str, Any]:
+    """AI drafts for the services section, from this profile's facts only: services the same kind of business commonly lists (the person adds only the true ones)
+    and a 1 to 2 sentence description for each listed service that has none. Cleaned in code; cached a day. Nothing is added to the profile."""
+    import time
+    items = _services(b)
+    key = (getattr(b, "id", None), b.primary_category, tuple(s["name"] for s in items), (b.description or "")[:200])
+    hit = _SVC_CACHE.get(key)
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    empty: dict[str, Any] = {"new": [], "described": []}
+    try:
+        from . import ai
+        if not ai.is_configured():
+            return {**empty, "error": "AI is not set up on this server"}
+        missing = [s["name"] for s in items if len((s.get("description") or "").strip()) < 40][:6]
+        facts = {"name": b.name, "category": b.primary_category, "secondary_categories": b.secondary_categories or [], "city": b.city, "area": b.area,
+                 "listed_services": [s["name"] for s in items][:15], "description": (b.description or "")[:600]}
+        system = ("You write Google Business Profile service entries for a local business. Use only the facts. Never invent prices, awards, years, certifications or claims; "
+                  "no links, no phone numbers, no words such as best, cheapest, guaranteed. Plain, factual English. Reply with one JSON object.")
+        user = ("Facts: " + str(facts) + " Return JSON with key new: a list of up to 8 services that businesses of this kind commonly list, not repeating the listed ones, "
+                "each an object with name (2 to 5 words) and description (1 to 2 sentences, max 250 characters); and key described: a list with one object (name exactly as listed, "
+                "description 1 to 2 sentences, max 250 characters) for each of these listed services: " + str(missing) + ".")
+        d = ai.complete_json(system, user, temperature=0.3, max_tokens=1600)
+    except Exception as exc:  # noqa: BLE001
+        return {**empty, "error": f"the AI call failed ({str(exc)[:80]})"}
+    have = {_plain(s["name"]) for s in items}
+    new = [{"name": _clean(x.get("name"), 80), "description": _clean(x.get("description"), 280)} for x in (d.get("new") or []) if isinstance(x, dict) and x.get("name") and _plain(x["name"]) not in have][:8]
+    described = [{"name": str(x.get("name"))[:120], "description": _clean(x.get("description"), 280)} for x in (d.get("described") or []) if isinstance(x, dict) and _plain(x.get("name")) in have and x.get("description")]
+    out = {"new": new, "described": described}
+    _SVC_CACHE[key] = (time.time(), out)
+    return out
+
+
+def services(b: Any, drafts: dict[str, Any] | None = None) -> dict[str, Any]:
     items = _services(b)
     prods = [x for x in (b.products or []) if isinstance(x, dict) and x.get("name")]
     if not b.gbp_location:
@@ -338,13 +451,20 @@ def services(b: Any) -> dict[str, Any]:
     n = len(items)
     checks.append(_chk("Services listed (5 or more)", OK if n >= 5 else WARN if n >= 1 else BAD, f"{n} services." if n else "No services listed."))
     if n < 5:
-        fixes.append(_fix("List every service you really offer, one by one.", "Each service is a search Google can match you to.", "high"))
+        ideas = [x for x in (drafts or {}).get("new", [])][:6]
+        fixes.append(_fix("List every service you really offer, one by one.", "Each service is a search Google can match you to.", "high",
+                          "Services businesses like yours commonly list. Add only the ones you really offer:" if ideas
+                          else (f"AI suggestions are not available right now: {drafts['error']}. Re-scan to try again." if (drafts or {}).get("error") else None),
+                          items=[{"text": x["name"], "note": x["description"]} for x in ideas]))
     if n:
         with_desc = sum(1 for s in items if len((s.get("description") or "").strip()) >= 40)
         checks.append(_chk("Each service has a description", OK if with_desc == n else WARN if with_desc else BAD, f"{with_desc} of {n} have a description."))
         if with_desc < n:
             missing = [s["name"] for s in items if len((s.get("description") or "").strip()) < 40][:5]
-            fixes.append(_fix("Write 1 to 2 sentences for each service (what it is, who it is for).", "Descriptions give Google and customers the detail.", "medium", "Missing for: " + ", ".join(missing)))
+            drafted = [x for x in (drafts or {}).get("described", []) if x["name"] in missing]
+            fixes.append(_fix("Write 1 to 2 sentences for each service (what it is, who it is for).", "Descriptions give Google and customers the detail.", "medium",
+                              "Drafts for your services. Edit them so they are true, then paste each into its service:" if drafted else "Missing for: " + ", ".join(missing),
+                              items=[{"text": x["name"], "note": x["description"]} for x in drafted]))
         priced = sum(1 for s in items if s.get("price") not in (None, ""))
         checks.append(_chk("Prices shown", OK if priced >= n / 2 else WARN, f"{priced} of {n} have a price."))
         if priced < n / 2:
@@ -430,7 +550,8 @@ def photos(b: Any, p: dict[str, Any] | None) -> dict[str, Any]:
         checks.append(_chk("Photos (Maps shows at most 10)", OK if n >= 10 else WARN if n >= 5 else BAD, f"{n} photos visible."))
     if n < (100 if full else 10):
         fixes.append(_fix("Add real photos every week: the outside of the place, the inside, your team, your work and your products.", "Profiles with many fresh photos get more calls and direction requests.", "high",
-                          "Shot list: 1) signboard from the street  2) reception/inside  3) team at work  4) a finished job  5) products or menu  6) a happy customer (with consent)"))
+                          "Photos to take:",
+                          items=[{"text": t} for t in ("Signboard from the street", "Reception / inside the place", "Team at work", "A finished job", "Products or menu", "A happy customer (with consent)")]))
     if b.gbp_location:
         checks.append(_chk("Logo set", OK if getattr(b, "logo", None) else WARN, "Logo is set." if getattr(b, "logo", None) else "No logo."))
         checks.append(_chk("Cover photo set", OK if b.cover_photo else WARN, "Cover photo is set." if b.cover_photo else "No cover photo."))
@@ -457,7 +578,7 @@ def visibility(db: Session, b: Any, p: dict[str, Any] | None, kws: list[Any]) ->
             in_desc = [k.keyword for k in target[:5] if k.keyword.lower() in desc]
             checks.append(_chk("Target keywords appear in the description", OK if in_desc else WARN, f"{len(in_desc)} of your top 5 appear." if in_desc else "None of your top keywords appears in the description."))
             if not in_desc:
-                fixes.append(_fix("Work your top keywords into the description naturally (not repeated).", "Google uses the description to understand what you do.", "medium", "Top keywords: " + ", ".join(k.keyword for k in target[:5]), go="about"))
+                fixes.append(_fix("Work your top keywords into the description naturally (not repeated).", "Google uses the description to understand what you do.", "medium", "Your top keywords. Use the ones that describe what you do, naturally:", go="about", items=[{"text": k.keyword} for k in target[:5]]))
             in_svc = [k.keyword for k in target[:5] if _tokens(k.keyword) & _tokens(svc)]
             checks.append(_chk("Target keywords match your services", OK if in_svc else WARN, f"{len(in_svc)} match." if in_svc else "Your listed services do not use your keywords."))
         ranked = [k for k in target if k.rank]
@@ -555,7 +676,7 @@ def audit(db: Session, b: Any, fresh: bool = False) -> dict[str, Any]:
     rows = list(db.scalars(select(Review).where(Review.business_id == b.id).order_by(Review.id.desc()).limit(500)))
     kws = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id).order_by(Keyword.volume.desc().nullslast()).limit(20)))
     scans = list(db.scalars(select(RankScan).where(RankScan.business_id == b.id).order_by(RankScan.id.desc()).limit(12)))
-    parts = [categories(b, p, comps), name(b, p), nap(b, p), description(b, p), services(b), reviews(b, p, rows, comps), photos(b, p), visibility(db, b, p, kws), geogrid(b, scans, {k.keyword.lower() for k in kws if getattr(k, "tracked", False)})]
+    parts = [categories(b, p, comps, ai_categories(b)), name(b, p), nap(b, p), description(b, p), services(b, ai_services(b)), reviews(b, p, rows, comps), photos(b, p), visibility(db, b, p, kws), geogrid(b, scans, {k.keyword.lower() for k in kws if getattr(k, "tracked", False)})]
     read = [x for x in parts if x["readable"] and x["score"] is not None]
     total_w = sum(x["weight"] for x in read)
     score = round(sum(x["score"] * x["weight"] for x in read) / total_w) if total_w else None
