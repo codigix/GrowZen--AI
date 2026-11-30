@@ -412,9 +412,9 @@ def status(db: Session, b: Business, event_limit: int = 40) -> dict:
     def rep(r):
         made_for = [d.lower().removeprefix("www.") for d in ((r.summary or {}).get("watched") or ((r.summary or {}).get("highlights") if r.baseline else None) or [])]
         other = [d for d in made_for if d not in wanted]  # a competitor in the report that is not chosen now: the report is about a different set
-        out = {"week_start": r.week_start, "created_at": r.created_at, "source": r.source, "events": r.events, "baseline": r.baseline, **r.summary, "made_for": made_for}
+        out = {"week_start": r.week_start, "created_at": r.created_at, "source": r.source, "events": r.events, "baseline": r.baseline, **r.summary}
         if made_for and (other or not wanted):
-            out.update(outdated=True, other_sites=other, summary="", what_it_means="", actions=[], highlights=[])  # nothing is said about businesses that are not chosen
+            out.update(outdated=True, summary="", what_it_means="", actions=[], highlights=[])  # nothing is said about businesses that are not chosen
         return out
     return {"enabled": cfg.watch_enabled is not False, "running": is_running(cfg), "last_run_at": cfg.watch_last_run_at,
             "next_run_at": (_aw(cfg.watch_last_run_at) + INTERVAL) if cfg.watch_last_run_at else None,

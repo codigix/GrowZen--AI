@@ -262,4 +262,4 @@ def test_a_report_made_for_other_competitors_says_nothing_about_them(client):
     from app.models import Business
     out = watch.status(db, db.get(Business, bid))
     db.close()
-    assert out["latest"]["outdated"] is True and out["latest"]["other_sites"] == ["old-a.com", "old-b.com"] and out["latest"]["summary"] == ""
+    assert out["latest"]["outdated"] is True and out["latest"]["summary"] == "" and "old-a.com" not in str(out["latest"])  # nothing about the other sites is sent to the page

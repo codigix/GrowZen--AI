@@ -15,7 +15,7 @@ const FIELD = { title: 'title', h1: 'heading', snippet: 'description', content: 
 
 const Report = ({ r, compact }) => (r.outdated ? (
   <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2.5 text-13 text-amber-900">
-    <b>This report is about other competitors.</b> It was made for {r.other_sites?.slice(0, 6).join(', ') || 'sites'}{r.other_sites?.length > 6 ? ` and ${r.other_sites.length - 6} more` : ''}, which you have not chosen. Nothing is shown about them. The report for the competitors you chose is written after their first visit finishes.
+    <b>This report was written for a different set of competitors.</b> Nothing from it is shown here, because it is not about the competitors you chose now. A new report for your chosen competitors is written after their next visit.
   </div>
 ) : (
   <div>
