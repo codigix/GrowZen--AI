@@ -444,10 +444,20 @@ def toxicity_report(db: Session, b: Business) -> dict[str, Any]:
 
 # ---------------------------------------------------------------------------------------------------------------------------------- compare with competitors
 def _visits(domain: str) -> dict[str, Any] | None:
-    """Estimated visits a month of a website (Similarweb data through Apify), asked afresh and not kept. None when it has none."""
+    """Estimated visits a month of a website (Similarweb data through Apify), read once and kept 30 days for every project. None when it has none."""
     import httpx  # noqa: PLC0415
 
-    from ..services import apify_metrics  # noqa: PLC0415
+    from ..services import apify_metrics, provider_cache  # noqa: PLC0415
+    kept = provider_cache.get("visits", domain.lower(), 30)  # a site's visits are read once a month, not at every comparison
+    if kept is not None:
+        return {k: v for k, v in kept.items() if k != "saved_at"}
+    out = _visits_live(domain, apify_metrics, httpx)
+    if out is not None:
+        provider_cache.put("visits", domain.lower(), out)
+    return out
+
+
+def _visits_live(domain: str, apify_metrics: Any, httpx: Any) -> dict[str, Any] | None:
     for _i, tok in apify_metrics.keys():
         try:
             r = httpx.post("https://api.apify.com/v2/acts/trakk~similarweb-scraper/run-sync-get-dataset-items", params={"token": tok, "timeout": 22}, json={"domains": [domain]}, timeout=28)  # a small site has no figures and the actor then keeps trying: it is not waited for

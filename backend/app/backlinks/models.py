@@ -252,6 +252,8 @@ class BiDomainMetric(TimestampMixin, Base):
     pa: Mapped[int | None] = mapped_column(Integer)
     spam_score: Mapped[int | None] = mapped_column(Integer)
     linking_domains: Mapped[int | None] = mapped_column(Integer)
+    ranking_keywords: Mapped[int | None] = mapped_column(Integer)  # how many keywords the site ranks for (Moz's own count), kept with the rest of its answer
+    report_link: Mapped[str | None] = mapped_column(String(500))
     source: Mapped[str] = mapped_column(String(20), default="moz")
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

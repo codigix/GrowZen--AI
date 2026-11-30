@@ -174,13 +174,12 @@ def positions(url: str, country: str, keywords: list[str], also: str | None = No
 
 
 def authorities(domains: list[str]) -> dict[str, dict[str, Any]]:
-    """Domain Authority, referring domains and ranking keywords of a few sites (Moz through Apify), asked afresh."""
+    """Domain Authority, referring domains and ranking keywords of a few sites (Moz through Apify). Sites already read are answered from the database; only the others are asked."""
     out: dict[str, dict[str, Any]] = {}
-    try:
-        for x in apify_metrics.lookup(list(dict.fromkeys(domains))[:8]):
-            d = str(x.get("domain") or "").lower().removeprefix("www.")
-            n = apify_metrics._num
-            out[d] = {"da": n(x.get("domain_authority")), "rd": n(x.get("linking_root_domains")), "ranking_keywords": n(x.get("ranking_keywords")), "spam": n(x.get("spam_score"))}
-    except apify_metrics.ApifyError as exc:
-        log.info("authorities unavailable: %s", exc)
+    for x in apify_metrics.check(list(dict.fromkeys(d.lower().removeprefix("www.") for d in domains))[:8]):
+        sc = x.get("scores")
+        if sc:
+            out[x["domain"]] = {"da": sc.get("da"), "rd": sc.get("rd"), "ranking_keywords": sc.get("rk"), "spam": sc.get("spam")}
+        elif x.get("error") and not x.get("cached"):
+            log.info("authorities unavailable: %s", x["error"])
     return out

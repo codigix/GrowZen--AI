@@ -116,17 +116,16 @@ def page_analysis(url: str) -> dict[str, Any]:
 
 
 def authority(site: str) -> dict[str, Any] | None:
-    """Moz's figures for the site, through Apify, asked afresh: Domain Authority, home-page Page Authority, referring domains, spam score and how many keywords it ranks for."""
-    try:
-        got = apify_metrics.lookup([site])
-    except apify_metrics.ApifyError as exc:
-        return {"error": str(exc)[:160]}
+    """Moz's figures for the site, through Apify: Domain Authority, home-page Page Authority, referring domains, spam score and how many keywords it ranks for. Read once and kept (see apify_metrics.cached):
+    a site already read is answered from the database, and Apify is only asked for one never read or read long ago."""
+    got = apify_metrics.check([site])
     x = got[0] if got else None
     if not x:
         return None
-    n = apify_metrics._num
-    return {"domain": site, "da": n(x.get("domain_authority")), "pa": n(x.get("home_page_authority")), "rd": n(x.get("linking_root_domains")), "spam": n(x.get("spam_score")), "ranking_keywords": n(x.get("ranking_keywords")),
-            "report": x.get("report_link")}
+    if x.get("error") and not x.get("scores"):
+        return {"error": str(x["error"])[:160]} if not x.get("cached") else None
+    sc = x["scores"]
+    return {"domain": site, "da": sc.get("da"), "pa": sc.get("pa"), "rd": sc.get("rd"), "spam": sc.get("spam"), "ranking_keywords": sc.get("rk"), "report": sc.get("report")}
 
 
 def phrases(analysis: dict[str, Any], keyword: str | None) -> list[str]:

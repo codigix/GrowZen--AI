@@ -185,6 +185,7 @@ class CompetitorKwIn(BaseModel):
 class RankedIn(BaseModel):
     domain: str = Field(min_length=3, max_length=120)
     limit: int = Field(default=100, ge=10, le=300)
+    refresh: bool = False  # read it again from Apify even if it was read this week
 
 
 @router.post("/prepare")
@@ -224,7 +225,19 @@ def competitor_keywords(body: CompetitorKwIn, b: Business = Depends(get_business
 @router.post("/competitor-rankings")
 def competitor_rankings(body: RankedIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """The keywords one competitor really ranks for (paid per keyword at Apify; the cost is returned)."""
+    from datetime import datetime, timedelta, timezone  # noqa: PLC0415
+
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from ..models import CompetitorKeyword  # noqa: PLC0415
     from ..services import competitor_keyword_report as ck  # noqa: PLC0415
+    domain = body.domain.lower().removeprefix("www.")
+    kept = list(db.scalars(select(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id, CompetitorKeyword.domain == domain)))
+    fresh = [r for r in kept if r.read_at and (r.read_at if r.read_at.tzinfo else r.read_at.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc) - timedelta(days=7)]
+    if len(fresh) >= 1 and not body.refresh:  # read within the last week: shown from the database, nothing is paid for again
+        rows = sorted(fresh, key=lambda r: -(r.volume or 0))[:body.limit]
+        return {"rows": [{"keyword": r.keyword, "competitor": r.domain, "position": r.position, "volume": r.volume, "cpc": r.cpc, "difficulty": r.difficulty, "intent": r.intent, "url": r.url, "traffic": r.traffic} for r in rows],
+                "cost": 0, "from_saved": True, "read_at": max(r.read_at for r in fresh).isoformat(), "note": None}
     return ck.ranked(db, b, body.domain, body.limit)
 
 

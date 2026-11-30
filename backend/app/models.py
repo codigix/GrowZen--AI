@@ -218,6 +218,17 @@ class Competitor(TimestampMixin, Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when these figures were last refreshed
 
 
+class ProviderCache(Base):
+    """A paid read from an outside service (for example the estimated visits of a website), kept once for every project and used until it is older than its keeping period. One row per kind and key."""
+    __tablename__ = "provider_cache"
+    __table_args__ = (UniqueConstraint("kind", "key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    key: Mapped[str] = mapped_column(String(255))
+    payload: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class KdReport(Base):
     """The SEO difficulty report of a keyword (the top 10 on Google with their authority), read once and kept for every project: the same keyword in the same country and place gives the same page,
     so it is paid for once, not once per project and per press. Read again only when asked (Update metrics) or when older than the keeping period."""

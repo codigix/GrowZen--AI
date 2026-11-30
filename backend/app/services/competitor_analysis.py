@@ -296,7 +296,7 @@ def analyze_one(db: Session, b: Business, domain: str, limit: int = 100, trigger
         parts["authority"] = {"provider": "Moz via Apify", "status": "skipped", "error": "turned off in the automatic analysis settings"}
     else:
         def moz():
-            got = apify_metrics.check([domain], force=True)
+            got = apify_metrics.check([domain], force=force)  # a refresh asks again; otherwise a domain already read is answered from the database
             err = got[0].get("error") if got else "no answer"
             if not err and (not got or (got[0].get("scores") or {}).get("da") is None):
                 err = "no figure returned"
