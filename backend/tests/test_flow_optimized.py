@@ -192,9 +192,14 @@ def test_no_large_json_is_read_for_a_small_fact(projects):
     db.close()
     import re
     text = "\n".join(new)
+<<<<<<< HEAD
     # the one small fact read from keywords.source (the page the Strategy Builder planned, for the mapping) is allowed; reading the whole column is not
     text = re.sub(r"JSON_EXTRACT\(keywords\.source, \?\)|keywords\.source ->> ", "", text, flags=re.I)
     for column in ("competitors.listing", "keywords.source", "growth_actions.verify", "growth_actions.how", "growth_actions.why", "growth_actions.note", "growth_reports.data"):
+=======
+    # (keywords.source is read since the keyword mapping uses the page a keyword was planned for)
+    for column in ("competitors.listing", "growth_actions.verify", "growth_actions.how", "growth_actions.why", "growth_actions.note", "growth_reports.data"):
+>>>>>>> 05c08f7cb2c7d5a7df060cb7fbe5114a84011c55
         assert column not in text, column
     assert len([s for s in new if "audits.result" in s]) == 1  # the crawl: once, alone, and no intel / gbp / technical result
     assert "audits.issues" not in text
