@@ -95,6 +95,30 @@ def off_topic(db: Session, b: Business, seed: str, phrases: list[str], trusted: 
     return drop
 
 
+def known(db: Session, b: Business, keywords: list[str]) -> dict[str, dict[str, Any]]:
+    """What the database already holds about each keyword, for the table: which of the CHOSEN competitors rank for it and where (their kept ranked-keywords read), and where the project stands
+    (the tracked keyword's last position). Nothing is asked from an outside service."""
+    from ..competitors import hygiene  # noqa: PLC0415
+    from ..models import CompetitorKeyword  # noqa: PLC0415
+    names = {_norm(k): k for k in keywords if k}
+    out: dict[str, dict[str, Any]] = {k: {"rivals": [], "yours": None} for k in keywords if k}
+    if not names:
+        return out
+    try:
+        domains = [d.replace("www.", "") for d in hygiene.saved_competitor_domains(db, b, limit=12)]
+    except Exception:  # noqa: BLE001 -- the competitors are a bonus
+        domains = []
+    if domains:
+        for r in db.scalars(select(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id, CompetitorKeyword.domain.in_(domains), CompetitorKeyword.keyword.in_(list(names)))):
+            out[names[r.keyword]]["rivals"].append({"domain": r.domain, "position": r.position, "url": r.url})
+        for v in out.values():
+            v["rivals"].sort(key=lambda x: (x["position"] is None, x["position"] or 0))
+    for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.keyword.in_(list(names)))):
+        if k.rank:
+            out[names[_norm(k.keyword)]]["yours"] = k.rank
+    return out
+
+
 def related(db: Session, b: Business, seed: str, limit: int = 30) -> dict[str, Any]:
     """Searches around a picked keyword, from Keyword Planner, to choose the primary and secondary keywords from: on topic for the business (no other brand, service or place), not already saved,
     sharing a word with the picked keyword, the ones with the most searches first. The picked keyword is only the starting point: any of these can be the primary."""
@@ -209,6 +233,7 @@ def ways(db: Session, b: Business, seed: str) -> dict[str, Any]:
     ranked = sorted(cand, key=lambda p: -(metric.get(p, {}).get("volume") or 0))
     series = _trend_of(ranked[:60], country)
     grow = {p: _growth(series.get(p) or []) for p in ranked[:60]}
+    real = known(db, b, ranked)
     rivals: dict[str, list[str]] = {}
     from ..models import KeywordCandidate  # noqa: PLC0415
     for c in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)):
@@ -221,7 +246,7 @@ def ways(db: Session, b: Business, seed: str) -> dict[str, Any]:
         g = grow.get(p)
         return {"keyword": p, "form": way, "volume": m.get("volume"), "cpc": m.get("cpc"), "difficulty": m.get("difficulty"), "competition": m.get("competition"), "intent": intent_of(p), "saved": False,
                 "competitors": rivals.get(merge_key(p), []), "trend": "rising" if g is not None and g >= RISING else "falling" if g is not None and g <= -RISING else ("steady" if g is not None else None),
-                "growth": round(g * 100) if g is not None else None}
+                "growth": round(g * 100) if g is not None else None, "series": series.get(p) or None, **{k: v for k, v in real.get(p, {}).items()}}
     out = []
     for way, title, hint in WAYS:
         if way == "trend":
@@ -258,7 +283,14 @@ def prepare(db: Session, b: Business, keywords: list[str], areas: list[str] | No
         if names:
             rivals[c.norm] = names[:3]  # what the workspace already knows of who has the keyword: no new paid read
     from .providers.base import intent_of  # noqa: PLC0415
+    real = known(db, b, [r["keyword"] for g in groups for r in [*g["rows"], *g["ideas"]]])
+    series = _trend_of(sorted({r["keyword"] for g in groups for r in [*g["rows"], *g["ideas"]]}, key=lambda k: -((found.get(k) or {}).get("volume") or 0))[:80], market.serp_country(b))
     for g in groups:
+        for r in [*g["rows"], *g["ideas"]]:
+            ser = series.get(r["keyword"]) or None
+            gr = _growth(ser or [])
+            r.update({**real.get(r["keyword"], {}), "series": ser, "growth": round(gr * 100) if gr is not None else None,
+                      "trend": ("rising" if gr >= RISING else "falling" if gr <= -RISING else "steady") if gr is not None else None})
         for r in g["rows"]:
             m = found.get(r["keyword"]) or {}
             r.update({"volume": m.get("volume"), "cpc": m.get("cpc"), "competition": m.get("competition"), "difficulty": m.get("difficulty"),

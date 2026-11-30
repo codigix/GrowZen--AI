@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { IntentChip, intentOf } from './DataTable';
+import DataTable, { IntentChip, intentOf } from './DataTable';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Check, Loader2, Pencil, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Loader2, Pencil, Plus, Sparkles, X } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast } from './SeoUi';
 import { api } from './seoApi';
 
@@ -9,6 +9,25 @@ const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const INTENT_WORD = intentOf;
 const IntentTag = ({ value, keyword }) => { const v = value || INTENT_WORD(keyword); return <span className="inline-flex items-center gap-1.5"><IntentChip value={v} /><span className="text-12 capitalize text-slate-600">{v}</span></span>; };
 const FORM = { base: 'Keyword', near: 'Near me', area: 'In an area' };
+// the kinds of suggestion, in the order they are offered
+const KINDS = [['wording', 'Wordings'], ['near', 'Near me'], ['location', 'In a place'], ['service', 'With your services'], ['trend', 'Rising'], ['questions', 'What people type'], ['buying', 'Buying words'], ['related', 'Related'], ['mine', 'Your own']];
+const KIND_LABEL = Object.fromEntries(KINDS);
+const money = (v) => (v == null || v === '' ? null : `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const COMP = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' };
+
+/** The last twelve months of searches as a small line: green when it is climbing, red when it is falling. Real figures from Keyword Planner. */
+function Spark({ series, trend, growth }) {
+  if (!series || series.length < 3) return <span className="text-slate-300">—</span>;
+  const max = Math.max(...series, 1), w = 84, h = 22;
+  const pts = series.map((v, i) => `${(i / (series.length - 1)) * w},${h - 2 - (v / max) * (h - 4)}`).join(' ');
+  const color = trend === 'rising' ? '#059669' : trend === 'falling' ? '#e11d48' : '#64748b';
+  return (
+    <span className="inline-flex items-center gap-1.5" title={`Searches a month over the last ${series.length} months: from ${num(series[0])} to ${num(series[series.length - 1])}`}>
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true"><polyline fill="none" stroke={color} strokeWidth="1.6" points={pts} /></svg>
+      {growth != null && trend !== 'steady' && <span className="text-11 font-semibold tabular-nums" style={{ color }}>{growth > 0 ? '▲' : '▼'} {Math.abs(growth)}%</span>}
+    </span>
+  );
+}
 const PRIO = ['High', 'Medium', 'Low'];
 
 function Seg({ value, onChange, options, label }) {
@@ -42,93 +61,111 @@ function EditableKeyword({ text, onSave, children }) {
     </span>
   );
 }
-/** Rows of one picked keyword: reword the ones you like and tick the ones to make your keywords. Their role is set in Our keywords, below. */
-function Group({ g, state, set, ways, mine, addMine, edit }) {
-  const head = (
-    <thead>
-      <tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70">
-        <th className="px-4 py-2 w-8" /><th className="px-3 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">Kind</th><th className="px-3 py-2 text-left">Intent</th>
-        <th className="px-3 py-2 ">Searches / mo</th><th className="px-3 py-2 ">Index</th><th className="px-3 py-2 ">CPC</th>
-        <th className="px-3 py-2 text-left">Competitors</th>
-      </tr>
-    </thead>
-  );
-  const row = (r) => {
-    const s = { role: 'secondary', priority: 'Medium', ...(state[r.keyword] || {}) };
-    return (
-      <tr key={r.keyword} className={s.on ? 'bg-indigo-50/40' : ''}>
-        <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked, origin: g.keyword })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
-        <td className="px-3 py-2 font-medium text-slate-900"><EditableKeyword text={s.text ?? r.keyword} onSave={t => edit(r, g.keyword, t)}>{r.saved && <Badge tone="green">In My Keywords</Badge>}{r.role === 'primary' && !s.text && <span className="text-11 font-semibold text-indigo-600" title="The most searched of these: a good first choice for the main keyword">suggested primary</span>}{s.text && <span className="text-11 text-slate-400" title={`Reworded from ${r.keyword}`}>reworded</span>}</EditableKeyword></td>
-        <td className="px-3 py-2 text-slate-500">{FORM[r.form] || 'Related'}{r.trend === 'rising' && <span className="ml-1.5 text-11 font-semibold text-emerald-700" title={`Searches grew ${r.growth}% over the last three months`}>▲ {r.growth}%</span>}{r.trend === 'falling' && <span className="ml-1.5 text-11 font-semibold text-rose-600" title={`Searches fell ${Math.abs(r.growth)}% over the last three months`}>▼ {Math.abs(r.growth)}%</span>}</td>
-        <td className="px-3 py-2"><IntentTag value={s.text ? null : r.intent} keyword={s.text ?? r.keyword} /></td>
-        <td className="px-3 py-2  tabular-nums">{(s.fig ? s.fig.volume : r.volume) == null ? '—' : (s.fig ? s.fig.volume : r.volume) === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : num(s.fig ? s.fig.volume : r.volume)}</td>
-        <td className="px-3 py-2  tabular-nums">{r.difficulty ?? '—'}</td>
-        <td className="px-3 py-2  tabular-nums">{(s.fig ? s.fig.cpc : r.cpc) ? `₹${s.fig ? s.fig.cpc : r.cpc}` : '—'}</td>
-        <td className="px-3 py-2 text-12 text-slate-500">{r.competitors?.length ? <span title="Competitors found with this keyword in your workspace">{r.competitors.join(', ')}</span> : '—'}</td>
-      </tr>
-    );
-  };
+/** Every suggestion for one picked keyword in ONE table (the wordings, near me, places, your services, rising searches, what people type, buying words, related searches and your own): sort, filter
+ *  by any column or by kind, reword with the pencil, and tick the ones that become your keywords. Their role is set in Our keywords, below. */
+function Suggestions({ g, state, set, ways, mine, addMine, edit }) {
+  const [kind, setKind] = useState('all');
+  const shown = React.useRef([]);
+  const all = useMemo(() => {
+    const seen = new Map();
+    const add = (r, k) => { const e = seen.get(r.keyword); if (e) { if (!e.kinds.includes(k)) e.kinds.push(k); } else seen.set(r.keyword, { ...r, kinds: [k] }); };
+    g.rows.forEach(r => add(r, r.form === 'base' ? 'wording' : r.form === 'near' ? 'near' : 'location'));
+    (g.ideas || []).forEach(r => add(r, 'related'));
+    (ways?.ways || []).forEach(w => w.rows.forEach(r => add(r, w.id)));
+    (mine || []).forEach(r => add(r, 'mine'));
+    return [...seen.values()];
+  }, [g, ways, mine]);
+  const counts = Object.fromEntries(KINDS.map(([id]) => [id, all.filter(r => r.kinds.includes(id)).length]));
+  const rows = kind === 'all' ? all : all.filter(r => r.kinds.includes(kind));
+  const sel = (r) => state[r.keyword] || {};
+  const tick = (r, on) => set(r.keyword, { on, origin: g.keyword });
+  const figure = (r) => { const f = sel(r).fig; return { volume: f ? f.volume : r.volume, cpc: f ? f.cpc : r.cpc }; };
+  const columns = [
+    { id: 'pick', header: '', csv: false, className: 'pl-4 pr-1 py-3 w-8', thClass: 'pl-4 pr-1 py-3 w-8',
+      cell: r => <input type="checkbox" aria-label={`Select ${sel(r).text ?? r.keyword} as one of our keywords`} checked={!!sel(r).on} disabled={r.saved} onChange={e => tick(r, e.target.checked)} className="h-4 w-4 accent-indigo-600 cursor-pointer" /> },
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => sel(r).text ?? r.keyword, className: 'px-3 py-3 min-w-[240px]',
+      tip: { what: 'The suggestion. Press the pencil to reword it: the new wording is looked up on Keyword Planner.', from: 'Google Keyword Planner, Google suggestions, your services and places' },
+      cell: r => (
+        <EditableKeyword text={sel(r).text ?? r.keyword} onSave={t => edit(r, g.keyword, t)}>
+          {r.saved && <Badge tone="green">In My Keywords</Badge>}
+          {r.role === 'primary' && !sel(r).text && <span className="text-11 font-semibold text-indigo-600" title="The most searched of the first suggestions: a good first choice for the main keyword">suggested primary</span>}
+          {sel(r).text && <span className="text-11 text-slate-400" title={`Reworded from ${r.keyword}`}>reworded</span>}
+        </EditableKeyword>) },
+    { id: 'type', header: 'Type', value: r => KIND_LABEL[r.kinds[0]] || '', className: 'px-3 py-3 whitespace-nowrap',
+      tip: { what: 'How the suggestion was found. One keyword can be found more than one way.' },
+      cell: r => <span className="inline-flex flex-wrap gap-1">{r.kinds.slice(0, 3).map(k => <span key={k} className="rounded-full bg-slate-100 px-2 py-0.5 text-11.5 text-slate-600 whitespace-nowrap">{KIND_LABEL[k] || k}</span>)}</span> },
+    { id: 'intent', header: 'Intent', value: r => (sel(r).text ? intentOf(sel(r).text) : (r.intent || intentOf(r.keyword))), tip: { what: 'What the person typing it wants: informational, commercial, transactional or local. Worked out from its words.' } },
+    { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: r => figure(r).volume ?? null,
+      tip: { what: 'Average searches a month on Google for this exact wording, for the project\'s country.', from: 'Google Keyword Planner' },
+      cell: r => { const v = figure(r).volume; return v == null ? <span className="text-slate-300" title="Keyword Planner gave no figure">—</span> : v === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : <span className="tabular-nums font-medium">{num(v)}</span>; } },
+    { id: 'trend', header: 'Trend (12 mo)', first: 'desc', value: r => r.growth ?? null, tip: { what: 'Searches a month over the last twelve months. Green: the last three months grew by 30% or more over the three before; red: they fell by that much.', from: 'Google Keyword Planner' },
+      cell: r => <Spark series={r.series} trend={r.trend} growth={r.growth} /> },
+    { id: 'idx', header: 'Ad competition', right: true, value: r => r.difficulty ?? null, tip: { what: 'How many advertisers compete for it in Google Ads, 0 to 100. It is not the SEO difficulty of ranking on page 1.', from: 'Google Keyword Planner' },
+      cell: r => (r.difficulty == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums" title={r.competition ? `${COMP[r.competition] || r.competition} competition` : undefined}>{r.difficulty}</span>) },
+    { id: 'cpc', header: 'CPC', right: true, value: r => figure(r).cpc ?? null, tip: { what: 'What advertisers pay at the top of the page per click, in the Google Ads account currency.', from: 'Google Keyword Planner' },
+      cell: r => { const m = money(figure(r).cpc); return m ? <span className="tabular-nums">{m}</span> : <span className="text-slate-300">—</span>; } },
+    { id: 'rivals', header: 'Competitors', value: r => (r.rivals || []).map(x => x.domain).join(', '), filter: false, className: 'px-3 py-3 min-w-[170px]',
+      tip: { what: 'The competitors you chose that rank on Google for exactly this keyword, with their position. From their kept ranked-keywords read: nothing is guessed.', from: 'Your chosen competitors\' ranked keywords' },
+      cell: r => ((r.rivals || []).length ? <span className="flex flex-col gap-0.5">{r.rivals.slice(0, 3).map(x => <a key={x.domain} href={x.url || `https://${x.domain}`} target="_blank" rel="noreferrer" title={`${x.domain} ranks #${x.position ?? '?'} for it`} className="text-12 text-blue-700 hover:underline whitespace-nowrap">{x.domain} <span className="text-slate-500">#{x.position ?? '?'}</span></a>)}{r.rivals.length > 3 && <span className="text-11 text-slate-400">+{r.rivals.length - 3} more</span>}</span> : <span className="text-slate-300" title="None of your chosen competitors ranks for it in their kept data">—</span>) },
+    { id: 'yours', header: 'Your position', right: true, value: r => r.yours ?? null, tip: { what: 'Where your site ranks on Google for it now (the last check of a tracked keyword).', from: 'Search Console / rank check' },
+      cell: r => (r.yours ? <span className="tabular-nums">#{r.yours}</span> : <span className="text-slate-300" title="Not tracked yet, or Google does not show your site for it">—</span>) },
+    { id: 'act', header: 'Actions', csv: false, right: true, className: 'px-3 py-3 text-right whitespace-nowrap',
+      cell: r => <span className="inline-flex items-center gap-1">
+        <a href={`/keyword-management/magic?q=${encodeURIComponent(sel(r).text ?? r.keyword)}`} target="_blank" rel="noreferrer" aria-label={`Open the overview of ${r.keyword}`} title="Open its full overview (difficulty, searches by country, related ideas) in a new tab" className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50"><ExternalLink size={15} /></a>
+        {!r.saved && <Button size="sm" variant={sel(r).on ? 'secondary' : undefined} onClick={() => tick(r, !sel(r).on)}>{sel(r).on ? 'Selected' : 'Select'}</Button>}
+      </span> },
+  ];
+  const chosenHere = all.filter(r => sel(r).on).length;
   return (
-    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Edit, then select the ones that become your keywords" pad={false}>
-      <div className="px-4 pt-3 pb-2 text-13 text-slate-600">“{g.keyword}” is only the starting point. Reword any suggestion with the pencil, and tick the ones you want as your keywords. They appear in Our keywords below, where you set each as primary or secondary. Nothing is saved until you press Add to My Keywords.</div>
-      <div className="overflow-x-auto">
-        <div className="px-4 py-1.5 text-12 font-semibold text-slate-500 bg-slate-50/70">How people word it</div>
-        <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{g.rows.map(row)}</tbody></table>
-        <div className="px-4 py-1.5 mt-1 text-12 font-semibold text-slate-500 bg-slate-50/70">Related searches from Google Keyword Planner{g.ideas?.length ? ` (${g.ideas.length})` : ''}</div>
-        {g.ideas_note && <p className="px-4 py-3 text-13 text-amber-800">{g.ideas_note}</p>}
-        {!g.ideas_note && !g.ideas?.length && <p className="px-4 py-3 text-13 text-slate-500">Planner has no further on-topic searches around this keyword.</p>}
-        {g.ideas?.length > 0 && <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{g.ideas.map(row)}</tbody></table>}
-        {(ways === undefined) && <div className="px-4 py-3 text-13 text-slate-500 inline-flex items-center gap-2"><Loader2 className="animate-spin" size={14} />Finding every way to use it: near me, places, your services, rising searches, what people type…</div>}
-        {ways?.note && <p className="px-4 py-2 text-13 text-amber-800">{ways.note}</p>}
-        {(ways?.ways || []).filter(w => w.id !== 'related').map(w => (
-          <div key={w.id}>
-            <div className="px-4 py-1.5 mt-1 text-12 bg-slate-50/70 flex flex-wrap items-baseline gap-x-2"><span className="font-semibold text-slate-600">{w.title} ({w.rows.length})</span><span className="text-slate-400">{w.hint}</span></div>
-            <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{w.rows.map(row)}</tbody></table>
-          </div>
+    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Reword with the pencil, then select the ones that become your keywords" pad={false}>
+      <div className="px-4 pt-3 pb-2 text-13 text-slate-600">“{g.keyword}” is only the starting point. Selected keywords appear in Our keywords below, where you set each as primary or secondary. Nothing is saved until you press Add to My Keywords.</div>
+      <div className="px-4 pb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Kind of suggestion">
+        {[['all', 'All', all.length], ...KINDS.map(([id, l]) => [id, l, counts[id]]).filter(x => x[2] > 0)].map(([id, l, n]) => (
+          <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)} className={`h-7 px-3 rounded-full text-12.5 font-medium cursor-pointer ring-1 ring-inset ${kind === id ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className={kind === id ? 'text-indigo-100' : 'text-slate-400'}>{n}</span></button>
         ))}
-        <div className="px-4 py-1.5 mt-1 text-12 font-semibold text-slate-500 bg-slate-50/70">Your own wording{mine?.length ? ` (${mine.length})` : ''}</div>
-        {mine?.length > 0 && <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{mine.map(row)}</tbody></table>}
-        <form onSubmit={e => { e.preventDefault(); const v = e.currentTarget.elements.own.value; if (v.trim()) { addMine(g.keyword, v); e.currentTarget.reset(); } }} className="px-4 py-3 flex flex-wrap items-center gap-2">
-          <input name="own" aria-label={`Add your own wording of ${g.keyword}`} placeholder={`Type your own wording, e.g. ${g.keyword} for weddings`} className="ai-glass-input h-8 w-80 px-3 text-13 rounded" />
-          <Button size="sm" icon={Plus} type="submit">Add</Button>
-          <span className="text-12 text-slate-400">It is looked up on Keyword Planner and added to the choices above.</span>
-        </form>
+        {ways === undefined && <span className="inline-flex items-center gap-1.5 text-12 text-slate-500 ml-1"><Loader2 className="animate-spin" size={13} />finding more ways to use it…</span>}
       </div>
+      {g.ideas_note && <p className="px-4 pb-2 text-13 text-amber-800">{g.ideas_note}</p>}
+      {ways?.note && <p className="px-4 pb-2 text-13 text-amber-800">{ways.note}</p>}
+      <DataTable bare rows={rows} rowKey={r => r.keyword} columns={columns} columnsKey="prepare-suggestions" initialSort={{ key: 'volume', dir: 'desc' }} pageSize={25} sizes={[10, 25, 50]} exportName={`prepare-${g.keyword.replace(/\s+/g, '-')}`} label="suggestions"
+        searchPlaceholder="Search the suggestions" onState={x => { shown.current = x.rows; }}
+        toolbar={<span className="inline-flex items-center gap-2"><Button size="sm" icon={Check} onClick={() => shown.current.filter(r => !r.saved && !sel(r).on).forEach(r => tick(r, true))}>Select all shown</Button><Button size="sm" onClick={() => all.forEach(r => sel(r).on && tick(r, false))} disabled={!chosenHere}>Clear selection{chosenHere ? ` (${chosenHere})` : ''}</Button></span>}
+        empty="No suggestion of this kind yet." />
+      <form onSubmit={e => { e.preventDefault(); const v = e.currentTarget.elements.own.value; if (v.trim()) { addMine(g.keyword, v); e.currentTarget.reset(); } }} className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+        <input name="own" aria-label={`Add your own wording of ${g.keyword}`} placeholder={`Type your own wording, e.g. ${g.keyword} for weddings`} className="ai-glass-input h-8 w-80 px-3 text-13 rounded" />
+        <Button size="sm" icon={Plus} type="submit">Add</Button>
+        <span className="text-12 text-slate-400">It is looked up on Keyword Planner and added to the table above, selected.</span>
+      </form>
     </Card>
   );
 }
-
 /** The keywords chosen so far: here each is made the primary or a secondary keyword, given a priority, reworded or taken out. */
-function Ours({ rows, set, edit, groups }) {
+function Ours({ rows, set, edit }) {
   const origins = [...new Set(rows.map(r => r.origin))];
   const noPrimary = origins.filter(o => !rows.some(r => r.origin === o && r.role === 'primary'));
+  const columns = [
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, className: 'px-4 py-3 min-w-[240px]', cell: r => <EditableKeyword text={r.keyword} onSave={t => edit(r.rowRef, r.origin, t)} /> },
+    { id: 'from', header: 'From', value: r => r.origin, className: 'px-3 py-3 text-12 text-slate-500' },
+    { id: 'intent', header: 'Intent', value: r => r.intent || intentOf(r.keyword) },
+    { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => (r.volume == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{num(r.volume)}</span>) },
+    { id: 'cpc', header: 'CPC', right: true, value: r => r.cpc ?? null, cell: r => (money(r.cpc) ? <span className="tabular-nums">{money(r.cpc)}</span> : <span className="text-slate-300">—</span>) },
+    { id: 'role', header: 'Role', value: r => (r.role === 'primary' ? 'Primary' : 'Secondary'), className: 'px-3 py-3',
+      cell: r => <Seg label="Role" value={r.role} onChange={v => set(r.id, { role: v })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /> },
+    { id: 'priority', header: 'Priority', value: r => r.priority, className: 'px-3 py-3',
+      cell: r => <Seg label="Priority" value={r.priority} onChange={v => set(r.id, { priority: v })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /> },
+    { id: 'out', header: '', csv: false, className: 'px-3 py-3 w-8', cell: r => <button type="button" aria-label={`Take ${r.keyword} out`} title="Take it out of your keywords" onClick={() => set(r.id, { on: false })} className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"><X size={15} /></button> },
+  ];
   return (
     <Card title="2 · Our keywords" subtitle="The ones you selected. Set each as the primary keyword (the main one of a page) or a secondary one, and a priority" pad={false}>
-      {!rows.length ? <p className="px-4 py-4 text-13 text-slate-500">Nothing selected yet. Tick suggestions above to make them your keywords.</p> : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-13">
-            <thead><tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70"><th className="px-4 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">From</th><th className="px-3 py-2 text-left">Intent</th><th className="px-3 py-2">Searches / mo</th><th className="px-3 py-2 text-left">Role</th><th className="px-3 py-2 text-left">Priority</th><th className="px-3 py-2 w-8" /></tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map(r => (
-                <tr key={r.id}>
-                  <td className="px-4 py-2 font-medium text-slate-900"><EditableKeyword text={r.keyword} onSave={t => edit(r.rowRef, r.origin, t)} /></td>
-                  <td className="px-3 py-2 text-12 text-slate-500">{r.origin}</td>
-                  <td className="px-3 py-2"><IntentTag value={r.intent} keyword={r.keyword} /></td>
-                  <td className="px-3 py-2 tabular-nums">{num(r.volume)}</td>
-                  <td className="px-3 py-2"><Seg label="Role" value={r.role} onChange={v => set(r.id, { role: v })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /></td>
-                  <td className="px-3 py-2"><Seg label="Priority" value={r.priority} onChange={v => set(r.id, { priority: v })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /></td>
-                  <td className="px-3 py-2"><button type="button" aria-label={`Take ${r.keyword} out`} title="Take it out of your keywords" onClick={() => set(r.id, { on: false })} className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"><X size={15} /></button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {!rows.length ? <p className="px-4 py-4 text-13 text-slate-500">Nothing selected yet. Select suggestions above to make them your keywords.</p> : (
+        <>
+          <DataTable bare rows={rows} rowKey={r => r.id} columns={columns} columnsKey="prepare-ours" search={false} pageSize={25} sizes={[25, 50]} serial={false} exportName="our-keywords" label="keywords" />
           {noPrimary.length > 0 && <p className="px-4 py-2 text-12.5 text-amber-800 bg-amber-50/60">No primary keyword yet for: {noPrimary.join(', ')}. Mark one of them as Primary.</p>}
-        </div>
+        </>
       )}
     </Card>
   );
 }
-
 function Body({ b }) {
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
@@ -235,7 +272,7 @@ function Body({ b }) {
       {data && (
         <>
           <div className="text-13 text-slate-500">Target areas: {data.areas.length ? data.areas.join(', ') : 'none set on the project'}. Volumes are Google Keyword Planner's monthly searches for {data.country}. The most searched suggestions are marked as a good first choice; you decide which become your keywords.</div>
-          {data.groups.map(g => <Group key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
+          {data.groups.map(g => <Suggestions key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
 
           <Ours rows={chosen} set={set} edit={edit} />
 

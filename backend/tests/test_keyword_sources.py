@@ -150,3 +150,21 @@ def test_the_ai_can_also_rule_out_what_the_words_let_through(client, monkeypatch
     off = kp.off_topic(db, b, "rent zone", ["bridal lehenga hire", "saree stitching course jobs"])
     db.close()
     assert off == {"saree stitching course jobs"}
+
+
+def test_suggestions_carry_the_real_rankings_of_the_chosen_competitors_and_the_projects_own_position(client):
+    from app.db import SessionLocal
+    from app.models import Business, Competitor, CompetitorKeyword, Keyword
+    from app.services import keyword_prepare as kp
+    bid = client.post("/api/v1/businesses", json={"name": "Known Co", "website": "https://known.example", "city": "Pune"}).json()["id"]
+    db = SessionLocal()
+    db.add_all([Competitor(business_id=bid, website="https://chosen-rival.com", name="Chosen", source="manual", selected=True, domain="chosen-rival.com"),
+                Competitor(business_id=bid, website="https://left-out-rival.com", name="Left out", source="research", selected=False, domain="left-out-rival.com"),
+                CompetitorKeyword(business_id=bid, domain="chosen-rival.com", keyword="saree rental near me", position=4, url="https://chosen-rival.com/saree"),
+                CompetitorKeyword(business_id=bid, domain="left-out-rival.com", keyword="saree rental near me", position=2),
+                Keyword(business_id=bid, keyword="saree rental near me", tracked=True, rank=18)])
+    db.commit()
+    got = kp.known(db, db.get(Business, bid), ["saree rental near me", "something else"])
+    db.close()
+    assert got["saree rental near me"]["rivals"] == [{"domain": "chosen-rival.com", "position": 4, "url": "https://chosen-rival.com/saree"}]  # only a chosen competitor, with its real position
+    assert got["saree rental near me"]["yours"] == 18 and got["something else"] == {"rivals": [], "yours": None}
