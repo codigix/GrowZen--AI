@@ -944,6 +944,15 @@ function Research({ b }) {
       await loadRegistered();
     } catch (e) { setAuditMap(m => ({ ...m, [c.id]: { id: null, status: 'failed', listing: true } })); toast(`Could not read ${c.name}'s Google listing: ${e.message}`); }
   };
+  // A chosen competitor with no website is read through its Google Maps / Business Profile listing by itself (once each): rating, reviews, phone, hours, and the services and keywords the AI finds in it
+  const listingTried = useRef(new Set());
+  useEffect(() => {
+    for (const c of registered) {
+      if (c.website || c.selected === false || c.listing_done || listingTried.current.has(c.id)) continue;
+      listingTried.current.add(c.id);
+      auditListing(c);
+    }
+  }, [registered.map(c => `${c.id}:${c.selected}:${c.listing_done}`).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   // A business found on Maps is saved through its Google listing: used when it has no website, and when the "website" is an Instagram or Google business page (the server refuses those as a competitor's own site).
   const saveFromMaps = (m) => api('/competitors/maps', { method: 'POST', body: { business_id: b.id, name: m.name, address: m.address, cid: m.cid, phone: m.phone, rating: m.rating, reviews: m.reviews } });
   const notItsOwnSite = (e) => /social network or directory/i.test(e?.message || '');
@@ -1223,7 +1232,7 @@ function Research({ b }) {
                   { id: 'research', label: 'Research' }
                 ]} />
                 {tab === 'competitors' && <>
-                  <CompetitorsPanel b={b} auto={auto} rating={rating} rows={poolRows} scope={scope} setScope={setScope} nearCount={nearRows.length} allCount={tableRows.length} radius={radius} placeName={(result?.location || place || state?.defaults?.location || '').split(',')[0]}
+                  <CompetitorsPanel b={b} auto={auto} rating={rating} onListing={auditListing} rows={poolRows} scope={scope} setScope={setScope} nearCount={nearRows.length} allCount={tableRows.length} radius={radius} placeName={(result?.location || place || state?.defaults?.location || '').split(',')[0]}
                     isChosen={isChosenRow} metrics={analysis.metrics} reload={analysis.reload} onChoose={chooseCompetitor} onRemove={removeCompetitor} onAdd={addManual} onDetail={setDetail} onGo={goTo}
                     addBusy={addBusy === 'add'} addError={addError} onFindMaps={findOnMaps} findBusy={mapsBusy === 'maps'} />
                   <ErrorNote>{mapsError}</ErrorNote>

@@ -12,7 +12,7 @@ import { api } from './seoApi';
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const kfmt = (n) => (n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : num(n));
 const hostOf = (u) => { if (!u) return ''; try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
-const STATUS = { analyzed: ['Analyzed', 'green'], partial: ['Partly read', 'amber'], pending: ['Pending', 'gray'], queued: ['Queued', 'gray'], running: ['Analyzing…', 'blue'], failed: ['Failed', 'red'], retry: ['Needs retry', 'amber'] };
+const STATUS = { analyzed: ['Analyzed', 'green'], partial: ['Partly read', 'amber'], pending: ['Pending', 'gray'], listing: ['Listing read', 'green'], queued: ['Queued', 'gray'], running: ['Analyzing…', 'blue'], failed: ['Failed', 'red'], retry: ['Needs retry', 'amber'] };
 const SOURCE = { google_places: 'Google Maps', organic_serp: 'Organic search', manual: 'Added by hand', backlinks: 'Backlinks tool' };
 const KIND = { direct: ['Direct', 'text-emerald-700 bg-emerald-50 ring-emerald-200'], indirect: ['Indirect', 'text-amber-700 bg-amber-50 ring-amber-200'] };
 const fdate = (t) => (t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -265,7 +265,7 @@ export function AnalysisStats({ rows, status, isChosen, metrics }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------- the table
-export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearCount, allCount, radius, placeName, isChosen, metrics, reload, onChoose, onRemove, onAdd, onDetail, onGo, addBusy, addError, onFindMaps, findBusy }) {
+export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setScope, nearCount, allCount, radius, placeName, isChosen, metrics, reload, onChoose, onRemove, onAdd, onDetail, onGo, addBusy, addError, onFindMaps, findBusy }) {
   const [toast, toastNode] = useToast();
   const [sel, setSel] = useState(() => new Set());
   const [running, setRunning] = useState({}); // host -> 'running' | 'failed'
@@ -281,7 +281,8 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
 
   const queue = auto?.prog?.queue || [];
   const failedBy = auto?.prog?.failed || {};
-  const st = (c) => running[c.host] || (auto?.prog?.running && auto.prog.current === c.host ? 'running' : auto?.prog?.running && queue.includes(c.host) ? 'queued' : metrics[c.host]?.status || 'pending');
+  const noSite = (c) => !c.host && Boolean(c.reg?.id); // no website: its Google Maps and Business Profile listing is read instead
+  const st = (c) => (noSite(c) ? (running[`listing:${c.reg.id}`] ? 'running' : c.reg.listing_done ? 'listing' : 'pending') : null) || running[c.host] || (auto?.prog?.running && auto.prog.current === c.host ? 'running' : auto?.prog?.running && queue.includes(c.host) ? 'queued' : metrics[c.host]?.status || 'pending');
   const data = useMemo(() => rows.map(c => ({ ...c, m: metrics[c.host] || {}, status: st(c), chosen: isChosen(c) })), [rows, metrics, running, auto?.prog, isChosen]); // eslint-disable-line react-hooks/exhaustive-deps
   const [onlyChosen, setOnlyChosen] = useState(false); // show every competitor found, or only the ones you chose
   const shown = onlyChosen ? data.filter(c => c.chosen) : data;
@@ -300,8 +301,13 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
     try { const r = await api(`/businesses/${b.id}/keyword-workspace/competitor-analysis/history?domain=${encodeURIComponent(c.host)}`); setHist({ c, runs: r.runs || [], loading: false }); } catch (e) { setHist({ c, runs: [], loading: false, error: e.message }); }
   };
   const analyze = async (list, force = false) => {
+    const sites = list.filter(c => noSite(c) && onListing && !running[`listing:${c.reg.id}`]);
+    for (const c of sites) { // a competitor with no website: its Google listing is read
+      setRunning(r => ({ ...r, [`listing:${c.reg.id}`]: 'running' }));
+      try { await onListing(c.reg); } finally { setRunning(x => { const n = { ...x }; delete n[`listing:${c.reg.id}`]; return n; }); }
+    }
     const todo = list.filter(c => c.host && running[c.host] !== 'running');
-    if (!todo.length) { toast('Nothing to analyze: these have no website.'); return; }
+    if (!todo.length) { if (!sites.length) toast('Nothing to analyze: these have no website and no Google listing.'); else toast(`${sites.length} Google listing${sites.length === 1 ? '' : 's'} read`); return; }
     let ok = 0;
     for (const c of todo) { // one competitor at a time, each row shows its own state
       setRunning(r => ({ ...r, [c.host]: 'running' }));
@@ -317,7 +323,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
   // Bulk analysis: many competitors one after the other, with the scope chosen first, the cost shown, progress, and a Stop. A competitor read in the last days is skipped (its saved figures stay), unless refresh is ticked.
   const [bulk, setBulk] = useState(null); // {scope, refresh, running, done, total, failed, finished}
   const stopBulk = useRef(false);
-  const bulkLists = { new: data.filter(c => c.host && c.chosen && c.status !== 'analyzed'), chosen: data.filter(c => c.host && c.chosen), shown: shown.filter(c => c.host), all: data.filter(c => c.host) };
+  const bulkLists = { new: data.filter(c => (c.host || noSite(c)) && c.chosen && c.status !== 'analyzed' && c.status !== 'listing'), chosen: data.filter(c => c.host && c.chosen), shown: shown.filter(c => c.host), all: data.filter(c => c.host) };
   const runBulk = async () => {
     const list = bulkLists[bulk.scope] || [];
     if (!list.length) return;
@@ -382,6 +388,12 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
       tip: { what: 'Your own judgement: a direct competitor sells what you sell to the same customers; an indirect one overlaps only in part. Press to change it.' },
       cell: c => { const k = kindOf(c); const next = k === 'direct' ? 'indirect' : k === 'indirect' ? '' : 'direct'; return <button type="button" onClick={() => setKind(c, next)} title={`Press to set: ${next ? KIND[next][0] : 'not judged'}`} className={`text-12 font-semibold px-2 py-0.5 rounded-full ring-1 cursor-pointer ${k ? KIND[k][1] : 'text-slate-400 ring-slate-200 bg-white'}`}>{k ? KIND[k][0] : 'Not judged'}</button>; }
     },
+    { id: 'gmaps', header: 'Rating', right: true, first: 'desc', value: c => c.reg?.rating ?? c.maps?.rating ?? null,
+      tip: { what: 'Its average Google rating and how many reviews it has, from its Google Maps listing. It is there even when the competitor has no website.', from: 'Google Maps' },
+      cell: c => { const r = c.reg?.rating ?? c.maps?.rating; const n = c.reg?.reviews ?? c.maps?.reviews; return r == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums" title={`${r} stars from ${n ?? '?'} Google reviews`}>★ {r}{n != null && <span className="text-slate-500"> ({num0(n)})</span>}</span>; } },
+    { id: 'listing', hide: true, header: 'Listing score', right: true, first: 'desc', value: c => c.reg?.listing_score ?? null,
+      tip: { what: 'How complete its Google listing is, 0 to 100: category, description, phone, website, hours, photos, reviews and rating.', from: 'Google Maps listing' },
+      cell: c => (c.reg?.listing_score == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{c.reg.listing_score}</span>) },
     { id: 'da', header: 'DA', value: c => c.m.da ?? null, first: 'desc', tip: { what: 'Domain Authority, 0 to 100: how strongly a site is likely to rank. It is not the Match score.', from: 'Moz, read through Apify' }, className: 'px-3 py-2.5', thClass: 'px-3 py-3', cell: c => <Go tip={`Domain Authority of ${c.host || c.name}: ${c.m.da ?? 'not read yet'}. Open the backlink comparison for it`} onClick={() => onGo('backlinks', c.host)}><span className={`inline-flex items-center justify-center min-w-[34px] h-7 px-2 rounded-md text-13 font-bold ${daTone(c.m.da)}`}>{c.m.da ?? '—'}</span></Go> },
     { id: 'kw', header: 'Keywords', right: true, first: 'desc', value: c => c.m.keywords ?? null, tip: { what: 'How many keywords it ranks for in a ranked-keywords read, for the market below. Not available until analyzed.', from: 'Ranked-keywords read (Apify)' }, cell: c => <Go tip={`See the ${num0(c.m.keywords)} keywords ${c.name} ranks for, and where you stand against it`} onClick={() => onGo('keywords', c.host)}>{num0(c.m.keywords)}</Go> },
     { id: 'top3', hide: true, header: 'Top 3', right: true, first: 'desc', value: c => c.m.top3 ?? null, tip: { what: 'Keywords where it holds one of the first three positions.', from: 'Counted from its ranked keywords' }, cell: c => <Go tip={`See the keywords where ${c.name} is in the top 3`} onClick={() => onGo('keywords', c.host, 'top3')}>{num0(c.m.top3)}</Go> },
@@ -400,10 +412,10 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
     {
       id: 'status', header: 'Status', value: c => (STATUS[c.status] || STATUS.pending)[0], className: 'px-3 py-2.5 whitespace-nowrap',
       cell: c => {
-        const done = c.status === 'analyzed' || c.status === 'partial';
+        const done = c.status === 'analyzed' || c.status === 'partial' || c.status === 'listing';
         const busy = c.status === 'running' || c.status === 'queued';
         const tip = failedBy[c.host] && !done ? `Last try failed: ${failedBy[c.host]}. Press to analyze again` : done ? `${c.name} is analyzed. Open its traffic comparison` : busy ? 'It is being read now' : c.host ? 'Not analyzed yet. Press to read its Domain Authority and ranked keywords now' : 'It has no website to analyze';
-        return <Go tip={tip} onClick={() => (done ? onGo('traffic', c.host) : busy || !c.host ? null : analyze([c], true))}><Badge tone={failedBy[c.host] && c.status !== 'analyzed' ? 'amber' : (STATUS[c.status] || STATUS.pending)[1]}>{c.status === 'running' && <Loader2 size={11} className="animate-spin" />}{(STATUS[c.status] || STATUS.pending)[0]}</Badge></Go>;
+        return <Go tip={tip} onClick={() => (c.status === 'listing' ? onDetail(c) : done ? onGo('traffic', c.host) : busy || (!c.host && !noSite(c)) ? null : analyze([c], true))}><Badge tone={failedBy[c.host] && c.status !== 'analyzed' ? 'amber' : (STATUS[c.status] || STATUS.pending)[1]}>{c.status === 'running' && <Loader2 size={11} className="animate-spin" />}{(STATUS[c.status] || STATUS.pending)[0]}</Badge></Go>;
       }
     },
     { id: 'chosen', header: 'Selected', value: c => (c.chosen ? 'Yes' : 'No'), hide: true },
@@ -412,7 +424,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
       cell: c => (
         <span className="inline-flex items-center">
           <Icon label={`View ${c.name}`} onClick={() => onDetail(c)}><Eye size={16} /></Icon>
-          <Icon label={c.status === 'analyzed' ? 'Refresh: read it again (uses Apify credit). Its figures are already saved and shown.' : 'Analyze now: Domain Authority and ranked keywords'} disabled={!c.host || c.status === 'running'} onClick={() => analyze([c], true)}><BarChart3 size={16} /></Icon>
+          <Icon label={c.status === 'analyzed' ? 'Refresh: read it again (uses Apify credit). Its figures are already saved and shown.' : (noSite(c) ? 'Read its Google Maps and Business Profile listing: rating, reviews, phone, hours, services' : 'Analyze now: Domain Authority and ranked keywords')} disabled={(!c.host && !noSite(c)) || c.status === 'running'} onClick={() => analyze([c], true)}><BarChart3 size={16} /></Icon>
           <Icon label="Its keywords" onClick={() => onGo('keywords', c.host)}><Layers size={16} /></Icon>
           <Icon label="Analysis history: every earlier read of this competitor" disabled={!c.host} onClick={() => openHistory(c)}><Clock size={16} /></Icon>
           <Icon label={c.chosen ? 'Remove from selected competitors' : 'Select as a competitor'} onClick={() => choose([c], !c.chosen)} tone={c.chosen ? 'text-emerald-600 hover:text-emerald-800' : 'text-slate-500 hover:text-emerald-700'}><CheckCircle2 size={16} /></Icon>
