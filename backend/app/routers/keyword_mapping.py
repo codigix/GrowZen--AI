@@ -77,6 +77,18 @@ def page_meta_files(body: MetaFiles, b: Business = Depends(get_business)):
     return page_meta.files([r.model_dump() for r in body.pages])
 
 
+class PreparedIn(BaseModel):
+    keyword: str = Field(min_length=2, max_length=120)
+    purpose: str = Field(min_length=2, max_length=20)
+
+
+@router.post("/keyword-placement/prepare")
+def keyword_placement_prepare(body: PreparedIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The exact text to use a keyword for one purpose (FAQ, meta data, a new page, a blog post, a Google post, the Google profile), written from the business's own facts."""
+    from ..services import keyword_placement  # noqa: PLC0415
+    return keyword_placement.prepared(db, b, body.keyword, body.purpose)
+
+
 @router.get("/keyword-placement")
 def keyword_placement_overview(ids: str = "", b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Every picked keyword (or only those in `ids`, comma separated): the pages that already use it and where, the page it is meant for, other pages that fit it, and what to use it for (from the last site crawl)."""

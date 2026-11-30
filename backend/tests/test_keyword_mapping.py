@@ -178,3 +178,17 @@ def test_where_to_use_can_be_asked_for_only_the_selected_keywords(client):
     assert [p["key"] for p in two[0]["purposes"]] == ["website", "aeo", "meta", "blog", "gmb_post", "gbp_profile", "geo"]
     gown = next(k for k in two if k["keyword"] == "gown rental")
     assert gown["meant_for"]["path"] == "/about" and gown["meant_for"]["scope"] == "info"  # mapped to an information page: the window warns about it
+
+
+def test_the_text_to_use_a_keyword_is_prepared_from_the_business_facts(client):
+    bid = client.post("/api/v1/businesses", json={"name": "Vastra Rentals", "website": "https://vastra.example", "city": "Pune", "phone": "+91 98765 43210", "services": [{"name": "lehenga rental"}, {"name": "saree rental"}]}).json()["id"]
+    url = f"/api/v1/businesses/{bid}/keyword-placement/prepare"
+    faq = client.post(url, json={"keyword": "dress in rent near me", "purpose": "aeo"}).json()
+    blocks = {x["label"].split(" (")[0]: x["text"] for x in faq["blocks"]}
+    assert blocks["Question"] == "Who offers dress in rent near me?" and "Vastra Rentals offers dress in rent near me in Pune." in blocks["Answer"] and "+91 98765 43210" in blocks["Answer"] and "lehenga rental" in blocks["Answer"]
+    meta = {x["label"].split(" (")[0]: x["text"] for x in client.post(url, json={"keyword": "dress in rent near me", "purpose": "meta"}).json()["blocks"]}
+    assert meta["Page title"].startswith("Dress in rent near me in Pune") and len(meta["Page title"]) <= 60 and len(meta["Meta description"]) <= 160
+    page = {x["label"]: x["text"] for x in client.post(url, json={"keyword": "dress in rent near me", "purpose": "page"}).json()["blocks"]}
+    assert page["Address"] == "/dress-in-rent-near-me" and page["Main heading (H1)"] == "Dress in rent near me in Pune" and "Questions people ask" in page["Sections to write"]
+    post = client.post(url, json={"keyword": "dress in rent near me", "purpose": "gmb_post"}).json()
+    assert len(post["blocks"][0]["text"]) <= 300 and post["topic"] == "Dress in rent near me in Pune"

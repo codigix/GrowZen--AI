@@ -174,6 +174,7 @@ function ProfileTab({ b, toast }) {
       toast(r.result === 'live' ? 'Google now shows your changes.' : 'Google is still reviewing the edit. We will tell you when it is live.');
     } catch (e) { toast(e.message); } finally { setChecking(false); }
   };
+  const suggestion = useMemo(() => { try { const q = new URLSearchParams(window.location.search); return { keyword: q.get('kw') || '', text: (q.get('suggest') || '').slice(0, 400), service: (q.get('service') || '').slice(0, 80) }; } catch { return { text: '' }; } }, []); // a sentence prepared from a keyword (Keyword Mapping > Use): shown on the About step to add
   const [saved, setSaved] = useState(() => JSON.stringify(p));
   const [sec, setSec] = useState(() => { // ?step=contact (and so on) opens that step, so a link can land on it
     try { const q = new URLSearchParams(window.location.search).get('step'); return ['details', 'contact', 'location', 'about', 'services', 'highlights'].includes(q) ? q : 'details'; } catch { return 'details'; }
@@ -305,6 +306,17 @@ function ProfileTab({ b, toast }) {
 
           <Sect sec={sec} id="about" icon={FileText} title="About the business" hint="Aim for 600-750 characters. No URLs, phone numbers or promotions."
             action={<Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'ai'} onClick={aiDesc}>Write with AI</Button>}>
+            {suggestion.text && (
+              <div className="mb-2 rounded-lg bg-indigo-50/70 ring-1 ring-indigo-200 px-3 py-2 text-13 text-slate-800">
+                <div className="text-12 font-semibold text-indigo-800">Prepared for the keyword “{suggestion.keyword}”</div>
+                <p className="mt-0.5">{suggestion.text}</p>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  <Button size="sm" variant="primary" disabled={p.description.includes(suggestion.text)} onClick={() => set('description', `${p.description.trim()}${p.description.trim() ? ' ' : ''}${suggestion.text}`.slice(0, 750))}>{p.description.includes(suggestion.text) ? 'Added to the description' : 'Add to the description'}</Button>
+                  {suggestion.service && <Button size="sm" disabled={p.services.some(x => (x.name || '').toLowerCase() === suggestion.service.toLowerCase())} onClick={() => set('services', [...p.services.filter(x => x.name), { name: suggestion.service, price: '', description: '' }])}>{p.services.some(x => (x.name || '').toLowerCase() === suggestion.service.toLowerCase()) ? 'Already a service' : `Add “${suggestion.service}” as a service`}</Button>}
+                  <span className="text-12 text-slate-500 self-center">Add it only if you really offer it. Never put the keyword in the business name.</span>
+                </div>
+              </div>
+            )}
             <textarea rows={6} className={areaCls} value={p.description} onChange={e => set('description', e.target.value.slice(0, 750))} placeholder="What you do, who you serve and what makes you different." />
             <div className="mt-1.5 flex items-center gap-2">
               <div className="flex-1 h-1 rounded-full bg-slate-100 overflow-hidden"><div className={`h-full ${p.description.length >= 600 ? 'bg-emerald-500' : 'bg-indigo-400'}`} style={{ width: `${Math.min(100, p.description.length / 7.5)}%` }} /></div>

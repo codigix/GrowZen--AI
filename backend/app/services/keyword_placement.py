@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -91,11 +91,58 @@ def purposes_for(b: Business, k: Keyword, used: dict[str, Any], planned: list[st
         "meta": {"headline": "Put it in the page's title and description", "text": "Title: " + meta_title + "\nDescription: " + meta_desc,
                  "to": {"kind": "page", "url": meant["url"]} if meant else {"kind": "none"}, "cta": "Open the page" if meant else ""},
         "blog": {"headline": "Write a blog post on it", "text": "Title: " + blog_title + "\nWrite for people first; use the keyword in the title, the first paragraph and one heading.", "to": {"kind": "link", "href": f"/ai-content-generation/blog?keyword={kw}"}, "cta": "Write the post"},
-        "gmb_post": {"headline": "Post about it on Google", "text": f"Post topic: {label}{place}. Say what you offer, show a photo, and end with a call to action (Call now or Book).", "to": {"kind": "link", "href": f"/google-posts?topic={kw}"}, "cta": "Write the post"},
-        "gbp_profile": {"headline": "Mention it in your Google profile", "text": f"Use \"{kw}\" once in the business description, and add it as a service if you really offer it. Never put it in the business name.", "to": {"kind": "link", "href": "/gmb-profile/profile?sub=edit&step=about"}, "cta": "Edit the profile"},
+        "gmb_post": {"headline": "Post about it on Google", "text": f"Post topic: {label}{place}. Say what you offer, show a photo, and end with a call to action (Call now or Book).", "to": {"kind": "link", "href": "/google-posts?topic=" + quote(f"{label}{place}")}, "cta": "Write the post"},
+        "gbp_profile": {"headline": "Mention it in your Google profile", "text": f"Use \"{kw}\" once in the business description, and add it as a service if you really offer it. Never put it in the business name.", "to": {"kind": "link", "href": "/gmb-profile/profile?sub=edit&step=about&kw=" + quote(kw) + "&service=" + quote(label) + "&suggest=" + quote(f"{brand + ' offers ' if brand else 'We offer '}{kw}{place}.")}, "cta": "Edit the profile"},
         "geo": {"headline": "Track it as a question AI assistants are asked", "text": f"Question: {q}", "to": {"kind": "geo"}, "cta": "Ask the AI engines"},
     }
     return [{"key": key, "label": lab, "used": bool(used.get(key)), "planned": key in planned, **out[key]} for key, lab in PURPOSES]
+
+
+def prepared(db: Session, b: Business, keyword: str, purpose: str) -> dict[str, Any]:
+    """The exact text to use a keyword for one purpose, written from the keyword and what the software knows about the business (its name, services, place, phone) and nothing else:
+    aeo (the question and its answer for the page), meta (title and description), website / page (a new page: address, title, heading, description, first paragraph, sections, FAQ),
+    blog (title and outline), gmb_post (the post), gbp_profile (the sentence for the description and the service to add). Every figure and claim is from the business's own profile."""
+    from . import keyword_ai  # noqa: PLC0415
+    kw = " ".join((keyword or "").lower().split())[:120]
+    label = kw[:1].upper() + kw[1:]
+    brand = (b.name or "").strip()
+    where = (b.city or (b.area or "").split(",")[0] or "").strip()
+    place = f" in {where}" if where and where.lower() not in kw.lower() else ""
+    svc = [str((x.get("name") if isinstance(x, dict) else x) or "").strip() for x in (b.services or [])]
+    svc = [x for x in svc if x and x.lower() != kw][:3]
+    phone = (b.phone or "").strip()
+    what = f"{brand} offers {kw}{place}." if brand else f"We offer {kw}{place}."
+    helps = f" We also help with {', '.join(svc[:-1]) + ' and ' + svc[-1] if len(svc) > 1 else svc[0]}." if svc else ""
+    contact = f" Call {phone} or visit us to check availability and prices." if phone else " Contact us to check availability and prices."
+    q = keyword_ai.geo_question(kw)
+    answer = f"{what}{helps}{contact}"
+    title = page_meta._fit(label + place + (" | " + brand if brand else ""), 60)
+    desc = page_meta._fit(label + place + (" at " + brand if brand else "") + "." + contact, 160)
+    h1 = label + place
+    blog_title = label + place + ": what to know before you choose"
+    out: dict[str, Any] = {"keyword": kw, "purpose": purpose, "facts_used": {"name": bool(brand), "place": bool(where), "services": svc, "phone": bool(phone)}}
+    if purpose == "aeo":
+        out["blocks"] = [{"label": "Question", "text": q}, {"label": "Answer (2 to 3 sentences, the keyword in the first)", "text": answer},
+                         {"label": "Mark it up", "text": "Add it to the page as an FAQ and wrap it in FAQ schema (FAQPage with this question and answer)."}]
+    elif purpose == "meta":
+        out["blocks"] = [{"label": "Page title (up to 60 characters)", "text": title}, {"label": "Meta description (up to 160 characters)", "text": desc}]
+    elif purpose in ("website", "page"):
+        out["blocks"] = [{"label": "Address", "text": f"/{_slug_of(kw)}"}, {"label": "Page title", "text": title}, {"label": "Main heading (H1)", "text": h1},
+                         {"label": "Meta description", "text": desc}, {"label": "First paragraph", "text": answer},
+                         {"label": "Sections to write", "text": "\n".join(["What is included", "Prices and how to book", f"Why choose {brand}" if brand else "Why choose us", "Questions people ask"])},
+                         {"label": "FAQ", "text": f"{q}\n{answer}"}]
+    elif purpose == "blog":
+        out["blocks"] = [{"label": "Title", "text": blog_title}, {"label": "Outline", "text": "\n".join([f"What {kw} means", "How to choose", "Prices", f"Why {brand}" if brand else "Why us", "Questions people ask"])}]
+    elif purpose == "gmb_post":
+        post = (f"{label}{place}. " + (f"{brand} offers it" if brand else "We offer it") + (f", with {svc[0]} too" if svc else "") + "." + (f" Call {phone}." if phone else " Call us.") + " Book now.")[:300]
+        out["blocks"] = [{"label": "Post text (up to 300 characters)", "text": post}, {"label": "Button", "text": "Book (or Call now)"}, {"label": "Photo", "text": "A real photo of the item or the shop."}]
+        out["topic"] = f"{label}{place}"[:200]
+    elif purpose == "gbp_profile":
+        out["blocks"] = [{"label": "A sentence for the business description", "text": what + (f" {helps.strip()}" if helps else "")}, {"label": "Service to add", "text": label}]
+        out["warning"] = "Add it only if you really offer it. Never put the keyword in the business name."
+    else:
+        out["blocks"] = [{"label": "Question", "text": q}]
+    return out
 
 
 def _slug_of(text: str) -> str:
