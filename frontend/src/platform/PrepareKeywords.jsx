@@ -117,9 +117,8 @@ function Suggestions({ g, state, set, ways, mine, addMine, edit }) {
   ];
   const chosenHere = all.filter(r => sel(r).on).length;
   return (
-    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Reword with the pencil, then select the ones that become your keywords" pad={false}>
-      <div className="px-4 pt-3 pb-2 text-13 text-slate-600">“{g.keyword}” is only the starting point. Selected keywords appear in Our keywords below, where you set each as primary or secondary. Nothing is saved until you press Add to My Keywords.</div>
-      <div className="px-4 pb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Kind of suggestion">
+    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Pencil to reword, select the ones that become your keywords. Nothing is saved until Add to My Keywords." pad={false}>
+      <div className="px-4 pt-2 pb-1.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Kind of suggestion">
         {[['all', 'All', all.length], ...KINDS.map(([id, l]) => [id, l, counts[id]]).filter(x => x[2] > 0)].map(([id, l, n]) => (
           <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)} className={`h-7 px-3 rounded-full text-12.5 font-medium cursor-pointer ring-1 ring-inset ${kind === id ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className={kind === id ? 'text-indigo-100' : 'text-slate-400'}>{n}</span></button>
         ))}
@@ -253,17 +252,16 @@ function Body({ b }) {
   });
 
   return (
-    <div className="space-y-4">
-      <Card title="1 · Keywords to prepare" subtitle="The keywords you picked in the research. Each one is shown the ways customers word it: as it is, near me and in your target areas.">
-        <div className="flex flex-wrap items-center gap-2">
-          {picked.map(k => <span key={k} className="inline-flex items-center gap-1 h-8 pl-3 pr-1.5 rounded-full bg-indigo-50 text-indigo-700 text-13 font-medium">{k}<button type="button" aria-label={`Remove ${k}`} onClick={() => remove(k)} className="h-5 w-5 rounded-full hover:bg-indigo-100 inline-flex items-center justify-center cursor-pointer"><X size={12} /></button></span>)}
+    <div className="space-y-3">
+      <div className="rounded-xl bg-white ring-1 ring-slate-200 px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <span className="text-12.5 font-semibold text-slate-500 mr-1">Keywords to prepare</span>
+          {picked.map(k => <span key={k} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-indigo-50 text-indigo-700 text-12.5 font-medium">{k}<button type="button" aria-label={`Remove ${k}`} onClick={() => remove(k)} className="h-5 w-5 rounded-full hover:bg-indigo-100 inline-flex items-center justify-center cursor-pointer"><X size={12} /></button></span>)}
           <form onSubmit={e => { e.preventDefault(); addPicked(); }} className="inline-flex items-center gap-2">
-            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Add a keyword, e.g. digital marketing" aria-label="Add a keyword" className="ai-glass-input h-8 w-64 px-3 text-13 rounded" />
+            <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Add a keyword, e.g. digital marketing" aria-label="Add a keyword" className="ai-glass-input h-7 w-56 px-3 text-13 rounded" />
             <Button size="sm" icon={Plus} type="submit" disabled={!typed.trim()}>Add</Button>
           </form>
-        </div>
-        {!picked.length && <p className="mt-3 text-13 text-slate-500">Nothing picked yet. Type a keyword above, or select keywords in the <Link className="text-indigo-600 underline" to="/keyword-management/workspace">Keyword Workspace</Link> or the <Link className="text-indigo-600 underline" to="/keyword-management/magic">Keyword Magic Tool</Link> and choose Prepare.</p>}
-      </Card>
+      </div>
+        {!picked.length && <p className="text-13 text-slate-500 px-1">Nothing picked yet. Type a keyword above, or select keywords in the <Link className="text-indigo-600 underline" to="/keyword-management/workspace">Keyword Workspace</Link> or the <Link className="text-indigo-600 underline" to="/keyword-management/magic">Keyword Magic Tool</Link> and choose Prepare.</p>}
 
       {error && <ErrorNote>{error}</ErrorNote>}
       {picked.length > 0 && !data && !error && <div className="flex items-center gap-2 text-13 text-slate-500 py-6 justify-center"><Loader2 className="animate-spin" size={16} /> Reading real searches from Google Keyword Planner…</div>}
@@ -271,7 +269,7 @@ function Body({ b }) {
 
       {data && (
         <>
-          <div className="text-13 text-slate-500">Target areas: {data.areas.length ? data.areas.join(', ') : 'none set on the project'}. Volumes are Google Keyword Planner's monthly searches for {data.country}. The most searched suggestions are marked as a good first choice; you decide which become your keywords.</div>
+          <div className="text-12 text-slate-500 px-1 -mt-2 truncate" title="Wordings use these places. Volumes are Google Keyword Planner's monthly searches.">Places: {data.areas.length ? data.areas.join(', ') : 'none set on the project'} · searches a month from Keyword Planner, {data.country}</div>
           {data.groups.map(g => <Suggestions key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
 
           <Ours rows={chosen} set={set} edit={edit} />
