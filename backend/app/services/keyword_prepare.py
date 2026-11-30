@@ -47,11 +47,39 @@ def _saved(db: Session, b: Business) -> set[str]:
     return {_norm(k) for k in db.scalars(select(Keyword.keyword).where(Keyword.business_id == b.id))}
 
 
+def related(db: Session, b: Business, seed: str, limit: int = 30) -> dict[str, Any]:
+    """Searches around a picked keyword, from Keyword Planner, to choose the primary and secondary keywords from: on topic for the business (no other brand, service or place), not already saved,
+    sharing a word with the picked keyword, the ones with the most searches first. The picked keyword is only the starting point: any of these can be the primary."""
+    p = _norm(seed).replace(NEAR, "").strip()
+    try:
+        ideas = ads.keyword_ideas([p], limit=300, geo_target=ads.geo_target_for(market.serp_country(b)))
+    except ads.GoogleAdsError as exc:
+        return {"rows": [], "note": "Google Ads did not answer: " + str(exc)[:160]}
+    except Exception as exc:  # noqa: BLE001 -- Planner not set up
+        return {"rows": [], "note": f"Keyword Planner is not available: {str(exc)[:160]}"}
+    saved = _saved(db, b)
+    names = [_norm(i.get("keyword") or "") for i in ideas]
+    junk = keyword_quality.check_all(b, [n for n in names if n])
+    words = {w for w in p.split() if len(w) >= 3}
+    rows = []
+    for i, n in zip(ideas, names):
+        vol = i.get("avg_monthly_searches") or 0
+        if not n or n == p or n in saved or n in junk or not vol or len(set(n.split())) < len(n.split()) or (words and not words & set(n.split())):
+            continue
+        rows.append({"keyword": n, "form": "idea", "volume": vol, "cpc": i.get("high_top_of_page_bid"), "competition": i.get("competition"), "difficulty": i.get("competition_index"), "saved": False})
+    rows.sort(key=lambda r: -(r["volume"] or 0))
+    return {"rows": rows[:limit], "note": None}
+
 def prepare(db: Session, b: Business, keywords: list[str], areas: list[str] | None = None) -> dict[str, Any]:
     """Every picked keyword with its variants and the real Planner figures. The variant with the most searches among the local ones is suggested as primary."""
     areas = list({_norm(a): a for a in (areas if areas is not None else market.places(b)) if a}.values())[:5]
     picked = list(dict.fromkeys(_norm(k) for k in keywords if _norm(k)))[:12]
     groups = [{"keyword": k, "rows": variants(k, areas)} for k in picked]
+    for g in groups[:6]:  # the related searches of the first few picked keywords (one Planner read each)
+        rel = related(db, b, g["keyword"])
+        g["ideas"], g["ideas_note"] = rel["rows"], rel["note"]
+    for g in groups[6:]:
+        g["ideas"], g["ideas_note"] = [], None
     phrases = [r["keyword"] for g in groups for r in g["rows"]]
     found, reason = keyword_metrics.lookup(phrases, market.serp_country(b))
     saved = _saved(db, b)
@@ -68,10 +96,14 @@ def prepare(db: Session, b: Business, keywords: list[str], areas: list[str] | No
             m = found.get(r["keyword"]) or {}
             r.update({"volume": m.get("volume"), "cpc": m.get("cpc"), "competition": m.get("competition"), "difficulty": m.get("difficulty"),
                       "intent": intent_of(r["keyword"]), "saved": r["keyword"] in saved, "competitors": rivals.get(merge_key(r["keyword"]), [])})
+        from .providers.base import intent_of as _intent  # noqa: PLC0415
+        for r in g["ideas"]:
+            r.update({"intent": _intent(r["keyword"]), "competitors": rivals.get(merge_key(r["keyword"]), [])})
         local = [r for r in g["rows"] if r["form"] != "base"]
         pool = local or g["rows"]
-        best = max(pool, key=lambda r: (r.get("volume") or 0, r["form"] == "area"))
-        for r in g["rows"]:
+        everything = [*pool, *g["ideas"]]  # the picked keyword is only a suggestion: the primary is the best of its wordings and of the related searches
+        best = max(everything, key=lambda r: (r.get("volume") or 0, r["form"] == "area"))
+        for r in [*g["rows"], *g["ideas"]]:
             r["role"] = "primary" if r is best else "secondary"
             r["priority"] = "High" if r is best else "Medium"
     return {"groups": groups, "areas": areas, "metrics_note": reason if not found else None, "country": market.serp_country(b)}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast } from './SeoUi';
@@ -20,36 +20,41 @@ function Seg({ value, onChange, options, label }) {
 
 /** Rows of one picked keyword: pick which ones to keep, make one primary, set priority. */
 function Group({ g, state, set }) {
+  const head = (
+    <thead>
+      <tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70">
+        <th className="px-4 py-2 w-8" /><th className="px-3 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">Kind</th>
+        <th className="px-3 py-2 ">Searches / mo</th><th className="px-3 py-2 ">Index</th><th className="px-3 py-2 ">CPC</th>
+        <th className="px-3 py-2 text-left">Competitors</th><th className="px-3 py-2 text-left">Role</th><th className="px-3 py-2 text-left">Priority</th>
+      </tr>
+    </thead>
+  );
+  const row = (r) => {
+    const s = state[r.keyword] || {};
+    return (
+      <tr key={r.keyword} className={s.on ? 'bg-indigo-50/40' : ''}>
+        <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
+        <td className="px-3 py-2 font-medium text-slate-900">{r.keyword} {r.saved && <Badge tone="green">In My Keywords</Badge>}</td>
+        <td className="px-3 py-2 text-slate-500">{FORM[r.form] || 'Related'}</td>
+        <td className="px-3 py-2  tabular-nums">{r.volume == null ? '—' : r.volume === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : num(r.volume)}</td>
+        <td className="px-3 py-2  tabular-nums">{r.difficulty ?? '—'}</td>
+        <td className="px-3 py-2  tabular-nums">{r.cpc ? `₹${r.cpc}` : '—'}</td>
+        <td className="px-3 py-2 text-12 text-slate-500">{r.competitors?.length ? <span title="Competitors found with this keyword in your workspace">{r.competitors.join(', ')}</span> : '—'}</td>
+        <td className="px-3 py-2"><Seg label="Role" value={s.role} onChange={v => set(r.keyword, { role: v, on: true })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /></td>
+        <td className="px-3 py-2"><Seg label="Priority" value={s.priority} onChange={v => set(r.keyword, { priority: v, on: true })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /></td>
+      </tr>
+    );
+  };
   return (
-    <Card title={g.keyword} subtitle="Pick the wordings people really search, then choose the primary one" pad={false}>
+    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Pick the primary keyword and the secondary ones" pad={false}>
+      <div className="px-4 pt-3 pb-2 text-13 text-slate-600">“{g.keyword}” is only the starting point. Choose your primary keyword from the wordings and the related searches below, and mark the others you want as secondary. Nothing is saved until you press Add to My Keywords.</div>
       <div className="overflow-x-auto">
-        <table className="w-full text-13">
-          <thead>
-            <tr className="text-12 uppercase tracking-wide text-slate-500 bg-slate-50/70">
-              <th className="px-4 py-2 w-8" /><th className="px-3 py-2 text-left">Keyword</th><th className="px-3 py-2 text-left">Kind</th>
-              <th className="px-3 py-2 ">Searches / mo</th><th className="px-3 py-2 ">Index</th><th className="px-3 py-2 ">CPC</th>
-              <th className="px-3 py-2 text-left">Competitors</th><th className="px-3 py-2 text-left">Role</th><th className="px-3 py-2 text-left">Priority</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {g.rows.map(r => {
-              const s = state[r.keyword] || {};
-              return (
-                <tr key={r.keyword} className={s.on ? 'bg-indigo-50/40' : ''}>
-                  <td className="px-4 py-2"><input type="checkbox" aria-label={`Keep ${r.keyword}`} checked={!!s.on} disabled={r.saved} onChange={e => set(r.keyword, { on: e.target.checked })} className="h-4 w-4 accent-indigo-600 cursor-pointer" /></td>
-                  <td className="px-3 py-2 font-medium text-slate-900">{r.keyword} {r.saved && <Badge tone="green">In My Keywords</Badge>}</td>
-                  <td className="px-3 py-2 text-slate-500">{FORM[r.form]}</td>
-                  <td className="px-3 py-2  tabular-nums">{r.volume == null ? '—' : r.volume === 0 ? <span className="text-slate-400" title="Google has no measured searches for this exact wording">0</span> : num(r.volume)}</td>
-                  <td className="px-3 py-2  tabular-nums">{r.difficulty ?? '—'}</td>
-                  <td className="px-3 py-2  tabular-nums">{r.cpc ? `₹${r.cpc}` : '—'}</td>
-                  <td className="px-3 py-2 text-12 text-slate-500">{r.competitors?.length ? <span title="Competitors found with this keyword in your workspace">{r.competitors.join(', ')}</span> : '—'}</td>
-                  <td className="px-3 py-2"><Seg label="Role" value={s.role} onChange={v => set(r.keyword, { role: v, on: true })} options={[['primary', 'Primary', 'bg-indigo-600 text-white'], ['secondary', 'Secondary', 'bg-slate-700 text-white']]} /></td>
-                  <td className="px-3 py-2"><Seg label="Priority" value={s.priority} onChange={v => set(r.keyword, { priority: v, on: true })} options={PRIO.map(p => [p, p, p === 'High' ? 'bg-rose-600 text-white' : p === 'Medium' ? 'bg-amber-500 text-white' : 'bg-slate-500 text-white'])} /></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="px-4 py-1.5 text-12 font-semibold text-slate-500 bg-slate-50/70">How people word it</div>
+        <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{g.rows.map(row)}</tbody></table>
+        <div className="px-4 py-1.5 mt-1 text-12 font-semibold text-slate-500 bg-slate-50/70">Related searches from Google Keyword Planner{g.ideas?.length ? ` (${g.ideas.length})` : ''}</div>
+        {g.ideas_note && <p className="px-4 py-3 text-13 text-amber-800">{g.ideas_note}</p>}
+        {!g.ideas_note && !g.ideas?.length && <p className="px-4 py-3 text-13 text-slate-500">Planner has no further on-topic searches around this keyword.</p>}
+        {g.ideas?.length > 0 && <table className="w-full text-13">{head}<tbody className="divide-y divide-slate-100">{g.ideas.map(row)}</tbody></table>}
       </div>
     </Card>
   );
@@ -76,7 +81,7 @@ function Body({ b }) {
         if (!live) return;
         setData(d);
         const st = {};
-        d.groups.forEach(g => g.rows.forEach(r => { st[r.keyword] = { on: !r.saved && (r.role === 'primary' || (r.volume || 0) > 0 && r.form !== 'base'), role: r.role, priority: r.priority, origin: g.keyword }; }));
+        d.groups.forEach(g => [...g.rows, ...(g.ideas || [])].forEach(r => { st[r.keyword] = { on: !r.saved && (r.role === 'primary' || (r.volume || 0) > 0 && r.form !== 'base'), role: r.role, priority: r.priority, origin: g.keyword }; }));
         setState(st);
       })
       .catch(e => live && setError(e.message || String(e)));
@@ -87,25 +92,16 @@ function Body({ b }) {
   const addPicked = () => { const list = [...new Set([...picked, ...typed.split(/[,\n|]/).map(x => x.trim()).filter(Boolean)])].slice(0, 12); setTyped(''); setSp({ k: list.join('|') }); };
   const remove = (k) => setSp({ k: picked.filter(x => x !== k).join('|') });
 
-  const primaries = data ? data.groups.flatMap(g => g.rows).filter(r => state[r.keyword]?.on && state[r.keyword]?.role === 'primary') : [];
+  const primaries = data ? data.groups.flatMap(g => [...g.rows, ...(g.ideas || [])]).filter(r => state[r.keyword]?.on && state[r.keyword]?.role === 'primary') : [];
   const askSecondary = (p) => run(`sec:${p}`, async () => {
     const r = await api(`/businesses/${b.id}/keyword-workspace/secondary`, { method: 'POST', body: { primary: p }, timeout: 120000 });
     setSec(s => ({ ...s, [p]: r }));
   });
-  // the secondary keywords around each primary keyword are looked up by themselves (once for each), so the suggestions for the chosen keyword are there without pressing anything
-  const askedSec = useRef(new Set());
-  useEffect(() => {
-    for (const r of primaries.slice(0, 4)) {
-      if (askedSec.current.has(r.keyword) || sec[r.keyword]) continue;
-      askedSec.current.add(r.keyword);
-      askSecondary(r.keyword);
-    }
-  }, [primaries.map(r => r.keyword).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   const addSecondary = (p, k) => set(k.keyword, { on: true, role: 'secondary', priority: 'Medium', origin: p, extra: k });
 
   const chosen = useMemo(() => {
     const out = [];
-    if (data) data.groups.forEach(g => g.rows.forEach(r => { const s = state[r.keyword]; if (s?.on && !r.saved) out.push({ ...r, ...s }); }));
+    if (data) data.groups.forEach(g => [...g.rows, ...(g.ideas || [])].forEach(r => { const s = state[r.keyword]; if (s?.on && !r.saved && !out.some(o => o.keyword === r.keyword)) out.push({ ...r, ...s }); }));
     Object.values(sec).forEach(x => (x.rows || []).forEach(r => { const s = state[r.keyword]; if (s?.on && s.extra && !out.some(o => o.keyword === r.keyword)) out.push({ ...r, ...s }); }));
     return out;
   }, [data, state, sec]);

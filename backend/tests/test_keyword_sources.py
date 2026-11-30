@@ -83,3 +83,21 @@ def test_prepare_variants_skip_a_street_address_used_as_an_area():
     from app.services import keyword_prepare as kp
     rows = kp.variants("fashion cloth", ["RK'z Makeup studio kesnand road kaleodha wagholi pune", "Pune", "Wakad", "Plot 12 Baner"])
     assert [r["keyword"] for r in rows] == ["fashion cloth", "fashion cloth near me", "fashion cloth in pune", "fashion cloth in wakad"]
+
+
+def test_prepare_offers_related_searches_to_choose_the_primary_from(client, monkeypatch):
+    from app.services import keyword_metrics, keyword_prepare as kp
+    bid = client.post("/api/v1/businesses", json={"name": "Prep Co", "website": "https://prep.example", "city": "Pune"}).json()["id"]
+    monkeypatch.setattr(kp.ads, "geo_target_for", lambda c: None)
+    monkeypatch.setattr(kp.ads, "keyword_ideas", lambda seeds, limit=300, geo_target=None: [
+        {"keyword": "fashion clothes for women", "avg_monthly_searches": 9000, "high_top_of_page_bid": 12, "competition": "LOW", "competition_index": 20},
+        {"keyword": "fashion cloth shop", "avg_monthly_searches": 1200, "high_top_of_page_bid": 8, "competition": "LOW", "competition_index": 15},
+        {"keyword": "weather today", "avg_monthly_searches": 500000, "high_top_of_page_bid": 0, "competition": "LOW", "competition_index": 1},  # shares no word with the picked keyword
+        {"keyword": "fashion cloth", "avg_monthly_searches": 800, "high_top_of_page_bid": 5, "competition": "LOW", "competition_index": 10},  # the picked keyword itself
+    ])
+    monkeypatch.setattr(keyword_metrics, "lookup", lambda words, country=None: ({w: {"volume": 800 if w == "fashion cloth" else 100, "cpc": 3, "competition": "LOW", "difficulty": 9} for w in words}, None))
+    out = client.post(f"/api/v1/businesses/{bid}/keyword-workspace/prepare", json={"keywords": ["fashion cloth"]}).json()
+    g = out["groups"][0]
+    assert [r["keyword"] for r in g["ideas"]] == ["fashion clothes for women", "fashion cloth shop"]  # related, on topic, most searched first
+    roles = {r["keyword"]: r["role"] for r in [*g["rows"], *g["ideas"]]}
+    assert roles["fashion clothes for women"] == "primary" and sum(1 for v in roles.values() if v == "primary") == 1  # the picked keyword is a suggestion: the best of all is the primary
