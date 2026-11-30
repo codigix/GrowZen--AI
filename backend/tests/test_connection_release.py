@@ -148,7 +148,7 @@ def test_keyword_difficulty_does_not_hold_a_connection_while_google_and_apify_an
     monkeypatch.setattr(kd, "score", seen.record({"score": 40}))
     assert client.post(f"/api/v1/businesses/{bid}/seo/keyword-difficulty", json={"keyword": "dentist pune"}).status_code == 200
     r = client.post(f"/api/v1/businesses/{bid}/seo/keyword-difficulty/batch", json={"keywords": ["dentist pune", "implants pune"]})
-    assert r.status_code == 200 and len(seen.counts) == 3 and held(seen) == 0
+    assert r.status_code == 200 and len(seen.counts) == 2 and held(seen) == 0  # "dentist pune" was kept by the first call, so the batch only reads "implants pune" from the outside
 
 
 def test_keyword_overview_keeps_its_answer_and_holds_no_connection_during_the_ads_calls(client, bid, seen, monkeypatch):
