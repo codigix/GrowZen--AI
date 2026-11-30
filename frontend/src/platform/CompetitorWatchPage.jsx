@@ -47,7 +47,6 @@ function Body({ b }) {
   usePoll(() => w.reload(true), running, 3000);
   const start = () => run('run', async () => { await api(`${base}/run`, { method: 'POST' }); toast('Visiting your competitors now'); setTimeout(() => w.reload(true), 800); });
   const leaveOut = (c) => run(`out${c.id}`, async () => { await api(`/competitors/${c.id}`, { method: 'PATCH', body: { selected: false } }); toast(`${c.name} left out of the watch`); w.reload(true); });
-  const follow = (c) => run(`in${c.id}`, async () => { await api(`/competitors/${c.id}`, { method: 'PATCH', body: { selected: true } }); toast(`${c.name} is now followed in the watch`); w.reload(true); });
   const toggle = (enabled) => run('cfg', async () => { await api(base, { method: 'PUT', body: { enabled } }); w.reload(true); });
   if (!d) return <SkCard title="Weekly competitor watch" subtitle="Each week we visit your competitors' websites and tell you what is new, what changed and what disappeared"><SkList rows={4} /></SkCard>;
   const none = d.competitors.length === 0;
@@ -76,19 +75,6 @@ function Body({ b }) {
         )}
       </div>
 
-      {d.not_chosen?.length > 0 && (
-        <Card className="mb-4" title={none ? 'Choose the competitors to watch' : 'Found, not followed yet'} subtitle={none ? 'These were found for your project. Tick the ones that really compete with you: the watch visits only the ones you choose.' : 'Found by the research or on Google Maps. Follow one to have the weekly watch visit it.'}>
-          <ul className="divide-y divide-gray-100">
-            {d.not_chosen.map(c => (
-              <li key={c.id} className="py-2 flex items-center gap-3">
-                <input type="checkbox" aria-label={`Follow ${c.name} in the watch`} checked={false} disabled={busy === `in${c.id}`} onChange={() => follow(c)} className="h-4 w-4 accent-indigo-600 cursor-pointer" />
-                <div className="min-w-0 flex-1"><div className="font-medium text-gray-900 truncate">{c.name}</div>{c.website && <a href={c.website} target="_blank" rel="noreferrer noopener nofollow" className="text-12 text-indigo-600 hover:underline truncate block">{c.website.replace(/^https?:\/\/(www\.)?/, '')}</a>}</div>
-                <Button size="sm" busy={busy === `in${c.id}`} onClick={() => follow(c)}>Follow</Button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
       {!none && (
         <Card className="mb-4" title="Competitors you chose" subtitle="Chosen in Competitor Research. The watch follows these."
           action={<span className="flex items-center gap-3"><Button size="sm" icon={Download} onClick={exportCompetitors}>Export CSV</Button><Link to="/competitor-finder?tab=competitors" className="text-12.5 font-semibold text-indigo-700 hover:underline">Change the choice →</Link></span>}>
