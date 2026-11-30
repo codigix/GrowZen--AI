@@ -3,6 +3,7 @@ import ReportFilterBar from './ReportFilterBar';
 import { StepBar } from './JourneyBar';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import KeywordSteps from './KeywordSteps';
 import { TAB_BASES, HIDE_STRIP, LIST_BASES } from './tabPages';
 import {
   ChevronDown, Check, X, Loader2, AlertTriangle, AlertCircle, CheckCircle2, Info, MapPin,
@@ -299,6 +300,7 @@ const NoBusinesses = ({ onCreated }) => {
 export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null }) => {
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
+  const { pathname } = useLocation();
 
   let body;
   if (error && !list) body = <BackendDown error={error} onRetry={refresh} />;
@@ -333,6 +335,8 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
           </div>
           {step && business && !error && <StepBar bid={business.id} step={step} />}
         </div>
+        {/* the keyword process, on the Keywords pages only */}
+        {business && !error && pathname.startsWith('/keyword-management') && <KeywordSteps b={business} />}
         {body}
       </div>
     </div>
