@@ -397,6 +397,7 @@ class OverviewIn(BaseModel):
     places: list[str] = Field(default_factory=list, max_length=5)  # target areas inside the country, any number up to five; empty = the whole country
     lite: bool = False  # only the ideas and the keyword's own figures: the country list and the world volume (the slowest parts) are left out
     country: str | None = Field(default=None, min_length=2, max_length=2)  # a country code; empty = the project's own
+    refresh: bool = False  # read it again from the outside services (Update metrics); otherwise the kept report is shown
 
 
 _COUNTRY_NAMES = {"IN": "India", "US": "United States", "GB": "United Kingdom", "AU": "Australia", "CA": "Canada", "AE": "United Arab Emirates", "SG": "Singapore", "DE": "Germany", "FR": "France",
@@ -534,6 +535,7 @@ class DifficultyIn(BaseModel):
     place: str | None = Field(default=None, max_length=120)
     places: list[str] = Field(default_factory=list, max_length=5)  # target areas: the results are read as Google shows them in the first one; the searches are added over all of them
     volume: int | None = None
+    refresh: bool = False  # read it again from the outside services (Update metrics); otherwise the kept report is shown
 
 
 class UrlIn(BaseModel):
@@ -616,14 +618,21 @@ def keyword_difficulty_batch(body: BatchIn, b: Business = Depends(get_business),
     from app.services.fanout import ThreadPoolExecutor  # noqa: PLC0415
 
     from ..services import keyword_difficulty as kd  # noqa: PLC0415
-    release_connection(db)  # nothing more is read from the database: the connection is not held while Google, Apify and Moz are asked
+    from ..services import report_cache  # noqa: PLC0415
     country = (body.country or "").upper() or market.serp_country(b)
-    location, geo = _place_geo(b, country, _wanted(body))
+    places = _wanted(body)
+    kept = {k: report_cache.get(db, b.id, "difficulty", k, country, places) for k in body.keywords}  # reports read before are shown from the database
+    release_connection(db)  # nothing more is read from the database: the connection is not held while Google, Apify and Moz are asked
+    location, geo = _place_geo(b, country, places)
 
     def one(k: str) -> dict:
+        if kept.get(k) is not None and kept[k].get("score") is not None:
+            return {"keyword": k, "score": kept[k]["score"], "from_saved": True}
         word = " ".join(k.lower().split())
         try:
             r = kd.score(word, country, use_cache=True, location=location, geo=geo)
+            if r.get("score") is not None:
+                report_cache.put(b.id, "difficulty", k, country, places, r)
             return {"keyword": k, "score": r.get("score")}
         except Exception as exc:  # noqa: BLE001 -- one keyword failing must not lose the others
             return {"keyword": k, "score": None, "error": str(exc)[:120]}
@@ -633,6 +642,21 @@ def keyword_difficulty_batch(body: BatchIn, b: Business = Depends(get_business),
 
 @router.post("/keyword-difficulty")
 def keyword_difficulty(body: DifficultyIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The SEO difficulty report of one keyword. Read once from Google and the authority services and kept: it is shown from the database until Update metrics asks for a fresh read."""
+    from ..services import report_cache  # noqa: PLC0415
+    country = (body.country or "").upper() or market.serp_country(b)
+    places = _wanted(body)
+    if not body.refresh:
+        kept = report_cache.get(db, b.id, "difficulty", body.keyword, country, places)
+        if kept is not None:
+            return kept
+    out = _difficulty_live(body, b, db)
+    if isinstance(out, dict) and out.get("score") is not None:
+        report_cache.put(b.id, "difficulty", body.keyword, country, places, out)
+    return out
+
+
+def _difficulty_live(body: DifficultyIn, b: Business, db: Session):
     """The SEO difficulty of one keyword from the real top 10 of Google: Domain Authority, Page Authority and referring domains of those sites, the SERP features, with the top 10, People also ask,
     related searches and ads of that results page."""
     from ..services import keyword_difficulty as kd  # noqa: PLC0415
@@ -647,6 +671,25 @@ def keyword_difficulty(body: DifficultyIn, b: Business = Depends(get_business), 
 
 @router.post("/keyword-overview")
 def keyword_overview(body: OverviewIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The keyword overview. Read once from Keyword Planner and kept: shown from the database until Update metrics asks for a fresh read. Where the business stands is always current."""
+    from ..services import report_cache  # noqa: PLC0415
+    country = (body.country or "").upper() or market.serp_country(b)
+    places = _wanted(body)
+    kw = " ".join(body.keyword.lower().split())
+    if not body.refresh:
+        kept = report_cache.get(db, b.id, "overview", f"{kw}|{int(body.lite)}", country, places)
+        if kept is not None:
+            saved = db.scalar(select(Keyword).where(Keyword.business_id == b.id, Keyword.keyword == kw))
+            if saved is not None and isinstance(kept.get("you"), dict):  # the rank of the project is not part of what is kept: it is read fresh from the database
+                kept["you"] = {**kept["you"], "tracked": bool(saved.tracked), "rank": saved.rank, "prev_rank": saved.prev_rank, "checked_at": saved.rank_checked_at, "target_url": saved.target_url}
+            return kept
+    out = _overview_live(body, b, db)
+    if isinstance(out, dict):
+        report_cache.put(b.id, "overview", f"{kw}|{int(body.lite)}", country, places, out)
+    return out
+
+
+def _overview_live(body: OverviewIn, b: Business, db: Session):
     """One keyword from the Google Ads Keyword Planner: monthly searches and the 12-month trend, competition, the bid range and related ideas, for the business's country.
     Where the business stands comes from its saved keyword (its last rank check). The Planner has no results page, so no top 10 / Maps pack is shown here."""
     from ..services import google_ads_client as ads  # noqa: PLC0415

@@ -218,6 +218,21 @@ class Competitor(TimestampMixin, Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when these figures were last refreshed
 
 
+class KeywordReport(Base):
+    """A keyword report read once from the outside services (Keyword Planner, the Google results page, authority figures) and kept, so it is shown again from here and only read again when the
+    person asks (Update metrics). One row per project, kind (overview | difficulty), keyword, country and set of places."""
+    __tablename__ = "keyword_reports"
+    __table_args__ = (UniqueConstraint("business_id", "kind", "keyword", "country", "places"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    keyword: Mapped[str] = mapped_column(String(255))
+    country: Mapped[str] = mapped_column(String(2), default="")
+    places: Mapped[str] = mapped_column(String(255), default="")
+    payload: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CompetitorAnalysisRun(Base):
     """One analysis of one competitor domain. A new run is added on every refresh and the older ones stay, so the history of a competitor is never overwritten."""
     __tablename__ = "competitor_analysis_runs"

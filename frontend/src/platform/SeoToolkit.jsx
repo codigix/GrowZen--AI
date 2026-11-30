@@ -417,9 +417,9 @@ function KeywordOverview({ b }) {
   const rerun = (names, c) => { if (data || q.trim().length > 1) go(data?.keyword ?? q, names, c); };
   const changeCountry = (c) => { setCountry(c); setChosen([]); rerun([], c || home); };
   const [period, setPeriod] = useState('12'); // time filter: the last 12, 6 or 3 months, or one month
-  const go = (k, pl, c) => run('go', async () => {
+  const go = (k, pl, c, refresh = false) => run('go', async () => {
     const kw = (k ?? q).trim(); setQ(kw); navigate({ search: new URLSearchParams({ ...Object.fromEntries(params), q: kw }).toString() }, { replace: true }); // the keyword stays in the address, so the other tab of the page opens on it
-    setData(null); const pls = pl ?? namesOf(chosen); startKd(kw, (c ?? activeCountry) || '', pls, k === undefined); setKdMap({}); kdBatch.current += 1; setData(await api(`/businesses/${b.id}/seo/keyword-overview`, { method: 'POST', body: { keyword: kw, places: pls, country: (c ?? activeCountry) || null }, timeout: 120000 }));
+    setData(null); const pls = pl ?? namesOf(chosen); startKd(kw, (c ?? activeCountry) || '', pls, k === undefined, refresh); setKdMap({}); kdBatch.current += 1; setData(await api(`/businesses/${b.id}/seo/keyword-overview`, { method: 'POST', body: { keyword: kw, places: pls, country: (c ?? activeCountry) || null, refresh }, timeout: 120000 }));
   });
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -446,13 +446,13 @@ function KeywordOverview({ b }) {
   const kdRun = useRef(0);
   const kdFor = useRef('');
   // read together with the overview (not after it); the results are read as Google shows them in the chosen place, so a new place reads them again, a new period does not
-  const startKd = (kw, c, pl, force) => {
+  const startKd = (kw, c, pl, force, refresh = false) => {
     const key = `${kw}|${c}|${pl.join('|')}`;
     if (!force && kdFor.current === key) return;
     kdFor.current = key;
     const mine = ++kdRun.current;
     setKd({ state: 'loading' });
-    api(`/businesses/${b.id}/seo/keyword-difficulty`, { method: 'POST', body: { keyword: kw, country: c || null, places: pl }, timeout: 330000 })
+    api(`/businesses/${b.id}/seo/keyword-difficulty`, { method: 'POST', body: { keyword: kw, country: c || null, places: pl, refresh }, timeout: 330000 })
       .then(r => { if (kdRun.current === mine) setKd({ state: 'ready', ...r }); }).catch(e => { if (kdRun.current === mine) setKd({ state: 'error', message: e.message || 'Google results could not be read.' }); });
   };
   const exportPdf = async () => {
@@ -616,9 +616,9 @@ function KeywordOverview({ b }) {
           <div className="flex flex-wrap items-center gap-3 rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3">
             <KeyRound size={16} className="text-indigo-500" />
             <div className="mr-auto min-w-0"><div className="text-16 font-semibold text-slate-900 truncate">{data.keyword}</div>
-              <div className="text-12 text-slate-500">{data.place ? `Figures for ${data.place}` : data.country ? `Figures for ${data.country}` : 'Figures for your country'} · Google Ads Keyword Planner · {data.you.rank ? `you rank #${data.you.rank}` : data.you.tracked ? 'tracked, not ranking yet' : 'not tracked yet'}</div></div>
+              <div className="text-12 text-slate-500">{data.place ? `Figures for ${data.place}` : data.country ? `Figures for ${data.country}` : 'Figures for your country'} · Google Ads Keyword Planner{data.saved_at ? ` · saved ${new Date(data.saved_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, shown from our database` : ''} · {data.you.rank ? `you rank #${data.you.rank}` : data.you.tracked ? 'tracked, not ranking yet' : 'not tracked yet'}</div></div>
             <div className="flex flex-wrap gap-1.5" aria-label="Search intent">{[...new Set([data.intent, ...(kd?.state === 'ready' ? [['commercial', kd.intent?.commercial], ['transactional', kd.intent?.transactional]].filter(([, v]) => v >= 50).map(([k]) => k) : [])])].filter(Boolean).map(k => <span key={k} className="rounded-full bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-3 py-1 text-12.5 font-semibold">{k[0].toUpperCase() + k.slice(1)}</span>)}</div>
-            <Button size="sm" icon={RefreshCw} busy={busy === 'go'} onClick={() => go()} title="Read everything again, fresh from Google">Update metrics</Button>
+            <Button size="sm" icon={RefreshCw} busy={busy === 'go'} onClick={() => go(undefined, undefined, undefined, true)} title={data?.saved_at ? `Saved ${new Date(data.saved_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}. Press to read everything again from Google and save it` : 'Read everything again, fresh from Google'}>Update metrics</Button>
             <Button size="sm" icon={Download} onClick={exportPdf}>Export PDF</Button>
             {!isTracked(data.keyword) && <Button size="sm" icon={Plus} busy={busy === `t${data.keyword}`} onClick={() => track(data.keyword)}>Track</Button>}
           </div>
