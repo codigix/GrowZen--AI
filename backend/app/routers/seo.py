@@ -664,7 +664,7 @@ def _difficulty_live(body: DifficultyIn, b: Business, db: Session):
     country = (body.country or "").upper() or market.serp_country(b)
     location, geo = _place_geo(b, country, _wanted(body))
     try:
-        return kd.score(" ".join(body.keyword.lower().split()), country, body.volume, location=location, geo=geo, domain=(urlparse(b.website or "").hostname or "") if b.website else None)
+        return kd.score(" ".join(body.keyword.lower().split()), country, body.volume, location=location, geo=geo, domain=(urlparse(b.website or "").hostname or "") if b.website else None, fresh=body.refresh)
     except kd.DifficultyError as exc:
         raise HTTPException(502, str(exc)) from exc
 

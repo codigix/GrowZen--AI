@@ -218,6 +218,19 @@ class Competitor(TimestampMixin, Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when these figures were last refreshed
 
 
+class KdReport(Base):
+    """The SEO difficulty report of a keyword (the top 10 on Google with their authority), read once and kept for every project: the same keyword in the same country and place gives the same page,
+    so it is paid for once, not once per project and per press. Read again only when asked (Update metrics) or when older than the keeping period."""
+    __tablename__ = "kd_reports"
+    __table_args__ = (UniqueConstraint("keyword", "country", "place"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    keyword: Mapped[str] = mapped_column(String(255))
+    country: Mapped[str] = mapped_column(String(2), default="")
+    place: Mapped[str] = mapped_column(String(255), default="")
+    payload: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class KeywordReport(Base):
     """A keyword report read once from the outside services (Keyword Planner, the Google results page, authority figures) and kept, so it is shown again from here and only read again when the
     person asks (Update metrics). One row per project, kind (overview | difficulty), keyword, country and set of places."""

@@ -228,6 +228,8 @@ app.include_router(ga4_by_email.router, prefix=settings.api_prefix)
 
 from .routers.site_authority import router as site_authority_router  # noqa: E402
 app.include_router(site_authority_router, prefix=settings.api_prefix)
+from .routers.apify_usage import router as apify_usage_router  # noqa: E402
+app.include_router(apify_usage_router, prefix=settings.api_prefix)
 
 # Keyword Explorer endpoints (/api/keywords)
 # Signed-in users only: it calls external suggestion engines on our server's behalf, so it must not be open to the internet.

@@ -9,7 +9,7 @@ def _biz(client):
 def test_the_difficulty_report_is_read_once_kept_and_read_again_only_on_refresh(client, monkeypatch):
     calls = []
 
-    def score(keyword, country, volume=None, use_cache=False, location=None, geo=None, domain=None):
+    def score(keyword, country, volume=None, use_cache=False, location=None, geo=None, domain=None, fresh=False):
         calls.append(keyword)
         return {"score": 40 + len(calls), "keyword": keyword, "top10": [{"url": "https://a.example"}]}
     monkeypatch.setattr(kd, "score", score)
@@ -44,3 +44,32 @@ def test_the_overview_is_read_once_kept_and_the_projects_rank_stays_current(clie
     assert b["from_saved"] is True and len(calls) == 1
     client.post(url, json={"keyword": "fashion cloth near me", "lite": True, "refresh": True})
     assert len(calls) == 2
+
+
+def test_a_keyword_difficulty_is_paid_for_once_for_every_project_and_read_again_only_when_fresh(client, monkeypatch):
+    live = []
+
+    def fake_live(keyword, country, volume, use_cache, location, geo, domain):
+        live.append(keyword)
+        return {"score": 30 + len(live), "keyword": keyword, "top10": []}
+    monkeypatch.setattr(kd, "_score_live", fake_live)
+    a = kd.score("saree rental", "IN")
+    b = kd.score(" Saree  Rental ", "in")  # the same keyword, written differently: from the store, for any project
+    assert a["score"] == 31 and b["score"] == 31 and b["from_saved"] is True and len(live) == 1
+    assert kd.score("saree rental", "IN", fresh=True)["score"] == 32 and len(live) == 2  # Update metrics reads it again
+    assert kd.score("saree rental", "IN")["score"] == 32  # and that is what is kept now
+    kd.score("saree rental", "IN", location="Pune")  # another place is another report
+    assert len(live) == 3
+
+
+def test_apify_usage_is_summed_by_area(client):
+    from app.db import SessionLocal
+    from app.services import apify_usage
+    apify_usage.log_call("apify_serp", "saree rental", True, "lofo")
+    apify_usage.log_call("apify_serp", "saree rental", True, "badger")
+    apify_usage.log_call("apify_moz", "a.com", False, "HTTP 403")
+    db = SessionLocal()
+    out = apify_usage.summary(db, 7)
+    db.close()
+    by = {x["provider"]: x for x in out["areas"]}
+    assert by["apify_serp"]["calls"] >= 2 and by["apify_moz"]["failed"] >= 1 and out["estimated_usd"] > 0

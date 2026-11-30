@@ -85,7 +85,7 @@ DEFAULTS: dict[str, Any] = {
     "max_retries": 3,       # at most this many tries in a row
     "refresh_days": 0,      # read analyzed competitors again after this many days; 0 = never by itself
     "cache_hours": 168,     # a competitor read in the last 7 days is not read again unless asked with force (Refresh)
-    "daily_limit": 30,      # most automatic reads a day for the project (each is paid at Apify)
+    "daily_limit": 6,       # most automatic reads a day for the project (each competitor read is paid at Apify: about $0.07 to $0.15)
 }
 RETRY_WAIT = 30 * 60        # seconds before a failed competitor is tried again
 COOLDOWN = 60 * 60          # seconds a provider is left alone after it said quota / rate limit
@@ -474,7 +474,7 @@ def progress(business_id: int) -> dict[str, Any]:
     return dict(p) if p else {"running": False, "total": 0, "done": 0, "current": None, "queue": [], "failed": {}, "finished_at": None}
 
 
-def start_auto(db: Session, b: Business, domains: list[str], limit: int = 100) -> dict[str, Any]:
+def start_auto(db: Session, b: Business, domains: list[str], limit: int = 50) -> dict[str, Any]:
     """Analyze, one after another in the background, the competitors that are due by the project's settings: new ones, failed or half-done ones that may be tried again, and analyzed ones older than
     the refresh period. At most MAX_AUTO at once and no more than the daily limit a day. Progress is kept for the page to follow."""
     cfg = get_config(b)

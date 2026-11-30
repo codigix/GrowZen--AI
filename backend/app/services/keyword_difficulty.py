@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import apify_metrics, countries
+from . import apify_metrics, apify_usage, countries
 
 log = logging.getLogger("seo.difficulty")
 SERP_ACTOR = "apify~google-search-scraper"
@@ -139,6 +139,7 @@ def _lofo(keyword: str, country: str, n: int = 20) -> list[dict[str, Any]] | Non
     for _i, tok in apify_metrics.keys():
         try:
             r = httpx.post(LOFO_URL, params={"token": tok, "timeout": 60}, json={"query": [keyword], "maxItems": max(20, n), "scrapingMode": "economy", "country": countries.gl(country).lower(), "language": "en"}, timeout=70)
+            apify_usage.log_call("apify_serp", keyword, r.status_code in (200, 201), "lofo" if r.status_code in (200, 201) else f"HTTP {r.status_code}")
             items = r.json() if r.status_code in (200, 201) and isinstance(r.json(), list) else None
         except (httpx.HTTPError, ValueError):
             continue
@@ -155,6 +156,7 @@ def _badger(keyword: str, country: str, location: str | None = None, num: int = 
     for _i, tok in apify_metrics.keys():
         try:
             r = httpx.post(BADGER_URL, params={"token": tok, "timeout": 60}, json={"q": keyword, "gl": countries.gl(country).lower(), "hl": "en", "num": num, **({"location": location} if location else {})}, timeout=70)
+            apify_usage.log_call("apify_serp", keyword, r.status_code in (200, 201), "badger" if r.status_code in (200, 201) else f"HTTP {r.status_code}")
             j = r.json()[0] if r.status_code in (200, 201) and isinstance(r.json(), list) and r.json() else None
         except (httpx.HTTPError, ValueError):
             continue
@@ -395,7 +397,70 @@ def _volume(keyword: str, country: str, geo: str | None = None) -> int | None:
         return None
 
 
-def score(keyword: str, country: str, volume: int | None = None, use_cache: bool = False, location: str | None = None, geo: str | None = None, domain: str | None = None) -> dict[str, Any]:
+KEEP_DAYS = 30  # a kept report is used for this long; Update metrics (fresh) reads it again
+
+
+def _kept_key(keyword: str, country: str, location: str | None) -> tuple[str, str, str]:
+    return (" ".join((keyword or "").lower().split())[:255], (country or "").upper()[:2], (location or "").lower()[:255])
+
+
+def _kept(keyword: str, country: str, location: str | None) -> dict[str, Any] | None:
+    from datetime import datetime, timedelta, timezone  # noqa: PLC0415
+
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from ..db import SessionLocal  # noqa: PLC0415
+    from ..models import KdReport  # noqa: PLC0415
+    k, c, p = _kept_key(keyword, country, location)
+    try:
+        with SessionLocal() as db:
+            row = db.scalar(select(KdReport).where(KdReport.keyword == k, KdReport.country == c, KdReport.place == p))
+            if row is None or not isinstance(row.payload, dict):
+                return None
+            at = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) - at > timedelta(days=KEEP_DAYS):
+                return None
+            return {**row.payload, "saved_at": at.isoformat(), "from_saved": True}
+    except Exception:  # noqa: BLE001 -- a store that cannot be read only means reading Google
+        return None
+
+
+def _keep(keyword: str, country: str, location: str | None, payload: dict[str, Any]) -> None:
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    from fastapi.encoders import jsonable_encoder  # noqa: PLC0415
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from ..db import SessionLocal  # noqa: PLC0415
+    from ..models import KdReport  # noqa: PLC0415
+    k, c, p = _kept_key(keyword, country, location)
+    try:
+        clean = jsonable_encoder({x: v for x, v in payload.items() if x not in ("saved_at", "from_saved")})
+        with SessionLocal() as db:
+            row = db.scalar(select(KdReport).where(KdReport.keyword == k, KdReport.country == c, KdReport.place == p))
+            if row is None:
+                db.add(KdReport(keyword=k, country=c, place=p, payload=clean, fetched_at=datetime.now(timezone.utc)))
+            else:
+                row.payload, row.fetched_at = clean, datetime.now(timezone.utc)
+            db.commit()
+    except Exception:  # noqa: BLE001 -- the report is still returned
+        pass
+
+
+def score(keyword: str, country: str, volume: int | None = None, use_cache: bool = False, location: str | None = None, geo: str | None = None, domain: str | None = None, fresh: bool = False) -> dict[str, Any]:
+    """The SEO difficulty report of a keyword. Read once from Google and the authority services and kept for every project for KEEP_DAYS: the same keyword, country and place is not paid for again.
+    `fresh` (Update metrics) reads it again and replaces the kept one."""
+    if not fresh:
+        kept = _kept(keyword, country, location)
+        if kept is not None:
+            return kept
+    out = _score_live(keyword, country, volume, use_cache, location, geo, domain)
+    if isinstance(out, dict) and out.get("score") is not None:
+        _keep(keyword, country, location, out)
+    return out
+
+
+def _score_live(keyword: str, country: str, volume: int | None = None, use_cache: bool = False, location: str | None = None, geo: str | None = None, domain: str | None = None) -> dict[str, Any]:
     from app.services.fanout import ThreadPoolExecutor  # noqa: PLC0415
     with ThreadPoolExecutor(max_workers=2) as ex:  # the volume is asked while Google's results page is read
         vol = ex.submit(_volume, keyword, country, geo) if volume is None else None

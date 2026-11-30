@@ -146,7 +146,7 @@ class Settings(BaseSettings):
     moz_access_id: str = ""
     moz_secret_key: str = ""
     apify_key: str = ""  # Apify API token (env APIFY_KEY): DA, home-page PA and spam score through the moz-domain-authority-checker actor. Paid per run, so one lookup per linking site.
-    apify_cache_hours: int = 24  # a domain Apify answered for is not asked again for this long (figures do not change within a day)
+    apify_cache_hours: int = 336  # a domain Apify answered for is not asked again for this long: 14 days (the authority of a site does not change within weeks; asking again costs credit)
     apify_key_1: str = ""
     apify_key_2: str = ""
     apify_key_3: str = ""

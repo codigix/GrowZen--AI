@@ -62,6 +62,8 @@ def _run(token: str, domains: list[str]) -> list[dict[str, Any]]:
         r = httpx.post(URL, json={"domains": domains}, headers={"Authorization": f"Bearer {token}"}, timeout=150)
     except httpx.HTTPError as exc:
         raise ApifyError("Apify could not be reached.") from exc
+    from . import apify_usage  # noqa: PLC0415
+    apify_usage.log_call("apify_moz", ", ".join(domains)[:200], r.status_code in (200, 201), None if r.status_code in (200, 201) else f"HTTP {r.status_code}")
     if r.status_code in (401, 402, 403, 429):
         raise _Refused(r.status_code)
     if r.status_code >= 300:
