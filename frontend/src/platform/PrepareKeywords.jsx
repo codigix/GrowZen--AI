@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Check, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast } from './SeoUi';
@@ -92,6 +92,15 @@ function Body({ b }) {
     const r = await api(`/businesses/${b.id}/keyword-workspace/secondary`, { method: 'POST', body: { primary: p }, timeout: 120000 });
     setSec(s => ({ ...s, [p]: r }));
   });
+  // the secondary keywords around each primary keyword are looked up by themselves (once for each), so the suggestions for the chosen keyword are there without pressing anything
+  const askedSec = useRef(new Set());
+  useEffect(() => {
+    for (const r of primaries.slice(0, 4)) {
+      if (askedSec.current.has(r.keyword) || sec[r.keyword]) continue;
+      askedSec.current.add(r.keyword);
+      askSecondary(r.keyword);
+    }
+  }, [primaries.map(r => r.keyword).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   const addSecondary = (p, k) => set(k.keyword, { on: true, role: 'secondary', priority: 'Medium', origin: p, extra: k });
 
   const chosen = useMemo(() => {

@@ -77,3 +77,9 @@ def test_nearby_areas_lists_the_areas_google_maps_names_without_districts_or_the
     monkeypatch.setattr(keywords, "_google_ring", lambda bb: ["Wakad", "Mulshi Subdistrict", "Pune", "Nigdi", "wakad"])
     monkeypatch.setattr(keywords, "_cached", lambda key, ttl, fetch: ["Hinjewadi", "Nigdi"])
     assert keywords.nearby_areas(b) == ["Wakad", "Nigdi", "Hinjewadi"]
+
+
+def test_prepare_variants_skip_a_street_address_used_as_an_area():
+    from app.services import keyword_prepare as kp
+    rows = kp.variants("fashion cloth", ["RK'z Makeup studio kesnand road kaleodha wagholi pune", "Pune", "Wakad", "Plot 12 Baner"])
+    assert [r["keyword"] for r in rows] == ["fashion cloth", "fashion cloth near me", "fashion cloth in pune", "fashion cloth in wakad"]

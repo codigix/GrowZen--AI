@@ -18,6 +18,15 @@ def _norm(t: str) -> str:
     return " ".join((t or "").lower().split())
 
 
+_NOT_A_PLACE = {"road", "rd", "street", "st", "lane", "marg", "chowk", "studio", "shop", "plot", "floor", "building", "complex", "society", "apartment", "opp", "opposite", "behind"}
+
+
+def place_like(area: str) -> bool:
+    """A place a customer would type after "in": a locality or a city. A whole street address (the business's own address saved as its area) is not one."""
+    words = _norm(area).replace(",", " ").split()
+    return 0 < len(words) <= 3 and not any(ch.isdigit() for ch in area) and not (set(words) & _NOT_A_PLACE)
+
+
 def variants(keyword: str, areas: list[str]) -> list[dict[str, str]]:
     """The keyword itself, with 'near me', and with each target area: the ways a customer words the same search."""
     base = _norm(keyword)
@@ -26,6 +35,8 @@ def variants(keyword: str, areas: list[str]) -> list[dict[str, str]]:
     if NEAR not in low:
         out.append({"keyword": f"{base} {NEAR}", "form": "near"})
     for a in areas:
+        if not place_like(a):
+            continue  # a street address is not something people search with
         an = _norm(a)
         if an and an not in low:
             out.append({"keyword": f"{base} in {an}", "form": "area", "area": a})
