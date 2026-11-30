@@ -1126,7 +1126,7 @@ function Research({ b }) {
   }, [live, tableRows]);
   const statusOf = (c) => analysis.metrics[c.host]?.status || 'pending';
   // the competitors around the place that are not analyzed yet are analyzed by themselves
-  const pendingHosts = poolRows.filter(c => c.host && statusOf(c) !== 'analyzed').map(c => c.host);
+  const pendingHosts = chosenPool.filter(c => c.host && statusOf(c) !== 'analyzed').map(c => c.host); // only the chosen competitors are analyzed by themselves: the others cost nothing until chosen
   const auto = useAutoAnalysis(b, analysis, pendingHosts);
 
   if (!state) return loadError ? <ErrorNote>{loadError}</ErrorNote> : <div className="space-y-4"><SkCard title="Competitor research" subtitle="Who ranks for your keywords on Google and Maps"><Sk h="h-9" w="w-2/3" /></SkCard><SkCard title="Competitors found" pad={false}><SkTable headers={["Competitor", "Type", "Keywords", "Best position"]} rows={6} bare /></SkCard></div>;
@@ -1228,7 +1228,14 @@ function Research({ b }) {
                     addBusy={addBusy === 'add'} addError={addError} onFindMaps={findOnMaps} findBusy={mapsBusy === 'maps'} />
                   <ErrorNote>{mapsError}</ErrorNote>
                 </>}
-                {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length === 0 && (
+                {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1.5 text-12.5 text-emerald-900" role="note">
+                <b>Only your {chosenPool.length} chosen competitor{chosenPool.length === 1 ? '' : 's'}:</b>
+                <span className="truncate">{chosenPool.map(c => c.host).join(', ')}</span>
+                <button type="button" onClick={() => goTo('competitors')} className="ml-auto font-semibold text-emerald-800 hover:underline cursor-pointer">Change the choice</button>
+              </div>
+            )}
+            {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length === 0 && (
                   <div className="rounded-xl bg-white ring-1 ring-slate-200 px-6 py-10 text-center">
                     <div className="mx-auto w-11 h-11 rounded-full bg-indigo-50 text-indigo-600 inline-flex items-center justify-center"><Users size={20} /></div>
                     <h3 className="mt-3 text-15 font-semibold text-slate-900">Please select a competitor first</h3>

@@ -317,7 +317,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
   // Bulk analysis: many competitors one after the other, with the scope chosen first, the cost shown, progress, and a Stop. A competitor read in the last days is skipped (its saved figures stay), unless refresh is ticked.
   const [bulk, setBulk] = useState(null); // {scope, refresh, running, done, total, failed, finished}
   const stopBulk = useRef(false);
-  const bulkLists = { new: data.filter(c => c.host && c.status !== 'analyzed'), chosen: data.filter(c => c.host && c.chosen), shown: shown.filter(c => c.host), all: data.filter(c => c.host) };
+  const bulkLists = { new: data.filter(c => c.host && c.chosen && c.status !== 'analyzed'), chosen: data.filter(c => c.host && c.chosen), shown: shown.filter(c => c.host), all: data.filter(c => c.host) };
   const runBulk = async () => {
     const list = bulkLists[bulk.scope] || [];
     if (!list.length) return;
@@ -429,7 +429,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
         {[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} of ${placeName || 'the place'} (${nearCount})`], ['all', `Everywhere (${allCount})`]].map(([k, l]) => <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${scope === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
       </div>
       <Button size="sm" icon={MapPin} busy={findBusy} onClick={onFindMaps} title="Find more competitors on Google Maps around the place">Find more</Button>
-      <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
+      <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
       <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
     </>
   );
@@ -466,7 +466,7 @@ export function CompetitorsPanel({ b, auto, rating, rows, scope, setScope, nearC
           : <><Button onClick={() => setBulk(null)}>Cancel</Button><Button variant="primary" icon={BarChart3} disabled={!(bulkLists[bulk?.scope] || []).length} onClick={runBulk}>Analyze {(bulkLists[bulk?.scope] || []).length || ''}</Button></>}>
         {bulk && (() => {
           const list = bulkLists[bulk.scope] || [];
-          const opts = [['new', 'Not analyzed yet', bulkLists.new.length], ['chosen', 'The ones I chose', bulkLists.chosen.length], ['shown', 'Everything in this list', bulkLists.shown.length], ['all', 'All found', bulkLists.all.length]];
+          const opts = [['new', 'Chosen, not analyzed yet', bulkLists.new.length], ['chosen', 'The ones I chose', bulkLists.chosen.length], ['shown', 'Everything in this list', bulkLists.shown.length], ['all', 'All found', bulkLists.all.length]];
           return (
             <div className="space-y-3 text-13">
               {!bulk.running && !bulk.finished && <>
