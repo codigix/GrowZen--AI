@@ -73,3 +73,13 @@ def test_apify_usage_is_summed_by_area(client):
     db.close()
     by = {x["provider"]: x for x in out["areas"]}
     assert by["apify_serp"]["calls"] >= 2 and by["apify_moz"]["failed"] >= 1 and out["estimated_usd"] > 0
+
+
+def test_a_background_rank_check_does_not_fail_when_one_is_already_running(client):
+    from app.services import inflight
+    bid = client.post("/api/v1/businesses", json={"name": "Rank Co", "website": "https://rank.example", "city": "Pune"}).json()["id"]
+    url = f"/api/v1/businesses/{bid}/seo/check-ranks"
+    with inflight.only_one(("check_ranks", bid)):
+        assert client.post(url, json={}).status_code == 409  # the button still says so
+        quiet = client.post(url, json={"quiet": True})
+        assert quiet.status_code == 200 and quiet.json() == {"checked": 0, "already_running": True}

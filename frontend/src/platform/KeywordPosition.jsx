@@ -200,7 +200,7 @@ export default function KeywordPosition({ b, keyword }) {
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" busy={busy === 'track'} onClick={() => run('track', async () => {
               await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: [{ keyword, source: { type: 'position_tracking' } }] });
-              await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: { keywords: [keyword] }, timeout: 120000 }).catch(() => null);
+              await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: { keywords: [keyword], quiet: true }, timeout: 120000 }).catch(() => null);
               await rep.reload(true);
               toast(`“${keyword}” is now tracked`);
             })}>Track this keyword now</Button>

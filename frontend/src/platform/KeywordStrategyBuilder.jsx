@@ -67,7 +67,7 @@ function Body({ b }) {
   const save = () => run('save', async () => {
     const body = [...new Map(chosenKeywords.map(k => [k.keyword, { keyword: k.keyword, volume: k.volume ?? undefined, cpc: k.cpc ?? undefined, role: k.keyword === k.lead && k.role === 'Pillar page' ? 'primary' : 'secondary', priority: k.role === 'Pillar page' ? 'High' : 'Medium', cluster: k.topic, source: { type: 'strategy_builder', page: k.lead, page_role: k.role } }])).values()].slice(0, 300);
     const r = await api(`/businesses/${b.id}/keywords`, { method: 'POST', body });
-    api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: { keywords: body.slice(0, 25).map(x => x.keyword) }, timeout: 120000 }).catch(() => null);
+    api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: { keywords: body.slice(0, 25).map(x => x.keyword), quiet: true }, timeout: 120000 }).catch(() => null);
     navigate('/keyword-management/tracked', { state: { added: body.map(x => x.keyword), newCount: r.added } });
   });
 

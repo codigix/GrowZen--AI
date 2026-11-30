@@ -77,6 +77,7 @@ def top_pages(b: Business = Depends(get_business), db: Session = Depends(get_db)
 
 class CheckIn(BaseModel):
     keywords: list[str] | None = Field(default=None, max_length=25)
+    quiet: bool = False  # a background check (after saving keywords): when one is already running this answers at once instead of 409
 
 
 @router.post("/check-ranks")
@@ -86,6 +87,8 @@ def check_ranks(body: CheckIn, b: Business = Depends(get_business), db: Session 
     from ..services import inflight  # noqa: PLC0415
     with inflight.only_one(("check_ranks", b.id)) as first:
         if not first:
+            if body.quiet:
+                return {"checked": 0, "already_running": True}
             raise HTTPException(409, "A rank check for this project is already running. Wait for it to finish.")
         try:
             out = organic.check(db, b, body.keywords)
