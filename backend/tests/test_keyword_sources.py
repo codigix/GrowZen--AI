@@ -168,3 +168,14 @@ def test_suggestions_carry_the_real_rankings_of_the_chosen_competitors_and_the_p
     db.close()
     assert got["saree rental near me"]["rivals"] == [{"domain": "chosen-rival.com", "position": 4, "url": "https://chosen-rival.com/saree"}]  # only a chosen competitor, with its real position
     assert got["saree rental near me"]["yours"] == 18 and got["something else"] == {"rivals": [], "yours": None}
+
+
+def test_prepare_lists_only_real_places_as_the_target_areas(client, monkeypatch):
+    from app.services import keyword_metrics, keyword_prepare as kp
+    bid = client.post("/api/v1/businesses", json={"name": "Addr Co", "website": "https://addr.example", "city": "Pune", "area": "RK'z Makeup studio kesnand road kaleodha wagholi pune"}).json()["id"]
+    monkeypatch.setattr(kp.ads, "geo_target_for", lambda c: None)
+    monkeypatch.setattr(kp.ads, "keyword_ideas", lambda seeds, limit=300, geo_target=None: [])
+    monkeypatch.setattr(keyword_metrics, "lookup", lambda words, country=None: ({}, None))
+    monkeypatch.setattr(kp, "_trend_of", lambda words, country: {})
+    out = client.post(f"/api/v1/businesses/{bid}/keyword-workspace/prepare", json={"keywords": ["bridal dress rental"]}).json()
+    assert all("road" not in a.lower() and "studio" not in a.lower() for a in out["areas"])

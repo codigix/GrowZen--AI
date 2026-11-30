@@ -264,7 +264,7 @@ def ways(db: Session, b: Business, seed: str) -> dict[str, Any]:
 
 def prepare(db: Session, b: Business, keywords: list[str], areas: list[str] | None = None) -> dict[str, Any]:
     """Every picked keyword with its variants and the real Planner figures. The variant with the most searches among the local ones is suggested as primary."""
-    areas = list({_norm(a): a for a in (areas if areas is not None else market.places(b)) if a}.values())[:5]
+    areas = list({_norm(a): a for a in (areas if areas is not None else market.places(b)) if a and place_like(a)}.values())[:5]  # a street address saved as the project's area is not a place people search with
     picked = list(dict.fromkeys(_norm(k) for k in keywords if _norm(k)))[:12]
     groups = [{"keyword": k, "rows": variants(k, areas)} for k in picked]
     for g in groups[:6]:  # the related searches of the first few picked keywords (one Planner read each)
