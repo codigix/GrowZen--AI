@@ -19,6 +19,13 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     return backlink_overview.overview(db, b)
 
 
+@router.get("/traffic")
+def traffic(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Monthly visits (Similarweb) and Google clicks in total and by country (Search Console) of the project's website."""
+    from . import overview as backlink_overview
+    return backlink_overview.traffic(db, b)
+
+
 class CompareIn(BaseModel):
     domains: list[str] = Field(min_length=1, max_length=4)
 

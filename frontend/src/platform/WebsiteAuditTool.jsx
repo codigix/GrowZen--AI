@@ -10,6 +10,8 @@ import NewAuditModal from './NewAuditModal';
 import { PagesCard } from './SitePages';
 import { pathOnly as pathOf, hostOf, LEVEL_ORDER, SEVERITY_TONE as TONE } from './siteUtils';
 import LighthouseDetails from './LighthouseDetails';
+import DevLinkButton from './DevLinkButton';
+import CategoryScores from './CategoryScores';
 const STACK_ORDER = [['framework', 'Framework'], ['language', 'Language'], ['libraries', 'Libraries'], ['theme', 'Theme'], ['plugins', 'Plugins'], ['ecommerce', 'E-commerce'],
   ['hosting', 'Hosting'], ['cdn', 'CDN'], ['server', 'Web server'], ['analytics', 'Analytics & tags']];
 const DEVICE_TABS = [['mobile', Smartphone, 'Mobile'], ['desktop', Monitor, 'Desktop']]; // every audit now scans both; this only switches which one is shown
@@ -533,7 +535,7 @@ function LatestReport({ report, history, onOpen }) {
 export function useSiteAudit(business) {
   const site = business?.website || '';
   const [url, setUrl] = useState(() => { const q = new URLSearchParams(window.location.search).get('url'); return q && (!site || hostOf(normalise(q)) === hostOf(normalise(site))) ? q : site; }); // ?url=… audits that address first, but only when it is this project's own site
-  const [crawlPages, setCrawlPages] = useState(10);
+  const [crawlPages, setCrawlPages] = useState(100); // the whole site, not only the home page: every page the sitemap and the links lead to, up to this many
   const [current, setCurrent] = useState(null);
   const [startedAt, setStartedAt] = useState(null);
   const audit = useApi(current ? `/website-audits/${current}` : null);
@@ -683,6 +685,7 @@ export function ReportStep({ sa, business, onNext }) {
   const [toast, toastNode] = useToast();
   const [tab, setTab] = useState('fixes'); // fixes | pages | speed | google
   const [planning, setPlanning] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(''); // the text shown on the download button while the report is built
   const [tasksKey, setTasksKey] = useState(0);
   const a = sa.report;
   const byDevice = a?.result?.pagespeed_devices;
@@ -725,35 +728,28 @@ export function ReportStep({ sa, business, onNext }) {
   };
 
   const downloadPdf = async () => {
-    const { jsPDF } = await import('jspdf'); // the PDF library (~800 KB) is fetched only when a report is exported
-    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-    const W = doc.internal.pageSize.getWidth();
-    const H = doc.internal.pageSize.getHeight();
-    let y = 50;
-    const ensure = (n = 20) => { if (y > H - n - 40) { doc.addPage(); y = 50; } };
-    doc.setFontSize(18); doc.setTextColor(17, 24, 39); doc.text('Website SEO audit', 40, y); y += 18;
-    doc.setFontSize(10); doc.setTextColor(100, 116, 139); doc.text(`${a.target} · ${fmtDateTime(a.finished_at)}${ps?.strategy ? ` · Lighthouse: ${ps.strategy}` : ''}`, 40, y); y += 26;
-    doc.setTextColor(17, 24, 39); doc.setFontSize(13); doc.text(`Overall score: ${displayScore ?? '—'}/100${delta ? ` (${delta > 0 ? '+' : ''}${delta} since last audit)` : ''}`, 40, y); y += 16;
-    doc.setFontSize(10); doc.setTextColor(71, 85, 105);
-    doc.splitTextToSize(verdict(displayScore, issues), W - 80).forEach(l => { doc.text(l, 40, y); y += 12; }); y += 8;
-    doc.setTextColor(17, 24, 39); doc.setFontSize(11);
-    if (ps) CATEGORIES.forEach(([k, l]) => { doc.text(`${l}: ${ps.scores[k] ?? '—'}/100`, 40, y); y += 15; });
-    if (crawl) { doc.text(`On-page: ${crawl.score}/100 (${pages.length} pages crawled)`, 40, y); y += 15; }
-    if (ps) { y += 4; doc.text(`LCP ${ps.metrics.lcp || '—'} · TBT ${ps.metrics.tbt || '—'} · CLS ${ps.metrics.cls || '—'}`, 40, y); y += 15; }
-    y += 10; doc.setFontSize(13); doc.text(`Issues to fix (${issues.length})`, 40, y); y += 18; doc.setFontSize(10);
-    issues.forEach(i => {
-      ensure(30);
-      doc.setTextColor(i.level === 'critical' ? 185 : i.level === 'serious' ? 194 : 17, i.level === 'critical' ? 28 : i.level === 'serious' ? 65 : 24, i.level === 'critical' ? 28 : i.level === 'serious' ? 12 : 39);
-      doc.text(`[${i.level.toUpperCase()}] ${i.title}`.slice(0, 110), 40, y);
-      y += 12;
-      if (i.fix) {
-        doc.setTextColor(82, 81, 78);
-        doc.splitTextToSize(`Fix: ${i.fix}`, W - 100).forEach(l => { ensure(); doc.text(l, 52, y); y += 11; });
-      }
-      y += 4;
-    });
-    doc.save(`seo-audit-${hostOf(a.target)}-${(a.finished_at || '').slice(0, 10)}.pdf`);
-    toast('Audit report downloaded');
+    setPdfBusy('Preparing the report…');
+    try {
+      const { jsPDF } = await import('jspdf'); // the PDF library (~800 KB) is fetched only when a report is exported
+      const { buildAuditPdf } = await import('./auditPdf');
+      const own = business?.website && hostOf(business.website) === hostOf(a.target);
+      let shots = 0; // screenshots are taken of the project's own pages only, and no more than 8 per report (each one starts a browser)
+      const getShot = !own || !business?.id ? null : async (url) => {
+        if (shots >= 8) return null;
+        shots += 1;
+        setPdfBusy(`Taking screenshot ${shots} of up to 8…`);
+        const r = await api(`/businesses/${business.id}/audit/screenshot`, { method: 'POST', body: { url }, timeout: 90000 });
+        return r.image;
+      };
+      const doc = await buildAuditPdf({
+        jsPDF, audit: { target: a.target, date: fmtDateTime(a.finished_at) }, issues, score: displayScore, delta, verdict: verdict(displayScore, issues),
+        scores: ps ? CATEGORIES.map(([k, l]) => [l, ps.scores[k]]) : [], onpage: crawl?.score, categories: a.result?.categories, pageCount: pages.length,
+        vitals: ps ? `LCP ${ps.metrics.lcp || '—'} · TBT ${ps.metrics.tbt || '—'} · CLS ${ps.metrics.cls || '—'}  (${ps.strategy || 'mobile'})  ·  ${pages.length} pages crawled` : '',
+        getShot,
+      });
+      doc.save(`seo-audit-${hostOf(a.target)}-${(a.finished_at || '').slice(0, 10)}.pdf`);
+      toast('Audit report downloaded');
+    } catch (e) { toast(e.message || 'The report could not be created'); } finally { setPdfBusy(''); }
   };
   const rerun = () => sa.launch(normalise(a.target));
   const showTab = (t) => { setTab(t); document.getElementById('report-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
@@ -786,8 +782,9 @@ export function ReportStep({ sa, business, onNext }) {
                 ))}
               </div>
             )}
+            {business?.id && <DevLinkButton business={business} toast={toast} />}
             {business && <Button size="sm" icon={ListChecks} busy={planning} onClick={createTasks}>Create weekly tasks</Button>}
-            <Button size="sm" icon={Download} onClick={downloadPdf}>PDF report</Button>
+            <Button size="sm" icon={Download} busy={Boolean(pdfBusy)} disabled={Boolean(pdfBusy)} onClick={downloadPdf} title="A report with each issue explained, where to change it, the target, and screenshots of your own pages">{pdfBusy || "PDF report"}</Button>
             <Button size="sm" icon={Download} onClick={() => downloadCsv(`seo-audit-issues-${hostOf(a.target)}`, ['Severity', 'Issue', 'How to fix'], issues.map(i => [i.level, i.title, i.fix || '']))} disabled={!issues.length}>Issues CSV</Button>
             <Button size="sm" variant="primary" icon={RotateCw} busy={sa.busy === 'start' || sa.running} onClick={rerun}>Re-check</Button>
           </div>
@@ -820,6 +817,7 @@ export function ReportStep({ sa, business, onNext }) {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         <div className="xl:col-span-2 space-y-5 min-w-0">
           <AuditSummary report={a} ps={ps} pages={pages} issues={issues} onTab={showTab} />
+          <CategoryScores categories={a.result?.categories} pages={pages.length} />
           <div id="report-tabs" className="scroll-mt-24">
             <Tabs value={tab} onChange={setTab} tabs={[
               { id: 'fixes', label: 'Fixes', count: issues.length },

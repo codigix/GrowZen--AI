@@ -155,7 +155,7 @@ function Ours({ rows, set, edit }) {
     { id: 'out', header: '', csv: false, className: 'px-3 py-3 w-8', cell: r => <button type="button" aria-label={`Take ${r.keyword} out`} title="Take it out of your keywords" onClick={() => set(r.id, { on: false })} className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"><X size={15} /></button> },
   ];
   return (
-    <Card title="2 · Our keywords" subtitle="The ones you selected. Set each as the primary keyword (the main one of a page) or a secondary one, and a priority" pad={false}>
+    <Card title="Our keywords" subtitle="The ones you selected. Set each as the primary keyword (the main one of a page) or a secondary one, and a priority" pad={false}>
       {!rows.length ? <p className="px-4 py-4 text-13 text-slate-500">Nothing selected yet. Select suggestions above to make them your keywords.</p> : (
         <>
           <DataTable bare rows={rows} rowKey={r => r.id} columns={columns} columnsKey="prepare-ours" search={false} pageSize={25} sizes={[25, 50]} serial={false} exportName="our-keywords" label="keywords" />
@@ -168,7 +168,18 @@ function Ours({ rows, set, edit }) {
 function Body({ b }) {
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
-  const picked = useMemo(() => (sp.get('k') || '').split('|').map(x => x.trim()).filter(Boolean), [sp]);
+  // With no keyword in the address the page opens on the keywords already saved in My Keywords, so it is never empty
+  const [defaults, setDefaults] = useState([]);
+  const hasK = sp.has('k');
+  useEffect(() => {
+    if (hasK) return undefined;
+    let live = true;
+    api(`/businesses/${b.id}/keyword-workspace/saved`).then(r => { if (live) setDefaults((r.rows || []).map(x => x.keyword).slice(0, 12)); }).catch(() => {});
+    return () => { live = false; };
+  }, [b.id, hasK]);
+  const picked = useMemo(() => hasK ? (sp.get('k') || '').split('|').map(x => x.trim()).filter(Boolean) : defaults, [sp, hasK, defaults]);
+  const stage = sp.get('step') === 'roles' ? 'roles' : 'pick'; // pick = choose the wordings; roles = say which of them is primary and which are secondary
+  const goStage = (st) => { const n = new URLSearchParams(sp); if (st === 'roles') n.set('step', 'roles'); else n.delete('step'); setSp(n); window.scrollTo({ top: 0 }); };
   const [typed, setTyped] = useState('');
   const [data, setData] = useState(null);
   const [state, setState] = useState({});
@@ -270,12 +281,16 @@ function Body({ b }) {
       {data && (
         <>
           <div className="text-12 text-slate-500 px-1 -mt-2 truncate" title="Wordings use these places. Volumes are Google Keyword Planner's monthly searches.">Places: {data.areas.length ? data.areas.join(', ') : 'none set on the project'} · searches a month from Keyword Planner, {data.country}</div>
-          {data.groups.map(g => <Suggestions key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
+          {stage === 'pick' && data.groups.map(g => <Suggestions key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
 
+          {stage === 'roles' && <>
+          <div className="rounded-xl bg-indigo-50 ring-1 ring-indigo-100 px-4 py-3 text-13 text-indigo-900">
+            <b>Primary or secondary?</b> For each keyword you selected, say whether it is the <b>primary</b> keyword (the main one of a page) or a <b>secondary</b> one that supports it. Pick one primary for each starting keyword, then add them to My Keywords.
+          </div>
           <Ours rows={chosen} set={set} edit={edit} />
 
-          <Card title="3 · Secondary keywords" subtitle="Searches around each primary keyword, from Keyword Planner, without off-topic words or ones you already have">
-            {!primariesNow.length && <p className="text-13 text-slate-500">Mark a keyword as Primary in Our keywords to get the secondary keywords around it.</p>}
+          <Card title="Secondary keywords" subtitle="Searches around each primary keyword, from Keyword Planner, without off-topic words or ones you already have">
+            {!primariesNow.length && <p className="text-13 text-slate-500">Mark a keyword as Primary above to get the secondary keywords around it.</p>}
             <div className="space-y-4">
               {primariesNow.map(p => (
                 <div key={p.keyword}>
@@ -301,13 +316,17 @@ function Body({ b }) {
               ))}
             </div>
           </Card>
+          </>}
 
           <div className="sticky bottom-3 z-20">
             <div className="bg-slate-900 text-white rounded-xl shadow-xl px-4 py-3 flex flex-wrap items-center gap-3">
               <span className="text-13 font-semibold">{chosen.length} keyword{chosen.length === 1 ? '' : 's'} ready</span>
-              <span className="text-12.5 text-slate-300">{chosen.filter(c => c.role === 'primary').length} primary · {chosen.filter(c => c.role !== 'primary').length} secondary</span>
+              {stage === 'roles' && <span className="text-12.5 text-slate-300">{chosen.filter(c => c.role === 'primary').length} primary · {chosen.filter(c => c.role !== 'primary').length} secondary</span>}
               <div className="ml-auto flex gap-2">
-                <Button size="sm" variant="primary" icon={ArrowRight} busy={busy === 'save'} disabled={!chosen.length} onClick={save}>Add to My Keywords</Button>
+                {stage === 'roles' ? <>
+                  <Button size="sm" onClick={() => goStage('pick')}>Back</Button>
+                  <Button size="sm" variant="primary" icon={ArrowRight} busy={busy === 'save'} disabled={!chosen.length} onClick={save}>Add to My Keywords</Button>
+                </> : <Button size="sm" variant="primary" icon={ArrowRight} disabled={!chosen.length} onClick={() => goStage('roles')}>Next: Primary / secondary</Button>}
               </div>
             </div>
           </div>

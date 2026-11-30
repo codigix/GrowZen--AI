@@ -185,6 +185,11 @@ app.include_router(growth_plan_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.overview_router, prefix=settings.api_prefix)
 from .routers import page_xray_lighthouse  # noqa: E402
 app.include_router(page_xray_lighthouse.router, prefix=settings.api_prefix)
+from .routers import dev_audit  # noqa: E402
+app.include_router(dev_audit.router, prefix=settings.api_prefix)
+app.include_router(dev_audit.public_router, prefix=settings.api_prefix)
+from .routers import audit_shot  # noqa: E402
+app.include_router(audit_shot.router, prefix=settings.api_prefix)
 from .routers import page_xray  # noqa: E402
 app.include_router(page_xray.router, prefix=settings.api_prefix)
 from .routers import page_xray_history  # noqa: E402

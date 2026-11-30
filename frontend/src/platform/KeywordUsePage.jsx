@@ -56,8 +56,13 @@ function Body({ b }) {
     if (tab === 'post') return { to: `/google-posts?topic=${encodeURIComponent(res?.topic || keyword)}`, label: 'Open Google Posts with this topic' };
     if (tab === 'profile') return { to: `/gmb-profile/profile?sub=edit&step=about&kw=${q}&service=${encodeURIComponent(first('Service to add'))}&suggest=${encodeURIComponent(first('A sentence'))}`, label: 'Open the profile About step with this sentence' };
     if (tab === 'ai') return { to: '/ai-questions', label: 'Open the AI questions tracker' };
+    if (tab === 'faq' || tab === 'meta') {
+      const fit = page || item?.other_fits?.[0] || null; // the page this keyword is meant for, else the page where it fits best
+      if (fit?.url) return { href: fit.url, label: `Open ${fit.path || 'the page'} to add the ${tab === 'faq' ? 'FAQ' : 'title and description'}` };
+      return { tab: 'page', label: 'No page yet: create the page first' };
+    }
     return null;
-  }, [tab, keyword, res, q]);
+  }, [tab, keyword, res, q, page, item]);
 
   const go = (t) => navigate(`/keyword-management/use/${t}?keyword=${q}`);
   return (
@@ -93,7 +98,7 @@ function Body({ b }) {
           action={<span className="flex items-center gap-2">{purpose_?.used && <Badge tone="green">Already used</Badge>}{!purpose_?.used && purpose_?.planned && <Badge tone="blue">Planned</Badge>}</span>}>
           <div className="space-y-3">
             <p className="text-12.5 text-slate-600">
-              {tab === 'faq' || tab === 'meta' ? (page ? <>For the page <b>{page.path}</b>, the page this keyword is meant for. </> : <>This keyword has <b>no page yet</b>: create the page first (Page tab), then add this. </>) : null}
+              {tab === 'faq' || tab === 'meta' ? (page ? <>For the page <b>{page.path}</b>, the page this keyword is meant for. </> : item?.other_fits?.[0] ? <>This keyword is not mapped yet; it fits <b>{item.other_fits[0].path}</b> best. Map it in the Use grid to be sure. </> : <>This keyword has <b>no page yet</b>: create the page first (Page tab), then add this. </>) : null}
               Written only from what is known about your business ({[res.facts_used?.name && 'name', res.facts_used?.place && 'place', res.facts_used?.services?.length ? 'services' : null, res.facts_used?.phone && 'phone'].filter(Boolean).join(', ') || 'the keyword'}): read each line and change it to be true to you.
             </p>
             {res.warning && <p className="text-12.5 text-amber-900 bg-amber-50 rounded px-3 py-1.5">{res.warning}</p>}
@@ -106,7 +111,9 @@ function Body({ b }) {
             ))}
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button onClick={() => copy(all, 'all')} icon={copied === 'all' ? Check : Copy}>{copied === 'all' ? 'All copied' : 'Copy everything'}</Button>
-              {open && <Link to={open.to}><Button variant="primary" icon={ExternalLink}>{open.label}</Button></Link>}
+              {open?.to && <Link to={open.to}><Button variant="primary" icon={ExternalLink}>{open.label}</Button></Link>}
+              {open?.href && <a href={open.href} target="_blank" rel="noopener noreferrer"><Button variant="primary" icon={ExternalLink}>{open.label}</Button></a>}
+              {open?.tab && <Button variant="primary" icon={ExternalLink} onClick={() => go(open.tab)}>{open.label}</Button>}
             </div>
           </div>
         </Card>

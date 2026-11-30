@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, defer
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Audit, Business, LighthouseAudit, Keyword, Post, RankScan, Review
-from . import countries, crawler, lighthouse_runner, pagespeed, providers
+from . import countries, crawler, lighthouse_runner, pagespeed, providers, seo_categories
 from .profile_score import ProfileStats, issues_from, score_profile
 
 KINDS = ["gbp", "rankings", "technical", "onpage", "backlinks", "citations"]
@@ -309,6 +309,14 @@ def website_audit(db: Session, url: str, strategy: str = "mobile", crawl_pages: 
             primary = pagespeed_devices[primary_device]
             result["pagespeed"] = primary
             issues = issues_by_device[primary_device] + issues
+        if result.get("crawl"):  # the twelve category scores, from every page the crawl read (plus Lighthouse for Performance and Accessibility)
+            try:
+                cats = seo_categories.categorise(result["crawl"], ((result.get("pagespeed") or {}).get("scores")) or None)
+                result["categories"] = cats["categories"]
+                crawl_issues.extend(cats["issues"])  # the same list object that result["crawl_issues"] holds
+                issues = issues + cats["issues"]
+            except Exception as exc:  # noqa: BLE001 - the audit is still useful without the category scores
+                errors.append(f"Categories: {exc}")
     finally:
         pool.shutdown(wait=False)
     lighthouse_scores = list(((result.get("pagespeed") or {}).get("scores") or {}).values())

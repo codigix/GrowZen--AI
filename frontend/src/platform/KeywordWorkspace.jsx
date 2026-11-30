@@ -429,8 +429,8 @@ export default function KeywordWorkspace({ b, onUse }) {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {shown.map(i => (
-                      <tr key={i.id} onClick={() => toggle(i.id)} className={`cursor-pointer transition-colors ${sel.has(i.id) ? 'bg-indigo-50/70 shadow-[inset_3px_0_0_#6366f1]' : i.picked ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50'}`}>
-                        <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${i.keyword}`} checked={sel.has(i.id)} onChange={() => toggle(i.id)} /></td>
+                      <tr key={i.id} onClick={() => { if (!i.picked) toggle(i.id); }} className={`cursor-pointer transition-colors ${i.picked ? 'bg-emerald-50/60 shadow-[inset_3px_0_0_#10b981]' : sel.has(i.id) ? 'bg-indigo-50/70 shadow-[inset_3px_0_0_#6366f1]' : 'hover:bg-slate-50'}`}>
+                        <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>{i.picked ? <input type="checkbox" aria-label={`${i.keyword} is already in My Keywords`} title="Already in My Keywords" checked readOnly disabled className="accent-emerald-600" /> : <input type="checkbox" aria-label={`Select ${i.keyword}`} checked={sel.has(i.id)} onChange={() => toggle(i.id)} />}</td>
                         <td className="px-3 py-2.5 min-w-[220px]">
                           <span className="inline-flex items-center gap-1.5">
                             {i.suggested && <Sparkles size={12} className="text-amber-500 shrink-0" aria-label="Suggested" />}

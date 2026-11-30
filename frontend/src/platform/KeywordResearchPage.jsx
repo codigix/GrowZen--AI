@@ -697,7 +697,9 @@ function Tracked({ b, kw }) {
   const [hidden, setHidden] = useState(() => { try { const v = localStorage.getItem('kw-hidden-cols'); return new Set(v === null ? ['page', 'status'] : JSON.parse(v)); } catch { return new Set(['page', 'status']); } });
   const show = (c) => !hidden.has(c);
   const toggleCol = (c) => setHidden(h => { const x = new Set(h); x.has(c) ? x.delete(c) : x.add(c); try { localStorage.setItem('kw-hidden-cols', JSON.stringify([...x])); } catch { /* not remembered */ } return x; });
-  const [f, setF] = useState(NO_FILTER); // the filters of the table: one box for each column worth filtering
+  const roleFromUrl = (search) => { const r = new URLSearchParams(search).get('role'); return ['primary', 'secondary', 'none'].includes(r) ? r : ''; };
+  const [f, setF] = useState(() => ({ ...NO_FILTER, role: roleFromUrl(location.search) })); // the filters of the table: one box for each column worth filtering; ?role=none|primary|secondary opens it filtered (the Primary / secondary step)
+  useEffect(() => { const r = roleFromUrl(location.search); setF(x => (x.role === r ? x : { ...x, role: r })); }, [location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState('');
   const [sort, setSort] = useState({ key: 'volume', dir: 'desc' });
   const [limit, setLimit] = useState(30);
@@ -737,8 +739,10 @@ function Tracked({ b, kw }) {
   const mapped = tracked.filter(k => k.target_url).length;
   const onGoogle = tracked.filter(k => k.rank).length;
   const same = (a, c) => { const p = (u) => ((u || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '')) || '/'; return p(a) === p(c); };
-  const setFilter = (key, v) => { setF(x => ({ ...x, [key]: v })); setLimit(30); setSel(new Set()); };
-  const clearAll = () => { setF(NO_FILTER); setQ(''); setLimit(30); setSel(new Set()); };
+  const navigateRole = useNavigate();
+  const syncRole = (r) => { if (roleFromUrl(location.search) !== r || (!r && new URLSearchParams(location.search).has('role'))) navigateRole(r ? `${location.pathname}?role=${r}` : location.pathname, { replace: true }); }; // keep the address in step with the Role filter so the Primary / secondary step can be clicked again
+  const setFilter = (key, v) => { setF(x => ({ ...x, [key]: v })); if (key === 'role') syncRole(v); setLimit(30); setSel(new Set()); };
+  const clearAll = () => { setF(NO_FILTER); syncRole(''); setQ(''); setLimit(30); setSel(new Set()); };
   const active = Object.values(f).filter(Boolean).length + (q.trim() ? 1 : 0);
   const kdBand = (d) => (d == null ? 'none' : d <= 30 ? 'easy' : d <= 60 ? 'medium' : 'hard');
   const topics = [...new Set(tracked.map(k => k.cluster).filter(Boolean))].sort();

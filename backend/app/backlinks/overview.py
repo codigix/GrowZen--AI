@@ -258,6 +258,38 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
     }
 
 
+def traffic(db: Session, b: Business) -> dict[str, Any]:
+    """The figures that need an outside source, read apart from the overview so the overview does not wait for them: the site's estimated monthly visits (Similarweb) and its
+    Google clicks of the last 28 days in total and by country (Search Console). A figure with no source answers None."""
+    domain = hub.own_domain(db, b.id)
+    if not domain:
+        return {"state": "no_target"}
+    ctx = _gsc_context(db, b)
+
+    def by_country() -> list[dict[str, Any]] | None:
+        if ctx is None:
+            return None
+        try:
+            from ..services import gsc  # noqa: PLC0415
+            sc, site = ctx
+            end = date.today() - timedelta(days=gsc.LAG_DAYS)
+            rows = sc.query(site, gsc._body(end - timedelta(days=27), end, ["country"], 25))
+            a2 = {v: k for k, v in gsc.A2_TO_A3.items()}  # Search Console answers with three-letter codes
+            return [{"country": a2.get((r.get("keys") or [""])[0].upper(), (r.get("keys") or [""])[0].upper()), "clicks": int(r.get("clicks") or 0)} for r in rows]
+        except Exception as exc:  # noqa: BLE001 -- without Search Console the split is simply not shown
+            log.info("search console countries unavailable: %r", exc)
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fv, fc = pool.submit(_visits, domain), pool.submit(by_country)
+        try:
+            visits = fv.result(timeout=40)
+        except Exception as exc:  # noqa: BLE001
+            log.info("visits unavailable: %r", exc)
+            visits = None
+        countries = fc.result()
+    return {"state": "ok", "domain": domain, "visits": visits, "organic": {"connected": ctx is not None, "clicks": sum(c["clicks"] for c in countries) if countries is not None else None, "countries": countries or []}}
+
+
 def outbound(db: Session, b: Business) -> dict[str, Any]:
     """The websites the project's own site links to, read now from its pages (the pages of the last website scan, up to 30): each site with how many links point to it, from how many pages, and how many
     of them are nofollow. Nothing is kept."""

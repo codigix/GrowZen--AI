@@ -124,7 +124,32 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
         return (tag.get("content") or "").strip()[:300] if tag else ""
 
     icon = soup.find("link", rel=lambda v: v and any("icon" in x.lower() for x in (v if isinstance(v, list) else [v])))
+    # facts for the category scores (Images, Accessibility, E-E-A-T, AI / GEO, Performance)
+    srcs = [(i.get("src") or "") for i in images]
+    labelled = {l.get("for") for l in soup.find_all("label") if l.get("for")}
+    fields = [f for f in soup.find_all(["input", "select", "textarea"]) if (f.get("type") or "text").lower() not in ("hidden", "submit", "button", "image", "reset")]
+    unlabelled = sum(1 for f in fields if not (f.get("aria-label") or f.get("aria-labelledby") or f.get("title") or (f.get("id") and f.get("id") in labelled) or f.find_parent("label")))
+    empty_links = sum(1 for a in soup.find_all("a", href=True) if not (a.get_text(strip=True) or a.get("aria-label") or a.get("title") or a.find("img", alt=True)))
+    empty_buttons = sum(1 for b in soup.find_all("button") if not (b.get_text(strip=True) or b.get("aria-label") or b.get("title")))
+    levels = [int(h.name[1]) for h in soup.find_all(re.compile(r"^h[1-6]$"))]
+    heading_skips = sum(1 for a, b in zip(levels, levels[1:]) if b - a > 1)
+    body_text = text.lower()
+    mixed = len(re.findall(r"""(?:src|href)=["']http://""", html or "")) if url.startswith("https") else 0
     return {
+        "images_lazy": sum(1 for i in images if (i.get("loading") or "").lower() == "lazy"),
+        "images_sized": sum(1 for i in images if i.get("width") and i.get("height")),
+        "images_modern": sum(1 for u in srcs if re.search(r"\.(webp|avif|svg)(\?|$)", u, re.I)),
+        "form_fields_unlabelled": unlabelled, "empty_links": empty_links, "empty_buttons": empty_buttons, "heading_skips": heading_skips,
+        "landmarks": bool(soup.find(["main", "nav", "header", "footer"])), "iframes_untitled": sum(1 for f in soup.find_all("iframe") if not f.get("title")),
+        "scripts": len(soup.find_all("script", src=True)), "stylesheets": len(soup.find_all("link", rel=lambda v: v and "stylesheet" in (v if isinstance(v, list) else [v]))),
+        "mixed_content": mixed,
+        "author": bool(_meta("name", "author") or soup.find(attrs={"rel": "author"}) or soup.find(attrs={"itemprop": "author"}) or re.search(r"\b[Bb]y\s+[A-Z][a-z]+ [A-Z][a-z]+", text)),
+        "dated": bool(soup.find("time") or _meta("property", "article:published_time") or _meta("name", "date")),
+        "question_headings": sum(1 for h in soup.find_all(["h2", "h3"]) if h.get_text(strip=True).endswith("?")),
+        "lists_tables": len(soup.find_all(["ul", "ol", "table"])),
+        "first_paragraph_words": len((soup.find("p").get_text(" ", strip=True).split() if soup.find("p") else [])),
+        "external_links": sum(1 for l in links if urlparse(l["href"]).netloc.replace("www.", "") != urlparse(url).netloc.replace("www.", "")),
+        "mentions_contact": bool(re.search(r"(\+?\d[\d\s().-]{8,}\d|[a-z0-9._-]+@[a-z0-9-]+\.[a-z]{2,})", body_text)),
         "og_title": _meta("property", "og:title"), "og_description": _meta("property", "og:description"), "og_image": _meta("property", "og:image"),
         "og_type": _meta("property", "og:type"), "og_url": _meta("property", "og:url"),
         "twitter_card": _meta("name", "twitter:card"), "theme_color": _meta("name", "theme-color"),
@@ -155,7 +180,38 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
     }
 
 
+# For each page problem: why it matters, where in the page it is changed, and what to aim for (the audit report shows these under the issue)
+GUIDE: dict[str, dict[str, str]] = {
+    "http_error": {"why": "Visitors and Google get an error instead of the page, so it cannot rank and the link is wasted.", "where": "The page itself, or the redirect rules of the site (.htaccess, hosting or the page's settings).", "target": "The page answers 200, or redirects with a 301 to the closest live page."},
+    "javascript_only": {"why": "Search engines and AI crawlers may see an empty page, so none of its text or links count.", "where": "How the site is built: turn on server-side rendering or pre-rendering.", "target": "The page's text, headings and links are in the HTML the server sends."},
+    "noindex": {"why": "Google is told not to show this page in search at all.", "where": "In <head>: <meta name=\"robots\" content=\"noindex\">, or the page's \"search engine visibility\" setting.", "target": "No noindex on pages that should rank."},
+    "missing_title": {"why": "The title is the blue headline in Google and the strongest on-page signal for the keyword.", "where": "In <head>: the <title> tag (in a CMS: the SEO title field of the page).", "target": "A unique title of 50-60 characters with the main keyword near the start."},
+    "title_length": {"why": "A title that is too long is cut off in Google; one that is too short wastes the space.", "where": "In <head>: the <title> tag (in a CMS: the SEO title field of the page).", "target": "50-60 characters, keyword first."},
+    "missing_meta_description": {"why": "Without it Google picks any text from the page, which usually earns fewer clicks.", "where": "In <head>: <meta name=\"description\" content=\"...\"> (in a CMS: the meta description field).", "target": "150-160 characters, with the keyword and a reason to click."},
+    "h1_count": {"why": "The H1 tells Google and visitors what the page is about; none or several blur that.", "where": "The page's main heading in the page content (the one big heading at the top).", "target": "Exactly one H1 that contains the main keyword."},
+    "thin_content": {"why": "Pages with very little text rarely rank and do not answer the visitor's questions.", "where": "The body text of the page.", "target": "At least 300 words that answer the questions customers ask, with the keyword used naturally."},
+    "missing_alt": {"why": "Images without alt text are invisible to Google image search and to screen readers.", "where": "Each image's alt attribute (in a CMS: the image's \"Alt text\" field in the media library or page editor).", "target": "A short description of each image, with the keyword where it fits."},
+    "no_viewport": {"why": "Without it the page is not mobile-friendly, and Google ranks on the mobile version.", "where": "In <head> of the page template.", "target": "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> present."},
+}
+CURRENT = {"missing_title": "no title", "missing_meta_description": "no meta description"}
+
+
+def with_guide(issues: list[dict[str, Any]], p: dict[str, Any]) -> list[dict[str, Any]]:
+    """Adds the page address and the how-to fields (why, where, target, what it is now) to each page issue."""
+    for i in issues:
+        g = GUIDE.get(i["code"], {})
+        i.update({"url": p["url"], **g})
+        cur = {"title_length": p.get("title"), "h1_count": p.get("h1"), "thin_content": f"{p.get('word_count')} words", "missing_alt": f"{p.get('images_missing_alt')} images without alt text"}.get(i["code"]) or CURRENT.get(i["code"])
+        if cur:
+            i["current"] = cur
+    return issues
+
+
 def page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
+    return with_guide(_page_issues(p), p)
+
+
+def _page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     path = urlparse(p["url"]).path or "/"
     if p["status"] >= 400:
@@ -295,6 +351,16 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
         sm = client.get(sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"))
         site["sitemap"] = sm.status_code == 200 and ("<urlset" in sm.text or "<sitemapindex" in sm.text)
         site["https"] = start.startswith("https")
+        try:  # AI / GEO: a /llms.txt for AI assistants, and whether robots.txt shuts the AI crawlers out
+            site["llms_txt"] = client.get(urljoin(start, "/llms.txt")).status_code == 200
+        except httpx.HTTPError:
+            site["llms_txt"] = False
+        rb = robots.text if robots.status_code == 200 else ""
+        blocked = []
+        for bot in ("GPTBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "CCBot"):
+            if re.search(rf"(?im)^user-agent:\s*{bot}\s*$[\s\S]*?^disallow:\s*/\s*$", rb):
+                blocked.append(bot)
+        site["ai_bots_blocked"] = blocked
         report({"step": "sitemap", "found": site["sitemap"]})
         listed = [clean(u) for u in _sitemap_urls(client, sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"), host, max_pages * 2, host_ok) if permitted(u)] if site["sitemap"] else []
         site["sitemap_pages"] = len(listed)
@@ -329,6 +395,12 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
                 host = _norm_host(urlparse(str(r.url)).netloc) or host
             p = analyse_html(str(r.url), r.status_code, r.text)
             p["frameable"] = frameable(r.headers)
+            h = r.headers
+            p["sec"] = {"hsts": bool(h.get("strict-transport-security")), "csp": bool(h.get("content-security-policy")), "nosniff": (h.get("x-content-type-options") or "").lower() == "nosniff",
+                        "referrer": bool(h.get("referrer-policy")), "frame": not p["frameable"]}
+            p["elapsed_ms"] = int(r.elapsed.total_seconds() * 1000)
+            p["compressed"] = bool(h.get("content-encoding"))
+            p["cached"] = bool(h.get("cache-control") or h.get("etag") or h.get("expires"))
             if r.status_code >= 400:
                 broken.append({"url": url, "error": str(r.status_code)})
             pages.append(p)

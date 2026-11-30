@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ExternalLink, Info, Loader2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, ChevronDown, ExternalLink, Info, Loader2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, Legend, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, RadarChart, PolarGrid, PolarAngleAxis, Radar, PieChart, Pie, Cell } from 'recharts';
 import { Card, Badge, Button, ErrorNote, SkList } from './SeoUi';
 import { api, useApi, fmt } from './seoApi';
@@ -13,12 +13,33 @@ const AXIS = { fontSize: 11, fill: '#64748b' };
 const INDIGO = '#6366f1';
 const TLD_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#a855f7', '#0ea5e9', '#94a3b8'];
 
-function Kpi({ label, value, change, sub, tone = 'text-indigo-700', hint }) {
+function Kpi({ label, value, change, sub, tone = 'text-indigo-700', hint, to, children }) {
   return (
     <div className="px-4 py-3 min-w-0" title={hint}>
-      <div className="text-12.5 text-slate-600">{label}</div>
-      <div className="flex items-baseline gap-1.5"><span className={`text-24 font-bold tabular-nums leading-tight ${tone}`}>{value}</span>{change != null && <span className="text-11.5 font-semibold text-emerald-600 tabular-nums">+{change}%</span>}</div>
+      <div className="text-12.5 text-slate-600">{to ? <Link to={to} className="hover:text-indigo-700 hover:underline">{label}</Link> : label}</div>
+      <div className="flex items-baseline gap-1.5">{to ? <Link to={to} className={`text-24 font-bold tabular-nums leading-tight hover:underline ${tone}`}>{value}</Link> : <span className={`text-24 font-bold tabular-nums leading-tight ${tone}`}>{value}</span>}{change != null && <span className="text-11.5 font-semibold text-emerald-600 tabular-nums">+{change}%</span>}</div>
       {sub && <div className="text-11.5 text-slate-500 truncate">{sub}</div>}
+      {children}
+    </div>
+  );
+}
+
+const countryName = (cc) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch { return cc; } };
+
+/** Organic traffic figure: the Google clicks of the last 28 days, with the country split behind a dropdown (Search Console). */
+function OrganicKpi({ t, traffic }) {
+  const [open, setOpen] = useState(false);
+  const o = traffic?.organic;
+  const clicks = o?.clicks ?? t.organic_clicks_28d;
+  const list = o?.countries || [];
+  return (
+    <div className="px-4 py-3 min-w-0 relative" title="Clicks from Google Search to the website in the last 28 days (Search Console)">
+      <div className="text-12.5 text-slate-600">Organic traffic</div>
+      <button type="button" disabled={!list.length} onClick={() => setOpen(v => !v)} aria-expanded={open} className={`flex items-baseline gap-1 text-24 font-bold tabular-nums leading-tight ${clicks != null ? 'text-indigo-700' : 'text-slate-400'} ${list.length ? 'cursor-pointer' : 'cursor-default'}`}>
+        {clicks != null ? fmt(clicks) : 'n/a'}{list.length > 0 && <ChevronDown size={16} />}</button>
+      <div className="text-11.5 text-slate-500 truncate">{clicks != null ? 'Google clicks, 28 days' : 'connect Search Console'}</div>
+      {open && list.length > 0 && <div className="absolute z-20 left-3 top-full mt-1 w-60 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 py-1">
+        {list.map(c => <div key={c.country} className="flex items-center justify-between px-3 py-1.5 text-13"><span className="text-slate-800">{countryName(c.country)}</span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></div>)}</div>}
     </div>
   );
 }
@@ -54,20 +75,21 @@ function Cloud({ items }) {
   const palette = ['#4f46e5', '#7c3aed', '#0ea5e9', '#0f766e', '#b45309', '#64748b'];
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-2 py-3 leading-tight">
-      {items.slice(0, 30).map((i, n) => <span key={i.text} title={`${i.count} link${i.count === 1 ? '' : 's'}`} className="font-semibold cursor-default" style={{ fontSize: `${11 + (max === min ? 6 : ((i.count - min) / (max - min)) * 20)}px`, color: palette[n % palette.length], opacity: 0.55 + 0.45 * (max === min ? 1 : (i.count - min) / (max - min)) }}>{i.text.length > 34 ? `${i.text.slice(0, 32)}…` : i.text}</span>)}
+      {items.slice(0, 30).map((i, n) => <Link key={i.text} to={`/backlinks/links?q=${encodeURIComponent(i.text)}`} title={`${i.count} link${i.count === 1 ? '' : 's'}: click to see them`} className="font-semibold hover:underline" style={{ fontSize: `${11 + (max === min ? 6 : ((i.count - min) / (max - min)) * 20)}px`, color: palette[n % palette.length], opacity: 0.55 + 0.45 * (max === min ? 1 : (i.count - min) / (max - min)) }}>{i.text.length > 34 ? `${i.text.slice(0, 32)}…` : i.text}</Link>)}
     </div>
   );
 }
 
-function Bars({ rows, labelKey, valueKey, shareKey, tone = INDIGO }) {
+function Bars({ rows, labelKey, valueKey, shareKey, tone = INDIGO, hrefOf }) {
   const max = Math.max(1, ...rows.map(r => r[valueKey]));
   return (
     <ul className="space-y-3">{rows.map(r => (
-      <li key={r[labelKey]}><div className="flex items-baseline justify-between text-13"><span className="text-slate-800">{r[labelKey]}</span><span className="tabular-nums"><span className="text-slate-500 mr-3">{shareKey ? (r[shareKey] < 1 ? '<1%' : `${r[shareKey]}%`) : ''}</span><span className="text-indigo-700 font-medium">{fmt(r[valueKey])}</span></span></div>
+      <li key={r[labelKey]}><div className="flex items-baseline justify-between text-13">{hrefOf ? <Link to={hrefOf(r)} className="text-slate-800 hover:text-indigo-700 hover:underline">{r[labelKey]}</Link> : <span className="text-slate-800">{r[labelKey]}</span>}<span className="tabular-nums"><span className="text-slate-500 mr-3">{shareKey ? (r[shareKey] < 1 ? '<1%' : `${r[shareKey]}%`) : ''}</span><span className="text-indigo-700 font-medium">{fmt(r[valueKey])}</span></span></div>
         <div className="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${Math.max(r[valueKey] ? 2 : 0, (r[valueKey] / max) * 100)}%`, backgroundColor: tone }} /></div></li>))}</ul>
   );
 }
 
+const COUNTRY_TLD_OF = { 'United Kingdom': '.uk', India: '.in', Germany: '.de', France: '.fr', Australia: '.au', Canada: '.ca', Netherlands: '.nl', Italy: '.it', Spain: '.es', Russia: '.ru', Brazil: '.br', Japan: '.jp', China: '.cn' }; // an unknown country is searched by its name
 const PALETTE = ['#6366f1', '#2dd4bf', '#f59e0b', '#ec4899', '#0ea5e9'];
 
 /** The row above the overview: your website, and up to four competitors to put beside it. */
@@ -181,6 +203,9 @@ export default function BacklinkOverview({ b }) {
   const [params, setParams] = useSearchParams();
   const compare = (params.get('compare') || '').split(',').map(x => x.trim()).filter(Boolean);
   const r = useApi(`/businesses/${b.id}/backlink-hub/overview`);
+  const traffic = useApi(`/businesses/${b.id}/backlink-hub/traffic`); // visits and clicks by country come from outside sources, so they fill in after the page is up
+  const outb = useApi(`/businesses/${b.id}/backlink-hub/outbound`);
+  const nav = useNavigate();
   const [range, setRange] = useState('all');
   const [show, setShow] = useState({ new: true, lost: true });
   const d = r.data;
@@ -202,13 +227,15 @@ export default function BacklinkOverview({ b }) {
 
       <Card pad={false}>
         <div className="grid grid-cols-2 lg:grid-cols-6 divide-x divide-slate-100">
-          <Kpi label="Referring domains" value={kfmt(t.referring_domains)} change={t.domains_change} sub={`${t.new_domains_30d} new in 30 days`} hint="Sites with at least one live link to your website, among the links our crawler has found" />
-          <Kpi label="Backlinks" value={kfmt(t.backlinks)} change={t.links_change} sub={`${t.lost_backlinks} lost`} hint="Live links to your website that our crawler has found" />
-          <Kpi label="Monthly visits" value="n/a" tone="text-slate-400" sub="needs a traffic database" />
-          <Kpi label="Organic traffic" value={t.organic_clicks_28d != null ? fmt(t.organic_clicks_28d) : 'n/a'} tone={t.organic_clicks_28d != null ? 'text-indigo-700' : 'text-slate-400'} sub={t.organic_clicks_28d != null ? 'clicks from Google, 28 days' : 'connect Search Console'} hint="Clicks from Google Search to the website in the last 28 days (Search Console)" />
-          <Kpi label="Outbound domains" value="n/a" tone="text-slate-400" sub="not read by the crawler" />
+          <Kpi label="Referring domains" to="/backlinks/domains" value={kfmt(t.referring_domains)} change={t.domains_change} sub={<Link to="/backlinks/domains?status=new" className="hover:underline">{t.new_domains_30d} new in 30 days</Link>} hint="Sites with at least one live link to your website, among the links our crawler has found" />
+          <Kpi label="Backlinks" to="/backlinks/links" value={kfmt(t.backlinks)} change={t.links_change} sub={<Link to="/backlinks/links?status=lost" className="hover:underline">{t.lost_backlinks} lost</Link>} hint="Live links to your website that our crawler has found" />
+          <Kpi label="Monthly visits" value={traffic.data?.visits?.visits != null ? kfmt(traffic.data.visits.visits) : traffic.data ? 'n/a' : '…'} tone={traffic.data?.visits?.visits != null ? 'text-indigo-700' : 'text-slate-400'}
+            sub={traffic.data?.visits?.visits != null ? `estimated${traffic.data.visits.month ? `, ${traffic.data.visits.month}` : ''} (Similarweb)` : traffic.data ? 'no estimate for this small site' : 'reading Similarweb…'} hint="Estimated visits a month from Similarweb" />
+          <OrganicKpi t={t} traffic={traffic.data} />
+          <Kpi label="Outbound domains" to="/backlinks/outbound" value={outb.data?.state === 'ok' ? fmt(outb.data.domains.length) : outb.error ? 'n/a' : '…'} tone={outb.data?.state === 'ok' ? 'text-indigo-700' : 'text-slate-400'}
+            sub={outb.data?.state === 'ok' ? `${fmt(outb.data.total_links)} links from ${outb.data.pages} pages` : outb.error ? 'could not read your pages' : 'reading your pages…'} hint="Websites your own pages link to, read now from your pages" />
           <div className="px-4 py-3"><div className="text-12.5 text-slate-600">Toxicity score</div>
-            <div className={`text-24 font-bold tabular-nums leading-tight ${tox == null ? 'text-slate-400' : tox >= 60 ? 'text-rose-600' : tox >= 30 ? 'text-amber-600' : 'text-emerald-600'}`}>{tox ?? 'n/a'}</div>
+            <div className={`text-24 font-bold tabular-nums leading-tight ${tox == null ? 'text-slate-400' : tox >= 60 ? 'text-rose-600' : tox >= 30 ? 'text-amber-600' : 'text-emerald-600'}`}><Link to="/backlinks/audit" className="hover:underline">{tox ?? 'n/a'}</Link></div>
             <div className="text-11.5 text-slate-500">{tox == null ? 'no site judged yet' : `${t.toxic_domains} risky of ${t.judged_domains} judged`} · <Link to="/backlinks/audit" className="font-semibold text-indigo-700 hover:underline">Backlink audit</Link></div></div>
         </div>
       </Card>
@@ -239,13 +266,13 @@ export default function BacklinkOverview({ b }) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {[['domains', 'New and lost referring domains', 'new_domains', 'lost_domains'], ['links', 'New and lost backlinks', 'new_links', 'lost_links']].map(([k, title, nk, lk]) => (
           <Card key={k} title={title} subtitle="Last 6 months" action={<span className="flex items-center gap-3 text-12.5">{[['new', 'New', '#6366f1'], ['lost', 'Lost', '#ef4444']].map(([s, l, c]) => <label key={s} className="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={show[s]} onChange={() => setShow(x => ({ ...x, [s]: !x[s] }))} style={{ accentColor: c }} />{l}</label>)}</span>}>
-            <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={recent} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}><CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="label" tick={AXIS} /><YAxis tick={AXIS} width={38} allowDecimals={false} /><Tooltip />{show.new && <Bar dataKey={nk} name="New" fill="#6366f1" />}{show.lost && <Bar dataKey={lk} name="Lost" fill="#ef4444" />}</BarChart></ResponsiveContainer></div>
+            <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={recent} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}><CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="label" tick={AXIS} /><YAxis tick={AXIS} width={38} allowDecimals={false} /><Tooltip />{show.new && <Bar dataKey={nk} name="New" fill="#6366f1" cursor="pointer" onClick={x => nav(k === 'domains' ? `/backlinks/domains?month=${x.month}` : '/backlinks/links?status=live')} />}{show.lost && <Bar dataKey={lk} name="Lost" fill="#ef4444" cursor="pointer" onClick={() => nav(k === 'domains' ? '/backlinks/domains?status=lost' : '/backlinks/links?status=lost')} />}</BarChart></ResponsiveContainer></div>
             <p className="mt-1 text-11.5 text-slate-500">New: first seen that month. Lost: no longer found by a later check.</p>
           </Card>))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <Card title="Categories of referring domains" subtitle="What kind of site links to you">{d.categories.length ? <><Bars rows={d.categories} labelKey="label" valueKey="domains" shareKey="share" /><Link to="/backlinks/domains" className="mt-4 inline-flex rounded-lg bg-slate-900 text-white px-3 py-1.5 text-12.5 font-medium hover:bg-slate-700">View full report</Link></> : <Empty>No linking sites yet.</Empty>}</Card>
+        <Card title="Categories of referring domains" subtitle="What kind of site links to you">{d.categories.length ? <><Bars rows={d.categories} labelKey="label" valueKey="domains" shareKey="share" hrefOf={r => `/backlinks/domains?cat=${encodeURIComponent(r.label)}`} /><Link to="/backlinks/domains" className="mt-4 inline-flex rounded-lg bg-slate-900 text-white px-3 py-1.5 text-12.5 font-medium hover:bg-slate-700">View full report</Link></> : <Empty>No linking sites yet.</Empty>}</Card>
         <Card title="Top anchors" subtitle="The words your links use, bigger the more often"><Cloud items={d.anchors} /><Link to="/backlinks/anchors" className="inline-flex rounded-lg bg-slate-900 text-white px-3 py-1.5 text-12.5 font-medium hover:bg-slate-700">View full report</Link></Card>
       </div>
 
@@ -253,13 +280,13 @@ export default function BacklinkOverview({ b }) {
         <Card title="Referring domains by Authority" subtitle={`Domain Authority (Moz) of the sites that link to you${d.authority_unknown ? `; ${d.authority_unknown} have no figure yet` : ''}`}>
           <ul className="space-y-2">{d.by_authority.map(x => {
             const tot = Math.max(1, d.authority_known); return (
-              <li key={x.range} className="grid grid-cols-[64px_1fr_44px_36px] items-center gap-2 text-13"><span className="text-slate-800">{x.range}</span><div className="h-2.5 rounded bg-slate-100 overflow-hidden"><div className="h-full" style={{ width: `${(x.domains * 100) / tot}%`, backgroundColor: '#a5b4fc' }} /></div><span className=" tabular-nums text-slate-500">{x.domains ? `${Math.round((x.domains * 100) / tot)}%` : '0%'}</span><span className=" tabular-nums text-indigo-700">{x.domains}</span></li>);
+              <li key={x.range} className="grid grid-cols-[64px_1fr_44px_36px] items-center gap-2 text-13">{x.domains ? <Link to={`/backlinks/domains?da=${x.range.replace(/\s/g, '')}`} className="text-slate-800 hover:text-indigo-700 hover:underline">{x.range}</Link> : <span className="text-slate-800">{x.range}</span>}<div className="h-2.5 rounded bg-slate-100 overflow-hidden"><div className="h-full" style={{ width: `${(x.domains * 100) / tot}%`, backgroundColor: '#a5b4fc' }} /></div><span className=" tabular-nums text-slate-500">{x.domains ? `${Math.round((x.domains * 100) / tot)}%` : '0%'}</span><span className=" tabular-nums text-indigo-700">{x.domains}</span></li>);
           })}</ul>
         </Card>
         <Card title="Link attributes" subtitle="How the links are marked">
           {f.follow_share != null && f.follow_share > 95 && <div className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-13 text-amber-900"><AlertTriangle size={15} />Do-follow link share is too high: a natural profile has some nofollow links too.</div>}
-          <ul className="space-y-3">{[['Follow', f.follow, '#34d399'], ['Nofollow', f.nofollow, '#a5b4fc'], ['Sponsored', f.sponsored, '#a5b4fc'], ['UGC', f.ugc, '#a5b4fc']].map(([l, v, c]) => (
-            <li key={l} className="grid grid-cols-[84px_1fr_44px_48px] items-center gap-2 text-13"><span className="text-slate-800">{l}</span><div className="h-2.5 rounded bg-slate-100 overflow-hidden"><div className="h-full" style={{ width: `${f.total ? (v * 100) / f.total : 0}%`, backgroundColor: c }} /></div><span className=" tabular-nums text-slate-500">{f.total ? (v && (v * 100) / f.total < 1 ? '<1%' : `${Math.round((v * 100) / f.total)}%`) : '0%'}</span><span className=" tabular-nums text-indigo-700">{fmt(v)}</span></li>))}</ul>
+          <ul className="space-y-3">{[['Follow', f.follow, '#34d399', 'dofollow'], ['Nofollow', f.nofollow, '#a5b4fc', 'nofollow'], ['Sponsored', f.sponsored, '#a5b4fc', 'sponsored'], ['UGC', f.ugc, '#a5b4fc', 'ugc']].map(([l, v, c, k]) => (
+            <li key={l} className="grid grid-cols-[84px_1fr_44px_48px] items-center gap-2 text-13">{v ? <Link to={`/backlinks/links?follow=${k}`} className="text-slate-800 hover:text-indigo-700 hover:underline">{l}</Link> : <span className="text-slate-800">{l}</span>}<div className="h-2.5 rounded bg-slate-100 overflow-hidden"><div className="h-full" style={{ width: `${f.total ? (v * 100) / f.total : 0}%`, backgroundColor: c }} /></div><span className=" tabular-nums text-slate-500">{f.total ? (v && (v * 100) / f.total < 1 ? '<1%' : `${Math.round((v * 100) / f.total)}%`) : '0%'}</span><span className=" tabular-nums text-indigo-700">{fmt(v)}</span></li>))}</ul>
           <div className="mt-4 pt-3 border-t border-slate-100"><div className="text-12.5 font-semibold text-slate-700 mb-1.5">Anchor text</div>
             <div className="flex flex-wrap gap-1.5">{Object.entries(d.anchor_types).sort((x, y) => y[1] - x[1]).map(([k, v]) => <span key={k} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-12 text-slate-700">{({ branded: 'Brand', naked: 'Web address', money: 'Keyword', generic: 'Generic', compound: 'Brand + words', organic: 'Natural', empty: 'No text', other: 'Other' })[k] || k} <b className="tabular-nums">{fmt(v)}</b></span>)}</div></div>
         </Card>
@@ -275,7 +302,7 @@ export default function BacklinkOverview({ b }) {
             </div>)}
         </Card>
         <Card title="Top countries" subtitle="From country endings such as .in or .uk: sites with a general ending (.com) have no country here">
-          {d.countries.length === 0 ? <Empty>None of the linking sites has a country ending.</Empty> : <Bars rows={d.countries} labelKey="country" valueKey="domains" shareKey="share" />}
+          {d.countries.length === 0 ? <Empty>None of the linking sites has a country ending.</Empty> : <Bars rows={d.countries} labelKey="country" valueKey="domains" shareKey="share" hrefOf={r => `/backlinks/domains?q=${encodeURIComponent(COUNTRY_TLD_OF[r.country] || r.country)}`} />}
         </Card>
       </div>
 
@@ -296,12 +323,12 @@ export default function BacklinkOverview({ b }) {
         {d.pages.length === 0 ? <Empty>No links to any page yet.</Empty> : (
           <>
             <table className="w-full text-13"><thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-2 text-left font-medium">URL</th><th className="px-3 py-2  font-medium">Referring domains</th><th className="px-5 py-2 text-right font-medium">Backlinks</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{d.pages.slice(0, 10).map(x => <tr key={x.url}><td className="px-5 py-2.5 max-w-[520px] truncate"><a href={x.url} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline inline-flex items-center gap-1" title={x.url}>{x.url}<ExternalLink size={11} className="text-slate-400" /></a></td><td className="px-3 py-2.5  tabular-nums text-indigo-700">{fmt(x.domains)}</td><td className="px-5 py-2.5  tabular-nums">{fmt(x.links)}</td></tr>)}</tbody></table>
+              <tbody className="divide-y divide-slate-100">{d.pages.slice(0, 10).map(x => <tr key={x.url}><td className="px-5 py-2.5 max-w-[520px] truncate"><a href={x.url} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline inline-flex items-center gap-1" title={x.url}>{x.url}<ExternalLink size={11} className="text-slate-400" /></a></td><td className="px-3 py-2.5  tabular-nums text-indigo-700"><Link to={`/backlinks/links?q=${encodeURIComponent(x.url)}`} className="hover:underline" title="See the links to this page">{fmt(x.domains)}</Link></td><td className="px-5 py-2.5  tabular-nums"><Link to={`/backlinks/links?q=${encodeURIComponent(x.url)}`} className="hover:underline">{fmt(x.links)}</Link></td></tr>)}</tbody></table>
             <div className="px-5 py-3"><Link to="/backlinks/pages" className="inline-flex rounded-lg bg-slate-900 text-white px-3 py-1.5 text-12.5 font-medium hover:bg-slate-700">View full report</Link></div>
           </>)}
       </Card>
 
-      <div className="flex items-start gap-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-12.5 text-slate-600"><Info size={15} className="mt-0.5 shrink-0" /><span>Every figure here counts links our own crawler has found for {d.domain}. Tools with their own web-wide index show many more links; these are the ones we have seen and can check. Monthly visits, outbound domains and the earlier history of the Authority Score are not shown because no source is connected for them.</span></div>
+      <div className="flex items-start gap-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-12.5 text-slate-600"><Info size={15} className="mt-0.5 shrink-0" /><span>Every figure here counts links our own crawler has found for {d.domain}. Tools with their own web-wide index show many more links; these are the ones we have seen and can check. Monthly visits are an estimate from Similarweb, organic traffic is from Search Console and outbound domains are read from your own pages. The earlier history of the Authority Score is not shown because we keep none.</span></div>
     </div>
   );
 }
@@ -362,7 +389,7 @@ export function GraphTab({ b }) {
                 <div className={`px-5 py-3 border-b ${tone[1]} ${tone[0]}`}><div className={`text-16 font-semibold ${tone[2]}`}>{g.verdict}</div><div className={`text-13 ${tone[2]}`}>{g.verdict === 'Good' ? 'The sites that link to you look natural.' : 'Look at these signs in the sites that link to you before you ask for more links.'}</div></div>
                 <ul className="px-5 py-3 space-y-2">{g.reasons.map(x => <li key={x.text} className="flex items-start gap-2 text-13.5 text-slate-800"><span className={`mt-1.5 inline-block w-2 h-2 rounded-full shrink-0 ${x.ok ? 'bg-emerald-500' : 'bg-rose-500'}`} />{x.text}</li>)}</ul>
               </div>
-              <Card pad={false} title="Top categories" subtitle="What kind of site links to you"><div className="px-5 py-3"><Bars rows={g.categories} labelKey="label" valueKey="domains" shareKey="share" /></div></Card>
+              <Card pad={false} title="Top categories" subtitle="What kind of site links to you"><div className="px-5 py-3"><Bars rows={g.categories} labelKey="label" valueKey="domains" shareKey="share" hrefOf={r => `/backlinks/domains?cat=${encodeURIComponent(r.label)}`} /></div></Card>
             </div>
             <Card pad={false} title="Network graph" subtitle={`The ${d.network.length} linking sites that give you the most links. Click a dot for its detail.`}>
               <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px]">

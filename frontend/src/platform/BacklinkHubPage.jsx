@@ -285,6 +285,7 @@ function Links({ b }) {
               <div className="flex items-baseline gap-2"><span className="text-14 font-semibold text-slate-900">{label}</span><span className={`text-14 tabular-nums ${preset === k ? 'text-indigo-700 font-semibold' : 'text-slate-500'}`}>{n.toLocaleString('en-US')}</span></div>
               <div className="text-12 text-slate-500">{sub}</div></button>))}
         </div>)}
+      {(cat || daRange || month) && <div className="px-5 py-2 border-b border-slate-100 text-13 text-slate-600 flex items-center gap-2">Showing {[cat && `kind: ${cat}`, daRange && `authority ${daRange.replace('-', ' to ')}`, month && `first seen ${month}`].filter(Boolean).join(', ')}<Link to="/backlinks/domains" className="font-semibold text-indigo-700 hover:underline">Clear</Link></div>}
       <Filters q={q} setQ={setQ}>
         <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Status">{[['all', 'All'], ['live', 'Active'], ['lost', 'Lost']].map(([k, l], n) => <button key={k} type="button" aria-pressed={f.status === k && !preset} onClick={() => { setPreset(''); setF({ ...f, status: k }); }} className={`px-3 h-8 text-12.5 font-medium cursor-pointer ${n ? 'border-l border-slate-200' : ''} ${f.status === k && !preset ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}<button type="button" aria-pressed={preset === 'new'} onClick={() => { setPreset(preset === 'new' ? '' : 'new'); setF({ ...f, status: 'live' }); }} className={`px-3 h-8 text-12.5 font-medium cursor-pointer border-l border-slate-200 ${preset === 'new' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>New</button></span>
         <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Follow type">{[['', 'All'], ['dofollow', 'Follow'], ['nofollow', 'Nofollow'], ['sponsored', 'Sponsored'], ['ugc', 'UGC']].map(([k, l], n) => <button key={k || 'any'} type="button" aria-pressed={f.follow === k} onClick={() => setF({ ...f, follow: k })} className={`px-3 h-8 text-12.5 font-medium cursor-pointer ${n ? 'border-l border-slate-200' : ''} ${f.follow === k ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
@@ -346,10 +347,23 @@ function DomainsTable({ d, resetKey, site }) {  // the DA / PA / Spam columns ar
 
 function Domains({ b }) {
   const [f, setF] = useState({ sort: 'links', verdict: '' });
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams(); // the overview's cards and charts open this list already filtered
+  const [status, setStatus] = useState(params.get('status') || 'all'); // all | live | new | lost
+  const [follow, setFollow] = useState(params.get('follow') || 'all'); // all | follow | nofollow (sites with no follow link at all)
+  const cat = params.get('cat') || '', daRange = params.get('da') || '', month = params.get('month') || '';
+  const [q, setQ] = useState(params.get('q') || '');
   const dq = useDebounced(q);
   const r = useList(b, 'domains', { ...f, q: dq });
-  const d = r.data;
+  const d0 = r.data;
+  const d = useMemo(() => {
+    if (!d0) return d0;
+    const cut = Date.now() - 30 * 86400000;
+    const [lo, hi] = daRange ? daRange.split('-').map(Number) : [null, null];
+    const keep = (x) => (!cat || x.category?.label === cat) && (!daRange || (x.metrics?.da != null && x.metrics.da >= lo && x.metrics.da <= hi)) && (!month || (x.first_seen || '').startsWith(month))
+      && (status === 'live' ? x.live > 0 : status === 'lost' ? x.lost > 0 : status === 'new' ? !!x.first_seen && Date.parse(x.first_seen) >= cut : true)
+      && (follow === 'follow' ? x.dofollow > 0 : follow === 'nofollow' ? x.dofollow === 0 : true);
+    return { ...d0, domains: (d0.domains || []).filter(keep) };
+  }, [d0, status, follow, cat, daRange, month]);
   const [busyScores, errScores, runScores] = useAction();
   const [toastS, toastSNode] = useToast();
   if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
@@ -366,10 +380,12 @@ function Domains({ b }) {
         </div>)}
       {toastSNode}
       <Filters q={q} setQ={setQ}>
+        <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Status">{[['all', 'All'], ['live', 'Active'], ['new', 'New'], ['lost', 'Lost']].map(([k, l], n) => <button key={k} type="button" aria-pressed={status === k} onClick={() => setStatus(k)} className={`h-8 px-3 text-13 cursor-pointer ${n ? 'border-l border-slate-300' : ''} ${status === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
+        <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Follow type">{[['all', 'All'], ['follow', 'Follow'], ['nofollow', 'Nofollow']].map(([k, l], n) => <button key={k} type="button" aria-pressed={follow === k} onClick={() => setFollow(k)} className={`h-8 px-3 text-13 cursor-pointer ${n ? 'border-l border-slate-300' : ''} ${follow === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
         <Select value={f.verdict} onChange={e => setF({ ...f, verdict: e.target.value })} className={sel} aria-label="Useful"><option value="">Useful or not</option>{Object.entries(USEFUL).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
         <Select value={f.sort} onChange={e => setF({ ...f, sort: e.target.value })} className={sel} aria-label="Sort"><option value="links">Most links</option><option value="da">Highest DA</option><option value="risk">Highest risk</option><option value="recent">Newest</option><option value="domain">A to Z</option></Select>
       </Filters>
-      <DomainsTable d={d} resetKey={`${JSON.stringify(f)}|${dq}`} site={siteName(b)} />
+      <DomainsTable d={d} resetKey={`${JSON.stringify(f)}|${dq}|${status}|${follow}|${cat}|${daRange}|${month}`} site={siteName(b)} />
     </Card>
   );
 }
