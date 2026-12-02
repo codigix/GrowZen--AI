@@ -29,6 +29,25 @@ def get(kind: str, key: str, days: float) -> dict[str, Any] | None:
         return None
 
 
+def get_many(kind: str, keys: list[str], days: float) -> dict[str, dict[str, Any]]:
+    """Several kept reads of one kind in a single query (a loop of `get` costs one database round trip each). Answers {key: payload} for the fresh ones."""
+    if not keys:
+        return {}
+    try:
+        with SessionLocal() as db:
+            rows = db.scalars(select(ProviderCache).where(ProviderCache.kind == kind, ProviderCache.key.in_([k[:255] for k in keys])))
+            out: dict[str, dict[str, Any]] = {}
+            limit = datetime.now(timezone.utc) - timedelta(days=days)
+            for row in rows:
+                at = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+                if isinstance(row.payload, dict) and at >= limit:
+                    out[row.key] = {**row.payload, "saved_at": at.isoformat()}
+            return out
+    except Exception as exc:  # noqa: BLE001
+        log.debug("kept reads not available: %s", exc)
+        return {}
+
+
 def put(kind: str, key: str, payload: dict[str, Any]) -> None:
     try:
         clean = jsonable_encoder({k: v for k, v in payload.items() if k != "saved_at"})

@@ -63,6 +63,7 @@ function Indexing({ b }) {
   const [toast, toastNode] = useToast();
   const [keyMsg, setKeyMsg] = useState(null);
   const [detail, setDetail] = useState(null); // the address of the page whose details are open
+  const [notice, setNotice] = useState(null); // what the last Index it / Check press did
   const d = o.data;
   const tried = useRef(false);
   // The first time the page opens with pages nobody has checked, check them: no button to press.
@@ -81,23 +82,35 @@ function Indexing({ b }) {
   const techCheck = (urls) => act(urls ? `tech${urls[0]}` : 'tech', '/check', urls ? { urls } : null, r => toast(r.checked ? `${r.checked} page${r.checked === 1 ? '' : 's'} checked: ${r.indexable} can be indexed, ${r.risky} risky, ${r.blocked} blocked` : 'Every page was checked in the last 3 days.'));
   const inspect = (urls) => act(urls ? `check${urls[0]}` : 'inspect', '/inspect', urls ? { urls } : { limit: 25 }, r => toast(r.checked ? `Google answered for ${r.checked} pages: ${r.indexed} indexed, ${r.not_indexed + r.blocked} not` : (r.error || 'Nothing to check')));
   // One action for a page: ask Google about it, send it to the other engines when it is not indexed, and open its own report in Search Console (Google's link, with the Request indexing button).
+  // Every outcome is said on the page (a notice above the table), also when Google cannot be asked or the browser blocked the new tab.
   const goGoogle = (p) => {
     const tab = window.open('', '_blank'); // opened by the click, filled when Google has answered (a tab opened later would be blocked)
+    setNotice(null);
     return run(`go${p.url}`, async () => {
       let link = p.g_link || null;
       let state = p.g_state;
+      let problem = '';
       try {
         const r = await api(`/businesses/${b.id}/indexing/inspect`, { method: 'POST', body: { urls: [p.url] }, timeout: 170000 });
         const got = r.pages?.[p.url];
         if (got) { link = got.link || link; state = got.state; }
-        if (!got && r.error) throw new Error(r.error);
-      } catch (e) {
-        if (!link) { tab?.close(); throw e; }
+        else if (r.error) problem = r.error;
+      } catch (e) { problem = e.message || 'Google could not be asked.'; }
+      let sent = false;
+      if (state !== 'indexed' && d.key.ready) {
+        try { const r = await api(`/businesses/${b.id}/indexing/submit`, { method: 'POST', body: { urls: [p.url] } }); sent = !!r.sent; if (!r.sent && r.message) problem = problem || r.message; } catch (e) { problem = problem || e.message; }
       }
-      if (state !== 'indexed' && d.key.ready) { try { await api(`/businesses/${b.id}/indexing/submit`, { method: 'POST', body: { urls: [p.url] } }); } catch { /* the Search Console tab still opens */ } }
       await o.reload(true);
-      if (link && tab) { tab.location.href = link; toast(state === 'indexed' ? 'Google shows this page. Its report is open in Search Console.' : 'This page is not indexed yet. In the Search Console tab press Request indexing.'); }
-      else { tab?.close(); toast(state === 'indexed' ? 'Google shows this page.' : 'Google has not given a Search Console link for this page.'); }
+      const path = p.path || p.url;
+      if (link) {
+        if (tab) { tab.location.href = link; } else { tab?.close(); }
+        setNotice({ tone: state === 'indexed' ? 'ok' : 'info', page: path, link, text: state === 'indexed' ? 'Google shows this page. Its report in Search Console:' : `This page is not indexed yet${sent ? ' and was sent to the other search engines' : ''}. In Search Console press Request indexing:` });
+      } else {
+        tab?.close();
+        const why = problem || 'Google has not given a Search Console link for this page.';
+        const tail = sent ? ' The page was sent to the other search engines.' : (!d.key.ready ? ' Set up the key file (IndexNow, below) to send it to the other search engines.' : '');
+        setNotice({ tone: 'warn', page: path, text: `Could not ask Google: ${why}${tail}`, connect: gs?.state && gs.state !== 'ok' });
+      }
     });
   };
   const verify = () => run('verify', async () => { const r = await api(`/businesses/${b.id}/indexing/verify-key`, { method: 'POST' }); setKeyMsg(r); await o.reload(true); });
@@ -149,6 +162,15 @@ function Indexing({ b }) {
         );
       })()}
 
+      {notice && (
+        <div role="status" className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-4 py-2.5 text-13 ring-1 ${notice.tone === 'warn' ? 'bg-amber-50 text-amber-900 ring-amber-200' : notice.tone === 'ok' ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-indigo-50 text-indigo-900 ring-indigo-200'}`}>
+          {notice.tone === 'warn' ? <AlertTriangle size={15} className="shrink-0" /> : <CheckCircle2 size={15} className="shrink-0" />}
+          <span className="min-w-0"><b className="break-all">{notice.page}</b>: {notice.text}</span>
+          {notice.link && <a href={notice.link} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-semibold underline">Open in Search Console<ExternalLink size={12} /></a>}
+          {notice.connect && <a href="/connections" className="font-semibold underline">Connect Search Console</a>}
+          <button type="button" onClick={() => setNotice(null)} aria-label="Close this message" className="ml-auto cursor-pointer text-lg leading-none opacity-60 hover:opacity-100">&times;</button>
+        </div>)}
+      <ErrorNote>{error}</ErrorNote>
       <Card pad={false}>
         <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
           <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Filter" className="h-9 w-56 rounded-lg border border-slate-300 bg-white px-3 text-13">{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>

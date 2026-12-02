@@ -56,12 +56,14 @@ const PageIndexingPage = lazy(() => import('./platform/PageIndexingPage'));
 const SearchInsightsPage = lazy(() => import('./platform/SearchInsightsPage'));
 const GrowthFixPage = lazy(() => import('./platform/GrowthFixPage'));
 const BacklinksCitationsPage = lazy(() => import('./platform/BacklinksCitationsPage'));
+const AreasPage = lazy(() => import('./platform/AreasPage'));
 function FixPlanArea() {
   const { area } = useParams();
   return <Navigate to={`/fix-plan?area=${area}`} replace />;
 }
 const FixPlanPage = lazy(() => import('./platform/FixPlanPage'));
 const BacklinkHubPage = lazy(() => import('./platform/BacklinkHubPage'));
+const BacklinkAuditPage = lazy(() => import('./platform/BacklinkAuditPage'));
 const CompetitorWatchPage = lazy(() => import('./platform/CompetitorWatchPage'));
 const GeoTrackerPage = lazy(() => import('./platform/GeoTrackerPage'));
 const ChatGPTBusinessPage = lazy(() => import('./platform/ChatGPTBusinessPage'));
@@ -227,11 +229,15 @@ export default function App() {
         <Route path="off-page-seo/:tab" element={<BacklinksCitationsPage />} />
         <Route path="backlink-checker" element={<BacklinkCheckerPage />} />
         <Route path="page-indexing" element={<PageIndexingPage />} />
+        <Route path="areas" element={<AreasPage />} />
+        <Route path="areas/:area" element={<AreasPage />} />
         <Route path="search-insights" element={<SearchInsightsPage />} />
         <Route path="projects/:id/journey" element={<Navigate to="/tracking-overview" replace />} />
         <Route path="fix-plan" element={<FixPlanPage />} />
         <Route path="fix-plan/:area" element={<FixPlanArea />} />
         <Route path="backlinks" element={<Navigate to="/backlinks/overview" replace />} />
+        <Route path="backlinks/audit" element={<KeepSearch to="/backlink-audit" />} />
+        <Route path="backlink-audit" element={<BacklinkAuditPage />} />
         <Route path="backlinks/:view" element={<BacklinkHubPage />} />
         <Route path="backlink-intelligence" element={<BacklinkIntelRedirect />} />
         <Route path="backlink-intelligence/:tab" element={<BacklinkIntelRedirect />} />

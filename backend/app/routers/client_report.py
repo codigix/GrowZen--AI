@@ -22,7 +22,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
 from ..models import ActivityLog, Business, Keyword, Lead, Post, Review
-from ..services import reports
+from ..services import parallel_db, reports
 from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}/gbp/reports/share", tags=["client-report"])
@@ -48,20 +48,24 @@ def _shift(month: str, back: int) -> str:
 
 def growth(db: Session, b: Business, month: str, n: int = MONTHS) -> list[dict]:
     """The last `n` months up to `month`, oldest first: what customers did, reviews, posts and leads, each with its change against the month before."""
-    rows: list[dict] = []
     first = _shift(month, n)  # one extra month at the start, only to measure the first change
-    for back in range(n, -1, -1):
-        m = _shift(month, back)
-        start, end, _, _ = reports._month_range(m)
-        s = reports._sums(db, b, start, end)
-        rev = db.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == b.id, Review.gone_at.is_(None), Review.review_date.between(start, end))).one()
-        total = db.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == b.id, Review.gone_at.is_(None), Review.review_date <= end)).one()
-        posts = db.scalar(select(func.count(Post.id)).where(Post.business_id == b.id, Post.status == "published",
-                                                           Post.published_at >= datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc),
-                                                           Post.published_at < datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc))) or 0
-        leads = db.scalar(select(func.count(Lead.id)).where(Lead.business_id == b.id, Lead.lead_date.between(start, end))) or 0
-        actions = s["calls"] + s["directions"] + s["website_clicks"]
-        rows.append({"month": m, **s, "actions": actions, "new_reviews": int(rev[0]), "reviews_total": int(total[0]), "rating": round(float(total[1]), 2) if total[0] else None, "posts": posts, "leads": leads})
+    bid = b.id
+
+    def one_month(m: str):
+        def read(sess: Session) -> dict:  # each month reads on a session of its own: the months do not depend on each other, so they are read together (every query costs a round trip)
+            start, end, _, _ = reports._month_range(m)
+            s = reports._sums(sess, b, start, end)
+            rev = sess.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == bid, Review.gone_at.is_(None), Review.review_date.between(start, end))).one()
+            total = sess.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == bid, Review.gone_at.is_(None), Review.review_date <= end)).one()
+            posts = sess.scalar(select(func.count(Post.id)).where(Post.business_id == bid, Post.status == "published",
+                                                                 Post.published_at >= datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc),
+                                                                 Post.published_at < datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc))) or 0
+            leads = sess.scalar(select(func.count(Lead.id)).where(Lead.business_id == bid, Lead.lead_date.between(start, end))) or 0
+            actions = s["calls"] + s["directions"] + s["website_clicks"]
+            return {"month": m, **s, "actions": actions, "new_reviews": int(rev[0]), "reviews_total": int(total[0]), "rating": round(float(total[1]), 2) if total[0] else None, "posts": posts, "leads": leads}
+        return parallel_db.call(read)
+
+    rows: list[dict] = parallel_db.read([one_month(_shift(month, back)) for back in range(n, -1, -1)])
     for prev, cur in zip(rows, rows[1:]):
         cur["change"] = {k: (round((cur[k] - prev[k]) / prev[k] * 100) if prev[k] else (100 if cur[k] else 0)) for k in ("views", "calls", "directions", "website_clicks", "actions", "new_reviews")}
     return rows[1:] if rows and rows[0]["month"] == first else rows

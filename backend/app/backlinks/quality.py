@@ -15,7 +15,7 @@ from ..db import utcnow
 from ..models import Business
 from ..services import ai
 from .lifecycle import LIVE_STATES
-from .models import Backlink, BiDomainScore, BiPage, BiDomain
+from .models import Backlink, BiAuditSettings, BiDomainScore, BiPage, BiDomain
 from sqlalchemy.orm import aliased
 
 log = logging.getLogger("seo.backlinks.quality")
@@ -30,9 +30,17 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z]{3,}", (text or "").lower()) if w not in _STOP}
 
 
-def business_context(b: Business) -> str:
+def domain_themes(db: Session, business_id: int) -> list[str]:
+    """The themes the owner picked for the site in the Backlink Audit (empty until picked)."""
+    row = db.scalar(select(BiAuditSettings).where(BiAuditSettings.business_id == business_id))
+    return list(row.domain_themes or []) if row else []
+
+
+def business_context(b: Business, themes: list[str] | None = None) -> str:
     services = "; ".join(s.get("name", "") for s in (b.services or []) if s.get("name"))
-    return " | ".join(x for x in [b.name, b.primary_category, ", ".join(b.secondary_categories or []), services, b.city, b.description or ""] if x)[:600]
+    parts = [b.name, b.primary_category, ", ".join(b.secondary_categories or []), services, b.city, b.description or ""]
+    text = " | ".join(x for x in parts if x)[:520]
+    return f"{text} | Themes: {', '.join(themes)}"[:700] if themes else text
 
 
 def domain_facts(db: Session, business_id: int, targets: str | list[str], domains: list[str]) -> dict[str, dict]:
@@ -125,7 +133,7 @@ def _ai_scores(context: str, facts: dict[str, dict]) -> dict[str, dict]:
 def score_domains(db: Session, b: Business, target_domain: str, domains: list[str], now: datetime | None = None) -> list[BiDomainScore]:
     """Score the given linking domains and store the result. One AI call per batch; rules fill in anything the AI did not answer properly."""
     now = now or utcnow()
-    context = business_context(b)
+    context = business_context(b, domain_themes(db, b.id))
     facts = domain_facts(db, b.id, target_domain, domains)
     ai_out: dict[str, dict] = {}
     model = None

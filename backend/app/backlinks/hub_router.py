@@ -13,10 +13,24 @@ router = APIRouter(prefix="/businesses/{business_id}/backlink-hub", tags=["backl
 
 
 @router.get("/overview")
-def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+def overview(b: Business = Depends(get_business), db: Session = Depends(get_db), months: int = Query(0, ge=0, le=1830)) -> dict:
     """The backlink overview of the project's website: authority, referring domains and backlinks over time, new and lost, anchors, follow types, TLDs, hosting and top pages."""
     from . import overview as backlink_overview
-    return backlink_overview.overview(db, b)
+    return backlink_overview.overview(db, b, months)
+
+
+@router.get("/authority-history")
+def authority_history(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The Authority Score readings kept so far, one a day."""
+    from . import overview as backlink_overview
+    return backlink_overview.authority_history(db, b)
+
+
+@router.get("/domain-pages")
+def domain_pages(site: str = Query(..., max_length=200), b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The pages of one linking site that link to the project, with each page's language, mobile setup and link counts read now."""
+    from . import overview as backlink_overview
+    return backlink_overview.domain_pages(db, b, site)
 
 
 @router.get("/traffic")
@@ -61,11 +75,36 @@ def summary(b: Business = Depends(get_business), db: Session = Depends(get_db)) 
 
 
 @router.get("/links")
-def links(b: Business = Depends(get_business), db: Session = Depends(get_db), status: str = Query("live", pattern="^(live|lost|all)$"), follow: str = Query("", pattern="^(|dofollow|nofollow|sponsored|ugc)$"),
+def links(b: Business = Depends(get_business), db: Session = Depends(get_db), status: str = Query("live", pattern="^(live|lost|broken|all)$"), follow: str = Query("", pattern="^(|dofollow|nofollow|sponsored|ugc)$"),
           category: str = Query("", max_length=30), useful: str = Query("", pattern="^(|useful|neutral|risky|unscored)$"), q: str = Query("", max_length=200),
-          sort: str = Query("recent", pattern="^(recent|domain|da)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-          preset: str = Query("", pattern="^(|best|new|lost_vital)$"), group: bool = Query(False)) -> dict:
-    return hub.links(db, b, status=status, follow=follow, category=category, useful=useful, q=q, sort=sort, limit=limit, offset=offset, preset=preset, group=group)
+          sort: str = Query("recent", pattern="^-?(recent|domain|da|source|authority|first|last|anchor|target|type|follow|status)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+          preset: str = Query("", pattern="^(|best|new|lost_vital)$"), group: bool = Query(False), kind: str = Query("", pattern="^(|text|image|Text|Image)$"), scope: str = Query("", pattern="^(|domain|page)$"), page_first: bool = Query(False), anchor: str | None = Query(None, max_length=300), anchor_type: str = Query("", pattern="^(|money|compound|branded|organic|other|naked|empty|generic)$"),
+          min_authority: int | None = Query(None, ge=0, le=100), max_authority: int | None = Query(None, ge=0, le=100), since_days: int = Query(0, ge=0, le=3650)) -> dict:
+    return hub.links(db, b, status=status, follow=follow, category=category, useful=useful, q=q, sort=sort, limit=limit, offset=offset, preset=preset, group=group,
+                     kind=kind, scope=scope, page_first=page_first, anchor=anchor, anchor_type=anchor_type, min_authority=min_authority, max_authority=max_authority, since_days=since_days)
+
+
+class FactItem(BaseModel):
+    id: int
+    source_url: str = Field(max_length=2000)
+    target_url: str = Field(max_length=2000)
+
+
+class FactsIn(BaseModel):
+    items: list[FactItem] = Field(max_length=30)
+
+
+@router.post("/link-facts")
+def link_facts(body: FactsIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The facts of the pages that carry some links (language, mobile setup, link counts, where the link sits), read from the pages and kept for a few days."""
+    from . import pagefacts
+    return pagefacts.link_facts(db, b, [x.model_dump() for x in body.items])
+
+
+@router.get("/domains-series")
+def domains_series(b: Business = Depends(get_business), db: Session = Depends(get_db), days: int = Query(182, ge=0, le=3650)) -> dict:
+    """The new and lost referring domains, week by week, for the chart at the top of the Referring domains page."""
+    return hub.domain_series(db, b, days)
 
 
 @router.get("/domains")
@@ -84,6 +123,118 @@ def opportunities(b: Business = Depends(get_business), db: Session = Depends(get
 def audit(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     from . import overview as backlink_overview
     return {**hub.audit(db, b), "report": backlink_overview.toxicity_report(db, b)}
+
+
+@router.get("/audit/report")
+def audit_report(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The Backlink Audit's working data: referring domains with their toxic markers and decision, target pages, and the links found and lost."""
+    from . import audit as backlink_audit
+    return backlink_audit.report(db, b)
+
+
+class DisavowText(BaseModel):
+    text: str = Field(max_length=2_000_000)
+
+
+class NoteIn(BaseModel):
+    domain: str = Field(min_length=3, max_length=255)
+    note: str = Field(max_length=500)
+
+
+@router.put("/audit/note")
+def audit_note(body: NoteIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Keep a comment about a referring domain."""
+    from . import audit as backlink_audit
+    return backlink_audit.set_note(db, b, body.domain, body.note)
+
+
+class ImportRow(BaseModel):
+    source_url: str = Field(max_length=2000)
+    target_url: str = Field(max_length=2000)
+    anchor: str | None = Field(default=None, max_length=500)
+    rel: str | None = Field(default=None, max_length=100)
+    first_seen: str | None = Field(default=None, max_length=40)
+
+
+class ImportIn(BaseModel):
+    rows: list[ImportRow] = Field(max_length=5000)
+
+
+@router.post("/audit/import")
+def audit_import(body: ImportIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Add backlinks found by another tool (read from a CSV on the page) to the audit."""
+    from . import audit as backlink_audit
+    return backlink_audit.import_links(db, b, [x.model_dump() for x in body.rows])
+
+
+class ThemesIn(BaseModel):
+    themes: list[str] = Field(max_length=25)
+
+
+@router.get("/audit/themes")
+def audit_themes(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The 25 themes a site can belong to, the ones picked for this project, and a suggestion made from the business."""
+    from . import audit as backlink_audit
+    return backlink_audit.get_themes(db, b)
+
+
+@router.put("/audit/themes")
+def audit_themes_save(body: ThemesIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    from . import audit as backlink_audit
+    try:
+        return backlink_audit.set_themes(db, b, body.themes)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/audit/health")
+def audit_health(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The Overall Toxicity verdict and what still needs a decision, kept for a few hours: cheap enough for the sidebar to ask on every page."""
+    from . import audit as backlink_audit
+    return backlink_audit.health(db, b)
+
+
+@router.get("/audit/gsc")
+def audit_gsc(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The Search Console connection of this project: account, matching property, and what to do if it is missing."""
+    from . import audit as backlink_audit
+    return backlink_audit.search_console_status(db, b)
+
+
+@router.get("/audit/mailbox")
+def audit_mailbox(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Whether removal requests can be emailed from here, and where replies go."""
+    from . import audit as backlink_audit
+    return backlink_audit.mailbox(db, b)
+
+
+class MailboxIn(BaseModel):
+    reply_to: str = Field(min_length=5, max_length=255)
+    test: bool = True
+
+
+@router.post("/audit/mailbox")
+def audit_mailbox_connect(body: MailboxIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Save the reply address and send a test message to it."""
+    from . import audit as backlink_audit
+    try:
+        return backlink_audit.connect_mailbox(db, b, body.reply_to, body.test)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/audit/disavow/import")
+def audit_disavow_import(body: DisavowText, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Add the `domain:` lines of an existing Google disavow file to the disavow list."""
+    from . import audit as backlink_audit
+    return backlink_audit.import_disavow(db, b, body.text)
+
+
+@router.post("/audit/disavow/confirm")
+def audit_disavow_confirm(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The disavow file was uploaded to Google: every site marked for disavow becomes disavowed."""
+    from . import audit as backlink_audit
+    return {"confirmed": backlink_audit.confirm_disavow(db, b)}
 
 
 @router.post("/metrics/refresh")

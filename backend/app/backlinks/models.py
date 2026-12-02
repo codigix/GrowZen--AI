@@ -165,7 +165,8 @@ class BiDomainReview(TimestampMixin, Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     target_domain: Mapped[str] = mapped_column(String(255))
     source_domain: Mapped[str] = mapped_column(String(255))
-    status: Mapped[str] = mapped_column(String(20))  # whitelisted | disavow | to_contact | not_replied | replied | removed
+    status: Mapped[str] = mapped_column(String(20))  # whitelisted | disavow | disavowed | to_contact | not_replied | replied | removed | review (a comment and no decision yet)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)  # the owner's comment about this site
 
 
 class BiBotConfig(TimestampMixin, Base):
@@ -344,3 +345,11 @@ class WatchReport(Base):
     events: Mapped[int] = mapped_column(Integer, default=0)
     baseline: Mapped[bool] = mapped_column(default=False)  # the first visit only records what is there; it reports no changes
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BiAuditSettings(TimestampMixin, Base):
+    """What the Backlink Audit knows about the project beyond its links: the themes the site belongs to (they help tell relevant linking sites from irrelevant ones)."""
+    __tablename__ = "bi_audit_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), unique=True)
+    domain_themes: Mapped[list[str] | None] = mapped_column(JSON)

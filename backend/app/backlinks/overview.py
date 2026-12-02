@@ -67,6 +67,39 @@ def _ips(domains: list[str]) -> dict[str, str | None]:
     return out
 
 
+def _snapshot(kind: str, domain: str, value: float | int | None) -> float | int | None:
+    """Keeps today's reading of a figure (once a day) and answers the reading from about a month ago (28 to 45 days back), or None while no reading that old exists. It is how a figure with no
+    history of its own (the Authority Score, the outbound domains) can show growth: the change is against our own earlier reading."""
+    if value is None:
+        return None
+    try:
+        from ..services import provider_cache  # noqa: PLC0415
+        today = date.today()
+        wanted = {f"{domain}:{today - timedelta(days=back)}": back for back in range(28, 46)}
+        got = provider_cache.get_many(f"bl_{kind}", [f"{domain}:{today}", *wanted], 3650)  # today's reading and the month-old ones: one query
+        if f"{domain}:{today}" not in got:
+            provider_cache.put(f"bl_{kind}", f"{domain}:{today}", {"v": value})
+        for k in sorted(wanted, key=wanted.get):
+            if k in got and got[k].get("v") is not None:
+                return got[k]["v"]
+    except Exception as exc:  # noqa: BLE001 -- without the kept readings the growth is simply not shown
+        log.info("snapshot unavailable: %r", exc)
+    return None
+
+
+def authority_history(db: Session, b: Business, days: int = 180) -> dict[str, Any]:
+    """The Authority Score readings we kept (one a day from the day the overview was first opened) so the report can draw how it moved. Empty until readings exist."""
+    domain = hub.own_domain(db, b.id)
+    if not domain:
+        return {"state": "no_target"}
+    from ..services import provider_cache  # noqa: PLC0415
+    today = date.today()
+    keys = {f"{domain}:{today - timedelta(days=back)}": today - timedelta(days=back) for back in range(min(days, 365), -1, -1)}
+    hits = provider_cache.get_many("bl_auth", list(keys), 3650)  # one query for all the days
+    points = [{"date": day.isoformat(), "score": hits[k]["v"]} for k, day in sorted(keys.items(), key=lambda kv: kv[1]) if k in hits and hits[k].get("v") is not None]
+    return {"state": "ok", "domain": domain, "points": points}
+
+
 def _gsc_context(db: Session, b: Business) -> tuple[Any, str] | None:
     """The Search Console client and property of the project's site, or None. It reads `db`, so it runs on the thread that owns the session (the request's), never in a worker.
     What it returns is plain (a client built from the account's id and stored token, and the property's name)."""
@@ -90,10 +123,16 @@ def _gsc_clicks_of(ctx: tuple[Any, str] | None) -> int | None:
         return None
     try:
         from ..services import gsc  # noqa: PLC0415
+        from ..services import provider_cache  # noqa: PLC0415
         sc, site = ctx
         end = date.today() - timedelta(days=gsc.LAG_DAYS)
+        kept = provider_cache.get("bl_gsc_clicks", f"{site}:{end}", 0.25)  # Search Console moves once a day: a read from the last few hours is as good as a new one, and answers at once
+        if kept is not None:
+            return kept.get("v")
         rows = sc.query(site, gsc._body(end - timedelta(days=27), end, None, 1, None))
-        return int(rows[0].get("clicks") or 0) if rows else 0
+        clicks = int(rows[0].get("clicks") or 0) if rows else 0
+        provider_cache.put("bl_gsc_clicks", f"{site}:{end}", {"v": clicks})
+        return clicks
     except Exception as exc:  # noqa: BLE001 -- without Search Console the organic traffic is simply not shown
         log.info("search console clicks unavailable: %r", exc)
         return None
@@ -143,7 +182,9 @@ def _graph_verdict(ref: list[dict[str, Any]], scores: dict[str, Any], ips: dict[
     return {"verdict": verdict, "reasons": reasons, "categories": [{"label": k, "domains": v, "share": round(100 * v / n)} for k, v in cats.most_common(6)]}
 
 
-def overview(db: Session, b: Business) -> dict[str, Any]:
+def overview(db: Session, b: Business, period: int = 0) -> dict[str, Any]:
+    """`period`: when set (in months), the breakdowns (totals, countries, anchors, kinds, attributes, pages, the graph) count only the links first found in that many months, and the totals carry
+    their change against the same length of time before. The history series always covers every month, so the charts can be cut to any period."""
     domain = hub.own_domain(db, b.id)
     if not domain:
         return {"state": "no_target", "domain": None}
@@ -178,6 +219,8 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
     since = (now - timedelta(days=30)).isoformat()
     new_doms_30 = sum(1 for d in ref if d["first"] and d["first"] >= since)
     new_links_30 = sum(1 for x in live if x["first_seen"] and x["first_seen"] >= since)
+    today_iso = now.date().isoformat()
+    new_links_today = sum(1 for x in live if x["first_seen"] and str(x["first_seen"])[:10] == today_iso)
     follow = Counter(x["follow"] for x in live)
     follow_share = round(100 * follow.get("dofollow", 0) / len(live)) if live else None
     risk = [scores[d["domain"]]["risk"] for d in ref if d["domain"] in scores]
@@ -209,6 +252,21 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
                        "backlinks": sum(1 for x in rows if x["first_seen"] and _month(x["first_seen"]) <= mo and (x["is_live"] or (x["last_seen"] and _month(x["last_seen"]) > mo))),
                        "new_links": sum(1 for x in rows if _month(x["first_seen"]) == mo), "lost_links": -sum(1 for x in rows if not x["is_live"] and _month(x["last_seen"]) == mo),
                        "new_domains": sum(1 for d in doms.values() if _month(d["first"]) == mo), "lost_domains": -sum(1 for d in doms.values() if not d["live"] and _month(d["last"]) == mo)})
+    # ------------------------------------------------------------------ the chosen period: only the links first found in it
+    period_change: dict[str, int | None] = {"domains": None, "links": None}
+    if period:
+        cut = (now - timedelta(days=period)).isoformat()
+        cut_prev = (now - timedelta(days=2 * period)).isoformat()
+        in_p = lambda iso: bool(iso) and iso >= cut  # noqa: E731
+        prev_links = sum(1 for x in rows if x["is_live"] and x["first_seen"] and cut_prev <= x["first_seen"] < cut)
+        prev_doms = sum(1 for d in ref if d["first"] and cut_prev <= d["first"] < cut)
+        rows = [x for x in rows if in_p(x["first_seen"])]
+        live = [x for x in rows if x["is_live"]]
+        ref = [d for d in ref if in_p(d["first"])]
+        period_change = {"domains": round(100 * (len(ref) - prev_doms) / prev_doms) if prev_doms else None, "links": round(100 * (len(live) - prev_links) / prev_links) if prev_links else None}
+        follow = Counter(x["follow"] for x in live)
+        follow_share = round(100 * follow.get("dofollow", 0) / len(live)) if live else None
+        anchor_types = Counter(x["anchor_type"] for x in live)
     # ------------------------------------------------------------------ the breakdowns
     cats = Counter(d["cats"].most_common(1)[0][0] for d in ref)
     anchors = Counter(x["anchor"] for x in live if x["anchor"])
@@ -236,12 +294,12 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
         p["follow"] += 1 if x["follow"] == "dofollow" else 0
     n = max(1, len(ref))
     return {
-        "state": "ok", "domain": domain, "as_of": now.isoformat(),
-        "totals": {"referring_domains": len(ref), "backlinks": len(live), "lost_backlinks": len(rows) - len(live), "new_domains_30d": new_doms_30, "new_links_30d": new_links_30,
-                   "domains_change": round(100 * new_doms_30 / (len(ref) - new_doms_30)) if ref and len(ref) > new_doms_30 else None,  # no change is shown when every link is new (there is nothing earlier to compare with)
-                   "links_change": round(100 * new_links_30 / (len(live) - new_links_30)) if live and len(live) > new_links_30 else None,
+        "state": "ok", "domain": domain, "category": {"primary": getattr(b, "primary_category", None), "secondary": [c for c in (getattr(b, "secondary_categories", None) or []) if c][:3]}, "as_of": now.isoformat(), "period": {"months": period, "since": cut if period else None},
+        "totals": {"referring_domains": len(ref), "backlinks": len(live), "lost_backlinks": len(rows) - len(live), "new_domains_30d": new_doms_30, "new_links_30d": new_links_30, "new_links_today": new_links_today,
+                   "domains_change": period_change["domains"] if period else (round(100 * new_doms_30 / (len(ref) - new_doms_30)) if ref and len(ref) > new_doms_30 else None),  # no change is shown when every link is new (there is nothing earlier to compare with)
+                   "links_change": period_change["links"] if period else (round(100 * new_links_30 / (len(live) - new_links_30)) if live and len(live) > new_links_30 else None),
                    "organic_clicks_28d": clicks, "toxicity": round(sum(risk) / len(risk)) if risk else None, "toxic_domains": toxic, "judged_domains": len(risk)},
-        "authority": {"score": a_score, "da": (own or {}).get("da"), "rd": (own or {}).get("rd"), "ranking_keywords": (own or {}).get("ranking_keywords"), "spam": (own or {}).get("spam"), "error": (authority or {}).get("error") if authority else None,
+        "authority": {"score": a_score, "change": (a_score - prev_score) if (prev_score := _snapshot("auth", domain, a_score)) is not None and a_score is not None else None, "previous": prev_score, "da": (own or {}).get("da"), "rd": (own or {}).get("rd"), "ranking_keywords": (own or {}).get("ranking_keywords"), "spam": (own or {}).get("spam"), "error": (authority or {}).get("error") if authority else None,
                       "radar": {"link_power": link_power, "organic_traffic": organic, "natural_profile": natural}, "verdict": weakest[0] if weakest[1] < 40 else "Balanced"},
         "series": series,
         "categories": [{"label": k, "domains": v, "share": round(100 * v / n)} for k, v in cats.most_common(8)],
@@ -267,15 +325,27 @@ def traffic(db: Session, b: Business) -> dict[str, Any]:
     ctx = _gsc_context(db, b)
 
     def by_country() -> list[dict[str, Any]] | None:
+        by_country.prev = None
         if ctx is None:
             return None
         try:
             from ..services import gsc  # noqa: PLC0415
+            from ..services import provider_cache  # noqa: PLC0415
             sc, site = ctx
             end = date.today() - timedelta(days=gsc.LAG_DAYS)
-            rows = sc.query(site, gsc._body(end - timedelta(days=27), end, ["country"], 25))
+            kept = provider_cache.get("bl_gsc_countries", f"{site}:{end}", 0.25)  # kept for a few hours: Search Console moves once a day
+            if kept is not None:
+                by_country.prev = kept.get("prev")
+                return kept.get("rows")
+            with ThreadPoolExecutor(max_workers=2) as two:  # the two Search Console reads do not depend on each other
+                f_rows = two.submit(sc.query, site, gsc._body(end - timedelta(days=27), end, ["country"], 25))
+                f_prev = two.submit(sc.query, site, gsc._body(end - timedelta(days=55), end - timedelta(days=28), None, 1, None))  # the 28 days before, to show the growth
+                rows, prev = f_rows.result(), f_prev.result()
+            by_country.prev = int(prev[0].get("clicks") or 0) if prev else 0
             a2 = {v: k for k, v in gsc.A2_TO_A3.items()}  # Search Console answers with three-letter codes
-            return [{"country": a2.get((r.get("keys") or [""])[0].upper(), (r.get("keys") or [""])[0].upper()), "clicks": int(r.get("clicks") or 0)} for r in rows]
+            out = [{"country": a2.get((r.get("keys") or [""])[0].upper(), (r.get("keys") or [""])[0].upper()), "clicks": int(r.get("clicks") or 0)} for r in rows]
+            provider_cache.put("bl_gsc_countries", f"{site}:{end}", {"rows": out, "prev": by_country.prev})
+            return out
         except Exception as exc:  # noqa: BLE001 -- without Search Console the split is simply not shown
             log.info("search console countries unavailable: %r", exc)
             return None
@@ -287,7 +357,59 @@ def traffic(db: Session, b: Business) -> dict[str, Any]:
             log.info("visits unavailable: %r", exc)
             visits = None
         countries = fc.result()
-    return {"state": "ok", "domain": domain, "visits": visits, "organic": {"connected": ctx is not None, "clicks": sum(c["clicks"] for c in countries) if countries is not None else None, "countries": countries or []}}
+    return {"state": "ok", "domain": domain, "visits": visits, "organic": {"connected": ctx is not None, "clicks": sum(c["clicks"] for c in countries) if countries is not None else None, "countries": countries or [], "previous": by_country.prev if countries is not None else None,
+                                                                                 "change": (round(100 * (sum(c["clicks"] for c in countries) - by_country.prev) / by_country.prev) if by_country.prev else None) if countries is not None else None}}
+
+
+def domain_pages(db: Session, b: Business, site: str) -> dict[str, Any]:
+    """Every page of one linking site that links to the project, with what is read from the page now: its language, whether it is made for phones, and how many links it has to other
+    sites and inside itself. Nothing is kept. Up to 25 pages are read."""
+    import re  # noqa: PLC0415
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+    from bs4 import BeautifulSoup  # noqa: PLC0415
+
+    from ..services import keyword_difficulty as kd  # noqa: PLC0415
+    site = (site or "").strip().lower()
+    domain = hub.own_domain(db, b.id)
+    if not domain:
+        return {"state": "no_target"}
+    rows = [x for x in hub.links(db, b, status="all", q=site, limit=200)["links"] if x["source_domain"] == site]
+    rows.sort(key=lambda x: x["last_seen"] or "", reverse=True)
+    rows = rows[:25]
+
+    def read(x: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {"ext": None, "int": None, "lang": None, "mobile": None}
+        try:
+            r = httpx.get(x["source_url"], headers={"User-Agent": "Mozilla/5.0 (compatible; bevisibe-research/1.0)"}, timeout=10, follow_redirects=True)
+            if r.status_code != 200 or "html" not in r.headers.get("content-type", ""):
+                return out
+            soup = BeautifulSoup(r.text, "html.parser")
+        except Exception:  # noqa: BLE001 -- a page that cannot be read keeps its stored figures only
+            return out
+        here = urlsplit(str(r.url)).netloc.lower().removeprefix("www.")
+        ext = inn = 0
+        for a in soup.find_all("a", href=True):
+            h = a["href"].strip()
+            if not h or h.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+            if re.match(r"^(https?:)?//", h):
+                if urlsplit(h if h.startswith("http") else "https:" + h).netloc.lower().removeprefix("www.") == here:
+                    inn += 1
+                else:
+                    ext += 1
+            else:
+                inn += 1
+        html = soup.find("html")
+        lang = (html.get("lang") or "").split("-")[0].upper() if html else ""
+        out.update(ext=ext, int=inn, lang=lang or None, mobile=bool(soup.find("meta", attrs={"name": re.compile("^viewport$", re.I)})))
+        return out
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        read_now = list(pool.map(read, rows))
+    ip = _ip_of(site)
+    return {"state": "ok", "domain": site, "ip": ip, "pages": [{"id": x["id"], "source_url": x["source_url"], "title": x["source_title"], "authority": x["authority"], "target_url": x["target_url"], "anchor": x["anchor"],
+                                                                  "follow": x["follow"], "anchor_type": x["anchor_type"], "is_live": x["is_live"], "first_seen": x["first_seen"], "last_seen": x["last_seen"], **n} for x, n in zip(rows, read_now)]}
 
 
 def outbound(db: Session, b: Business) -> dict[str, Any]:
@@ -335,7 +457,9 @@ def outbound(db: Session, b: Business) -> dict[str, Any]:
             e["nofollow"] += 1 if nofollow else 0
             e["anchor"] = e["anchor"] or text
     rows = sorted(({"domain": e["domain"], "links": e["links"], "pages": len(e["pages"]), "nofollow": e["nofollow"], "anchor": e["anchor"]} for e in sites.values()), key=lambda r: (-r["pages"], -r["links"]))
-    return {"state": "ok", "domain": domain, "pages_read": sum(1 for x in per_page if x is not None), "pages": len(urls), "domains": rows[:300], "total_links": sum(r["links"] for r in rows)}
+    prev = _snapshot("outbound", domain, len(rows))
+    return {"state": "ok", "domain": domain, "pages_read": sum(1 for x in per_page if x is not None), "pages": len(urls), "domains": rows[:300], "total_links": sum(r["links"] for r in rows), "count": len(rows),
+            "change": round(100 * (len(rows) - prev) / prev) if prev else None, "previous": prev}
 
 
 def pages_report(db: Session, b: Business) -> dict[str, Any]:

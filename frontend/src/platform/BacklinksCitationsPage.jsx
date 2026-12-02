@@ -7,6 +7,7 @@ import { SeoShell, Card, Tabs, Stat, StatusPill, Badge, Button, SourceTag, Error
 import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import { Segments } from './StatBits';
+import OutreachHub from './OutreachHub';
 
 const sameDigits = (a, b) => { const x = String(a || '').replace(/\D/g, ''), y = String(b || '').replace(/\D/g, ''); return x.length >= 7 && y.length >= 7 && (x.endsWith(y.slice(-8)) || y.endsWith(x.slice(-8))); };
 const STATUS_PILL = { listed: ['good', 'Correct'], inconsistent: ['warning', 'Mismatch'], pending: ['info', 'Waiting'], missing: ['critical', 'Missing'] };
@@ -170,21 +171,7 @@ function Links({ b, tab }) {
         ? <SkTable cols={['w-1/3', 'w-20', 'w-20', 'w-16']} rows={6} />
         : <Listings b={b} ov={ov.data} reload={() => ov.reload(true)} toast={toast} finishedAt={ct.data?.finished_at || ov.data.finished_at} source={ov.data.data_source || ct.data?.data_source} running={busy === 'run' || waiting !== null} onRecheck={runAudit} />)}
 
-      {tab === 'outreach' && (
-        <Card title="Outreach tasks" subtitle="The AI drafts outreach; a person approves and sends it. No bought links or link exchanges."
-          action={outreach.length > 0 && <button type="button" className={CSV_BTN} title="Download every outreach task as a CSV file" onClick={() => downloadCsv(`outreach-tasks-${siteSlug(b)}`, ['Task', 'What to do', 'Status'], outreach.map(t => [t.title, t.detail?.fix || '', t.status]))}><Download size={13} />Export CSV</button>}>
-          {!tasks.data ? <SkList rows={4} avatar={false} /> : outreach.length === 0 ? <div className="py-8 text-center text-13 text-gray-500">No outreach tasks yet. They're created from backlink and citation issues after an audit.</div> : (
-            <div className="divide-y divide-gray-100">
-              {outreach.map(t => (
-                <div key={t.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                  <div className="flex-1 min-w-[240px]"><div className="text-13 text-gray-900">{t.title}</div><div className="text-12 text-gray-500">{t.detail?.fix}</div></div>
-                  <Badge tone={t.status === 'pending' ? 'amber' : t.status === 'applied' ? 'green' : 'gray'}>{t.status}</Badge>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
+      {tab === 'outreach' && <OutreachHub b={b} tasks={tasks.data} />}
       {toastNode}
     </>
   );

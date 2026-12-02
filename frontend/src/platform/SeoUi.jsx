@@ -10,7 +10,7 @@ import {
   Plug, ServerCrash, Plus, Mail, Store, RefreshCw, Sparkles, Building2, ExternalLink, Cpu,
   Bell, Calendar
 } from 'lucide-react';
-import { api, toUi, SEO_API } from './seoApi';
+import { api, toUi, SEO_API, useApi } from './seoApi';
 import NotificationBell from '../components/NotificationBell';
 import Breadcrumbs from './Breadcrumbs';
 import { needsSwitchCode, verifyProjectSwitch } from './projectCode';
@@ -297,10 +297,12 @@ const NoBusinesses = ({ onCreated }) => {
 /**
  * Top Page Shell: High-tech obsidian glass header with breadcrumbs and business switcher.
  */
-export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null }) => {
+export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null, hideTitle = false }) => {
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const sideHealth = useApi(business ? `/businesses/${business.id}/sidebar-health` : null).data?.items;
+  const here = sideHealth?.[pathname + search] || sideHealth?.[pathname];
 
   let body;
   if (error && !list) body = <BackendDown error={error} onRetry={refresh} />;
@@ -330,8 +332,8 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
         <div className="pt-3 pb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <Breadcrumbs title={title} />
-            <h1 className="text-18 font-semibold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">{title}</h1>
-            {subtitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
+            {!hideTitle && <h1 className="text-18 font-semibold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">{title}{here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-12 font-semibold ring-1 ring-inset ${{ bad: "bg-red-50 text-red-700 ring-red-300", warn: "bg-orange-100 text-orange-800 ring-orange-300", good: "bg-emerald-50 text-emerald-700 ring-emerald-200" }[here.tone]}`}><span className={`h-1.5 w-1.5 rounded-full bg-current ${here.tone === "bad" ? "animate-pulse" : ""}`} />{here.label}</span>}</h1>}
+            {subtitle && !hideTitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
           </div>
           {step && business && !error && <StepBar bid={business.id} step={step} />}
         </div>
@@ -376,15 +378,15 @@ export const SourceTag = ({ source }) => (
 /**
  * Modern AI Glassmorphism Card
  */
-export const Card = ({ title, subtitle, action, children, className = '', pad = true }) => (
-  <section className={`ai-glass-card rounded ${className}`}>
-    {(title || action) && (
+export const Card = ({ title, subtitle, action, range, children, className = '', pad = true, id }) => (
+  <section id={id} className={`ai-glass-card rounded ${className}`}>
+    {(title || action || range) && (
       <header className="flex items-start justify-between gap-3 px-5 pt-3.5 pb-3 border-b border-slate-100">
         <div className="min-w-0">
           {title && <h2 className="text-15 font-semibold text-slate-900 tracking-tight">{title}</h2>}
           {subtitle && <p className="text-12 text-slate-400 mt-0.5 font-normal">{subtitle}</p>}
         </div>
-        {action}
+        {(range || action) && <div className="flex shrink-0 items-center gap-2">{range}{action}</div>}
       </header>
     )}
     <div className={pad ? 'p-5' : ''}>{children}</div>

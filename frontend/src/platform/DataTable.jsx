@@ -149,8 +149,53 @@ const cmp = (a, b) => {
 };
 
 /** Sorting a list: `valueOf(row, key)` says what to compare for a column. Empty values stay at the bottom whichever way it sorts. */
-export function useSorted(rows, valueOf, initial = null) {
-  const [sort, setSort] = useState(initial);
+// ------------------------------------------------------------------------------------------------------------------------ newest first
+// A table whose author did not choose an order shows its most recent dates on top. The date column is found by its name and by its values (they must really be dates).
+const DATE_KEYS = ['date', 'day', 'at', 'when', 'time', 'sent', 'posted', 'created', 'createdat', 'first', 'firstseen', 'found', 'published', 'checked', 'finished', 'started', 'scheduled', 'updated', 'updatedat', 'last', 'lastseen', 'seen', 'month', 'week'];
+const plain = (k) => String(k ?? '').toLowerCase().replace(/[^a-z]/g, '');
+/** A value that is a moment in time: a date, an ISO date or date-time text, or a timestamp in milliseconds or seconds. */
+export function dateLike(v) {
+  if (v instanceof Date) return !Number.isNaN(v.getTime());
+  if (typeof v === 'number') return (v > 9.46e11 && v < 4.1e12) || (v > 9.46e8 && v < 4.1e9);
+  return typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?([T ]|$)/.test(v) && !Number.isNaN(Date.parse(v));
+}
+/**
+ * The sort that puts the newest date first, or null when the table has no date column. `keys` are the sort keys the table has (a DataTable's column ids); without them the usual names are tried.
+ * A name that says "date" wins over a name that only holds dates, in the order of DATE_KEYS.
+ */
+export function newestFirst(rows, valueOf, keys) {
+  const sample = (rows || []).slice(0, 30);
+  if (sample.length < 2) return null;
+  const holdsDates = (k) => {
+    let n = 0;
+    let d = 0;
+    for (const r of sample) {
+      let v;
+      try { v = valueOf(r, k); } catch (e) { return false; }
+      if (v == null || v === '' || (typeof v === 'number' && Number.isNaN(v))) continue;
+      n += 1;
+      if (dateLike(v)) d += 1;
+    }
+    return n >= 2 && d / n >= 0.6;
+  };
+  const pool = keys || DATE_KEYS;
+  for (const want of DATE_KEYS) {
+    const k = pool.find(x => plain(x) === want);
+    if (k !== undefined && holdsDates(k)) return { key: k, dir: 'desc' };
+  }
+  if (keys) { const k = keys.find(holdsDates); if (k !== undefined) return { key: k, dir: 'desc' }; }
+  return null;
+}
+
+/**
+ * Sorting for a table that draws its own heads. `initial` = the sort to start with ({ key, dir }), `null` for no order at all, left out for "the newest dates first when the table has a date".
+ * `keys` = the sort keys of the table (when they are not the usual names). Clicking a head always takes over.
+ */
+export function useSorted(rows, valueOf, initial, keys) {
+  const [picked, setPicked] = useState(initial); // undefined until a head is clicked, when no starting sort was given
+  const guess = useMemo(() => (initial === undefined ? newestFirst(rows, valueOf, keys) : null), [rows, valueOf, initial, keys]); // eslint-disable-line react-hooks/exhaustive-deps
+  const auto = useMemo(() => guess, [guess?.key, guess?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sort = picked !== undefined ? picked : auto;
   const sorted = useMemo(() => {
     if (!sort) return rows;
     const dir = sort.dir === 'asc' ? 1 : -1;
@@ -161,7 +206,7 @@ export function useSorted(rows, valueOf, initial = null) {
       return dir * cmp(x, y) || ai - bi;
     }).map(([r]) => r);
   }, [rows, sort, valueOf]);
-  const onSort = (key, first = 'asc') => setSort(s => ({ key, dir: s?.key === key ? (s.dir === 'asc' ? 'desc' : 'asc') : first }));
+  const onSort = (key, first = 'asc') => setPicked(prev => { const cur = prev !== undefined ? prev : auto; return { key, dir: cur?.key === key ? (cur.dir === 'asc' ? 'desc' : 'asc') : first }; });
   return { sorted, sort, onSort };
 }
 
@@ -200,7 +245,7 @@ export function downloadCsv(name, head, body) {
  * filters: [{ id, label, options: [[value, label]], test(row, value) }]
  */
 export default function DataTable({
-  columns, rows, rowKey = (r, i) => r.id ?? i, initialSort = null, pageSize = 25, search = true, searchPlaceholder = 'Search this table', filters = [], exportName = '',
+  columns, rows, rowKey = (r, i) => r.id ?? i, initialSort, pageSize = 25, search = true, searchPlaceholder = 'Search this table', filters = [], exportName = '',
   empty = 'Nothing to show.', minWidth = 640, rowClass, toolbar = null, label = 'rows', columnsMenu = true, bare = false, sizes = SIZES, serial = true, headClass = 'bg-slate-50 text-slate-500', onState, initialSearch = '', initialFilters = {}, collapseFilters = false, filtersExtra = null, columnsKey = '', dense = false
 }) {
   const [q, setQ] = useState(initialSearch);
@@ -238,7 +283,8 @@ export default function DataTable({
     return (lo == null || v >= lo) && (hi == null || v <= hi);
   });
   const kept = useMemo(() => rows.filter(r => (!needle || text(r).includes(needle)) && filters.every(f => !fv[f.id] || f.test(r, fv[f.id])) && passesHeader(r)), [rows, needle, fv, hf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { sorted, sort, onSort } = useSorted(kept, valueOf, initialSort);
+  const sortKeys = useMemo(() => columns.filter(c => c.value).map(c => c.id), [columns]);
+  const { sorted, sort, onSort } = useSorted(kept, valueOf, initialSort, sortKeys);
   const pager = usePager(sorted, { size: pageSize, resetKey: `${needle}|${JSON.stringify(fv)}|${JSON.stringify(hf)}|${sort?.key}|${sort?.dir}` });
   useEffect(() => { onState?.({ rows: sorted, pager }); }, [sorted, pager.page, pager.size]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = Object.values(fv).filter(Boolean).length + Object.values(hf).filter(Boolean).length + (needle ? 1 : 0);

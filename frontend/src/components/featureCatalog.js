@@ -17,7 +17,7 @@ export const FEATURE_ROWS = [
   ['ai-narrative', 'Narrative Drivers', 'The sources and topics that shape what AI says about you.', AIDATA, 'Cited Sources', '/geo-optimization?tab=sources'],
   // SEO
   ['referring-domains', 'Referring Domains', 'Every site linking to you, with its quality and what it links to.', 'A backlink index. Our own discovery bot lists the links it finds in Backlink Intelligence.', 'Backlinks', '/backlinks/domains'],
-  ['backlink-audit', 'Backlink Audit', 'Finds risky or toxic links to review and disavow.', 'A backlink index with link-quality data.', 'Backlinks', '/backlinks/domains'],
+  ['backlink-audit', 'Backlink Audit', 'Finds risky or toxic links to review and disavow.', 'A backlink index with link-quality data.', 'Backlinks', '/backlink-audit'],
   // Traffic & market
   ['tm-ai-traffic', 'AI Traffic', 'Visits that come from AI assistants.', MARKET, 'Traffic Analytics', '/traffic'],
   ['tm-referral', 'Referral', 'Visits from links on other websites.', MARKET, 'Traffic Analytics', '/traffic'],

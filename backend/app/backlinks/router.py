@@ -309,7 +309,7 @@ def overview(domain: str, b: Business = Depends(get_business), db: Session = Dep
     return analytics.overview(db, reg, brand, reviews=reviews, scores=quality.scores_for(db, b.id))
 
 
-REVIEW_STATUSES = {"whitelisted", "disavow", "to_contact", "not_replied", "replied", "removed"}
+REVIEW_STATUSES = {"whitelisted", "disavow", "disavowed", "to_contact", "not_replied", "replied", "removed"}
 
 
 class ReviewIn(BaseModel):
@@ -329,7 +329,10 @@ def set_review(body: ReviewIn, b: Business = Depends(get_business), db: Session 
         src = registrable_domain(host_of(sd))
         row = db.scalar(select(BiDomainReview).where(BiDomainReview.business_id == b.id, BiDomainReview.target_domain == reg, BiDomainReview.source_domain == src))
         if body.status is None:
-            if row:
+            if row and row.note:
+                row.status = "review"  # the decision is cleared, the comment stays
+                n += 1
+            elif row:
                 db.delete(row)
                 n += 1
         elif row:
@@ -338,6 +341,8 @@ def set_review(body: ReviewIn, b: Business = Depends(get_business), db: Session 
         else:
             db.add(BiDomainReview(business_id=b.id, target_domain=reg, source_domain=src, status=body.status))
             n += 1
+    from . import audit as _audit  # noqa: PLC0415
+    _audit.drop_health(b.id)
     if body.status in ("to_contact", "removed"):
         for sd in body.source_domains:
             outcomes.start(db, b.id, "removal_request", f"domain:{registrable_domain(host_of(sd))}", f"Removal request: {registrable_domain(host_of(sd))}")
@@ -415,7 +420,7 @@ def disavow_file(domain: str, b: Business = Depends(get_business), db: Session =
     """Google disavow-format file (`domain:` lines) of the domains marked for disavow."""
     reg = _require_tracked(db, b, domain)
     doms = sorted(x.source_domain for x in db.scalars(select(BiDomainReview).where(BiDomainReview.business_id == b.id, BiDomainReview.target_domain == reg,
-                                                                                    BiDomainReview.status == "disavow")))
+                                                                                    BiDomainReview.status.in_(("disavow", "disavowed")))))
     return f"# Disavow file for {reg}\n# Generated {datetime.now().date().isoformat()}\n" + "".join(f"domain:{d}\n" for d in doms)
 
 

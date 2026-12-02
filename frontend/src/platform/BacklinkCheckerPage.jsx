@@ -5,6 +5,7 @@ import { Act, OpenAct } from './TableBits';
 import Select from '../components/Select';
 import { api } from './seoApi';
 import LinkDetail from './BacklinkLinkDetail';
+import Tiles from './BacklinkTiles';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -98,35 +99,58 @@ function BacklinkChecker({ b }) {
   if (error && !d) return <Card className="p-6 text-13 text-red-700">{error} <button type="button" className="font-semibold underline cursor-pointer" onClick={load}>Try again</button></Card>;
   if (!d) return <div className="space-y-4" role="status" aria-busy="true"><div className="h-40 rounded-xl bg-slate-100 animate-pulse" /><div className="h-64 rounded-xl bg-slate-100 animate-pulse" /></div>;
   const s = d.summary || {};
+  const listed = new Set(text.split(/\s+/).map(x => x.trim()).filter(Boolean)).size;
   const tiles = [['Working', s.working, 'text-emerald-700'], ['Link missing', s.missing, 'text-amber-700'], ['Cannot confirm', s.unconfirmed, 'text-violet-700'], ['Page errors', s.errors, 'text-red-700'], ['Follow', s.dofollow, 'text-slate-900'], ['Nofollow', s.nofollow, 'text-slate-900'], ['Noindex pages', s.noindex, 'text-slate-900']];
   return (
     <div className="space-y-5 min-w-0">
       <Card className="p-4 sm:p-5">
-        <h3 className="text-15 font-semibold text-slate-900 flex items-center gap-2"><Link2 size={16} className="text-indigo-600" />Check your backlinks</h3>
-        <p className="mt-1 text-12.5 text-slate-500">Paste the pages that should link to you. Each is opened live: is the link there, follow or nofollow, its anchor text, and what kind of site it is.</p>
-        <div className="mt-3 grid lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)] gap-4">
-          <div><label className="text-12 font-semibold text-slate-700 block mb-1" htmlFor="bc-target">Links must point to</label>
-            <input id="bc-target" value={target} onChange={e => setTarget(e.target.value)} placeholder="yoursite.com or yoursite.com/page" className="h-10 w-full rounded-lg border border-slate-300 px-3 text-14" />
-            <p className="mt-1 text-12 text-slate-500">A website, or one page of it.</p></div>
-          <div><label className="text-12 font-semibold text-slate-700 block mb-1" htmlFor="bc-urls">Pages that link to you (one per line, up to {d.limit})</label>
-            <textarea id="bc-urls" rows={5} value={text} onChange={e => setText(e.target.value)} placeholder={'https://blog.example.com/best-salons\nhttps://directory.example/listing/yours'} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-13 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-300" /></div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h3 className="flex items-center gap-2 text-15 font-semibold text-slate-900"><Link2 size={16} className="text-indigo-600" />Check your backlinks</h3>
+            <p className="mt-1 max-w-2xl text-12.5 text-slate-500">Paste the pages that should link to you. Each one is opened live: is the link there, follow or nofollow, its anchor text, and what kind of site it is.</p></div>
+          <div className="flex flex-wrap gap-2 text-12"><Chip cls="bg-slate-100 text-slate-700" title="Pages you can check at once">Up to {d.limit} pages per check</Chip><Chip cls="bg-slate-100 text-slate-700" title="Pages saved from earlier checks">{d.rows.length} saved</Chip></div>
         </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="primary" icon={busy ? Loader2 : Search} disabled={busy} onClick={() => run(text.split(/\s+/))}>{busy ? 'Checking pages…' : 'Check links'}</Button>
+        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+          <div><label className="mb-1 block text-12 font-semibold text-slate-700" htmlFor="bc-target">Links must point to</label>
+            <input id="bc-target" value={target} onChange={e => setTarget(e.target.value)} placeholder="yoursite.com or yoursite.com/page" className="h-10 w-full rounded-lg border border-slate-300 px-3 text-14 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
+            <p className="mt-1 text-12 text-slate-500">A website, or one page of it. Only links to this address count as working.</p></div>
+          <div><div className="mb-1 flex items-baseline justify-between"><label className="text-12 font-semibold text-slate-700" htmlFor="bc-urls">Pages that link to you <span className="font-normal text-slate-500">(one per line)</span></label>
+            <span className={`text-12 tabular-nums ${listed > d.limit ? 'font-semibold text-red-600' : 'text-slate-500'}`}>{listed} / {d.limit}</span></div>
+            <textarea id="bc-urls" rows={4} value={text} onChange={e => setText(e.target.value)} placeholder={'https://blog.example.com/best-salons\nhttps://directory.example/listing/yours'} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-13 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
+            {listed > d.limit && <p className="mt-1 text-12 text-red-600">Only the first {d.limit} pages are checked each time.</p>}</div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button variant="primary" icon={busy ? Loader2 : Search} disabled={busy} onClick={() => run(text.split(/\s+/))}>{busy ? 'Checking pages…' : `Check ${listed || ''} link${listed === 1 ? '' : 's'}`.replace('Check  ', 'Check ')}</Button>
           <Button icon={RefreshCw} disabled={busy || !d.rows.length} onClick={() => run(d.rows.slice(0, d.limit).map(r => r.source_url))} title="Open the saved pages again">Re-check saved pages</Button>
-          <Button disabled={busy} onClick={fromCrawler}>Use pages found by our crawler</Button>
+          <Button disabled={busy} onClick={fromCrawler} title="Fill the list with pages our crawler found that link to you">Use pages found by our crawler</Button>
+          {text.trim() && <button type="button" onClick={() => setText('')} className="text-13 font-semibold text-slate-500 hover:text-slate-800 cursor-pointer">Clear the list</button>}
         </div>
-        {note && <p className="mt-3 text-13 text-slate-700 bg-slate-50 rounded-lg px-3 py-2" role="status">{note}</p>}
+        {note && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-13 text-slate-700" role="status">{note}</p>}
       </Card>
 
       {d.rows.length > 0 && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5">{tiles.map(([l, v, c]) => <div key={l} className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-12 text-slate-500">{l}</div><div className={`text-22 font-semibold tabular-nums ${c}`}>{v || 0}</div></div>)}</div>
+          {(() => {
+            const n = d.rows.length, lostN = d.rows.filter(r => r.lost).length;
+            const pc = (v) => (n ? Math.round(100 * (v || 0) / n) : 0);
+            const tog = (k) => setStatus(status === k ? 'all' : k);
+            return (
+              <>
+                <Tiles cols="lg:grid-cols-5" items={[
+                  { label: 'Working', value: s.working || 0, sub: `${pc(s.working)}% of the pages`, tone: 'text-emerald-700', bar: pc(s.working), barColor: '#10b981', onClick: () => tog('working'), active: status === 'working', hint: 'The link is on the page' },
+                  { label: 'Link missing', value: s.missing || 0, sub: 'The page opens, no link to you', tone: 'text-amber-700', bar: pc(s.missing), barColor: '#f59e0b', onClick: () => tog('link_missing'), active: status === 'link_missing' },
+                  { label: 'Cannot confirm', value: s.unconfirmed || 0, sub: 'The page did not let us read it', tone: 'text-violet-700', bar: pc(s.unconfirmed), barColor: '#8b5cf6', onClick: () => tog('unconfirmed'), active: status === 'unconfirmed' },
+                  { label: 'Page errors', value: s.errors || 0, sub: 'The page does not load', tone: 'text-red-700', bar: pc(s.errors), barColor: '#ef4444', onClick: () => tog('page_error'), active: status === 'page_error' },
+                  { label: 'Lost since last check', value: lostN, sub: lostN ? 'It worked before, gone now' : 'No link lost', tone: 'text-rose-700', onClick: () => tog('lost'), active: status === 'lost' },
+                ]} />
+                <div className="flex flex-wrap items-center gap-2 text-12.5 text-slate-600"><span>Link type:</span>
+                  {[['dofollow', 'Follow', s.dofollow], ['nofollow', 'Nofollow', s.nofollow]].map(([k, l, v]) => <button key={k} type="button" aria-pressed={follow === k} onClick={() => setFollow(follow === k ? 'all' : k)} className={`rounded-full px-2.5 py-1 cursor-pointer ring-1 ring-inset ${follow === k ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <b className="tabular-nums">{v || 0}</b></button>)}
+                  <Chip cls="bg-slate-100 text-slate-700" title="Pages that tell Google not to index them: a link there passes no value">Noindex pages <b className="tabular-nums">{s.noindex || 0}</b></Chip></div>
+              </>);
+          })()}
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-slate-100">
               <span className="text-14 font-semibold text-slate-900">{rows.length} of {d.rows.length} pages</span>
-              <Select className="h-9 w-44 rounded-lg border border-slate-300 bg-white px-3 text-13" aria-label="Status" value={status} onChange={e => setStatus(e.target.value)}>
-                <option value="all">Every status</option><option value="working">Working</option><option value="link_missing">Link missing</option><option value="lost">Lost since last check</option><option value="unconfirmed">Cannot confirm</option><option value="page_error">Page error</option></Select>
+              {status !== 'all' && <button type="button" onClick={() => setStatus('all')} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-12.5 font-semibold text-indigo-700 ring-1 ring-indigo-200 cursor-pointer">{{ working: 'Working', link_missing: 'Link missing', unconfirmed: 'Cannot confirm', page_error: 'Page error', lost: 'Lost since last check' }[status]} &times;</button>}
               <Select className="h-9 w-40 rounded-lg border border-slate-300 bg-white px-3 text-13" aria-label="Follow" value={follow} onChange={e => setFollow(e.target.value)}>
                 <option value="all">Follow and nofollow</option><option value="dofollow">Follow only</option><option value="nofollow">Nofollow only</option></Select>
               <label className="relative"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search pages" aria-label="Search pages" className="h-9 w-44 pl-8 pr-3 text-13 rounded-lg border border-slate-300 bg-white" /></label><span className="flex-1" />{(d.dfs || d.apify) && d.missing_scores > 0 && <Button size="sm" variant="primary" busy={busy} onClick={fillScores}>Get DA, PA and Spam for {d.missing_scores} pages</Button>}<Button size="sm" icon={Download} onClick={csv} title={`Download all ${sorted.length} pages in this list (with the filters applied) as a CSV file`}>Export CSV</Button>

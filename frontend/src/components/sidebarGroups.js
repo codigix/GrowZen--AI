@@ -1,4 +1,4 @@
-import { ScanLine, MessageSquare, BarChart3, House, Settings, Megaphone, Newspaper, MessageCircle, LayoutGrid, Activity, Award, Bookmark, Bot, Building2, CalendarDays, Columns3, FileBarChart, FileText, Globe, Layers, LayoutDashboard, Lightbulb, Link2, MapPin, Plug, Radar, ScanSearch, Search, Send, Sparkles, Star, Store, Swords, Target, TrendingUp, Users, Wand2, Workflow } from 'lucide-react';
+import { MousePointerClick, ShieldAlert, ScanLine, MessageSquare, BarChart3, House, Settings, Megaphone, Newspaper, MessageCircle, LayoutGrid, Activity, Award, Bookmark, Bot, Building2, CalendarDays, Columns3, FileBarChart, FileText, Globe, Layers, LayoutDashboard, Lightbulb, Link2, MapPin, Plug, Radar, ScanSearch, Search, Send, Sparkles, Star, Store, Swords, Target, TrendingUp, Users, Wand2, Workflow } from 'lucide-react';
 
 // The sidebar's sections and pages. Kept apart from Layout so the breadcrumbs can read the same map without a circular import.
 export const SIDEBAR_GROUPS = [
@@ -53,6 +53,7 @@ export const SIDEBAR_GROUPS = [
     title: 'Link Building',
     items: [
       { to: '/backlinks/links', label: 'Backlinks', icon: Link2, badge: 'New' },
+      { to: '/backlink-audit', label: 'Backlink Audit', icon: ShieldAlert, badge: 'New' },
       { to: '/backlink-checker', label: 'Backlink Checker', icon: Link2, badge: 'New' },
       { to: '/off-page-seo/outreach', label: 'Outreach', icon: Send }
     ]
@@ -104,9 +105,10 @@ const link = (to, label) => ({ to, label });
 const go = (to, label, section) => ({ to, label, elsewhere: section });
 
 export const SIDEBAR_SECTIONS = [
-  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), page('/tracking-overview'), page('/onboarding')] }] },
+  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), page('/tracking-overview'), page('/onboarding')] }, { title: 'Search visibility', items: [link('/areas', 'All six areas'), link('/areas/seo', 'SEO'), link('/areas/sxo', 'SXO'), link('/areas/aeo', 'AEO'), link('/areas/geo', 'GEO'), link('/areas/aio', 'AIO'), link('/areas/gmb', 'GMB')] }] },
   {
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
+      { items: [link('/areas/seo', 'SEO overview')] },
       { title: '1 · Website audit ', items: [page('/website-audit', { label: 'Website audit' }), link('/page-indexing', 'Page Indexing')] },
       { title: '2 · Competitor Research', items: [page('/competitor-finder'), go('/competitor-watch', 'Competitor Watch', 'traffic'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },
       { title: '3 · Keywords', items: [
@@ -120,11 +122,12 @@ export const SIDEBAR_SECTIONS = [
         { to: '/keyword-management/mapping', label: 'Keyword Mapping', also: ['/keyword-management/use'] }] },
       { title: '4 · Write & Update', items: [go('/ai-content-generation/blog', 'Write content (Blogs)', 'Blogs'), link('/fix-plan', 'Fix Plan')] },
       { title: '5 · Track Results', items: [page('/rank-tracking/landscape', { label: 'Position Tracking', also: ['/rank-tracking'] }), link('/keyword-management/status', 'Keyword Status'), link('/search-insights', 'Search & Visitor Insights'), go('/traffic', 'Traffic & search performance', 'traffic')] },
-      { title: '6 · Backlinks', items: [{ to: '/backlinks/overview', label: 'Backlinks', also: ['/backlinks/links', '/backlinks/graph', '/backlinks/anchors', '/backlinks/pages', '/backlinks/outbound', '/backlinks/sites'] }, link('/backlinks/domains', 'Referring Domains'), link('/backlinks/audit', 'Backlink Audit'), link('/backlinks/opportunities', 'Link Opportunities'), link('/backlinks/gap', 'Competitor Gap'), page('/off-page-seo/outreach'), link('/off-page-seo/tasks', 'Link Building Tasks'), page('/backlink-checker')] },
+      { title: '6 · Backlinks', items: [{ to: '/backlinks/overview', label: 'Backlinks', also: ['/backlinks/links', '/backlinks/graph', '/backlinks/anchors', '/backlinks/pages', '/backlinks/outbound', '/backlinks/sites'] }, link('/backlinks/domains', 'Referring Domains'), link('/backlink-audit', 'Backlink Audit'), link('/backlinks/opportunities', 'Link Opportunities'), link('/backlinks/gap', 'Competitor Gap'), page('/off-page-seo/outreach'), link('/off-page-seo/tasks', 'Link Building Tasks'), page('/backlink-checker')] },
     ]
   },
   {
     id: 'GMB', label: 'GMB', title: 'GMB', icon: MapPin, groups: [
+      { items: [link('/areas/gmb', 'GMB overview')] },
       {
         items: [link('/gmb-profile/overview', 'Dashboard'), link('/gmb-profile/project', 'Project Overview'), link('/gmb-profile/gmb-audit', 'GMB Audit'), link('/gmb-profile/profile', 'GBP Optimization'), link('/gmb-profile/performance', 'Performance'), link('/gmb-profile/traffic', 'Website Traffic'),
         page('/reviews', { label: 'Reviews & Reputation' }), page('/google-posts', { label: 'Posts' }), page('/media-management', { label: 'Photos' })]
@@ -147,11 +150,22 @@ export const SIDEBAR_SECTIONS = [
     ]
   },
   {
-    id: 'ai', label: 'AI', title: 'AI Visibility', icon: Sparkles, groups: [
-      { title: 'AI Analysis', items: [link('/geo-optimization', 'Visibility Overview'), link('/gmb-profile/aeo', 'AEO'), link('/gmb-profile/geo', 'GEO'), soon('ai-competitors'), link('/ai-questions', 'Prompt Research')] },
-      { title: 'Brand Performance', items: [soon('ai-brand'), soon('ai-perception'), soon('ai-narrative'), link('/geo-optimization/sources', 'Cited Sources')] },
-      { title: 'Boost & Monitor', items: [page('/website-audit', { label: 'Site Audit' }), link('/geo-optimization/prompts', 'Prompt Tracking'), link('/geo-optimization/files', 'llms.txt'), go('/ai-content-generation/blog', 'Content Creation (Blogs)', 'Blogs')] },
+    id: 'ai', label: 'AI', title: 'AI Visibility (AIO)', icon: Sparkles, groups: [
+      { items: [link('/areas/aio', 'AIO overview'), link('/areas/geo', 'GEO overview'), link('/areas/aeo', 'AEO overview')] },
+      { title: '1 · AI readiness', items: [page('/website-audit', { label: 'Site Audit' }), link('/page-xray', 'Page X-Ray'), link('/geo-optimization/files', 'llms.txt')] },
+      { title: '2 · AI research', items: [link('/geo-optimization', 'Visibility Overview'), link('/gmb-profile/aeo', 'AEO'), link('/gmb-profile/geo', 'GEO'), link('/ai-questions', 'Prompt Research'), soon('ai-competitors')] },
+      { title: '3 · Create for AI', items: [link('/seo-brief', 'SEO Brief Generator'), go('/ai-content-generation/blog', 'Content Creation (Blogs)', 'Blogs')] },
+      { title: '4 · Monitor in AI', items: [link('/geo-optimization/prompts', 'Prompt Tracking'), link('/geo-optimization/sources', 'Cited Sources'), soon('ai-brand'), soon('ai-perception'), soon('ai-narrative')] },
       { title: 'Automation', items: [page('/automation'), page('/automation-pipeline')] }
+    ]
+  },
+  {
+    id: 'sxo', label: 'SXO', title: 'Search Experience (SXO)', icon: MousePointerClick, groups: [
+      { items: [link('/areas/sxo', 'SXO overview')] },
+      { title: '1 · Page experience', items: [page('/website-audit', { label: 'Site Audit' }), link('/page-xray', 'Page X-Ray'), link('/page-indexing', 'Page Indexing')] },
+      { title: '2 · Search intent', items: [link('/serp-xray', 'SERP X-Ray'), link('/keyword-management/mapping', 'Keyword Mapping'), link('/seo-brief', 'SEO Brief Generator')] },
+      { title: '3 · Content & usability', items: [link('/on-page-seo', 'On-page SEO'), go('/ai-content-generation/blog', 'Content Creation (Blogs)', 'Blogs'), link('/fix-plan', 'Fix Plan')] },
+      { title: '4 · Measure the experience', items: [link('/search-insights', 'Search & Visitor Insights'), link('/rank-tracking/landscape', 'Position Tracking'), go('/traffic', 'Traffic & search performance', 'traffic'), link('/leads', 'Leads & Conversions')] }
     ]
   },
   {

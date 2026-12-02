@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..backlinks import summary as bl_summary
+from . import parallel_db
 from ..backlinks.analytics import SourceDomain, TargetDomain
 from ..backlinks.lifecycle import LIVE_STATES
 from ..backlinks.models import Backlink, BiOpportunity, BiTrackedTarget
@@ -159,28 +160,63 @@ def _d(x: date | datetime | None) -> date | None:
 
 
 def build(db: Session, b: Business, range_key: str = "all", start: date | None = None, end: date | None = None, group: str | None = None) -> dict[str, Any]:
-    # ---- every dated thing stored for the project (nothing is cut off here: the range is applied below)
-    ins = db.execute(select(InsightDay.day, InsightDay.calls, InsightDay.directions, InsightDay.website_clicks, InsightDay.views_search, InsightDay.views_maps).where(InsightDay.business_id == b.id)).all()
-    own = bl_summary.own_site_links(db, b.id)  # what our own bot has found for the project's site: None when no site is tracked
+    # ---- every dated thing stored for the project (nothing is cut off here: the range is applied below).
+    # The reads do not depend on each other, so they run side by side (each costs a round trip to the database); only the backlink lists need the site found first.
+    bid = b.id
+    cnt = lambda model, *where: select(func.count()).select_from(model).where(model.business_id == bid, *where).scalar_subquery()  # noqa: E731
+    jobs: list[tuple[Any, str]] = [
+        (select(InsightDay.day, InsightDay.calls, InsightDay.directions, InsightDay.website_clicks, InsightDay.views_search, InsightDay.views_maps).where(InsightDay.business_id == bid), "rows"),  # 0
+        parallel_db.call(lambda s: bl_summary.own_site_links(s, bid)),  # 1: None when no site is tracked
+        (select(func.coalesce(Review.review_at, Review.created_at)).where(Review.business_id == bid), "scalars"),  # 2
+        (select(Post.published_at).where(Post.business_id == bid, Post.status == "published", Post.published_at.is_not(None)), "scalars"),  # 3
+        (select(Article.generated_at).where(Article.business_id == bid, Article.status == "completed", Article.generated_at.is_not(None)), "scalars"),  # 4
+        (select(GrowthAction.verified_at).where(GrowthAction.business_id == bid, GrowthAction.verified_at.is_not(None)), "scalars"),  # 5
+        (select(Keyword.created_at).where(Keyword.business_id == bid), "scalars"),  # 6
+        (select(Lead.lead_date).where(Lead.business_id == bid, Lead.lead_date.is_not(None)), "scalars"),  # 7
+        (select(ActivityLog.created_at).where(ActivityLog.business_id == bid), "scalars"),  # 8
+        (select(Audit.finished_at, Audit.score).where(Audit.business_id == bid, Audit.status == "done", Audit.score.is_not(None), Audit.finished_at.is_not(None)), "rows"),  # 9
+        (select(func.avg(Review.rating), func.count()).where(Review.business_id == bid, Review.rating.is_not(None)), "one"),  # 10
+        (select(Keyword.rank).where(Keyword.business_id == bid, Keyword.tracked.is_(True)), "scalars"),  # 11
+        (select(BiOpportunity.status, func.count()).where(BiOpportunity.business_id == bid).group_by(BiOpportunity.status), "rows"),  # 12
+        (select(GrowthAction.status, func.count()).where(GrowthAction.business_id == bid).group_by(GrowthAction.status), "rows"),  # 13
+        # fourteen counts in one query (one round trip instead of fourteen)
+        (select(cnt(Keyword), cnt(Keyword, Keyword.tracked.is_(True)), cnt(KeywordCandidate),
+                cnt(Article, Article.status == "completed"), cnt(Article, Article.wp_status == "publish"), cnt(Article, Article.react_status == "publish"),
+                cnt(Post, Post.status == "published"), cnt(Post, Post.status.in_(("draft", "scheduled"))), cnt(Review, Review.reply_status != "posted"),
+                cnt(Lead), cnt(BacklinkCheck), cnt(IndexPage), cnt(IndexPage, IndexPage.g_state.in_(("indexed", "INDEXED", "Submitted and indexed", "PASS"))),
+                cnt(AgentTask, AgentTask.status == "pending")), "one"),  # 14
+        (select(Keyword).where(Keyword.business_id == bid).order_by(Keyword.tracked.desc(), Keyword.rank.is_(None), Keyword.rank, Keyword.volume.desc().nulls_last()).limit(8), "scalars"),  # 28
+        (select(AgentTask).where(AgentTask.business_id == bid, AgentTask.status.in_(("applied", "approved", "scheduled"))).order_by(AgentTask.id.desc()).limit(6), "scalars"),  # 29
+    ]
+    (ins, own, reviews_at, posts_at, articles_at, fixes_at, keywords_at, leads_at, actions_at, audit_rows, rating, ranks_raw, opp_rows, acts_total,
+     many, kws, done_tasks) = parallel_db.read(jobs)
+    n_kw, n_kw_tracked, n_cand, n_art, n_art_wp, n_art_react, n_post_pub, n_post_wait, n_unreplied, n_leads, n_checks, n_pages, n_indexed, n_pending = many
     links_new: list[datetime | None] = []
+    top_links: list[dict[str, Any]] = []
     if own:
-        links_new = [_tz(x) for x in db.scalars(select(Backlink.first_seen_at).join(TargetDomain, TargetDomain.id == Backlink.target_domain_id)
-                                                 .where(TargetDomain.registrable_domain == own["domain"], Backlink.current_status.in_(LIVE_STATES), Backlink.first_seen_at.is_not(None))).all()]
+        links_new_rows, top_rows = parallel_db.read([
+            (select(Backlink.first_seen_at).join(TargetDomain, TargetDomain.id == Backlink.target_domain_id)
+             .where(TargetDomain.registrable_domain == own["domain"], Backlink.current_status.in_(LIVE_STATES), Backlink.first_seen_at.is_not(None)), "scalars"),
+            (select(Backlink, SourceDomain.registrable_domain).join(TargetDomain, TargetDomain.id == Backlink.target_domain_id).join(SourceDomain, SourceDomain.id == Backlink.source_domain_id)
+             .where(TargetDomain.registrable_domain == own["domain"], Backlink.current_status.in_(LIVE_STATES)).order_by(Backlink.first_seen_at.desc().nulls_last()).limit(6), "rows"),
+        ])
+        links_new = [_tz(x) for x in links_new_rows]
+        for bl, src in top_rows:
+            top_links.append({"from": src, "anchor": bl.anchor_text, "first_seen": bl.first_seen_at.isoformat() if bl.first_seen_at else None, "verified": bl.verification_status == "CRAWLER_VERIFIED"})
     events: dict[str, tuple[list, list[int] | None]] = {
         "calls": ([r[0] for r in ins], [r[1] or 0 for r in ins]),
         "directions": ([r[0] for r in ins], [r[2] or 0 for r in ins]),
         "website_clicks": ([r[0] for r in ins], [r[3] or 0 for r in ins]),
         "views": ([r[0] for r in ins], [(r[4] or 0) + (r[5] or 0) for r in ins]),
-        "reviews": ([_tz(x) for x in db.scalars(select(func.coalesce(Review.review_at, Review.created_at)).where(Review.business_id == b.id)).all()], None),
-        "posts": ([_tz(x) for x in db.scalars(select(Post.published_at).where(Post.business_id == b.id, Post.status == "published", Post.published_at.is_not(None))).all()], None),
-        "articles": ([_tz(x) for x in db.scalars(select(Article.generated_at).where(Article.business_id == b.id, Article.status == "completed", Article.generated_at.is_not(None))).all()], None),
-        "fixes": ([_tz(x) for x in db.scalars(select(GrowthAction.verified_at).where(GrowthAction.business_id == b.id, GrowthAction.verified_at.is_not(None))).all()], None),
-        "keywords": ([_tz(x) for x in db.scalars(select(Keyword.created_at).where(Keyword.business_id == b.id)).all()], None),
+        "reviews": ([_tz(x) for x in reviews_at], None),
+        "posts": ([_tz(x) for x in posts_at], None),
+        "articles": ([_tz(x) for x in articles_at], None),
+        "fixes": ([_tz(x) for x in fixes_at], None),
+        "keywords": ([_tz(x) for x in keywords_at], None),
         "backlinks": (links_new, None),
-        "leads": (list(db.scalars(select(Lead.lead_date).where(Lead.business_id == b.id, Lead.lead_date.is_not(None))).all()), None),
-        "actions": ([_tz(x) for x in db.scalars(select(ActivityLog.created_at).where(ActivityLog.business_id == b.id)).all()], None),
+        "leads": (list(leads_at), None),
+        "actions": ([_tz(x) for x in actions_at], None),
     }
-    audit_rows = db.execute(select(Audit.finished_at, Audit.score).where(Audit.business_id == b.id, Audit.status == "done", Audit.score.is_not(None), Audit.finished_at.is_not(None))).all()
     firsts = [d for d in (_d(x) for rows, _w in events.values() for x in rows) if d] + [_d(f) for f, _s in audit_rows] + [_d(b.created_at)]
     earliest = min((d for d in firsts if d), default=None)
 
@@ -211,28 +247,23 @@ def build(db: Session, b: Business, range_key: str = "all", start: date | None =
             movement[name] = {"total": now, "before": before, "delta": now - before, "pct": round((now - before) / before * 100) if before else None, "compare": True}
 
     # ---- counts of what exists
-    def count(model, *where) -> int:
-        return int(db.scalar(select(func.count()).select_from(model).where(model.business_id == b.id, *where)) or 0)
-
-    rating = db.execute(select(func.avg(Review.rating), func.count()).where(Review.business_id == b.id, Review.rating.is_not(None))).one()
-    ranks = [r for r in db.scalars(select(Keyword.rank).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))).all() if r]
-    opp = dict(db.execute(select(BiOpportunity.status, func.count()).where(BiOpportunity.business_id == b.id).group_by(BiOpportunity.status)).all())
-    acts_total = db.execute(select(GrowthAction.status, func.count()).where(GrowthAction.business_id == b.id).group_by(GrowthAction.status)).all()
-    by_status = {s: n for s, n in acts_total}
+    ranks = [r for r in ranks_raw if r]
+    opp = dict(opp_rows)
+    by_status = {st: n for st, n in acts_total}
     counts = {
-        "keywords_saved": count(Keyword), "keywords_tracked": count(Keyword, Keyword.tracked.is_(True)), "keywords_suggested": count(KeywordCandidate),
+        "keywords_saved": int(n_kw or 0), "keywords_tracked": int(n_kw_tracked or 0), "keywords_suggested": int(n_cand or 0),
         "ranking_top3": sum(1 for r in ranks if r <= 3), "ranking_top10": sum(1 for r in ranks if r <= 10), "ranking_top20": sum(1 for r in ranks if r <= 20), "ranking_any": len(ranks),
         "backlinks": own["backlinks"] if own else 0, "referring_domains": own["referring_domains"] if own else 0, "backlinks_verified": own["crawler_verified"] if own else 0,
         "backlinks_tracked": own is not None, "link_opportunities": sum(opp.values()), "link_opportunities_live": opp.get("live", 0), "link_opportunities_contacted": opp.get("contacted", 0),
-        "articles": count(Article, Article.status == "completed"),
-        "articles_live": count(Article, Article.wp_status == "publish") + count(Article, Article.react_status == "publish"),
-        "posts_published": count(Post, Post.status == "published"), "posts_waiting": count(Post, Post.status.in_(("draft", "scheduled"))),
+        "articles": int(n_art or 0),
+        "articles_live": int(n_art_wp or 0) + int(n_art_react or 0),
+        "posts_published": int(n_post_pub or 0), "posts_waiting": int(n_post_wait or 0),
         "reviews": int(rating[1] or 0), "rating": round(float(rating[0]), 1) if rating[0] else None,
-        "reviews_unreplied": count(Review, Review.reply_status != "posted"),
-        "leads": count(Lead), "backlink_checks": count(BacklinkCheck),
-        "pages_known": count(IndexPage), "pages_indexed": count(IndexPage, IndexPage.g_state.in_(("indexed", "INDEXED", "Submitted and indexed", "PASS"))),
+        "reviews_unreplied": int(n_unreplied or 0),
+        "leads": int(n_leads or 0), "backlink_checks": int(n_checks or 0),
+        "pages_known": int(n_pages or 0), "pages_indexed": int(n_indexed or 0),
         "fixes_total": sum(by_status.values()), "fixes_done": by_status.get("verified", 0), "fixes_open": sum(v for k, v in by_status.items() if k in ("todo", "done", "unverified", "failed")),
-        "approvals_waiting": int(db.scalar(select(func.count()).select_from(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status == "pending")) or 0),
+        "approvals_waiting": int(n_pending or 0),
     }
 
     # ---- actions taken
@@ -256,16 +287,7 @@ def build(db: Session, b: Business, range_key: str = "all", start: date | None =
         timeline.append({"what": what, "who": a.actor, "at": a.created_at.isoformat() if a.created_at else None, "pushed": bool((a.detail or {}).get("pushed_to_google"))})
         if len(timeline) >= 12:
             break
-    kws = db.scalars(select(Keyword).where(Keyword.business_id == b.id).order_by(Keyword.tracked.desc(), Keyword.rank.is_(None), Keyword.rank, Keyword.volume.desc().nulls_last()).limit(8)).all()
     top_keywords = [{"keyword": k.keyword, "rank": k.rank, "prev_rank": k.prev_rank, "volume": k.volume, "tracked": bool(k.tracked), "url": k.target_url} for k in kws]
-    top_links: list[dict[str, Any]] = []
-    if own:
-        for bl, src in db.execute(select(Backlink, SourceDomain.registrable_domain).join(TargetDomain, TargetDomain.id == Backlink.target_domain_id)
-                                  .join(SourceDomain, SourceDomain.id == Backlink.source_domain_id)
-                                  .where(TargetDomain.registrable_domain == own["domain"], Backlink.current_status.in_(LIVE_STATES)).order_by(Backlink.first_seen_at.desc().nulls_last()).limit(6)).all():
-            top_links.append({"from": src, "anchor": bl.anchor_text, "first_seen": bl.first_seen_at.isoformat() if bl.first_seen_at else None, "verified": bl.verification_status == "CRAWLER_VERIFIED"})
-    done_tasks = db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status.in_(("applied", "approved", "scheduled"))).order_by(AgentTask.id.desc()).limit(6)).all()
-
     return {
         "attention": attention(db, b, counts),
         "range": {"key": range_key, "start": s.isoformat(), "end": e.isoformat(), "days": days, "group": period, "earliest": earliest.isoformat() if earliest else None},

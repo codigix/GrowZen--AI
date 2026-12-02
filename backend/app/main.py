@@ -26,6 +26,7 @@ from .backlinks.crawler_api import biz_router as crawler_biz_router, router as c
 from .backlinks.hub_router import router as hub_router
 from .routers.blog_flow import router as blog_flow_router
 from .routers.fix_plan import router as fix_plan_router
+from .routers.sidebar_health import router as sidebar_health_router
 from .backlinks.router import lookup_router, outcomes_router, watch_router
 from .config import get_settings
 from .db import SessionLocal, engine
@@ -147,6 +148,8 @@ class _ReportFilterMiddleware:
 
 
 app.add_middleware(_ReportFilterMiddleware)
+from .request_timing import TimingMiddleware  # noqa: E402
+app.add_middleware(TimingMiddleware)
 
 for r in (system, auth, businesses, profile, gbp_manage, growth, seo, assistant, leads, intake, connections, discover, agent, copilot, website, lighthouse, keyword_trends, keyword_planner, articles, site_integration, react_site, html_site, competitors, competitor_audits, competitor_research, backlinks, workplan, tools, project_access):
     app.include_router(r.router, prefix=settings.api_prefix)
@@ -156,6 +159,7 @@ app.include_router(crawler_router, prefix=settings.api_prefix)
 app.include_router(crawler_biz_router, prefix=settings.api_prefix)
 app.include_router(hub_router, prefix=settings.api_prefix)
 app.include_router(blog_flow_router, prefix=settings.api_prefix)
+app.include_router(sidebar_health_router, prefix=settings.api_prefix)
 app.include_router(fix_plan_router, prefix=settings.api_prefix)
 from .routers.keyword_workspace import router as keyword_workspace_router  # noqa: E402
 app.include_router(keyword_workspace_router, prefix=settings.api_prefix)

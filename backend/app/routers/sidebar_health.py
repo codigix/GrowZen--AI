@@ -1,0 +1,297 @@
+"""GET /businesses/{id}/sidebar-health: a small health reading for the SEO pages that have one, so the sidebar can show it beside the page name (stored data only).
+
+Each page answers {tone: 'bad' | 'warn' | 'good', label: a few words, tip: one sentence}. A page with nothing to say is left out.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends
+from datetime import timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..deps import get_business
+from ..db import utcnow
+from ..models import Post, Review, GeoPrompt, GeoResult, Lead, PageXRayRun, SearchSnapshot, Article, Audit, BacklinkCheck, Business, Competitor, CompetitorKeyword, IndexPage, Keyword, KeywordCandidate, WorkItem
+
+router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
+
+
+def _website_audit(db: Session, b: Business) -> dict[str, Any] | None:
+    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "website", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
+    if a is None:
+        return {"tone": "warn", "label": "Not run", "tip": "The website audit has not been run yet."}
+    crit = sum(1 for i in (a.issues or []) if i.get("level") in ("critical", "serious"))
+    score = a.score
+    if crit:
+        return {"tone": "bad", "label": f"{crit} critical", "tip": f"{crit} critical problem{'' if crit == 1 else 's'} on the website" + (f" (score {score})." if score is not None else ".")}
+    if score is None:
+        return None
+    return {"tone": "bad" if score < 50 else "warn" if score < 80 else "good", "label": f"Score {score}", "tip": f"Website audit score {score} out of 100."}
+
+
+def _indexing(db: Session, b: Business) -> dict[str, Any] | None:
+    rows = db.execute(select(IndexPage.g_state, IndexPage.tech).where(IndexPage.business_id == b.id, IndexPage.in_sitemap.is_(True))).all()
+    if not rows:
+        return None
+    total = len(rows)
+    blocked = sum(1 for g, t in rows if g == "blocked" or (t or {}).get("verdict") == "blocked")
+    not_indexed = sum(1 for g, t in rows if g == "not_indexed")
+    unchecked = sum(1 for g, t in rows if g is None)
+    problems = blocked + not_indexed
+    if problems:
+        share = problems / total
+        return {"tone": "bad" if share >= 0.3 or blocked else "warn", "label": f"{problems} not indexed" if not blocked else f"{blocked} blocked", "tip": f"{not_indexed} of {total} pages are not in Google" + (f", {blocked} are blocked" if blocked else "") + "."}
+    if unchecked == total:
+        return {"tone": "warn", "label": "Not checked", "tip": "Google has not been asked about these pages yet."}
+    return {"tone": "good", "label": "OK", "tip": f"All {total - unchecked} checked pages can be found in Google."}
+
+
+def _backlink_audit(db: Session, b: Business) -> dict[str, Any] | None:
+    from ..backlinks import audit
+    h = audit.health(db, b)
+    risk = h.get("risk")
+    if not risk:
+        return None
+    waiting = h.get("review_toxic") or 0
+    label = f"{risk} · {waiting}" if waiting and risk != "Low" else risk
+    return {"tone": "bad" if risk == "High" else "warn" if risk == "Medium" else "good", "label": label,
+            "tip": f"{h.get('toxic_share')}% of your backlinks come from toxic sites." + (f" {waiting} toxic site{'' if waiting == 1 else 's'} still need a decision." if waiting else "")}
+
+
+def _outreach(db: Session, b: Business) -> dict[str, Any] | None:
+    from ..backlinks import playbook
+    items = playbook.plan(db, b).get("items", [])
+    if not items:
+        return {"tone": "warn", "label": "Not started", "tip": "No site is in the outreach plan yet."}
+    due = sum(1 for x in items if x.get("follow_up_due"))
+    emailed = sum(1 for x in items if x.get("emailed_at"))
+    live = sum(1 for x in items if x.get("status") == "live")
+    if due:
+        return {"tone": "warn", "label": f"{due} follow up", "tip": f"{due} site{'' if due == 1 else 's'} did not reply for over a week."}
+    if not emailed:
+        return {"tone": "warn", "label": "None sent", "tip": f"{len(items)} site{'' if len(items) == 1 else 's'} in the plan, no email sent yet."}
+    return {"tone": "good", "label": f"{emailed} emailed", "tip": f"{emailed} emailed, {live} got the link."}
+
+
+def _count(db: Session, model, *where) -> int:
+    return int(db.scalar(select(func.count()).select_from(model).where(*where)) or 0)
+
+
+def _competitors(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, Competitor, Competitor.business_id == b.id)
+    return {"tone": "warn", "label": "None added", "tip": "No competitor is saved yet: add them to compare."} if not n else {"tone": "good", "label": f"{n} saved", "tip": f"{n} competitor{'' if n == 1 else 's'} saved."}
+
+
+def _competitor_keywords(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, CompetitorKeyword, CompetitorKeyword.business_id == b.id)
+    return {"tone": "warn", "label": "No data", "tip": "No competitor keyword has been read yet."} if not n else {"tone": "good", "label": f"{n} keywords", "tip": f"{n} keywords your competitors rank for."}
+
+
+def _find_keywords(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, KeywordCandidate, KeywordCandidate.business_id == b.id, KeywordCandidate.dismissed.is_(False))
+    picked = _count(db, KeywordCandidate, KeywordCandidate.business_id == b.id, KeywordCandidate.picked.is_(True))
+    if not n:
+        return {"tone": "warn", "label": "None found", "tip": "No keyword has been found yet."}
+    return {"tone": "good", "label": f"{n} found", "tip": f"{n} keywords found, {picked} picked."}
+
+
+def _my_keywords(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, Keyword, Keyword.business_id == b.id, Keyword.tracked.is_(True))
+    return {"tone": "warn", "label": "None tracked", "tip": "No keyword is tracked yet."} if not n else {"tone": "good", "label": f"{n} tracked", "tip": f"{n} keywords tracked."}
+
+
+def _mapping(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, Keyword, Keyword.business_id == b.id, Keyword.tracked.is_(True))
+    if not n:
+        return None
+    mapped = _count(db, Keyword, Keyword.business_id == b.id, Keyword.tracked.is_(True), Keyword.target_url.is_not(None))
+    share = mapped / n
+    return {"tone": "good" if share >= 0.8 else "warn", "label": f"{mapped}/{n} mapped", "tip": f"{mapped} of {n} tracked keywords have a page."}
+
+
+def _rankings(db: Session, b: Business) -> dict[str, Any] | None:
+    rows = db.execute(select(Keyword.rank, Keyword.prev_rank).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))).all()
+    if not rows:
+        return None
+    ranked = [r for r in rows if r[0] is not None]
+    if not ranked:
+        return {"tone": "warn", "label": "Not checked", "tip": "Positions have not been checked yet."}
+    dropped = sum(1 for r, pr in ranked if pr is not None and r > pr)
+    top10 = sum(1 for r, _ in ranked if r <= 10)
+    if dropped:
+        return {"tone": "warn", "label": f"{dropped} dropped", "tip": f"{dropped} keyword{'' if dropped == 1 else 's'} lost positions at the last check. {top10} are in the top 10."}
+    return {"tone": "good", "label": f"{top10} in top 10", "tip": f"{top10} of {len(ranked)} ranked keywords are in the top 10; none dropped."}
+
+
+def _articles(db: Session, b: Business) -> dict[str, Any] | None:
+    failed = _count(db, Article, Article.business_id == b.id, Article.status == "failed")
+    total = _count(db, Article, Article.business_id == b.id)
+    if failed:
+        return {"tone": "bad", "label": f"{failed} failed", "tip": f"{failed} article{'' if failed == 1 else 's'} could not be written."}
+    if not total:
+        return {"tone": "warn", "label": "None yet", "tip": "No article has been written yet."}
+    return {"tone": "good", "label": f"{total} articles", "tip": f"{total} article{'' if total == 1 else 's'} written."}
+
+
+def _open_work(db: Session, b: Business, *area) -> tuple[int, int]:
+    where = [WorkItem.business_id == b.id, *area]
+    open_n = _count(db, WorkItem, *where, WorkItem.status.in_(("todo", "doing")))
+    total = _count(db, WorkItem, *where, WorkItem.status != "backlog")
+    return open_n, total
+
+
+def _fix_plan(db: Session, b: Business) -> dict[str, Any] | None:
+    open_n, total = _open_work(db, b)
+    if not total:
+        return None
+    if not open_n:
+        return {"tone": "good", "label": "All done", "tip": f"All {total} planned fixes are done."}
+    return {"tone": "warn", "label": f"{open_n} to do", "tip": f"{open_n} of {total} planned fixes are still open."}
+
+
+def _link_tasks(db: Session, b: Business) -> dict[str, Any] | None:
+    open_n, total = _open_work(db, b, WorkItem.area == "backlinks")
+    if not total:
+        return None
+    return {"tone": "good", "label": "All done", "tip": f"All {total} link-building tasks are done."} if not open_n else {"tone": "warn", "label": f"{open_n} to do", "tip": f"{open_n} of {total} link-building tasks are open."}
+
+
+def _checker(db: Session, b: Business) -> dict[str, Any] | None:
+    rows = db.execute(select(BacklinkCheck.state, func.count()).where(BacklinkCheck.business_id == b.id).group_by(BacklinkCheck.state)).all()
+    by = {st: n for st, n in rows}
+    if not by:
+        return {"tone": "warn", "label": "Not used", "tip": "No page has been checked yet."}
+    bad = by.get("link_missing", 0) + by.get("page_error", 0)
+    if bad:
+        return {"tone": "bad" if bad >= by.get("working", 0) else "warn", "label": f"{bad} broken", "tip": f"{bad} checked page{'' if bad == 1 else 's'} have no working link; {by.get('working', 0)} work."}
+    return {"tone": "good", "label": f"{by.get('working', 0)} working", "tip": f"All {by.get('working', 0)} checked links work."}
+
+
+def _backlinks(db: Session, b: Business) -> dict[str, Any] | None:
+    from ..backlinks import audit
+    h = audit.health(db, b)
+    if not h.get("risk") and not h.get("links"):
+        return {"tone": "warn", "label": "No links yet", "tip": "Our crawler has not found backlinks for this site yet."}
+    return {"tone": "good", "label": f"{h.get('links', 0)} links", "tip": f"{h.get('links', 0)} live backlinks from {h.get('domains', 0)} sites."}
+
+
+def _domains(db: Session, b: Business) -> dict[str, Any] | None:
+    from ..backlinks import audit
+    h = audit.health(db, b)
+    n = h.get("domains")
+    return None if n is None else {"tone": "good" if n else "warn", "label": f"{n} sites", "tip": f"{n} sites link to you."}
+
+
+def _score(label: str, score: int | None, none_tip: str) -> dict[str, Any]:
+    if score is None:
+        return {"tone": "warn", "label": "Not run", "tip": none_tip}
+    return {"tone": "bad" if score < 50 else "warn" if score < 80 else "good", "label": f"{label} {score}", "tip": f"{label} score {score} out of 100."}
+
+
+def _latest_xray(db: Session, b: Business) -> PageXRayRun | None:
+    return db.scalars(select(PageXRayRun).where(PageXRayRun.business_id == b.id).order_by(PageXRayRun.id.desc()).limit(1)).first()
+
+
+def _xray(db: Session, b: Business) -> dict[str, Any] | None:
+    r = _latest_xray(db, b)
+    return _score("SEO", r.seo_score if r else None, "No page has been X-Rayed yet.")
+
+
+def _aeo(db: Session, b: Business) -> dict[str, Any] | None:
+    r = _latest_xray(db, b)
+    return _score("AEO", r.aeo_score if r else None, "No page has been X-Rayed yet: its AEO score comes from the Page X-Ray.")
+
+
+def _geo(db: Session, b: Business) -> dict[str, Any] | None:
+    r = _latest_xray(db, b)
+    return _score("GEO", r.geo_score if r else None, "No page has been X-Rayed yet: its GEO score comes from the Page X-Ray.")
+
+
+def _onpage(db: Session, b: Business) -> dict[str, Any] | None:
+    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
+    return _score("Score", a.score if a else None, "The on-page audit has not been run yet.")
+
+
+def _ai_visibility(db: Session, b: Business) -> dict[str, Any] | None:
+    total = _count(db, GeoResult, GeoResult.business_id == b.id)
+    if not total:
+        return {"tone": "warn", "label": "Not tracked", "tip": "No AI answer has been checked yet: add prompts and run them."}
+    cited = _count(db, GeoResult, GeoResult.business_id == b.id, GeoResult.mentioned.is_(True))
+    rate = round(100 * cited / total)
+    return {"tone": "bad" if rate < 20 else "warn" if rate < 50 else "good", "label": f"{rate}% cited", "tip": f"The business is named in {cited} of {total} AI answers checked."}
+
+
+def _ai_prompts(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, GeoPrompt, GeoPrompt.business_id == b.id, GeoPrompt.active.is_(True))
+    return {"tone": "warn", "label": "No prompts", "tip": "No prompt is tracked yet."} if not n else {"tone": "good", "label": f"{n} prompts", "tip": f"{n} prompt{'' if n == 1 else 's'} tracked in AI answers."}
+
+
+def _search_insights(db: Session, b: Business) -> dict[str, Any] | None:
+    at = db.scalar(select(func.max(SearchSnapshot.fetched_at)).where(SearchSnapshot.business_id == b.id))
+    if not at:
+        return {"tone": "warn", "label": "Not read", "tip": "Search Console has not been read for this project yet."}
+    age = (utcnow() - (at if at.tzinfo else at.replace(tzinfo=utcnow().tzinfo))).days
+    return {"tone": "good" if age <= 7 else "warn", "label": "Fresh" if age <= 7 else f"{age}d old", "tip": f"Search data was read {age} day{'' if age == 1 else 's'} ago."}
+
+
+def _leads(db: Session, b: Business) -> dict[str, Any] | None:
+    n = _count(db, Lead, Lead.business_id == b.id, Lead.created_at >= utcnow() - timedelta(days=30))
+    return {"tone": "warn", "label": "No leads", "tip": "No lead was recorded in the last 30 days."} if not n else {"tone": "good", "label": f"{n} leads", "tip": f"{n} lead{'' if n == 1 else 's'} in the last 30 days."}
+
+
+def _gbp_audit(db: Session, b: Business) -> dict[str, Any] | None:
+    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "gbp", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
+    return _score("Score", a.score if a else None, "The Google Business Profile audit has not been run yet.")
+
+
+def _citations_audit(db: Session, b: Business) -> dict[str, Any] | None:
+    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "citations", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
+    return _score("Score", a.score if a else None, "The listings check has not been run yet.")
+
+
+def _reviews(db: Session, b: Business) -> dict[str, Any] | None:
+    total = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None))
+    if not total:
+        return {"tone": "warn", "label": "No reviews", "tip": "No review has been read for this profile yet."}
+    open_n = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None), Review.reply_status.in_(("none", "draft")))
+    if open_n:
+        return {"tone": "bad" if open_n >= 5 else "warn", "label": f"{open_n} to reply", "tip": f"{open_n} of {total} reviews have no reply yet."}
+    return {"tone": "good", "label": "All replied", "tip": f"All {total} reviews have a reply."}
+
+
+def _posts(db: Session, b: Business) -> dict[str, Any] | None:
+    at = db.scalar(select(func.max(Post.published_at)).where(Post.business_id == b.id, Post.status == "published"))
+    if not at:
+        return {"tone": "warn", "label": "No posts", "tip": "No Google post has been published yet."}
+    age = (utcnow() - (at if at.tzinfo else at.replace(tzinfo=utcnow().tzinfo))).days
+    return {"tone": "good" if age <= 14 else "warn", "label": "Recent" if age <= 14 else f"{age}d ago", "tip": f"The last post was published {age} day{'' if age == 1 else 's'} ago."}
+
+
+READERS = {
+    "/website-audit": _website_audit, "/page-indexing": _indexing,
+    "/competitor-finder": _competitors, "/competitor-finder?tab=keywords": _competitor_keywords,
+    "/keyword-management/workspace": _find_keywords, "/keyword-management/prepare": _my_keywords, "/keyword-management/tracked": _my_keywords, "/keyword-management/mapping": _mapping,
+    "/ai-content-generation/blog": _articles, "/fix-plan": _fix_plan,
+    "/rank-tracking/landscape": _rankings, "/keyword-management/status": _rankings,
+    "/backlinks/overview": _backlinks, "/backlinks/domains": _domains, "/backlink-audit": _backlink_audit, "/off-page-seo/outreach": _outreach, "/off-page-seo/tasks": _link_tasks, "/backlink-checker": _checker,
+    "/page-xray": _xray, "/gmb-profile/aeo": _aeo, "/gmb-profile/geo": _geo, "/on-page-seo": _onpage,
+    "/geo-optimization": _ai_visibility, "/geo-optimization/prompts": _ai_prompts, "/search-insights": _search_insights, "/leads": _leads,
+    "/gmb-profile/gmb-audit": _gbp_audit, "/off-page-seo/citations": _citations_audit, "/reviews": _reviews, "/google-posts": _posts,
+}
+
+
+@router.get("")
+def sidebar_health(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for path, read in READERS.items():
+        try:
+            got = read(db, b)
+        except Exception:  # noqa: BLE001 - one page's reading must never hide the others
+            got = None
+        if got:
+            out[path] = got
+    return {"items": out}

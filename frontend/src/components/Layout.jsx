@@ -85,6 +85,7 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   const [biz] = useSeoBusiness();
   // Where the project stands on its journey: a stage group gets a tick when its step is done, and the first group still to do opens on its own.
   const flow = useApi(biz ? `/businesses/${biz.id}/flow` : null).data;
+  const sideHealth = useApi(biz ? `/businesses/${biz.id}/sidebar-health` : null).data?.items || {};
   const stepDone = Object.fromEntries((flow?.steps || []).map(st => [st.key, st.status === 'done']));
   const STAGE_STEP = { '1': 'details', '2': 'competitors', '3': 'keywords', '4': 'mapping', '5': 'website', '6a': 'fix', '6b': 'content', '6c': 'links', '6d': 'report' };
   const stageKey = (t) => STAGE_STEP[String(t || '').split(' ')[0]];
@@ -129,10 +130,13 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
             {sections.map(sec => {
               const on = sec.id === section.id;
               const Icon = sec.icon;
+              const tones = sec.groups.flatMap(g => g.items).map(i => sideHealth[i.to]?.tone);
+              const worst = tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : null;
               return (
                 <button key={sec.id} type="button" onClick={() => openSection(sec)} aria-current={on ? 'true' : undefined} title={sec.title}
-                  className={`w-full py-2.5 rounded flex flex-col items-center gap-1 text-11 leading-tight text-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 transition-colors ${on ? 'bg-slate-300/70 text-slate-900 font-semibold' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'}`}>
+                  className={`relative w-full py-2.5 rounded flex flex-col items-center gap-1 text-11 leading-tight text-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 transition-colors ${on ? 'bg-slate-300/70 text-slate-900 font-semibold' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'}`}>
                   <Icon size={19} strokeWidth={on ? 2.4 : 1.8} />
+                  {worst && <span data-testid="section-health-dot" title={worst === 'bad' ? 'A page in this section needs attention' : 'A page in this section has something to check'} className={`absolute right-3 top-2 h-2.5 w-2.5 rounded-full ring-2 ring-slate-100 ${worst === 'bad' ? 'bg-red-500 animate-pulse' : 'bg-orange-400'}`} />}
                   <span className="px-0.5">{sec.label}</span>
                 </button>);
             })}
@@ -159,7 +163,14 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
                   {grp.title && (
                     <div className="flex items-center gap-1.5 px-3 mb-1 text-12 font-semibold text-slate-500">
                       <span className="flex-1">{grp.title}</span>
-                      {stage && stepDone[stage] && <Check size={13} className="text-emerald-600 shrink-0" aria-label="Done" />}
+                      {stage && stepDone[stage] ? <Check size={13} className="text-emerald-600 shrink-0" aria-label="Done" /> : (() => {
+                        const tones = items.map(i => sideHealth[i.to]?.tone).filter(Boolean);
+                        if (!tones.length || !/^\d/.test(String(grp.title || '').trim())) return null;
+                        const worst = tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : 'good';
+                        return worst === 'good' && tones.length === items.filter(i => !i.badge).length
+                          ? <Check size={13} className="text-emerald-600 shrink-0" aria-label="Every page here is healthy" />
+                          : <span data-testid="group-health" data-tone={worst} title={worst === 'bad' ? 'A page in this step needs attention' : worst === 'warn' ? 'A page in this step has something to check' : 'The pages with a reading are healthy'} className={`h-2 w-2 shrink-0 rounded-full ${worst === 'bad' ? 'bg-red-500' : worst === 'warn' ? 'bg-orange-400' : 'bg-emerald-400'}`} />;
+                      })()}
                     </div>)}
                   <div className="space-y-0.5">
                     {items.map(item => {
@@ -168,56 +179,63 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
                         <Link key={item.to} to={item.to} onClick={() => { setOpen(false); setPicked(section.id); }} aria-current={active ? 'page' : undefined}
                           className={`flex items-center gap-2 min-h-8 px-3 py-1 rounded text-14 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${active ? 'bg-slate-200/80 text-slate-900 font-semibold' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'}`}>
                           <span className="flex-1 leading-snug">{item.label}</span>
-                          {item.badge && <span className={`shrink-0 text-10 font-semibold leading-none px-1.5 py-1 rounded-md ring-1 ring-inset ${BADGE_TONES[item.badge] || 'bg-slate-500/15 text-slate-700 ring-slate-400/25'}`}>{item.badge}</span>}
+                          {(() => {
+                            const h = sideHealth[item.to];
+                            if (h) {
+                              const T = { bad: 'bg-red-50 text-red-700 ring-red-300', warn: ' text-orange-800 ring-orange-300', good: 'text-emerald-700 ' }[h.tone];
+                              return <span data-testid="health-badge" data-tone={h.tone} title={h.tip} className={`shrink-0 inline-flex items-center gap-1 text-10 font-bold leading-none  ${T}`}><span className={`h-1.5 w-1.5 rounded-full bg-current ${h.tone === 'bad' ? 'animate-pulse' : ''}`} />{h.label}</span>;
+                            }
+                            return item.badge && <span className={`shrink-0 text-10 font-semibold leading-none px-1.5 py-1 rounded-md ring-1 ring-inset ${BADGE_TONES[item.badge] || 'bg-slate-500/15 text-slate-700 ring-slate-400/25'}`}>{item.badge}</span>;
+                          })()}
                         </Link>);
                     })}
                   </div>
                 </div>);
             })}
           </nav>
-        {/* Footer: real connection status + account */}
-        <div className="shrink-0 border-t border-slate-200 p-3 space-y-2">
-          {connections && (
-            <NavLink to="/google-integrations" title={false ? `${connections.connected} of ${connections.total} services connected` : undefined}
-              className={`flex items-center rounded-lg h-9 text-12 text-slate-500 hover:text-slate-900 hover:bg-slate-50 outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${false ? 'justify-center' : 'gap-2.5 px-3'}`}>
-              <span className="relative flex w-2 h-2 shrink-0">
-                <span className={`absolute inset-0 rounded-full ${connections.connected === connections.total ? 'bg-emerald-400' : connections.connected ? 'bg-amber-400' : 'bg-slate-500'}`} />
-              </span>
-              {!false && <span className="truncate"><span className="text-slate-800 font-medium tabular-nums">{connections.connected}/{connections.total}</span> services connected</span>}
-            </NavLink>
-          )}
-          <div className={`flex items-center rounded bg-slate-50 ring-1 ring-inset ring-slate-200 ${false ? 'flex-col gap-2 p-2' : 'gap-3 p-2.5'}`}>
-            <div className="w-9 h-9 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-12 font-semibold text-white ring-2 ring-white" title={false ? `${user?.name || ''} · ${user?.role || ''}` : undefined}>
-              {checking ? '' : initials(user?.name)}
-            </div>
-            {!false && (
-              <div className="min-w-0 flex-1">
-                {checking ? <div className="space-y-1.5"><div className="h-3 w-20 rounded bg-slate-200 animate-pulse" /><div className="h-2.5 w-14 rounded bg-slate-200 animate-pulse" /></div> : (
-                  <>
-                    <div className="text-13 font-medium text-slate-900 truncate">{user?.name || 'Signed in'}</div>
-                    <div className="text-11 text-slate-500 truncate capitalize">{user?.is_admin ? 'Administrator' : user?.role || user?.email}</div>
-                  </>
-                )}
-              </div>
+          {/* Footer: real connection status + account */}
+          <div className="shrink-0 border-t border-slate-200 p-3 space-y-2">
+            {connections && (
+              <NavLink to="/google-integrations" title={false ? `${connections.connected} of ${connections.total} services connected` : undefined}
+                className={`flex items-center rounded-lg h-9 text-12 text-slate-500 hover:text-slate-900 hover:bg-slate-50 outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${false ? 'justify-center' : 'gap-2.5 px-3'}`}>
+                <span className="relative flex w-2 h-2 shrink-0">
+                  <span className={`absolute inset-0 rounded-full ${connections.connected === connections.total ? 'bg-emerald-400' : connections.connected ? 'bg-amber-400' : 'bg-slate-500'}`} />
+                </span>
+                {!false && <span className="truncate"><span className="text-slate-800 font-medium tabular-nums">{connections.connected}/{connections.total}</span> services connected</span>}
+              </NavLink>
             )}
-            <div className="flex items-center gap-0.5">
-              {onChangePassword && (
-                <button
-                  type="button"
-                  onClick={onChangePassword}
-                  className="p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer outline-none transition-colors"
-                  aria-label="Change password"
-                  title="Change password"
-                >
-                  <KeyRound size={15} />
-                </button>
+            <div className={`flex items-center rounded bg-slate-50 ring-1 ring-inset ring-slate-200 ${false ? 'flex-col gap-2 p-2' : 'gap-3 p-2.5'}`}>
+              <div className="w-9 h-9 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-12 font-semibold text-white ring-2 ring-white" title={false ? `${user?.name || ''} · ${user?.role || ''}` : undefined}>
+                {checking ? '' : initials(user?.name)}
+              </div>
+              {!false && (
+                <div className="min-w-0 flex-1">
+                  {checking ? <div className="space-y-1.5"><div className="h-3 w-20 rounded bg-slate-200 animate-pulse" /><div className="h-2.5 w-14 rounded bg-slate-200 animate-pulse" /></div> : (
+                    <>
+                      <div className="text-13 font-medium text-slate-900 truncate">{user?.name || 'Signed in'}</div>
+                      <div className="text-11 text-slate-500 truncate capitalize">{user?.is_admin ? 'Administrator' : user?.role || user?.email}</div>
+                    </>
+                  )}
+                </div>
               )}
-              <button onClick={onLogout} className="p-2 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60" aria-label="Sign out" title="Sign out">
-                <LogOut size={15} />
-              </button>
+              <div className="flex items-center gap-0.5">
+                {onChangePassword && (
+                  <button
+                    type="button"
+                    onClick={onChangePassword}
+                    className="p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer outline-none transition-colors"
+                    aria-label="Change password"
+                    title="Change password"
+                  >
+                    <KeyRound size={15} />
+                  </button>
+                )}
+                <button onClick={onLogout} className="p-2 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60" aria-label="Sign out" title="Sign out">
+                  <LogOut size={15} />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
         </div>
       </aside>
 

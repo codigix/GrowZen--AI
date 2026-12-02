@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import Tiles from './BacklinkTiles';
+import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip, ReferenceLine } from 'recharts';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { ExternalLink, Search, RefreshCw, Download, ShieldAlert, CheckCircle2, Info, Sparkles, Link2, Plus, Trash2, Loader2, BookOpen, Send, ChevronRight, ChevronDown } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, Stat, ErrorNote, Modal, Field, inputCls, useAction, useToast, useDoubleConfirm, SkList } from './SeoUi';
@@ -6,21 +8,25 @@ import Select from '../components/Select';
 import { Act, Head, OpenAct } from './TableBits';
 import { api, useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
 import Tip from './Tip';
-import AuditReport from './BacklinkAuditReport';
 import BacklinkOverview, { GraphTab, AnchorsTab, PagesTab, OutboundTab } from './BacklinkOverview';
+import BacklinksList from './BacklinksList';
+import { AuthorityTab, CountriesTab, TypesTab, AttributesTab } from './BacklinkReports';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 
 const VIEWS = {
+  authority: ['Authority score', 'How reputable your website looks, what the score is made of and how it moved.'],
+  countries: ['Referring domains by country', 'Where the websites that link to you are, by the ending of their address.'],
+  types: ['Backlink types', 'What your links are made of: text, a web address, or no text.'],
+  attributes: ['Link attributes', 'How your links are marked: follow, nofollow, sponsored or UGC.'],
   graph: ['Network graph', 'The websites that link to you, drawn around your site: bigger the more links they give, red when they look risky.'],
   anchors: ['Anchors', 'The words the links to your website use, how natural they look and which sites use them.'],
   pages: ['Indexed pages', 'The pages of your website that have links pointing to them, with how many sites and links each one has.'],
   outbound: ['Outbound domains', 'The websites your own pages link to, read now from your pages.'],
-  overview: ['Backlinks', 'The big picture of the links to your website: authority, referring domains and backlinks over time, new and lost links, anchors, follow types, site endings, hosting and top pages.'],
+  overview: ['Backlinks', ''],
   links: ['Backlinks', 'Every link to your website that the crawler found: follow or nofollow, anchor text, kind of site, authority and whether it is worth having.'],
   domains: ['Referring domains', 'The websites that link to you, with how many links each gives, what kind of site it is and whether it helps or hurts.'],
   opportunities: ['Link opportunities', 'Websites that link to your competitors but not to you: the places worth asking for a link, best first.'],
   gap: ['Competitor gap', 'Pick a competitor to see the websites and pages that link to them but not to you: where they earned links and where you can ask for one.'],
-  audit: ['Backlink audit', 'What is wrong or weak in your backlink profile, and what to do about it.'],
   sites: ['Tracked sites and sync', 'The websites whose links are collected (yours and your competitors) and how often they are read from our backlink crawler.']
 };
 const USEFUL = { useful: ['Useful', 'green'], neutral: ['Neutral', 'gray'], risky: ['Risky', 'red'], unscored: ['Not judged', 'amber'] };
@@ -155,188 +161,92 @@ const linkValue = (x, k) => ({
   page: x.source_domain, anchor: x.anchor, target: path(x.target_url), follow: x.follow, category: x.category?.label,
   da: num(x.metrics?.da), pa: num(x.metrics?.pa), spam: num(x.metrics?.spam), site: num(x.metrics?.crawler?.links), useful: x.useful, seen: stamp(x.first_seen)
 })[k];
-function LinksTable({ d, showScores, resetKey, site }) {
-  const { sorted, sort, onSort } = useSorted(d.links || NONE, linkValue);
-  // One row per linking site; its pages are inside it and show when it is opened. The pages of a site stay in the order of the chosen sort.
-  const groups = useMemo(() => {
-    const map = new Map();
-    for (const x of sorted) { const k = x.source_domain || x.source_url; if (!map.has(k)) map.set(k, []); map.get(k).push(x); }
-    return [...map.entries()].map(([domain, links]) => ({ domain, links }));
-  }, [sorted]);
-  const pg = usePager(groups, { size: 25, resetKey });
+const domainValue = (x, k) => ({
+  domain: x.domain, live: num(x.live), follow: num(x.dofollow), category: x.category?.label, as: num(x.metrics?.da), ip: x.ip, country: x.country, first: stamp(x.first_seen), seen: stamp(x.last_seen),
+  da: num(x.metrics?.da), useful: x.useful
+})[k];
+const flagOf = (cc) => (cc && cc.length === 2 ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '');
+const TLD_CC = { India: 'IN', 'United Kingdom': 'GB', 'United States': 'US', Germany: 'DE', France: 'FR', Australia: 'AU', Canada: 'CA', 'United Arab Emirates': 'AE', Singapore: 'SG', Netherlands: 'NL', Italy: 'IT', Spain: 'ES', Russia: 'RU', Brazil: 'BR', Japan: 'JP', China: 'CN', Poland: 'PL', Turkey: 'TR', Indonesia: 'ID' };
+
+/** The pages of one linking site that link to you: read when the row is opened (language, mobile setup and link counts come from the page itself). */
+function DomainPages({ b, site }) {
+  const r = useApi(`/businesses/${b.id}/backlink-hub/domain-pages?site=${encodeURIComponent(site)}`);
+  const d = r.data;
+  if (r.error) return <div className="px-5 py-4"><ErrorNote>{r.error.message}</ErrorNote></div>;
+  if (!d) return <div className="px-5 py-6 text-13 text-slate-500 inline-flex items-center gap-2"><RefreshCw size={14} className="animate-spin" />Reading the pages of {site}…</div>;
+  if (!d.pages?.length) return <div className="px-5 py-5 text-13 text-slate-500">No page of this site is stored.</div>;
+  return (
+    <div className="overflow-x-auto bg-white">
+      <table className="w-full min-w-[980px] text-13">
+        <thead className="text-12 text-slate-500"><tr className="border-b border-slate-100">
+          <th className="px-3 py-2 text-right font-medium w-20">Page AS</th><th className="px-3 py-2 text-left font-medium">Source page Title and URL</th><th className="px-3 py-2 text-right font-medium">Ext. Links</th><th className="px-3 py-2 text-right font-medium">Int. Links</th>
+          <th className="px-3 py-2 text-left font-medium">Anchor and Target URL</th><th className="px-3 py-2 text-left font-medium whitespace-nowrap">First Seen</th><th className="px-3 py-2 text-left font-medium whitespace-nowrap">Last Seen</th></tr></thead>
+        <tbody className="divide-y divide-slate-100">{d.pages.map(x => (
+          <tr key={x.id} className="align-top hover:bg-slate-50">
+            <td className="px-3 py-3 text-right tabular-nums">{x.authority ?? 0}</td>
+            <td className="px-3 py-3 max-w-[420px]">
+              <div className="text-slate-900 truncate" title={x.title || ''}>{x.title || <span className="text-slate-400">No title</span>}</div>
+              <a href={x.source_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline break-all inline-flex items-start gap-1">{x.source_url}<ExternalLink size={12} className="mt-1 shrink-0" /></a>
+              <div className="mt-1.5 flex gap-1.5">{x.lang && <span className="rounded bg-slate-100 px-2 py-0.5 text-11.5 text-slate-600">{x.lang}</span>}{x.mobile != null && <span className="rounded bg-slate-100 px-2 py-0.5 text-11.5 text-slate-600">{x.mobile ? 'Mobile friendly' : 'Not mobile friendly'}</span>}{!x.is_live && <span className="rounded bg-rose-50 px-2 py-0.5 text-11.5 text-rose-700">Lost</span>}</div></td>
+            <td className="px-3 py-3 text-right tabular-nums">{x.ext ?? <span className="text-slate-300">—</span>}</td>
+            <td className="px-3 py-3 text-right tabular-nums">{x.int ?? <span className="text-slate-300">—</span>}</td>
+            <td className="px-3 py-3 max-w-[300px]">
+              <div className="text-slate-900 truncate" title={x.anchor || ''}>{x.anchor || <span className="text-slate-400">No text</span>}</div>
+              <a href={x.target_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline break-all inline-flex items-start gap-1">{x.target_url}<ExternalLink size={12} className="mt-1 shrink-0" /></a>
+              <div className="mt-1.5 flex gap-1.5"><span className="rounded bg-slate-100 px-2 py-0.5 text-11.5 text-slate-600">{ANCHOR[x.anchor_type] === 'Web address' ? 'Text' : ANCHOR[x.anchor_type] || 'Text'}</span><FollowBadge f={x.follow} /></div></td>
+            <td className="px-3 py-3 whitespace-nowrap text-slate-700">{day(x.first_seen)}</td>
+            <td className="px-3 py-3 whitespace-nowrap text-slate-700">{day(x.last_seen)}</td>
+          </tr>))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function DomainsTable({ b, d, resetKey, site }) {
+  const { sorted, sort, onSort } = useSorted(d.domains || NONE, domainValue);
+  const pg = usePager(sorted, { size: 25, resetKey });
   const [open, setOpen] = useState(() => new Set());
   const toggle = (dom) => setOpen(prev => { const n = new Set(prev); if (n.has(dom)) n.delete(dom); else n.add(dom); return n; });
-  const allOpen = groups.length > 0 && groups.every(g => g.links.length < 2 || open.has(g.domain));
-  const toggleAll = () => setOpen(allOpen ? new Set() : new Set(groups.filter(g => g.links.length > 1).map(g => g.domain)));
-  const csv = () => sorted.map(x => [x.source_url, x.source_domain, x.is_live ? 'Live' : x.status_label, x.anchor || '', x.target_url, (FOLLOW[x.follow] || FOLLOW.dofollow)[0], x.category?.label || '',
-    ...(showScores ? [num(x.metrics?.da), num(x.metrics?.pa), num(x.metrics?.spam)] : []), num(x.metrics?.crawler?.links), num(x.metrics?.crawler?.pages), (USEFUL[x.useful] || USEFUL.unscored)[0], x.useful_why || '', x.first_seen || '']);
+  const csv = () => sorted.map(x => [x.domain, x.sample_url || '', num(x.metrics?.da), x.category?.label || '', num(x.live), num(x.lost), num(x.dofollow), num(x.nofollow), x.country || '', x.ip || '', (USEFUL[x.useful] || USEFUL.unscored)[0], x.first_seen || '', x.last_seen || '']);
   return (
     <>
-      <CsvBar name={`backlinks-${site}`} head={['Linking page', 'Linking site', 'Status', 'Anchor text', 'Goes to', 'Follow', 'Category', ...(showScores ? ['DA', 'PA', 'Spam score'] : []), 'Links from this site', 'Pages with the links', 'Useful?', 'Why', 'First seen']} rows={csv} tip={`Exports the ${sorted.length} loaded links (the page loads at most 100 at a time)`} />
-      {groups.some(g => g.links.length > 1) && (
-        <div className="flex items-center gap-3 px-5 py-2 text-12 text-slate-500">
-          <span>{groups.length} sites · {sorted.length} links. Sites with several pages are shown as one row.</span>
-          <button type="button" onClick={toggleAll} className="font-semibold text-indigo-600 hover:underline">{allOpen ? 'Collapse all' : 'Expand all'}</button>
-        </div>
-      )}
+      <CsvBar name={`referring-domains-${site}`} head={['Domain', 'Example linking page', 'AS', 'Category', 'Live links', 'Lost links', 'Follow links', 'Other links', 'Country', 'IP', 'Useful?', 'First seen', 'Last seen']} rows={csv} tip={`Exports the ${sorted.length} domains shown`} />
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1150px] text-13">
-          <thead className="bg-slate-50 text-12 uppercase tracking-wide text-slate-500"><tr>
-            <SortTh id="authority" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: "Our Authority Score of the linking site, 0 to 100: its Domain Authority and spam score together.", from: 'Moz (through Apify).' }}>Page AS</SortTh><SortTh id="page" sort={sort} onSort={onSort} className={TC}>Linking page</SortTh><SortTh id="anchor" sort={sort} onSort={onSort} className={TC}>Anchor text</SortTh><SortTh id="target" sort={sort} onSort={onSort} className={TC}>Goes to</SortTh><SortTh id="follow" sort={sort} onSort={onSort} className={TC}>Follow</SortTh><SortTh id="category" sort={sort} onSort={onSort} className={TC}>Category</SortTh>
-            {showScores && <><SortTh id="da" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: "Authority of the linking site, 0-100 (the site's rank at the data service)." }}>DA</SortTh><SortTh id="pa" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: "Strength of the site's home page, 0-100." }}>PA</SortTh><SortTh id="spam" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: 'Spam score of the linking site. Lower is better.' }}>Spam</SortTh></>}
-            <SortTh id="site" sort={sort} onSort={onSort} first="desc" className={TC} tip={showScores ? { what: 'How many live links this site gives you, and how many of its pages carry them.', why: 'A link repeated on many pages of one site counts as about one link.', from: 'our backlink crawler.' } : { what: 'How many live links this site gives you, and how many of its pages carry them.', why: 'A link repeated on many pages of one site counts as about one link, so more is not always better.', from: 'our backlink crawler.' }}>Site gives you</SortTh>
-            <SortTh id="useful" sort={sort} onSort={onSort} className={TC} tip={{ what: 'Our judgement from relevance to your business, spam risk and the follow type. Hover a badge for the reason.' }}>Useful?</SortTh><SortTh id="seen" sort={sort} onSort={onSort} first="desc" className={TC}>First seen</SortTh><SortTh id="last" sort={sort} onSort={onSort} first="desc" className={TC}>Last seen</SortTh>
-            <th className={`${TH} text-right`}><Head right what="Open the linking page, or your own page it points to." why="See the link in its real setting.">Actions</Head></th>
+        <table className="w-full min-w-[980px] text-13">
+          <thead className="bg-slate-50 text-12 text-slate-500"><tr>
+            <SortTh id="as" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: 'Our Authority Score of the linking site, 0 to 100 (its Domain Authority).', from: 'Moz (through Apify).' }}>AS</SortTh>
+            <SortTh id="domain" sort={sort} onSort={onSort} className={TC}>Root Domain / Category</SortTh>
+            <SortTh id="live" sort={sort} onSort={onSort} right first="desc" className={TC} tip={{ what: 'How many live links this site gives you, and how many of them are follow.' }}>Backlinks</SortTh>
+            <SortTh id="country" sort={sort} onSort={onSort} className={TC} tip={{ what: 'The country from the site address ending (.in, .uk), and the address the site is hosted on (read from DNS).' }}>Country / IP</SortTh>
+            <SortTh id="first" sort={sort} onSort={onSort} first="desc" className={TC}>First Seen</SortTh>
+            <SortTh id="seen" sort={sort} onSort={onSort} first="desc" className={TC}>Last Seen</SortTh>
+            <th className={`${TH} text-right`}>Actions</th>
           </tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {d.state === 'no_target' && <Empty>Add the project's website first.</Empty>}
-            {pg.rows.map(g => {
-              const first = g.links[0];
-              const many = g.links.length > 1;
-              const isOpen = open.has(g.domain);
-              const live = g.links.filter(l => l.is_live).length;
-              const follows = g.links.filter(l => l.follow === 'dofollow').length;
-              const anyNew = g.links.some(isNew);
-              const latest = g.links.map(l => l.last_seen).filter(Boolean).sort().slice(-1)[0];
-              const earliest = g.links.map(l => l.first_seen).filter(Boolean).sort()[0];
-              const best = Math.max(...g.links.map(l => (l.authority == null ? -1 : l.authority)));
+            {pg.rows.map(x => {
+              const isOpen = open.has(x.domain);
+              const cc = TLD_CC[x.country];
               return (
-                <React.Fragment key={g.domain}>
-                  {many && (
-                    <tr className="bg-slate-50/60 hover:bg-slate-100/70 align-middle cursor-pointer" onClick={() => toggle(g.domain)} aria-expanded={isOpen}>
-                      <td className="px-3 py-3 text-right tabular-nums font-semibold text-slate-800">{best >= 0 ? best : <span className="text-slate-300 font-normal">—</span>}</td>
-                      <td className="px-3 py-3 max-w-[300px]">
-                        <span className="inline-flex items-center gap-1.5 max-w-full">
-                          <button type="button" onClick={(e) => { e.stopPropagation(); toggle(g.domain); }} aria-label={`${isOpen ? 'Hide' : 'Show'} the ${g.links.length} links from ${g.domain}`} className="grid h-5 w-5 shrink-0 place-items-center rounded text-slate-500 hover:bg-slate-200">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
-                          <span className="truncate font-semibold text-slate-800">{g.domain}</span>
-                        </span>
-                        <span className="block pl-[26px] text-11.5 text-slate-400">{g.links.length} pages link to you{live < g.links.length && ` · ${live} live`}{anyNew && <span className="ml-1.5 rounded bg-emerald-50 px-1.5 text-emerald-700 font-medium">New</span>}</span>
-                      </td>
-                      <td className="px-3 py-3 text-slate-400 text-12">{isOpen ? '' : 'Open to see each page'}</td>
-                      <td className="px-3 py-3"></td>
-                      <td className="px-3 py-3 text-12 text-slate-500 whitespace-nowrap">{follows}/{g.links.length} follow</td>
-                      <td className="px-3 py-3 capitalize text-slate-600">{first.category?.label}</td>
-                      {showScores && <><td className="px-3 py-3 text-right"><Num v={first.metrics?.da} /></td><td className="px-3 py-3 text-right"><Num v={first.metrics?.pa} /></td><td className="px-3 py-3 text-right"><Num v={first.metrics?.spam} bad={(first.metrics?.spam ?? 0) >= 50} /></td></>}
-                      <td className="px-3 py-3 whitespace-nowrap"><SiteCell m={first.metrics} /></td>
-                      <td className="px-3 py-3"><Verdict u={first.useful} why={first.useful_why} /></td>
-                      <td className="px-3 py-3 text-slate-500 whitespace-nowrap">{day(earliest)}</td>
-                      <td className="px-3 py-3 text-slate-500 whitespace-nowrap">{ago(latest)}</td>
-                      <td className="px-3 py-3"></td>
-                    </tr>
-                  )}
-                  {(!many || isOpen) && g.links.map(x => (
-              <tr key={x.id} className={`hover:bg-slate-50 align-middle ${many ? 'bg-white' : ''}`}>
-                <td className="px-3 py-3 text-right tabular-nums font-semibold text-slate-800">{x.authority ?? <span className="text-slate-300 font-normal">—</span>}</td>
-                <td className={`px-3 py-3 max-w-[260px] ${many ? 'pl-9 border-l-2 border-indigo-100' : ''}`}><a href={x.source_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate font-semibold">{x.source_domain}</span><ExternalLink size={11} className="shrink-0" /></a><span className="block truncate text-11.5 text-slate-400" title={x.source_url}>{path(x.source_url)}</span>{!x.is_live && <Badge tone="red">{x.status_label}</Badge>}</td>
-                <td className="px-3 py-3 max-w-[200px]"><span className="block truncate" title={x.anchor || ''}>{x.anchor || <span className="text-slate-300">no text</span>}</span><span className="inline-flex items-center gap-1.5 text-11.5 text-slate-400">{ANCHOR[x.anchor_type] || x.anchor_type}{isNew(x) && <span className="rounded bg-emerald-50 px-1.5 text-emerald-700 font-medium">New</span>}</span></td>
-                <td className="px-3 py-3 max-w-[160px]"><span className="block truncate text-slate-600" title={x.target_url}>{path(x.target_url)}</span></td>
-                <td className="px-3 py-3"><FollowBadge f={x.follow} /></td>
-                <td className="px-3 py-3 capitalize text-slate-600">{x.category.label}</td>
-                {showScores ? <><td className="px-3 py-3 text-right" title={x.metrics?.source === 'moz' ? 'Figure from Moz' : x.metrics?.source === 'apify' ? 'Figure from Apify (Moz checker)' : x.metrics?.source === 'dataforseo' ? 'Figure from DataForSEO' : undefined}><Num v={x.metrics?.da} /></td><td className="px-3 py-3 text-right" title={x.metrics?.source === 'moz' ? 'Figure from Moz' : x.metrics?.source === 'dataforseo' ? 'Figure from DataForSEO' : undefined}><Num v={x.metrics?.pa} /></td><td className="px-3 py-3 text-right" title={x.metrics?.source === 'moz' ? 'Figure from Moz' : x.metrics?.source === 'dataforseo' ? 'Figure from DataForSEO' : undefined}><Num v={x.metrics?.spam} bad={(x.metrics?.spam ?? 0) >= 50} /></td><td className="px-3 py-3 whitespace-nowrap"><SiteCell m={x.metrics} /></td></> : <td className="px-3 py-3 whitespace-nowrap"><SiteCell m={x.metrics} /></td>}
-                <td className="px-3 py-3"><Verdict u={x.useful} why={x.useful_why} /></td>
-                <td className="px-3 py-3 text-slate-500 whitespace-nowrap">{day(x.first_seen)}</td>
-                <td className="px-3 py-3 text-slate-500 whitespace-nowrap">{ago(x.last_seen)}</td>
-                <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex gap-1.5">
-                  <OpenAct url={x.source_url} tip="Open the linking page: see the link where it sits on the other website." />
-                  <OpenAct url={x.target_url} tip="Open your page: the page of your site this link points to." />
-                </span></td>
-              </tr>
-                  ))}
+                <React.Fragment key={x.domain}>
+                  <tr className={`align-middle cursor-pointer ${isOpen ? 'bg-slate-50' : 'hover:bg-slate-50'}`} onClick={() => toggle(x.domain)} aria-expanded={isOpen}>
+                    <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1 text-indigo-700 tabular-nums">{x.metrics?.da ?? '—'}{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span></td>
+                    <td className="px-3 py-3 min-w-[240px]">
+                      <a href={x.sample_url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="text-indigo-600 hover:underline font-medium inline-flex items-center gap-1">{x.domain}<ExternalLink size={12} /></a>
+                      <div className="flex items-center gap-2 text-12 text-slate-500">{x.category?.label}<Verdict u={x.useful} why={x.useful_why} />{x.lost > 0 && <span className="text-rose-600">{x.lost} lost</span>}</div></td>
+                    <td className="px-3 py-3 text-right tabular-nums"><span className="font-semibold text-slate-900">{x.live}</span><span className="block text-11.5 text-slate-400">{x.dofollow} follow</span>{x.live > 0 && <span className="ml-auto mt-1 block h-1 w-14 rounded-full bg-slate-100" title={`${Math.round(100 * x.dofollow / x.live)}% follow`}><span className="block h-full rounded-full bg-emerald-400" style={{ width: `${100 * Math.min(x.dofollow, x.live) / x.live}%` }} /></span>}</td>
+                    <td className="px-3 py-3 whitespace-nowrap text-slate-700">{x.country ? <span className="block">{cc ? `${flagOf(cc)} ` : ''}{x.country}</span> : <span className="block text-slate-400">—</span>}<span className="block text-12 text-slate-500 tabular-nums">{x.ip || 'not resolved'}</span></td>
+                    <td className="px-3 py-3 whitespace-nowrap text-slate-700">{day(x.first_seen)}</td>
+                    <td className="px-3 py-3 whitespace-nowrap text-slate-500">{ago(x.last_seen)}</td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}><span className="inline-flex gap-1.5">
+                      <OpenAct url={x.sample_url} tip="Open the site: show a page of it that links to you." />
+                      <Link to={`/backlinks/links?q=${encodeURIComponent(x.domain)}`}><Act icon={Link2} tone="sky" tip="Show its links in the Backlinks list." /></Link>
+                    </span></td>
+                  </tr>
+                  {isOpen && <tr><td colSpan={7} className="p-0 border-l-2 border-indigo-200 bg-slate-50/50"><DomainPages b={b} site={x.domain} /></td></tr>}
                 </React.Fragment>
               );
             })}
-            {d.state === 'ok' && !d.links.length && <Empty>{d.live_total ? 'No link matches these filters.' : 'No backlinks yet. Connect the crawler and press “Find backlinks now”.'}</Empty>}
-          </tbody>
-        </table>
-      </div>
-      <Pager p={pg} label="sites" />
-    </>
-  );
-}
-
-function Links({ b }) {
-  const [params] = useSearchParams();
-  const [busyScores, errScores, runScores] = useAction();
-  const [toastS, toastSNode] = useToast();
-  const [preset, setPreset] = useState(''); // best | new | lost_vital: the tiles of the page
-  const [f, setF] = useState({ status: params.get('status') || 'live', follow: params.get('follow') || '', category: '', useful: params.get('useful') || '', sort: 'recent' });
-  const [q, setQ] = useState(params.get('q') || ''); // opened from a site's row: only that site's links
-  const dq = useDebounced(q);
-  const r = useList(b, 'links', { ...f, preset, q: dq, limit: 200, group: 1 });  // 200 SITES, each with all of its pages
-  const d = r.data;
-  if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
-  if (!d) return <SkList rows={6} />;
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const sc = d.scores || {};
-  const showScores = hasMoz(d.links) || sc.configured; // the columns are there as soon as a data service can fill them
-  const getScores = () => runScores('scores', async () => { const x = await api(`/businesses/${b.id}/backlink-hub/metrics/refresh`, { method: 'POST' }); toastS(x.message); r.reload(true); });
-  return (
-    <Card pad={false}>
-      {sc.configured && (
-        <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-3 text-13">
-          <Button size="sm" variant={sc.missing ? 'primary' : undefined} icon={RefreshCw} busy={busyScores === 'scores'} onClick={getScores}>{sc.missing ? `Get DA, PA and Spam for ${sc.missing} site${sc.missing === 1 ? '' : 's'}` : 'Refresh DA, PA and Spam'}</Button>
-          <span className="text-slate-500">{sc.missing ? `${sc.sites - sc.missing - sc.no_data} of ${sc.sites} linking sites have figures.` : `${sc.sites - sc.no_data} of ${sc.sites} linking sites have figures.`}{sc.no_data ? ` ${sc.no_data} are too new or too small for ${sc.source} to know.` : ''} From {sc.source}: DA is the site's rank, PA its home page's rank (0-100), Spam is the spam score (lower is better). Not Moz's own numbers.</span>
-          <ErrorNote>{errScores}</ErrorNote>
-        </div>)}
-      {d.tiles && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-slate-100 divide-x divide-slate-100">
-          {[['', 'all', 'All', d.tiles.all, 'Every link our crawler has found to your website', 'all'], ['best', 'best', 'Best', d.tiles.best, 'Backlinks with the follow attribute, from useful or strong sites', 'live'], ['new', 'new', 'Top new', d.tiles.new, 'Recently acquired backlinks (the last 30 days)', 'live'], ['lost_vital', 'lost_vital', 'Lost and vital', d.tiles.lost_vital, 'Restore these backlinks first: lost from useful or strong sites', 'all']].map(([k, id, label, n, sub, st]) => (
-            <button key={id} type="button" onClick={() => { setPreset(k); setF({ ...f, status: st, follow: '' }); }} className={`text-left px-5 py-3 cursor-pointer transition-colors ${preset === k ? 'bg-indigo-50' : 'hover:bg-slate-50'}`} aria-pressed={preset === k}>
-              <div className="flex items-baseline gap-2"><span className="text-14 font-semibold text-slate-900">{label}</span><span className={`text-14 tabular-nums ${preset === k ? 'text-indigo-700 font-semibold' : 'text-slate-500'}`}>{n.toLocaleString('en-US')}</span></div>
-              <div className="text-12 text-slate-500">{sub}</div></button>))}
-        </div>)}
-      {(cat || daRange || month) && <div className="px-5 py-2 border-b border-slate-100 text-13 text-slate-600 flex items-center gap-2">Showing {[cat && `kind: ${cat}`, daRange && `authority ${daRange.replace('-', ' to ')}`, month && `first seen ${month}`].filter(Boolean).join(', ')}<Link to="/backlinks/domains" className="font-semibold text-indigo-700 hover:underline">Clear</Link></div>}
-      <Filters q={q} setQ={setQ}>
-        <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Status">{[['all', 'All'], ['live', 'Active'], ['lost', 'Lost']].map(([k, l], n) => <button key={k} type="button" aria-pressed={f.status === k && !preset} onClick={() => { setPreset(''); setF({ ...f, status: k }); }} className={`px-3 h-8 text-12.5 font-medium cursor-pointer ${n ? 'border-l border-slate-200' : ''} ${f.status === k && !preset ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}<button type="button" aria-pressed={preset === 'new'} onClick={() => { setPreset(preset === 'new' ? '' : 'new'); setF({ ...f, status: 'live' }); }} className={`px-3 h-8 text-12.5 font-medium cursor-pointer border-l border-slate-200 ${preset === 'new' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>New</button></span>
-        <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Follow type">{[['', 'All'], ['dofollow', 'Follow'], ['nofollow', 'Nofollow'], ['sponsored', 'Sponsored'], ['ugc', 'UGC']].map(([k, l], n) => <button key={k || 'any'} type="button" aria-pressed={f.follow === k} onClick={() => setF({ ...f, follow: k })} className={`px-3 h-8 text-12.5 font-medium cursor-pointer ${n ? 'border-l border-slate-200' : ''} ${f.follow === k ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
-        <Select value={f.useful} onChange={set('useful')} className={sel} aria-label="Useful"><option value="">Useful or not</option>{Object.entries(USEFUL).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
-        <Select value={f.category} onChange={set('category')} className={sel} aria-label="Category"><option value="">Any category</option>{Object.keys(d.facets?.category || {}).map(k => <option key={k} value={k}>{k}</option>)}</Select>
-        <Select value={f.sort} onChange={set('sort')} className={sel} aria-label="Sort"><option value="recent">Newest first</option><option value="da">Highest DA</option><option value="domain">By site</option></Select>
-      </Filters>
-      <LinksTable d={d} showScores={showScores} resetKey={`${JSON.stringify(f)}|${preset}|${dq}`} site={siteName(b)} />
-      <p className="px-5 py-3 border-t border-slate-100 text-11.5 text-slate-400">{d.total} link{d.total !== 1 ? 's' : ''}. Follow type and anchor are read from the page by your crawler. “Useful?” is our own judgement, not a Google or Moz metric.</p>
-      {toastSNode}
-    </Card>
-  );
-}
-
-const domainValue = (x, k) => ({
-  domain: x.domain, live: num(x.live), follow: num(x.dofollow), category: x.category?.label, anchors: (x.anchors || []).join(', '),
-  da: num(x.metrics?.da), pa: num(x.metrics?.pa), spam: num(x.metrics?.spam), site: num(x.metrics?.crawler?.links), relevance: num(x.quality?.relevance), useful: x.useful, seen: stamp(x.last_seen)
-})[k];
-function DomainsTable({ d, resetKey, site }) {  // the DA / PA / Spam columns are there as soon as a data service can fill them
-  const { sorted, sort, onSort } = useSorted(d.domains || NONE, domainValue);
-  const pg = usePager(sorted, { size: 25, resetKey });
-  const moz = hasMoz(d.domains) || !!d.scores?.configured;
-  const csv = () => sorted.map(x => [x.domain, x.sample_url || '', num(x.live), num(x.lost), num(x.dofollow), num(x.nofollow), x.category?.label || '', (x.anchors || []).join(', '),
-    ...(moz ? [num(x.metrics?.da), num(x.metrics?.pa), num(x.metrics?.spam)] : []), num(x.metrics?.crawler?.links), num(x.metrics?.crawler?.pages), num(x.quality?.relevance), (USEFUL[x.useful] || USEFUL.unscored)[0], x.useful_why || '', x.last_seen || '']);
-  return (
-    <>
-      <CsvBar name={`referring-domains-${site}`} head={['Domain', 'Example linking page', 'Live links', 'Lost links', 'Follow links', 'Other links', 'Category', 'Top anchors', ...(moz ? ['DA', 'PA', 'Spam score'] : []), 'Links from this site', 'Pages with the links', 'Relevance', 'Useful?', 'Why', 'Last seen']} rows={csv} tip={`Exports all ${sorted.length} loaded referring domains`} />
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[1050px] text-13">
-          <thead className="bg-slate-50 text-12 uppercase tracking-wide text-slate-500"><tr>
-            <SortTh id="domain" sort={sort} onSort={onSort} className={TC}>Domain</SortTh><SortTh id="live" sort={sort} onSort={onSort} right first="desc" className={TC}>Live links</SortTh><SortTh id="follow" sort={sort} onSort={onSort} first="desc" className={TC}>Follow</SortTh><SortTh id="category" sort={sort} onSort={onSort} className={TC}>Category</SortTh><SortTh id="anchors" sort={sort} onSort={onSort} className={TC}>Top anchors</SortTh>
-            {moz ? <><SortTh id="da" sort={sort} onSort={onSort} right first="desc" className={TC}>DA</SortTh><SortTh id="pa" sort={sort} onSort={onSort} right first="desc" className={TC}>PA</SortTh><SortTh id="spam" sort={sort} onSort={onSort} right first="desc" className={TC}>Spam</SortTh></> : <SortTh id="site" sort={sort} onSort={onSort} first="desc" className={TC} tip={{ what: 'How many live links and pages this site gives you.', from: 'our backlink crawler.' }}>Site gives you</SortTh>}<SortTh id="relevance" sort={sort} onSort={onSort} right first="desc" className={TC}>Relevance</SortTh><SortTh id="useful" sort={sort} onSort={onSort} className={TC}>Useful?</SortTh><SortTh id="seen" sort={sort} onSort={onSort} first="desc" className={TC}>Last seen</SortTh><th className={`${TH} text-right`}><Head right what="Open the site, or list only the links this site gives you." why="Check what a site links to before you reply to it.">Actions</Head></th></tr></thead>
-          <tbody className="divide-y divide-slate-100">
-            {pg.rows.map(x => (
-              <tr key={x.domain} className="hover:bg-slate-50 align-middle">
-                <td className="px-3 py-3 font-semibold text-slate-900"><a href={x.sample_url} target="_blank" rel="noreferrer" className="hover:underline inline-flex items-center gap-1">{x.domain}<ExternalLink size={11} /></a>{x.lost > 0 && <span className="block text-11.5 font-normal text-red-600">{x.lost} lost</span>}</td>
-                <td className="px-3 py-3 text-right tabular-nums">{x.live}</td>
-                <td className="px-3 py-3 text-12 text-slate-600">{x.dofollow} follow · {x.nofollow} other</td>
-                <td className="px-3 py-3 text-slate-600">{x.category.label}</td>
-                <td className="px-3 py-3 max-w-[220px]"><span className="block truncate text-slate-600" title={x.anchors.join(', ')}>{x.anchors.join(', ') || '—'}</span></td>
-                {moz ? <><td className="px-3 py-3 text-right" title={x.metrics?.source === 'apify' ? 'Figure from Apify (Moz checker): the site DA' : undefined}><Num v={x.metrics?.da} /></td><td className="px-3 py-3 text-right" title={x.metrics?.source === 'apify' ? 'Home page authority of the site' : undefined}><Num v={x.metrics?.pa} /></td><td className="px-3 py-3 text-right"><Num v={x.metrics?.spam} bad={(x.metrics?.spam ?? 0) >= 50} /></td></> : <td className="px-3 py-3 whitespace-nowrap"><SiteCell m={x.metrics} /></td>}
-                <td className="px-3 py-3 text-right tabular-nums">{x.quality ? x.quality.relevance : <span className="text-slate-300">—</span>}</td>
-                <td className="px-3 py-3"><Verdict u={x.useful} why={x.useful_why} /></td>
-                <td className="px-3 py-3 text-slate-500 whitespace-nowrap">{day(x.last_seen)}</td>
-                <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex gap-1.5">
-                  <OpenAct url={x.sample_url} tip="Open the site: show a page of it that links to you." />
-                  <Link to={`/backlinks/links?q=${encodeURIComponent(x.domain)}`}><Act icon={Link2} tone="sky" tip="Show its links: list only the links this site gives you." /></Link>
-                </span></td>
-              </tr>
-            ))}
-            {d.state === 'ok' && !d.domains.length && <Empty>No referring domains yet.</Empty>}
+            {d.state === 'ok' && !d.domains.length && <Empty>No referring domains match.</Empty>}
           </tbody>
         </table>
       </div>
@@ -345,13 +255,54 @@ function DomainsTable({ d, resetKey, site }) {  // the DA / PA / Spam columns ar
   );
 }
 
-function Domains({ b }) {
+
+const DOMAIN_RANGES = [['91', 'Last 3 months'], ['182', 'Last 6 months'], ['365', 'Last 12 months'], ['0', 'All time']];
+const dayShort = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const weekSpan = (iso) => { const e = new Date(`${iso}T00:00:00`); e.setDate(e.getDate() + 6); return `${dayShort(iso)} – ${dayShort(e.toISOString().slice(0, 10))}`; };
+/** Does a referring domain belong to the bar that was clicked: first found in that week (New), or lost in it (every link gone, last seen in that week)? */
+const inPickedWeek = (x, wk) => {
+  const start = Date.parse(`${wk.week}T00:00:00Z`), end = start + 7 * 86400000;
+  const at = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) && t >= start && t < end; };
+  return wk.kind === 'new' ? at(x.first_seen) : x.live === 0 && at(x.last_seen);
+};
+
+/** New and lost referring domains, week by week: new ones above the line, lost ones below it. A bar lists those domains in the table below. */
+function NewLostDomains({ b, picked, onPick }) {
+  const [days, setDays] = useState('182');
+  const [show, setShow] = useState({ new: true, lost: true });
+  const r = useApi(`/businesses/${b.id}/backlink-hub/domains-series?days=${days}`);
+  const weeks = r.data?.weeks || [];
+  const data = weeks.map(w => ({ ...w, lostNeg: -w.lost, label: dayShort(w.week) }));
+  const every = data.length > 14 ? Math.ceil(data.length / 13) - 1 : 0;
+  const pick = (kind) => (row) => { if (row?.week && (kind === 'new' ? row.new : row.lost)) onPick(picked && picked.kind === kind && picked.week === row.week ? null : { kind, week: row.week }); };
+  const dim = (kind, row) => (picked && !(picked.kind === kind && picked.week === row.week) ? 0.35 : 1);
+  const tip = ({ active, payload }) => { if (!active || !payload?.length) return null; const w = payload[0].payload; return <div className="rounded-lg bg-white px-3 py-2 text-12.5 shadow-lg ring-1 ring-slate-200"><div className="font-semibold text-slate-900">{weekSpan(w.week)}</div><div className="text-indigo-700">{w.new} new</div><div className="text-red-500">{w.lost} lost</div><div className="mt-1 text-11.5 text-slate-500">Click a bar to list these domains</div></div>; };
+  return (
+    <Card title="New and Lost Referring Domains" range={<Select value={days} onChange={e => setDays(e.target.value)} aria-label="Range of the new and lost domains chart" className="h-7 min-w-[130px] rounded-md bg-white px-2 text-12 font-medium text-slate-700 ring-1 ring-inset ring-slate-300 cursor-pointer text-left">{DOMAIN_RANGES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>}>
+      <div className="flex items-center gap-5 text-14 text-slate-800">
+        {[['new', 'New', '#6366f1'], ['lost', 'Lost', '#f87171']].map(([k, l, c]) => <label key={k} className="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={show[k]} onChange={e => setShow(p => ({ ...p, [k]: e.target.checked }))} className="h-4 w-4 cursor-pointer rounded" style={{ accentColor: c }} />{l}</label>)}
+        {r.data && <span className="ml-auto text-12.5 text-slate-500">{r.data.total_new} new, {r.data.total_lost} lost in this range</span>}
+      </div>
+      {!r.data && !r.error ? <div className="h-56 animate-pulse rounded bg-slate-50" role="status" aria-label="Loading the chart" /> : r.error ? <ErrorNote>{r.error.message}</ErrorNote> : (
+        <div className="mt-2 h-56" role="img" aria-label="New and lost referring domains by week">
+          <ResponsiveContainer width="100%" height="100%"><BarChart data={data} stackOffset="sign" margin={{ top: 8, right: 8, bottom: 0, left: -10 }}>
+            <CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 12 }} interval={every} tickLine={false} /><YAxis allowDecimals={false} tick={{ fontSize: 12 }} tickFormatter={(v) => Math.abs(v)} />
+            <RTooltip content={tip} cursor={{ fill: 'rgba(99,102,241,0.06)' }} /><ReferenceLine y={0} stroke="#cbd5e1" />
+            {show.new && <Bar dataKey="new" name="New" stackId="w" fill="#6366f1" cursor="pointer" onClick={pick('new')}>{data.map(w => <Cell key={w.week} fillOpacity={dim('new', w)} />)}</Bar>}
+            {show.lost && <Bar dataKey="lostNeg" name="Lost" stackId="w" fill="#f87171" cursor="pointer" onClick={pick('lost')}>{data.map(w => <Cell key={w.week} fillOpacity={dim('lost', w)} />)}</Bar>}</BarChart></ResponsiveContainer>
+        </div>)}
+    </Card>
+  );
+}
+
+export function Domains({ b }) {
   const [f, setF] = useState({ sort: 'links', verdict: '' });
   const [params] = useSearchParams(); // the overview's cards and charts open this list already filtered
   const [status, setStatus] = useState(params.get('status') || 'all'); // all | live | new | lost
   const [follow, setFollow] = useState(params.get('follow') || 'all'); // all | follow | nofollow (sites with no follow link at all)
-  const cat = params.get('cat') || '', daRange = params.get('da') || '', month = params.get('month') || '';
+  const [cat, setCat] = useState(params.get('cat') || ''), [daRange, setDaRange] = useState(params.get('da') || ''), [month, setMonth] = useState(params.get('month') || '');
   const [q, setQ] = useState(params.get('q') || '');
+  const [wk, setWk] = useState(null); // a bar of the chart: { kind: 'new' | 'lost', week }
   const dq = useDebounced(q);
   const r = useList(b, 'domains', { ...f, q: dq });
   const d0 = r.data;
@@ -359,11 +310,11 @@ function Domains({ b }) {
     if (!d0) return d0;
     const cut = Date.now() - 30 * 86400000;
     const [lo, hi] = daRange ? daRange.split('-').map(Number) : [null, null];
-    const keep = (x) => (!cat || x.category?.label === cat) && (!daRange || (x.metrics?.da != null && x.metrics.da >= lo && x.metrics.da <= hi)) && (!month || (x.first_seen || '').startsWith(month))
+    const keep = (x) => (!cat || x.category?.label === cat) && (!daRange || (x.metrics?.da != null && x.metrics.da >= lo && x.metrics.da <= hi)) && (!month || (x.first_seen || '').startsWith(month)) && (!wk || inPickedWeek(x, wk))
       && (status === 'live' ? x.live > 0 : status === 'lost' ? x.lost > 0 : status === 'new' ? !!x.first_seen && Date.parse(x.first_seen) >= cut : true)
       && (follow === 'follow' ? x.dofollow > 0 : follow === 'nofollow' ? x.dofollow === 0 : true);
     return { ...d0, domains: (d0.domains || []).filter(keep) };
-  }, [d0, status, follow, cat, daRange, month]);
+  }, [d0, status, follow, cat, daRange, month, wk]);
   const [busyScores, errScores, runScores] = useAction();
   const [toastS, toastSNode] = useToast();
   if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
@@ -371,6 +322,26 @@ function Domains({ b }) {
   const sc = d.scores || {};
   const getScores = () => runScores('scores', async () => { const x = await api(`/businesses/${b.id}/backlink-hub/metrics/refresh`, { method: 'POST' }); toastS(x.message); r.reload(true); });
   return (
+    <div className="space-y-4">
+    {(() => {
+      const all = d0.domains || [];
+      const cut = Date.now() - 30 * 86400000;
+      const live = all.filter(x => x.live > 0).length, lost = all.filter(x => x.lost > 0).length, fresh = all.filter(x => x.first_seen && Date.parse(x.first_seen) >= cut).length;
+      const follow = all.filter(x => x.dofollow > 0).length, links = all.reduce((n, x) => n + (x.live || 0), 0);
+      const das = all.map(x => x.metrics?.da).filter(v => v != null);
+      const avg = das.length ? Math.round(das.reduce((a, c) => a + c, 0) / das.length) : null;
+      const strong = das.filter(v => v >= 40).length;
+      const tog = (k) => setStatus(status === k ? 'all' : k);
+      return <Tiles cols="lg:grid-cols-6" items={[
+        { label: 'Referring domains', value: all.length, sub: `${links.toLocaleString('en-US')} live backlinks`, onClick: () => { setStatus('all'); setFollow('all'); }, active: status === 'all' && follow === 'all', hint: 'Show every referring domain' },
+        { label: 'Active', value: live, sub: all.length ? `${Math.round(100 * live / all.length)}% still link to you` : '', onClick: () => tog('live'), active: status === 'live', tone: 'text-emerald-600', bar: all.length ? 100 * live / all.length : 0, barColor: '#10b981' },
+        { label: 'New, last 30 days', value: fresh, sub: 'First found this month', onClick: () => tog('new'), active: status === 'new', tone: 'text-indigo-600' },
+        { label: 'Lost', value: lost, sub: lost ? 'Some links are gone' : 'No link lost', onClick: () => tog('lost'), active: status === 'lost', tone: 'text-red-600' },
+        { label: 'With a follow link', value: follow, sub: all.length ? `${Math.round(100 * follow / all.length)}% of the sites` : '', onClick: () => setFollow(follow === 'all' ? 'all' : (follow === 'follow' ? 'all' : 'follow')), active: follow === 'follow', bar: all.length ? 100 * follow / all.length : 0, barColor: '#38bdf8' },
+        { label: 'Average Authority', value: avg ?? '—', sub: das.length ? `${strong} of ${das.length} rated sites are 40+` : 'No Authority Score yet', tone: avg != null && avg >= 40 ? 'text-emerald-600' : 'text-slate-900' },
+      ]} />;
+    })()}
+    <NewLostDomains b={b} picked={wk} onPick={setWk} />
     <Card pad={false}>
       {sc.configured && (
         <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-3 text-13">
@@ -382,11 +353,16 @@ function Domains({ b }) {
       <Filters q={q} setQ={setQ}>
         <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Status">{[['all', 'All'], ['live', 'Active'], ['new', 'New'], ['lost', 'Lost']].map(([k, l], n) => <button key={k} type="button" aria-pressed={status === k} onClick={() => setStatus(k)} className={`h-8 px-3 text-13 cursor-pointer ${n ? 'border-l border-slate-300' : ''} ${status === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
         <span className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Follow type">{[['all', 'All'], ['follow', 'Follow'], ['nofollow', 'Nofollow']].map(([k, l], n) => <button key={k} type="button" aria-pressed={follow === k} onClick={() => setFollow(k)} className={`h-8 px-3 text-13 cursor-pointer ${n ? 'border-l border-slate-300' : ''} ${follow === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</span>
+        {[[cat, 'Category', () => setCat('')], [daRange, 'Authority Score', () => setDaRange('')], [month, 'First seen', () => setMonth('')], [wk ? weekSpan(wk.week) : '', wk?.kind === 'lost' ? 'Lost' : 'First seen', () => setWk(null)]].filter(([v]) => v).map(([v, name, off]) => (
+          <span key={name} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-50 pl-3 pr-1.5 text-13 font-semibold text-indigo-800 ring-1 ring-inset ring-indigo-200">{name}: {name === 'Authority Score' ? v.replace('-', ' to ') : v}
+            <button type="button" aria-label={`Remove the ${name} filter`} onClick={off} className="grid h-5 w-5 place-items-center rounded text-indigo-600 hover:bg-indigo-100 cursor-pointer">&times;</button></span>))}
+        {(cat || daRange || month || wk || status !== 'all' || follow !== 'all' || f.verdict || q) && <button type="button" onClick={() => { setCat(''); setDaRange(''); setMonth(''); setWk(null); setStatus('all'); setFollow('all'); setF({ ...f, verdict: '' }); setQ(''); }} className="text-13 font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button>}
         <Select value={f.verdict} onChange={e => setF({ ...f, verdict: e.target.value })} className={sel} aria-label="Useful"><option value="">Useful or not</option>{Object.entries(USEFUL).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select>
         <Select value={f.sort} onChange={e => setF({ ...f, sort: e.target.value })} className={sel} aria-label="Sort"><option value="links">Most links</option><option value="da">Highest DA</option><option value="risk">Highest risk</option><option value="recent">Newest</option><option value="domain">A to Z</option></Select>
       </Filters>
-      <DomainsTable d={d} resetKey={`${JSON.stringify(f)}|${dq}|${status}|${follow}|${cat}|${daRange}|${month}`} site={siteName(b)} />
+      <DomainsTable b={b} d={d} resetKey={`${JSON.stringify(f)}|${dq}|${status}|${follow}|${cat}|${daRange}|${month}|${wk ? wk.kind + wk.week : ''}`} site={siteName(b)} />
     </Card>
+    </div>
   );
 }
 
@@ -475,7 +451,7 @@ function EmailPanel({ b, item, message, onChanged }) {
   );
 }
 
-function AdviceModal({ b, item, onClose, onChanged }) {
+export function AdviceModal({ b, item, onClose, onChanged }) {
   const [adv, setAdv] = useState(null);
   const [note, setNote] = useState(item?.note || '');
   const [busy, error, run] = useAction();
@@ -770,20 +746,21 @@ function OppTable({ rows, all, stage, planMap, busy, setStatus, setOpen, resetKe
     <div className="overflow-x-auto">
               <table className="w-full min-w-[1000px] text-13">
                 <thead className="bg-slate-50 text-12 uppercase tracking-wide text-slate-500"><tr>
-                  <SortTh id="priority" sort={sort} onSort={onSort} first="desc" className={TC}>Priority</SortTh><SortTh id="domain" sort={sort} onSort={onSort} className={TC}>Site</SortTh><SortTh id="competitors" sort={sort} onSort={onSort} first="desc" className={TC}>Competitors linked there</SortTh><SortTh id="category" sort={sort} onSort={onSort} className={TC}>Category</SortTh><SortTh id="follow" sort={sort} onSort={onSort} className={TC}>Follow</SortTh>{moz && <SortTh id="da" sort={sort} onSort={onSort} right first="desc" className={TC}>DA</SortTh>}<SortTh id="useful" sort={sort} onSort={onSort} className={TC}>Useful?</SortTh><SortTh id="status" sort={sort} onSort={onSort} className={TC}>Status</SortTh><SortTh id="email" sort={sort} onSort={onSort} first="desc" className={TC} tip={{ what: 'Whether you emailed this site, to whom, and whether they replied.', why: 'Follow up after a week without a reply.', from: 'the emails you sent from the Guide.' }}>Email</SortTh><th className={`${TH} text-right`}><Head right what="Guide shows how to ask this site for a link. Open shows the site's page that links to your competitor." why="Contact the sites in the order of priority.">Actions</Head></th></tr></thead>
+                  <SortTh id="priority" sort={sort} onSort={onSort} first="desc" className={TC}>Priority</SortTh><SortTh id="domain" sort={sort} onSort={onSort} className={TC}>Site</SortTh><SortTh id="competitors" sort={sort} onSort={onSort} first="desc" className={TC}>Competitors linked there</SortTh><SortTh id="category" sort={sort} onSort={onSort} className={TC}>Category</SortTh><SortTh id="follow" sort={sort} onSort={onSort} className={TC}>Follow</SortTh>{moz && <SortTh id="da" sort={sort} onSort={onSort} right first="desc" className={TC}>DA</SortTh>}<SortTh id="useful" sort={sort} onSort={onSort} className={TC}>Useful?</SortTh><SortTh id="status" sort={sort} onSort={onSort} className={TC}>Status</SortTh><SortTh id="email" sort={sort} onSort={onSort} first="desc" className={TC} tip={{ what: 'Whether you emailed this site, to whom, and whether they replied.', why: 'Follow up after a week without a reply.', from: 'the emails you sent from the Guide.' }}>Email</SortTh><th className={`${TH} text-right`}><Head right what="Ask for a link shows how to ask this site, with a draft message. Open shows the site's page that links to your competitor." why="Contact the sites in the order of priority.">Actions</Head></th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {pg.rows.map(x => { const [pl2, pt] = PRIORITY[x.priority] || PRIORITY.low; return (
-                    <tr key={x.domain} className="hover:bg-slate-50 align-middle">
+                  {pg.rows.map(x => { const [pl2, pt] = PRIORITY[x.priority] || PRIORITY.low; const comps = x.competitors || []; const m = planMap[x.domain]; return (
+                    <tr key={x.domain} className={`align-middle hover:bg-slate-50 ${x.priority === 'high' ? 'shadow-[inset_3px_0_0_#ef4444]' : x.priority === 'medium' ? 'shadow-[inset_3px_0_0_#f59e0b]' : ''}`}>
                       <td className="px-3 py-3"><Badge tone={pt}>{pl2}</Badge></td>
-                      <td className="px-3 py-3 max-w-[220px]"><a href={x.sample.url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1">{x.domain}<ExternalLink size={11} /></a>{x.note && <span className="block truncate text-11.5 text-slate-400" title={x.note}>{x.note}</span>}</td>
-                      <td className="px-3 py-3 text-slate-600"><Tip text={x.competitors.join(', ')}><span>{x.competitors.join(', ')}</span></Tip></td>
-                      <td className="px-3 py-3 text-slate-600">{x.category.label}</td>
+                      <td className="px-3 py-3 max-w-[240px]"><a href={x.sample?.url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1">{x.domain}<ExternalLink size={11} /></a>
+                        {x.sample?.url && <span className="block truncate text-11.5 text-slate-400" title={x.sample.url}>{path(x.sample.url)}</span>}{x.note && <span className="block truncate text-11.5 text-amber-700" title={x.note}>Note: {x.note}</span>}</td>
+                      <td className="px-3 py-3"><Tip text={`${comps.length} competitor${comps.length === 1 ? '' : 's'} have a link there: ${comps.join(', ')}`}><span className="inline-flex flex-wrap items-center gap-1">{comps.slice(0, 2).map(c => <span key={c} className="max-w-[130px] truncate rounded-full bg-slate-100 px-2 py-0.5 text-11.5 text-slate-700">{c}</span>)}{comps.length > 2 && <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-11.5 font-semibold text-indigo-700">+{comps.length - 2}</span>}{comps.length >= 2 && <span className="text-11.5 font-semibold text-emerald-700">strong signal</span>}</span></Tip></td>
+                      <td className="px-3 py-3 text-slate-600">{x.category?.label}</td>
                       <td className="px-3 py-3"><FollowBadge f={x.follow} /></td>
                       {moz && <td className="px-3 py-3 text-right"><Num v={x.metrics?.da} /></td>}
                       <td className="px-3 py-3"><Verdict u={x.useful} why={x.useful_why} /></td>
                       <td className="px-3 py-3"><Select value={x.status} onChange={e => setStatus(x, e.target.value)} className="h-8 text-13 min-w-[130px]" aria-label={`Status of ${x.domain}`} disabled={busy === x.domain}><option value="new">To do</option><option value="planned">Planned</option><option value="contacted">Contacted</option><option value="live">Got the link</option><option value="skipped">Skipped</option></Select></td>
-                      <td className="px-3 py-3 text-12.5 whitespace-nowrap">{(() => { const m = planMap[x.domain]; if (!m?.emailed_at) return <span className="text-slate-300">Not emailed</span>; return <Tip text={`${m.email_subject || ''} · to ${m.contact_email}`}><span className={m.replied_at ? 'text-emerald-700 font-semibold' : m.follow_up_due ? 'text-amber-700 font-semibold' : 'text-slate-600'}>{m.replied_at ? 'Replied' : m.follow_up_due ? 'Follow up' : 'Sent'} · {fmtDate(m.replied_at || m.emailed_at)}</span></Tip>; })()}</td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex gap-1.5"><Act icon={BookOpen} tone="violet" tip="Guide: how to ask this site for a link, with a draft message and the email to send." onClick={() => setOpen(x)} /><OpenAct url={x.sample?.url} tip="Open the site: the page that links to your competitor." /></span></td>
+                      <td className="px-3 py-3 text-12.5 whitespace-nowrap">{!m?.emailed_at ? <span className="text-slate-300">Not emailed</span> : <Tip text={`${m.email_subject || ''} · to ${m.contact_email}`}><span className={m.replied_at ? 'font-semibold text-emerald-700' : m.follow_up_due ? 'font-semibold text-amber-700' : 'text-slate-600'}>{m.replied_at ? 'Replied' : m.follow_up_due ? 'Follow up' : 'Sent'} · {fmtDate(m.replied_at || m.emailed_at)}</span></Tip>}</td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><button type="button" onClick={() => setOpen(x)} title="Guide: how to ask this site for a link, with a draft message and the email to send." className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-violet-600 px-2.5 text-12.5 font-semibold text-white hover:bg-violet-700"><BookOpen size={13} />Ask for a link</button><OpenAct url={x.sample?.url} tip="Open the site: the page that links to your competitor." /></span></td>
                     </tr>); })}
                   {!rows.length && <Empty>{stage === 'todo' ? (all.length ? 'Nothing left to do here.' : 'No opportunities yet: your crawler has not found sites that link to your competitors and not to you.') : stage === 'progress' ? 'Nothing in progress. Open a site and press “I contacted them”.' : 'Nothing skipped.'}</Empty>}
                 </tbody>
@@ -798,6 +775,7 @@ function Opportunities({ b }) {
   const [stage, setStage] = useState('todo');
   const [cat, setCat] = useState('');
   const [q, setQ] = useState('');
+  const [pri, setPri] = useState('');
   const [open, setOpen] = useState(null);
   const dq = useDebounced(q);
   const r = useList(b, 'opportunities', { q: dq, category: cat, limit: 200 });
@@ -813,23 +791,44 @@ function Opportunities({ b }) {
   const done = (pl.data?.items || []).filter(x => x.status === 'live');
   const planMap = Object.fromEntries((pl.data?.items || []).map(x => [x.domain, x]));
   const lists = { todo: all.filter(x => stageOf(x.status) === 'todo'), progress: all.filter(x => stageOf(x.status) === 'progress'), skipped: sk.data?.opportunities || [] };
-  const shown = lists[stage] || [];
+  const shown = (lists[stage] || []).filter(x => !pri || x.priority === pri);
   const pill = (on) => `h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
   const count = (id) => (id === 'done' ? done.length : (lists[id] || []).length);
   return (
-    <>
-      <Card title="Where your competitors have links and you do not" subtitle={d.competitors?.length ? 'Your competitors are the ones saved on the Competitors page. Spammy sites are left out.' : 'Add competitors first.'}
-        action={<Link to="/competitor-finder"><Button size="sm">Manage competitors</Button></Link>}>
-        {d.competitors?.length > 0 && <div className="flex flex-wrap items-center gap-2 mb-3 text-12 text-slate-500"><span>Compared with:</span>{d.competitors.map(c => <Badge key={c} tone="gray">{c}</Badge>)}</div>}
-        {d.state === 'no_target' && <p className="text-13 text-slate-500">Add the project's website first.</p>}
-        {d.state === 'no_competitors' && <p className="text-13 text-slate-500">No competitors are saved for this project. Find them on the <Link to="/competitor-finder" className="text-indigo-600 hover:underline">Competitors page</Link>; their links are then read by your crawler.</p>}
-        {d.note && <p className="text-13 text-slate-500">{d.note}</p>}
-        {d.state === 'ok' && <p className="text-12.5 text-slate-500">{lists.todo.filter(x => x.priority === 'high').length} high priority. A link is confirmed automatically when the crawler sees it on the site.</p>}
-      </Card>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0"><h2 className="text-16 font-semibold text-slate-900">Where your competitors have links and you do not</h2>
+          <p className="text-12.5 text-slate-500">{d.competitors?.length ? 'Compared with the competitors saved on the Competitors page. Spammy sites are left out.' : 'Add competitors first.'}</p></div>
+        <Link to="/competitor-finder"><Button size="sm">Manage competitors</Button></Link>
+      </div>
+      {d.competitors?.length > 0 && <div className="flex flex-wrap items-center gap-2 text-12 text-slate-500"><span>Compared with:</span>{d.competitors.map(c => <Badge key={c} tone="gray">{c}</Badge>)}</div>}
+      {d.state === 'no_target' && <Card><p className="text-13 text-slate-500">Add the project's website first.</p></Card>}
+      {d.state === 'no_competitors' && <Card><p className="text-13 text-slate-500">No competitors are saved for this project. Find them on the <Link to="/competitor-finder" className="text-indigo-600 hover:underline">Competitors page</Link>; their links are then read by your crawler.</p></Card>}
+      {d.note && <p className="text-13 text-slate-500">{d.note}</p>}
+      {d.state === 'ok' && (() => {
+        const todo = lists.todo, hi = todo.filter(x => x.priority === 'high').length, strong = todo.filter(x => (x.competitors || []).length >= 2).length;
+        const cats = {}; todo.forEach(x => { const k = x.category?.label; if (k) cats[k] = (cats[k] || 0) + 1; });
+        const topCat = Object.entries(cats).sort((x, y) => y[1] - x[1])[0];
+        const total = todo.length + lists.progress.length + done.length;
+        return (
+          <>
+            <Tiles cols="lg:grid-cols-5" items={[
+              { label: 'To do', value: todo.length, sub: hi ? `${hi} high priority` : 'None is high priority yet', onClick: () => setStage('todo'), active: stage === 'todo', tone: 'text-indigo-700' },
+              { label: 'High priority', value: hi, sub: 'Contact these first', onClick: () => { setStage('todo'); setPri(pri === 'high' ? '' : 'high'); }, active: pri === 'high' && stage === 'todo', tone: 'text-red-600' },
+              { label: 'In progress', value: lists.progress.length, sub: 'Planned or contacted', onClick: () => setStage('progress'), active: stage === 'progress', tone: 'text-amber-700' },
+              { label: 'Got the link', value: done.length, sub: total ? `${Math.round(100 * done.length / total)}% of all opportunities` : '', onClick: () => setStage('done'), active: stage === 'done', tone: 'text-emerald-600', bar: total ? 100 * done.length / total : 0, barColor: '#10b981' },
+              { label: 'Skipped', value: lists.skipped.length, sub: 'Set aside', onClick: () => setStage('skipped'), active: stage === 'skipped' },
+            ]} />
+            {todo.length > 0 && <div className="flex items-start gap-2 rounded-lg bg-indigo-50 px-4 py-2.5 text-13 text-indigo-900 ring-1 ring-indigo-100"><Info size={15} className="mt-0.5 shrink-0" /><span><b>{strong} of {todo.length}</b> open sites link to two or more of your competitors: the strongest signal that they would link to you too.{topCat ? <> Most are <b>{topCat[0]}</b> ({topCat[1]}).</> : null} A link is confirmed automatically when the crawler sees it on the site.</span></div>}
+          </>
+        );
+      })()}
       {d.state === 'ok' && (
         <Card pad={false}>
           <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100">
             {STAGES.map(([id, label]) => <button key={id} type="button" aria-pressed={stage === id} onClick={() => setStage(id)} className={pill(stage === id)}>{label} <span className="opacity-70">{count(id)}</span></button>)}
+            {(stage === 'todo' || stage === 'progress') && <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />}
+            {(stage === 'todo' || stage === 'progress') && ['high', 'medium', 'low'].map(k => <button key={k} type="button" aria-pressed={pri === k} onClick={() => setPri(pri === k ? '' : k)} className={`h-8 rounded-full px-3 text-12 font-semibold cursor-pointer ring-1 ring-inset ${pri === k ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{(PRIORITY[k] || [k])[0]}</button>)}
             {stage !== 'done' && <Select value={cat} onChange={e => setCat(e.target.value)} className={sel} aria-label="Category"><option value="">Any category</option>{[...new Set(all.map(x => x.category.key))].map(k => <option key={k} value={k}>{k}</option>)}</Select>}
             <label className="relative ml-auto"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" aria-label="Search" className="h-8 w-48 pl-8 pr-3 text-13 rounded-lg ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none" /></label>
           </div>
@@ -838,7 +837,7 @@ function Opportunities({ b }) {
             {stage === 'done' ? (
               <DoneTable rows={done} site={siteName(b)} />
             ) : (
-              <OppTable rows={shown} all={all} stage={stage} planMap={planMap} busy={busy} setStatus={setStatus} setOpen={setOpen} resetKey={`${stage}|${cat}|${dq}`} site={siteName(b)} />
+              <OppTable rows={shown} all={all} stage={stage} planMap={planMap} busy={busy} setStatus={setStatus} setOpen={setOpen} resetKey={`${stage}|${cat}|${dq}|${pri}`} site={siteName(b)} />
             )}
           </div>
           <p className="px-5 py-3 border-t border-slate-100 text-11.5 text-slate-400">Listed because a competitor has a link there and you do not: a place to ask, not a promise. “Got the link” is confirmed automatically once the crawler finds your link on that site. The best ones also become tasks in your <Link to="/growth#issues" className="text-indigo-600 hover:underline">Growth Plan</Link>.</p>
@@ -847,11 +846,10 @@ function Opportunities({ b }) {
       {d.state !== 'no_target' && <AiPlatforms b={b} onOpen={setOpen} onChanged={changed} />}
       {d.state !== 'no_target' && <FindSites b={b} onOpen={setOpen} onChanged={changed} />}
       {open && <AdviceModal b={b} item={open} onClose={() => setOpen(null)} onChanged={() => { changed(); setOpen(null); }} />}
-    </>
+    </div>
   );
 }
 
-const SEV = { serious: ['Serious', 'red'], warning: ['Fix soon', 'amber'], info: ['Good to know', 'blue'] };
 // GET /businesses/:id/backlink-intel/crawler/gap: our crawler's backlink gap between this business and one (or all) of its registered competitors.
 const GapNote = ({ children }) => <p className="py-6 text-center text-13 text-slate-500">{children}</p>;
 
@@ -972,64 +970,6 @@ function CompetitorGap({ b }) {
   );
 }
 
-const AUDIT_VIEW = {
-  risky: '/backlinks/links?useful=risky', lost: '/backlinks/links?status=lost', nofollow: '/backlinks/links?follow=nofollow', anchors: '/backlinks/links',
-  unscored: '/backlinks/domains', sitewide: '/backlinks/domains',
-};
-function Audit({ b }) {
-  const r = useApi(`/businesses/${b.id}/backlink-hub/audit`);
-  const sm = useApi(`/businesses/${b.id}/backlink-hub/summary`);
-  const [showPassed, setShowPassed] = useState(false);
-  const d = r.data;
-  if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
-  if (!d) return <SkList rows={4} />;
-  if (d.state !== 'ok') return <Card><p className="text-13 text-slate-500">Add the project's website first.</p></Card>;
-  const empty = !d.live && !d.lost;
-  const tone = d.score == null ? 'text-slate-400' : d.score >= 80 ? 'text-emerald-600' : d.score >= 55 ? 'text-amber-600' : 'text-red-600';
-  const order = { serious: 0, warning: 1, info: 2 };
-  const items = [...d.items].sort((x, y) => order[x.severity] - order[y.severity]);
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <AuditReport d={d} b={b} syncedAt={sm.data?.crawler?.last_sync_at} onChanged={() => { r.reload(true); sm.reload(true); }} />
-      <Card title={`Problems in detail (${items.length})`} pad={false} action={items.length > 0 && <CsvButton name={`backlink-audit-${siteName(b)}`} head={['Priority', 'Problem', 'Why it matters', 'Affects', 'What to do', 'Examples']} rows={() => items.map(i => [SEV[i.severity][0], i.title, i.why || '', num(i.count), i.fix || '', (i.examples || []).map(e => `${e.url} (${e.note})`).join('; ')])} tip="Exports every problem found, with what to do about it" />}>
-        {items.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-13">
-              <thead className="bg-slate-50 text-12 uppercase tracking-wide text-slate-500"><tr>
-                <th className={TH}><Head what="How much it matters: Serious first, then Fix soon, then Good to know." why="Work from the top.">Priority</Head></th>
-                <th className={TH}><Head what="The problem we found in your links, and why it matters." from="our crawler's links and our own judgement of each linking site.">Problem</Head></th>
-                <th className={`${TH} text-right`}><Head right what="How many links or sites it affects." from="the links we found.">Affects</Head></th>
-                <th className={TH}><Head what="The step that fixes it.">What to do</Head></th>
-                <th className={TH}><Head what="A few of the links behind it, with the reason.">Examples</Head></th>
-                <th className={`${TH} text-right`}><Head right what="Open the affected links, or download the disavow file." why="See exactly which links to act on.">Actions</Head></th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {items.map(i => { const [l, t] = SEV[i.severity]; return (
-                  <tr key={i.key} className="align-top hover:bg-slate-50">
-                    <td className="px-3 py-3 whitespace-nowrap"><Badge tone={t}>{l}</Badge></td>
-                    <td className="px-3 py-3 max-w-[320px]"><div className="font-semibold text-slate-900">{i.title}</div><div className="text-12.5 text-slate-500 mt-0.5">{i.why}</div></td>
-                    <td className="px-3 py-3 text-right tabular-nums font-semibold">{i.count ?? '—'}</td>
-                    <td className="px-3 py-3 max-w-[260px] text-slate-700">{i.fix}</td>
-                    <td className="px-3 py-3 max-w-[280px]">{i.examples?.length ? <ul className="grid gap-1">{i.examples.slice(0, 3).map((e, k) => <li key={k} className="text-12 text-slate-500 truncate" title={`${e.url} · ${e.note}`}><span className="text-slate-700">{e.url.replace(/^https?:\/\//, '')}</span> · {e.note}</li>)}</ul> : <span className="text-slate-300">—</span>}</td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex gap-1.5">
-                      {AUDIT_VIEW[i.key] && <Link to={AUDIT_VIEW[i.key]}><Act icon={Link2} tone="sky" tip="View: open the links or sites behind this problem." /></Link>}
-                      {i.action && <a href={i.action.href}><Act icon={Download} tone="rose" tip="Disavow: download the file that tells Google to ignore these links." /></a>}
-                    </span></td>
-                  </tr>); })}
-              </tbody>
-            </table>
-          </div>
-        ) : <p className="px-5 py-8 text-center text-13 text-slate-500">{empty ? 'Nothing to check until the crawler has found links to your site.' : 'No problems found.'}</p>}
-      </Card>
-      {d.passed?.length > 0 && (
-        <Card title={`Checks passed (${d.passed.length})`} pad={false} action={<Button size="sm" onClick={() => setShowPassed(v => !v)}>{showPassed ? 'Hide' : 'Show'}</Button>}>
-          {showPassed && <ul className="divide-y divide-slate-100">{d.passed.map(p => <li key={p.key} className="px-5 py-2.5 text-13 flex gap-3 items-center"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" /><span className="font-semibold text-slate-800">{p.title}</span><span className="text-slate-500">{p.detail}</span></li>)}</ul>}
-        </Card>
-      )}
-    </div>
-  );
-}
-
 function Sites({ b }) {
   const base = `/businesses/${b.id}/backlink-intel`;
   const targets = useApi(`${base}/targets`);
@@ -1108,28 +1048,22 @@ export default function BacklinkHubPage() {
   if (!VIEWS[view]) return <Navigate to="/backlinks/links" replace />;
   const [title, subtitle] = VIEWS[view];
   return (
-    <SeoShell step="links" title={title} subtitle={subtitle}>
+    <SeoShell step="links" title={title} subtitle={subtitle} hideTitle={view === 'overview'}>
       {(b) => <Body b={b} view={view} />}
     </SeoShell>
   );
 }
 
-const OWN_DATA = ['overview', 'graph', 'anchors', 'pages', 'outbound']; // the tabs that read their own data, not the summary of the links list
-const TABS = [['overview', 'Overview'], ['links', 'Backlinks'], ['domains', 'Referring domains'], ['graph', 'Network graph'], ['anchors', 'Anchors'], ['pages', 'Indexed pages'], ['outbound', 'Outbound domains']];
-const MORE = [['audit', 'Backlink audit'], ['opportunities', 'Link opportunities'], ['gap', 'Competitor gap'], ['sites', 'Tracked sites and sync']];
+const OWN_DATA = ['links', 'overview', 'graph', 'anchors', 'pages', 'outbound', 'authority', 'countries', 'types', 'attributes']; // the tabs that read their own data, not the summary of the links list
+const TABS = [['overview', 'Overview'], ['graph', 'Network graph'], ['links', 'Backlinks'], ['anchors', 'Anchors'], ['domains', 'Referring domains'], ['pages', 'Indexed pages'], ['outbound', 'Outbound domains']];
 
-/** The tabs of the one Backlinks page: the overview, the links, the sites, the graph, the anchors, the pages, what you link to, a bulk check, and the rest under More. */
+/** The tabs of the one Backlinks page: the overview, the links, the sites, the graph, the anchors, the pages, what you link to, a bulk check and a bulk check. The other pages (link opportunities, competitor gap, tracked sites) have their own pages. */
 function BacklinkTabs({ view }) {
-  const inMore = MORE.some(([k]) => k === view);
   const cls = (on) => `px-3 py-2.5 text-13.5 font-medium whitespace-nowrap border-b-2 -mb-px transition-colors ${on ? 'border-indigo-500 text-slate-900 font-semibold' : 'border-transparent text-slate-600 hover:text-slate-900'}`;
   return (
     <nav aria-label="Backlinks" className="flex flex-wrap items-center gap-x-1 border-b border-slate-200 bg-white rounded-t-xl px-2">
       {TABS.map(([k, l]) => <Link key={k} to={`/backlinks/${k}`} aria-current={view === k ? 'page' : undefined} className={cls(view === k)}>{l}</Link>)}
       <Link to="/backlink-checker" className={cls(false)} title="Check any list of links at once">Bulk analysis</Link>
-      <details className="relative">
-        <summary className={`${cls(inMore)} list-none cursor-pointer select-none`}>{inMore ? MORE.find(([k]) => k === view)[1] : 'More'} ▾</summary>
-        <div className="absolute z-20 mt-1 w-56 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 py-1">{MORE.map(([k, l]) => <Link key={k} to={`/backlinks/${k}`} className={`block px-3 py-2 text-13 hover:bg-slate-50 ${view === k ? 'font-semibold text-indigo-700' : 'text-slate-700'}`}>{l}</Link>)}</div>
-      </details>
     </nav>
   );
 }
@@ -1137,10 +1071,19 @@ function BacklinkTabs({ view }) {
 function Body({ b, view }) {
   const s = useApi(`/businesses/${b.id}/backlink-hub/summary`);
   const key = `${b.id}-${s.data?.totals?.live ?? 'x'}-${s.data?.useful?.useful ?? 'x'}-${s.data?.moz?.configured}-${s.data?.totals?.avg_da ?? 'x'}`;
-  const V = { overview: BacklinkOverview, graph: GraphTab, anchors: AnchorsTab, pages: PagesTab, outbound: OutboundTab, links: Links, domains: Domains, opportunities: Opportunities, gap: CompetitorGap, audit: Audit, sites: Sites }[view];
-  const main = view === 'links';
+  const V = { overview: BacklinkOverview, graph: GraphTab, anchors: AnchorsTab, pages: PagesTab, outbound: OutboundTab, authority: AuthorityTab, countries: CountriesTab, types: TypesTab, attributes: AttributesTab, links: BacklinksList, domains: Domains, opportunities: Opportunities, gap: CompetitorGap,  sites: Sites }[view];
+  const main = false; // the Backlinks list has its own figures on top
+  const ov = useApi(view === 'overview' ? `/businesses/${b.id}/backlink-hub/overview?months=0` : null); // the same read the overview makes: the heading shows the site and what was found today
+  const od = ov.data?.state === 'ok' ? ov.data : null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
+      {view === 'overview' && (
+        <div className="-mb-2">
+          <h1 className="flex flex-wrap items-center gap-2 text-24 font-bold leading-tight text-slate-900">Backlinks:
+            {od ? <a href={`https://${od.domain}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-slate-600 hover:text-indigo-700 hover:underline" title="Open the website">{od.domain}<ExternalLink size={17} className="text-slate-400" /></a> : <span className="inline-block h-6 w-44 animate-pulse rounded bg-slate-200 align-middle" />}</h1>
+          {od && <p className="mt-1.5 flex items-center gap-1.5 text-13.5 text-slate-700">Live Update: {od.totals.new_links_today ? <Link to="/backlinks/links?tab=new" className="font-medium text-sky-600 hover:underline">{od.totals.new_links_today} backlink{od.totals.new_links_today === 1 ? '' : 's'}</Link> : <span>no new backlinks</span>} found today
+            <Tip text="Backlinks our crawler found for the first time today. The crawler reads new pages all day, so the number can grow."><span className="cursor-help text-slate-400">ⓘ</span></Tip></p>}
+        </div>)}
       <BacklinkTabs view={view} />
       {view !== 'sites' && !OWN_DATA.includes(view) && (s.data ? <><Summary s={s.data} b={b} reload={s.reload} compact main={main} />{main && <Setup s={s.data} />}</> : s.error ? <Card><ErrorNote>{s.error.message}</ErrorNote></Card> : <SkList rows={3} />)}
       {(view === 'sites' || OWN_DATA.includes(view) || !s.data || s.data.state === 'ok') && <V key={key} b={b} />}

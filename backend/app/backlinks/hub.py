@@ -23,11 +23,12 @@ from ..db import utcnow
 from ..models import Business
 from . import analytics, quality
 from .lifecycle import LIVE_STATES
-from .models import Backlink, BiBotConfig, BiDomain, BiDomainMetric, BiPage, BiTrackedTarget
+from .models import Backlink, BacklinkObservation, BiBotConfig, BiDomain, BiDomainMetric, BiPage, BiTrackedTarget
 from .urls import is_noise_page, normalize_url
 
 METRIC_TTL = timedelta(days=14)
 MAX_LINKS = 5000
+SITEWIDE_PAGES = 5  # a site linking from this many of its pages gives a domain-wide link
 STATUS_LABEL = {"NEW": "New", "LIVE": "Live", "RESTORED": "Restored", "CHANGED": "Live (changed)", "BROKEN_TARGET": "Live (target page broken)", "REDIRECTED_SOURCE": "Live (source redirects)",
                 "LOST_PENDING": "Maybe lost", "LOST_CONFIRMED": "Lost", "SOURCE_UNAVAILABLE": "Source unreachable", "UNKNOWN": "Unknown"}
 HOW = {  # what to do, by the kind of site a competitor's link comes from
@@ -230,7 +231,7 @@ def _link_out(bl: Backlink, page: BiPage, dom: str, score: dict | None, metric: 
     cat = bc.categorize(page.normalized_url, bl.placement, page.title)
     j = judge(follow, score, metric, cat["key"])
     return {"id": bl.id, "source_url": page.normalized_url, "source_domain": dom, "source_title": page.title, "target_url": bl.target_url, "anchor": " ".join((bl.anchor_text or "").split()) or None,
-            "anchor_type": analytics.classify_anchor(bl.anchor_text, brand), "follow": follow, "rel": list(bl.rel_attributes or []), "placement": bl.placement,
+            "anchor_type": analytics.classify_anchor(bl.anchor_text, brand), "link_type": "Image" if not (bl.anchor_text or "").strip() else "Text", "follow": follow, "rel": list(bl.rel_attributes or []), "placement": bl.placement,
             "status": bl.current_status, "status_label": STATUS_LABEL.get(bl.current_status, bl.current_status.title()), "is_live": bl.current_status in LIVE_STATES,
             "verified": bl.verification_status == "CRAWLER_VERIFIED", "first_seen": _aware(bl.first_seen_at).isoformat() if bl.first_seen_at else None,
             "last_seen": _aware(bl.last_seen_at).isoformat() if bl.last_seen_at else None, "last_verified": _aware(bl.last_verified_at).isoformat() if bl.last_verified_at else None,
@@ -278,11 +279,35 @@ def _is_lost_vital(x: dict[str, Any]) -> bool:
     return (not x["is_live"]) and (x["useful"] == "useful" or ((x["metrics"] or {}).get("da") or 0) >= 30)
 
 
+ASCENDING = {"domain", "source", "anchor", "target", "type", "follow", "status"}  # the sorts that read A to Z first; the others start with the biggest or newest
 PRESETS = {"best": _is_best, "new": _is_new, "lost_vital": _is_lost_vital}
 
 
-def links(db: Session, b: Business, *, status: str = "live", follow: str = "", category: str = "", useful: str = "", q: str = "", sort: str = "recent", limit: int = 50, offset: int = 0, preset: str = "", group: bool = False) -> dict[str, Any]:
-    """`group`: `limit` and `offset` count SITES, not links, and every page of a site that is returned comes with it, so a site is never cut in half by the page size."""
+def _attach_lost_reason(db: Session, rows: list[dict[str, Any]]) -> None:
+    """Why a link that is gone is gone, from what our last check of its page saw: the page itself is gone, or the page answers and the link is no longer on it."""
+    lost = [x for x in rows if not x["is_live"]]
+    if not lost:
+        return
+    latest: dict[int, BacklinkObservation] = {}
+    for o in db.scalars(select(BacklinkObservation).where(BacklinkObservation.backlink_id.in_([x["id"] for x in lost])).order_by(BacklinkObservation.observed_at)):
+        latest[o.backlink_id] = o
+    for x in lost:
+        o = latest.get(x["id"])
+        st = o.source_http_status if o else None
+        if st in (404, 410):
+            x["lost_reason"] = "Page removed"
+        elif st is not None and st >= 500:
+            x["lost_reason"] = "Page unavailable"
+        elif x["status"] == "LOST_PENDING":
+            x["lost_reason"] = "Not found on the last check"
+        else:
+            x["lost_reason"] = "Link removed"
+
+
+def links(db: Session, b: Business, *, status: str = "live", follow: str = "", category: str = "", useful: str = "", q: str = "", sort: str = "recent", limit: int = 50, offset: int = 0, preset: str = "", group: bool = False,
+          kind: str = "", scope: str = "", page_first: bool = False, anchor: str | None = None, anchor_type: str = "", min_authority: int | None = None, max_authority: int | None = None, since_days: int = 0) -> dict[str, Any]:
+    """`kind`: Text or Image. `min_authority` / `max_authority`: the Authority Score range. `since_days`: only links first found in that many days. `status` may also be `broken` (the page it points to is broken).
+    `group`: `limit` and `offset` count SITES, not links, and every page of a site that is returned comes with it, so a site is never cut in half by the page size."""
     domain = own_domain(db, b.id)
     if not domain:
         return {"state": "no_target", "domain": None}
@@ -292,14 +317,34 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     brand = brand_terms(b, domain)
     all_out = [_link_out(bl, page, dom, scores.get(dom), metrics.get(dom), brand) for bl, page, dom in rows]
     out = _dedupe(all_out)
+    # Link scope: a site that links to you from SITEWIDE_PAGES or more of its pages is giving a domain-wide link (usually in a header, footer or sidebar); fewer pages is a page-level link
+    pages_of: dict[str, set[str]] = {}
+    for x in out:
+        if x["is_live"]:
+            pages_of.setdefault(x["source_domain"], set()).add(x["source_url"])
+    for x in out:
+        x["scope"] = "domain" if len(pages_of.get(x["source_domain"], ())) >= SITEWIDE_PAGES else "page"
     facets = {"status": Counter("live" if x["is_live"] else "lost" for x in out), "follow": Counter(x["follow"] for x in out if x["is_live"]), "category": Counter(x["category"]["key"] for x in out if x["is_live"]),
               "useful": Counter(x["useful"] for x in out if x["is_live"])}
     live = [x for x in out if x["is_live"]]
+    since_cut = (utcnow() - timedelta(days=since_days)).isoformat() if since_days else ""
 
     def keep(x: dict[str, Any]) -> bool:
         if preset in PRESETS and not PRESETS[preset](x):
             return False
-        if status == "live" and not x["is_live"] or status == "lost" and x["is_live"]:
+        if status == "live" and not x["is_live"] or status == "lost" and x["is_live"] or status == "broken" and x["status"] != "BROKEN_TARGET":
+            return False
+        if kind and x["link_type"].lower() != kind.lower():
+            return False
+        if scope and x["scope"] != scope:
+            return False
+        if anchor_type and x["anchor_type"] != anchor_type:
+            return False
+        if anchor is not None and " ".join((x["anchor"] or "").lower().split()) != " ".join(anchor.lower().split()):  # the exact anchor text (case and spacing do not matter)
+            return False
+        if (min_authority is not None or max_authority is not None) and (x["authority"] is None or (min_authority is not None and x["authority"] < min_authority) or (max_authority is not None and x["authority"] > max_authority)):
+            return False
+        if since_days and not (x["first_seen"] and x["first_seen"] >= since_cut):
             return False
         if follow and x["follow"] != follow or category and x["category"]["key"] != category or useful and x["useful"] != useful:
             return False
@@ -307,8 +352,15 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
         return not needle or needle in f"{x['source_url']} {x['anchor'] or ''} {x['target_url']} {x['source_title'] or ''}".lower()
 
     shown = [x for x in out if keep(x)]
-    key = {"recent": lambda x: x["last_seen"] or "", "domain": lambda x: x["source_domain"], "da": lambda x: (x["metrics"] or {}).get("da") or -1}.get(sort, lambda x: x["last_seen"] or "")
-    shown.sort(key=key, reverse=sort != "domain")
+    key_of = {"recent": lambda x: x["last_seen"] or "", "domain": lambda x: x["source_domain"], "da": lambda x: (x["metrics"] or {}).get("da") or -1, "source": lambda x: x["source_url"],
+           "authority": lambda x: -1 if x["authority"] is None else x["authority"], "first": lambda x: x["first_seen"] or "", "last": lambda x: x["last_seen"] or "", "anchor": lambda x: (x["anchor"] or "").lower(),
+           "target": lambda x: x["target_url"], "type": lambda x: x["link_type"], "follow": lambda x: x["follow"], "status": lambda x: x["status_label"]}
+    flip = sort.startswith("-")  # "-name" is the same order the other way round
+    sort = sort.lstrip("-")
+    key = key_of.get(sort, key_of["recent"])
+    shown.sort(key=key, reverse=(sort not in ASCENDING) != flip)
+    if page_first:  # page-level links first (a domain-wide site is already one row under Referring Domains); the chosen order holds inside each kind
+        shown.sort(key=lambda x: x["scope"] != "page")
     sites_total = len({x["source_domain"] for x in shown})
     if group:
         order: dict[str, list[dict[str, Any]]] = {}
@@ -317,9 +369,10 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
         page = [x for pages in list(order.values())[offset:offset + limit] for x in pages]
     else:
         page = shown[offset:offset + limit]
+    _attach_lost_reason(db, page)
     return {"state": "ok", "domain": domain, "links": page, "total": len(shown), "sites_total": sites_total, "live_total": len(live), "duplicates_hidden": len(all_out) - len(out), "offset": offset, "limit": limit,
             "facets": {k: dict(v) for k, v in facets.items()}, "metrics_ready": bool(metrics), "scores": _scores_info(live),
-            "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": len(out) - len(live)}}
+            "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": len(out) - len(live), "broken": sum(1 for x in out if x["status"] == "BROKEN_TARGET"), "domain_wide": sum(1 for x in live if x["scope"] == "domain"), "page_level": sum(1 for x in live if x["scope"] == "page"), "sitewide_pages": SITEWIDE_PAGES}}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ referring domains
@@ -362,8 +415,48 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
     out = [x for x in out if (not needle or needle in x["domain"]) and (not verdict or x["useful"] == verdict)]
     key = {"links": lambda x: -x["live"], "da": lambda x: -((x["metrics"] or {}).get("da") or -1), "domain": lambda x: x["domain"], "risk": lambda x: -((x["quality"] or {}).get("risk") or 0), "recent": lambda x: x["last_seen"] or ""}.get(sort, lambda x: -x["live"])
     out.sort(key=key, reverse=sort == "recent")
-    return {"state": "ok", "domain": domain, "domains": out[offset:offset + limit], "total": len(out), "offset": offset, "limit": limit,
+    page = out[offset:offset + limit]
+    from . import overview as _ov  # noqa: PLC0415
+    ips = _ov._ips([x["domain"] for x in page])  # where each site is hosted, read from DNS (kept for hours)
+    for x in page:
+        x["ip"] = ips.get(x["domain"])
+        x["country"] = _ov.COUNTRY_TLDS.get(x["domain"].rsplit(".", 1)[-1])  # only a country ending names a country
+    return {"state": "ok", "domain": domain, "domains": page, "total": len(out), "offset": offset, "limit": limit,
             "scores": _scores_info([{"source_domain": x["domain"], "metrics": x["metrics"]} for x in out])}
+
+
+def domain_series(db: Session, b: Business, days: int = 182) -> dict[str, Any]:
+    """Week by week (weeks start on Monday): the referring domains first found (New) and the ones lost (Lost: every link from the site is gone, counted in the week we last saw it).
+    `days` = 0 starts at the first week with anything."""
+    domain = own_domain(db, b.id)
+    if not domain:
+        return {"state": "no_target", "weeks": []}
+    first: dict[str, datetime] = {}
+    last: dict[str, datetime] = {}
+    alive: set[str] = set()
+    for bl, _page, dom in _rows(db, domain):
+        fs, ls = _aware(bl.first_seen_at), _aware(bl.last_seen_at)
+        if fs and (dom not in first or fs < first[dom]):
+            first[dom] = fs
+        if ls and (dom not in last or ls > last[dom]):
+            last[dom] = ls
+        if bl.current_status in LIVE_STATES:
+            alive.add(dom)
+    lost = {d: last[d] for d in last if d not in alive}
+
+    def monday(dt: datetime) -> str:
+        return (dt - timedelta(days=dt.weekday())).date().isoformat()
+    now = utcnow()
+    start = monday(now - timedelta(days=days)) if days else min([monday(x) for x in [*first.values(), *lost.values()]] or [monday(now)])
+    new_by, lost_by = Counter(monday(x) for x in first.values()), Counter(monday(x) for x in lost.values())
+    weeks: list[dict[str, Any]] = []
+    cur = datetime.fromisoformat(start).date()
+    end = datetime.fromisoformat(monday(now)).date()
+    while cur <= end and len(weeks) < 600:
+        k = cur.isoformat()
+        weeks.append({"week": k, "new": new_by.get(k, 0), "lost": lost_by.get(k, 0)})
+        cur += timedelta(days=7)
+    return {"state": "ok", "domain": domain, "weeks": weeks, "total_new": sum(w["new"] for w in weeks), "total_lost": sum(w["lost"] for w in weeks)}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ where competitors have links and we do not
