@@ -8,7 +8,6 @@ import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import { Segments } from './StatBits';
 import OutreachHub from './OutreachHub';
-import LocalScan from './LocalScan';
 import FlowSteps from './FlowSteps';
 
 const sameDigits = (a, b) => { const x = String(a || '').replace(/\D/g, ''), y = String(b || '').replace(/\D/g, ''); return x.length >= 7 && y.length >= 7 && (x.endsWith(y.slice(-8)) || y.endsWith(x.slice(-8))); };
@@ -50,13 +49,15 @@ function ListingRow({ d, n, nap, base, reload, toast }) {
           <div className="min-w-0"><div className="text-13 font-medium text-slate-900">{d.label}</div><div className="text-11 text-slate-400">{d.kind_label}{d.source === 'manual' ? ' · added by you' : d.source === 'auto' ? ' · found automatically' : ''}</div></div>
         </div>
       </td>
-      <td className="px-2.5 py-2"><span title={d.evidence}><StatusPill level={tone}>{label}</StatusPill></span>{proof && <div className="text-10.5 text-slate-400 mt-1 max-w-[150px] leading-tight">{proof}</div>}</td>
+      <td className="px-2.5 py-2"><span title={d.evidence}><StatusPill level={tone}>{label}</StatusPill></span>
+        {(d.issues || []).filter(i => i !== label && !(i === 'Not Present' && unconfirmed)).length > 0 && <div className="mt-1 flex flex-wrap gap-1">{d.issues.filter(i => i !== label && !(i === 'Not Present' && unconfirmed)).map(i => <span key={i} className="rounded bg-amber-50 px-1.5 py-0.5 text-10.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">{i}</span>)}</div>}
+        {proof && <div className="text-10.5 text-slate-400 mt-1 max-w-[150px] leading-tight">{proof}{d.checked_at && d.confidence === 'verified' ? ` · ${fmtDateTime(d.checked_at)}` : ''}</div>}</td>
       <td className="px-2.5 py-2 text-12 max-w-[300px]">
         {editing ? (
           <div className="flex flex-wrap gap-1.5"><input autoFocus className={`${inputCls} !h-8 text-12 flex-1 min-w-[160px]`} value={url} onChange={e => setUrl(e.target.value)} placeholder="https://… (your listing page)" aria-label={`${d.label} listing link`} onKeyDown={e => { if (e.key === 'Enter' && /^https?:\/\//i.test(url.trim())) saveUrl(); if (e.key === 'Escape') setEditing(false); }} />
             <Button size="sm" variant="primary" busy={busy === 'save'} disabled={!/^https?:\/\//i.test(url.trim())} onClick={saveUrl}>Save and check</Button><Button size="sm" onClick={() => { setEditing(false); setUrl(d.url || ''); }}>Cancel</Button></div>
         ) : d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline inline-flex items-center gap-1 break-all"><ExternalLink size={12} className="shrink-0" />{d.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 46)}</a> : <span className="text-slate-400">No listing link yet</span>}
-        {d.found && !editing && <div className="mt-1 text-slate-500">{d.found.name && <div className="truncate" title={d.found.name}>{d.found.name}</div>}{d.found.phone && <div className={badPhone ? 'text-red-600 font-medium' : ''}>{d.found.phone}{badPhone ? ' (differs from the profile)' : ''}</div>}</div>}
+        {d.found && !editing && <div className="mt-1 text-slate-500">{d.found.name && <div className="truncate" title={d.found.name}>{d.found.name}</div>}{d.found.phone && <div className={badPhone ? 'text-red-600 font-medium' : ''}>{d.found.phone}{badPhone ? ' (differs from the profile)' : ''}</div>}{d.found.address_ok === false && <div className="text-red-600 font-medium">Your address is not on this page</div>}{d.found.address_ok === true && <div className="text-emerald-700">Address matches</div>}</div>}
         {d.note && !editing && <div className="mt-1 text-11.5 text-slate-500">{d.note}</div>}
         {error && <div className="mt-1 text-11.5 text-red-600">{error}</div>}
       </td>
@@ -84,6 +85,8 @@ const CSV_BTN = 'h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-12 fon
 const siteSlug = (b) => String(b?.website || b?.name || 'site').replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/[^a-z0-9.-]+/gi, '-');
 
 function Listings({ b, ov, reload, toast, finishedAt, source, running, onRecheck }) {
+  const [scanning, scanError, runScan] = useAction();
+  const scanAll = () => runScan('scan', async () => { const r = await api(`/businesses/${b.id}/citations/scan`, { method: 'POST' }); toast(r.checked ? `${r.checked} listing${r.checked === 1 ? '' : 's'} opened and compared${r.failed ? `, ${r.failed} could not be opened` : ''}.` : 'No listing has a saved link yet: add one with "I have a link".'); reload(); });
   const navigate = useNavigate();
   const nap = ov.nap || {};
   const s = ov.summary || {};
@@ -133,7 +136,8 @@ function Listings({ b, ov, reload, toast, finishedAt, source, running, onRecheck
       <Card pad={false} title={`Listing sites (${rows.length})`} subtitle="Add the business on each site, save its link, then press Check: we open the page and compare the name and phone."
         action={<div className="flex flex-wrap items-center gap-2"><span className="text-12 text-slate-500 hidden md:inline">{finishedAt ? `Checked ${fmtDateTime(finishedAt)}` : 'Not checked yet'}</span><SourceTag source={source} />
           <button type="button" onClick={exportListings} disabled={!sorted.length} title="Download every listing site in the current table as a CSV file" className={`${CSV_BTN} disabled:opacity-40`}><Download size={13} />Export CSV</button>
-          <Button size="sm" variant="primary" icon={Play} busy={running} onClick={onRecheck}>Re-check now</Button></div>}>
+          <Button size="sm" icon={ShieldCheck} busy={scanning === 'scan'} onClick={scanAll} title="Open every saved listing link and compare name, phone and address with your profile">Scan my links</Button><Button size="sm" variant="primary" icon={Play} busy={running} onClick={onRecheck} title="Search Google for listings we do not know about yet">Find listings</Button></div>}>
+        <ErrorNote>{scanError}</ErrorNote>
         <div className="overflow-x-auto">
           <table className="w-full text-13">
             <thead className="text-12 uppercase tracking-wide text-slate-600 bg-slate-100"><tr><th className={`${LTH} w-10`}>#</th><SortTh id="site" sort={sort} onSort={onSort} className={LTH}>Site</SortTh><SortTh id="status" sort={sort} onSort={onSort} className={LTH}>Status</SortTh><SortTh id="url" sort={sort} onSort={onSort} className={LTH}>Listing</SortTh><th className="p-2 text-right font-medium">Next step</th></tr></thead>
@@ -183,7 +187,6 @@ function Links({ b, tab }) {
           { title: 'Fix the differences', detail: checked ? (fix ? `${fix} listing${fix === 1 ? '' : 's'} to fix or add.` : 'Every listing matches.') : 'Mismatches and missing listings show here.', done: checked > 0 && fix === 0 },
         ]} />;
       })()}
-      {tab === 'citations' && ov.data && <LocalScan b={b} ov={ov} />}
       {tab === 'citations' && (!ov.data
         ? <SkTable cols={['w-1/3', 'w-20', 'w-20', 'w-16']} rows={6} />
         : <Listings b={b} ov={ov.data} reload={() => ov.reload(true)} toast={toast} finishedAt={ct.data?.finished_at || ov.data.finished_at} source={ov.data.data_source || ct.data?.data_source} running={busy === 'run' || waiting !== null} onRecheck={runAudit} />)}
