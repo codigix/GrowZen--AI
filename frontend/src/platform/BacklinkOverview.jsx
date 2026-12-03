@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Flag, { Country } from './CountryFlag';
 import Tiles from './BacklinkTiles';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Download, Printer, ArrowDown, ArrowRight, ArrowUp, BarChart3, ChevronDown, ExternalLink, Globe, Link2, ShieldCheck, TrendingUp, Info, Loader2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
@@ -17,7 +18,7 @@ const INDIGO = '#6366f1';
 const TLD_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#a855f7', '#0ea5e9', '#94a3b8'];
 
 const CC_OF = { India: 'IN', 'United Kingdom': 'GB', 'United States': 'US', Germany: 'DE', France: 'FR', Australia: 'AU', Canada: 'CA', 'United Arab Emirates': 'AE', Singapore: 'SG', Italy: 'IT', Spain: 'ES', Netherlands: 'NL', Brazil: 'BR', Russia: 'RU', Japan: 'JP', China: 'CN', Pakistan: 'PK', Bangladesh: 'BD', Indonesia: 'ID', Turkey: 'TR', Mexico: 'MX', 'South Africa': 'ZA', Nigeria: 'NG', Kenya: 'KE', Malaysia: 'MY', Philippines: 'PH', Poland: 'PL', Sweden: 'SE', Switzerland: 'CH' };
-const flag = (name) => { const cc = CC_OF[name]; return cc ? String.fromCodePoint(...[...cc].map(c => 127397 + c.charCodeAt(0))) : '🌐'; };
+const flag = (name) => { const cc = CC_OF[name]; return cc ? <Flag code={cc} size={18} /> : '🌐'; };
 const TINT = { indigo: ['bg-indigo-50', 'text-indigo-600'], violet: ['bg-violet-50', 'text-violet-600'], sky: ['bg-sky-50', 'text-sky-600'], emerald: ['bg-emerald-50', 'text-emerald-600'], amber: ['bg-amber-50', 'text-amber-600'] };
 
 function Change({ v, unit = '%', none = 'No earlier reading to compare with yet' }) {
@@ -102,7 +103,7 @@ function OrganicStat({ t, traffic, tip }) {
       </div>
       <span className="text-11.5 text-slate-500">{clicks != null ? 'Google clicks, 28 days' : traffic ? <Link to="/backlink-audit" className="hover:underline">connect Search Console</Link> : 'reading Search Console\…'}</span>
       {open && list.length > 0 && <div className="absolute left-3 top-full z-20 mt-1 w-60 rounded-lg bg-white py-1 shadow-lg ring-1 ring-slate-200">
-        {list.map(c => <Link key={c.country} to={`/organic-rankings?country=${encodeURIComponent(c.country)}`} className="flex items-center justify-between px-3 py-1.5 text-13 hover:bg-slate-50"><span className="text-slate-800">{countryName(c.country)}</span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></Link>)}</div>}
+        {list.map(c => <Link key={c.country} to={`/organic-rankings?country=${encodeURIComponent(c.country)}`} className="flex items-center justify-between px-3 py-1.5 text-13 hover:bg-slate-50"><span className="text-slate-800"><Country code={c.country} name={countryName(c.country)} /></span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></Link>)}</div>}
     </StripStat>
   );
 }
@@ -187,7 +188,7 @@ function OrganicKpi({ t, traffic, tip }) {
         {clicks != null ? fmt(clicks) : 'n/a'}{list.length > 0 && <ChevronDown size={16} className="text-slate-500" />}{clicks != null && <span className="ml-1"><Change v={o?.change ?? null} none="Needs 28 earlier days of Search Console data" /></span>}</button>
       <div className="text-11.5 text-slate-500 truncate">{clicks != null ? 'Google clicks, 28 days' : 'connect Search Console'}</div>
       {open && list.length > 0 && <div className="absolute z-20 left-3 top-full mt-1 w-60 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 py-1">
-        {list.map(c => <div key={c.country} className="flex items-center justify-between px-3 py-1.5 text-13"><span className="text-slate-800">{countryName(c.country)}</span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></div>)}</div>}
+        {list.map(c => <div key={c.country} className="flex items-center justify-between px-3 py-1.5 text-13"><span className="text-slate-800"><Country code={c.country} name={countryName(c.country)} /></span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></div>)}</div>}
     </KpiShell>
   );
 }
@@ -401,6 +402,7 @@ export default function BacklinkOverview({ b }) {
   useEffect(() => { if (range === 'year') setAskedYear(true); }, [range]);
   const rng = { all: r, year: yearReq, value: range };
   const traffic = useApi(`/businesses/${b.id}/backlink-hub/traffic`); // visits and clicks by country come from outside sources, so they fill in after the page is up
+  const ga = useApi(`/businesses/${b.id}/backlink-hub/traffic/ga4`); // the visits that came from other websites, read from Google Analytics
   const outb = useApi(`/businesses/${b.id}/backlink-hub/outbound`);
   const audit = useApi(`/businesses/${b.id}/backlink-hub/audit/report`); // the Overall Toxicity Score: read apart, it fills in when ready
   const hist = useApi(`/businesses/${b.id}/backlink-hub/authority-history`);
@@ -458,11 +460,18 @@ export default function BacklinkOverview({ b }) {
             <Link to="/backlinks/links?status=lost" className="text-11.5 text-slate-500 hover:underline">{t.lost_backlinks} lost</Link>
             </StripStat>
         )}</Ranged>
-        <StripStat label="Monthly Visits" to="/traffic" tip={tips.visits} hint="Estimated visits a month from Similarweb">
-          <StripValue to="/traffic" value={traffic.data?.visits?.visits ? kfmt(traffic.data.visits.visits) : traffic.data ? 'n/a' : '…'} muted={!traffic.data?.visits?.visits}
-            change={traffic.data?.visits?.visits && traffic.data?.visits?.change != null ? Math.round(traffic.data.visits.change * 1000) / 10 : undefined} />
-          <span className="text-11.5 text-slate-500">{traffic.data?.visits?.visits ? `estimated${traffic.data.visits.month ? `, ${traffic.data.visits.month}` : ''}` : traffic.data ? 'no estimate for this small site' : 'reading Similarweb…'}</span>
-        </StripStat>
+        {ga.data?.state === 'ok' ? (
+          <StripStat label="Visits from backlinks" to="/traffic" tip={{ desc: 'Visits to your website that came from other websites (source / medium “referral” in Google Analytics, without search engines) in the last 28 days.', rows: [['From other websites', fmt(ga.data.sessions)], ['Before (28 days)', fmt(ga.data.previous)], ['All visits', fmt(ga.data.total_sessions)], ...ga.data.sources.slice(0, 5).map(x => [x.source, fmt(x.sessions)])], note: 'Read from Google Analytics. The list shows the sites the visits came from.' }} hint="Visits that came to your website from other websites, last 28 days (Google Analytics)">
+            <StripValue to="/traffic" value={kfmt(ga.data.sessions)} change={ga.data.change ?? undefined} />
+            <span className="text-11.5 text-slate-500" title={ga.data.sources.map(x => `${x.source}: ${x.sessions}`).join(', ')}>{ga.data.share != null ? `${ga.data.share}% of all visits · ` : ''}28 days, Google Analytics</span>
+          </StripStat>
+        ) : (
+          <StripStat label="Monthly Visits" to="/traffic" tip={tips.visits} hint="Estimated visits a month from Similarweb">
+            <StripValue to="/traffic" value={traffic.data?.visits?.visits ? kfmt(traffic.data.visits.visits) : traffic.data ? 'n/a' : '…'} muted={!traffic.data?.visits?.visits}
+              change={traffic.data?.visits?.visits && traffic.data?.visits?.change != null ? Math.round(traffic.data.visits.change * 1000) / 10 : undefined} />
+            <span className="text-11.5 text-slate-500" title={ga.data?.message || ''}>{traffic.data?.visits?.visits ? `estimated${traffic.data.visits.month ? `, ${traffic.data.visits.month}` : ''}` : ga.data && ga.data.state !== 'ok' ? 'connect Google Analytics for real visits' : traffic.data ? 'no estimate for this small site' : 'reading…'}</span>
+          </StripStat>
+        )}
         <OrganicStat t={t} traffic={traffic.data} tip={tips.organic} />
         <StripStat label="Outbound Domains" to="/backlinks/outbound" tip={tips.outbound} hint="Websites your own pages link to, read now from your pages">
           <StripValue to="/backlinks/outbound" value={outb.data?.state === 'ok' ? fmt(outb.data.count ?? outb.data.domains.length) : outb.error ? 'n/a' : '…'} muted={outb.data?.state !== 'ok'}

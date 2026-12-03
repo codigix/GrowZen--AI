@@ -49,7 +49,7 @@ function SaveTable({ b, rows, cols, filters, label, kind, exportName, initialSor
   const run = async (list) => { setBusy(true); const ok = await saveToMy(b, list, toast, label, kind); setBusy(false); if (ok) setSel(new Set()); };
   return (
     <>
-      <DataTable columnsKey={`research-${exportName}`} columns={withSel} rows={rows} rowKey={r => r.id} filters={filters} initialSort={initialSort} exportName={exportName} searchPlaceholder="Search keywords" label="keywords" empty={empty} onState={s => { view.current = s.rows; }}
+      <DataTable dense compactTools columnsKey={`research-${exportName}`} columns={withSel} rows={rows} rowKey={r => r.id} filters={filters} initialSort={initialSort} exportName={exportName} searchPlaceholder="Search keywords" label="keywords" empty={empty} onState={s => { view.current = s.rows; }}
         toolbar={<>{toolbarExtra}<Button size="sm" variant="primary" icon={Plus} busy={busy} disabled={!picked.length} onClick={() => run(picked)}>Add {picked.length || ''} ticked</Button><Button size="sm" icon={Plus} busy={busy} disabled={!rows.length} onClick={() => run(view.current.length ? view.current : rows)} title="Add every keyword the table shows now (up to 300 at a time)">Add all filtered</Button></>} />
       {toastNode}
     </>
@@ -106,7 +106,7 @@ function Discovery({ b, ctx, disc, setDisc }) {
   const find = () => run('f', async () => setDisc(await api(`/businesses/${b.id}/keywords/discover`, { method: 'POST', body: { seeds, areas }, timeout: 150000 })));
   const rows = (disc?.keywords || []).map(k => ({ ...k, id: k.keyword, kd: k.difficulty }));
   const cols = [
-    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-2.5 min-w-[220px]' },
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-1.5 min-w-[220px]' },
     { id: 'group', header: 'Type', value: r => GROUP[r.group] || r.group, cell: r => <Badge tone={r.group === 'question' ? 'blue' : r.group === 'competitor' ? 'amber' : 'gray'}>{GROUP[r.group] || r.group}</Badge>, tip: { what: 'How the keyword was found: a service search, a near-me search, a place search, a question, a fresh topic, or one the competitors use.' } },
     { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => (r.volume == null ? <span className="text-slate-300">Not available</span> : num(r.volume)), tip: { what: 'Monthly searches from Google Keyword Planner. Not available when Keyword Planner is not connected or has no figure.' } },
     { id: 'kd', header: 'KD', right: true, value: r => r.kd ?? null, cell: r => r.kd ?? <span className="text-slate-300">—</span> },
@@ -166,7 +166,7 @@ function Location({ b, ctx }) {
     setRows(list.map(x => ({ ...x, id: x.keyword, volume: by.get(x.keyword)?.volume ?? null, cpc: by.get(x.keyword)?.cpc ?? null, intent: 'local', sourceLabel: `Location keywords: ${x.place}` })));
   });
   const cols = [
-    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-2.5 min-w-[220px]' },
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-1.5 min-w-[220px]' },
     { id: 'place', header: 'Location', value: r => r.place, cell: r => <span className="text-slate-600">{r.place.split(',')[0]}</span> },
     { id: 'service', header: 'Service', value: r => r.service },
     { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => (r.volume == null ? <span className="text-slate-300">Not available</span> : num(r.volume)), tip: { what: 'Monthly searches from Google Keyword Planner. A phrase nobody searches shows Not available.' } },
@@ -220,7 +220,7 @@ function Opportunities({ b, disc }) {
   const counts = Object.fromEntries(OPP.map(o => [o[0], pool.filter(o[3]).length]));
   const rows = pool.filter(cur[3]);
   const cols = [
-    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-2.5 min-w-[220px]' },
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-1.5 min-w-[220px]' },
     { id: 'score', header: 'Opportunity', right: true, first: 'desc', value: r => r.score ?? null, cell: r => (r.score == null ? <span className="text-slate-300">—</span> : <b>{r.score}</b>), tip: { what: 'Our own 0 to 100 score for competitor gap keywords: searches, ease, intent, distance from the competitor and fit. Not a Google ranking factor. Keywords from discovery have no score.' } },
     { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => num(r.volume) },
     { id: 'kd', header: 'KD', right: true, value: r => r.kd ?? null, cell: r => r.kd ?? '—' },

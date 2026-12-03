@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Play, Loader2, FilePlus2, Pencil, FileX2, ExternalLink, ArrowRight, Star, Plus, FileText, Columns3, Link2, UserMinus, Download } from 'lucide-react';
 import { SeoShell, Card, Badge, Button, ErrorNote, useAction, useToast, SkList, SkCard } from './SeoUi';
@@ -14,7 +14,7 @@ const KIND = {
 const FIELD = { title: 'title', h1: 'heading', snippet: 'description', content: 'text' };
 
 const Report = ({ r, compact }) => (r.outdated ? (
-  <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2.5 text-13 text-amber-900">
+  <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-1.5 text-13 text-amber-900">
     <b>This report was written for a different set of competitors.</b> Nothing from it is shown here, because it is not about the competitors you chose now. A new report for your chosen competitors is written after their next visit.
   </div>
 ) : (
@@ -42,6 +42,8 @@ function Body({ b }) {
   const w = useApi(base);
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
+  const [kindF, setKindF] = useState('all');
+  const [more, setMore] = useState(false);
   const d = w.data;
   const running = Boolean(d?.running);
   usePoll(() => w.reload(true), running, 3000);
@@ -50,6 +52,9 @@ function Body({ b }) {
   const toggle = (enabled) => run('cfg', async () => { await api(base, { method: 'PUT', body: { enabled } }); w.reload(true); });
   if (!d) return <SkCard title="Weekly competitor watch" subtitle="Each week we visit your competitors' websites and tell you what is new, what changed and what disappeared"><SkList rows={4} /></SkCard>;
   const none = d.competitors.length === 0;
+  const tot = d.competitors.reduce((a, c) => ({ new_page: a.new_page + (c.changes_30d?.new_page || 0), changed: a.changed + (c.changes_30d?.changed || 0), removed: a.removed + (c.changes_30d?.removed || 0) }), { new_page: 0, changed: 0, removed: 0 });
+  const evs = kindF === 'all' ? d.events : d.events.filter(e => e.kind === kindF);
+  const evShown = more ? evs : evs.slice(0, 10);
   const slug = String(b.name || 'project').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const exportCompetitors = () => downloadCsv(`competitor-watch-competitors-${slug}`, ['Competitor', 'Website', 'Rating', 'Reviews', 'Pages watched', 'New pages (30 days)', 'Changed pages (30 days)', 'Removed pages (30 days)', 'Last change'],
     d.competitors.map(c => [c.name, c.website || c.domain, c.rating ?? '', c.reviews ?? '', c.pages_watched ?? 0, c.changes_30d?.new_page || 0, c.changes_30d?.changed || 0, c.changes_30d?.removed || 0, c.last_change_at || '']));
@@ -76,8 +81,11 @@ function Body({ b }) {
       </div>
 
       {!none && (
-        <Card className="mb-4" title="Competitors you chose" subtitle="Chosen in Competitor Research. The watch follows these."
+        <Card className="mb-3" title="Competitors you chose" subtitle="Chosen in Competitor Research. The watch follows these."
           action={<span className="flex items-center gap-3"><Button size="sm" icon={Download} onClick={exportCompetitors}>Export CSV</Button><Link to="/competitor-finder?tab=competitors" className="text-12.5 font-semibold text-indigo-700 hover:underline">Change the choice →</Link></span>}>
+          <div className="mb-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[['Competitors', d.competitors.length, 'text-gray-900'], ['New pages', tot.new_page, 'text-green-700'], ['Changed', tot.changed, 'text-amber-700'], ['Removed', tot.removed, 'text-red-700']].map(([l, v, cls]) => <div key={l} className="rounded-lg bg-gray-50 px-3 py-1.5"><div className="text-11.5 text-gray-500">{l}{l === 'Competitors' ? '' : ' · 30 days'}</div><div className={`text-18 font-bold tabular-nums leading-tight ${cls}`}>{v}</div></div>)}
+          </div>
           <div className="overflow-x-auto rounded-lg ring-1 ring-inset ring-gray-200">
             <table className="w-full text-13 min-w-[760px]">
               <thead className="bg-gray-50 text-11.5 uppercase tracking-wide text-gray-500">
@@ -94,18 +102,18 @@ function Body({ b }) {
               <tbody className="divide-y divide-gray-100">
                 {d.competitors.map(c => {
                   const ch = c.changes_30d || {};
-                  const num = (v, tone) => <td className={`px-3 py-2.5  tabular-nums ${v ? `font-semibold ${tone}` : 'text-gray-300'}`}>{v || 0}</td>;
+                  const num = (v, tone) => <td className={`px-3 py-1.5  tabular-nums ${v ? `font-semibold ${tone}` : 'text-gray-300'}`}>{v || 0}</td>;
                   return (
                     <tr key={c.domain} className="hover:bg-gray-50">
-                      <td className="px-3 py-2.5 min-w-[220px]">
+                      <td className="px-3 py-1.5 min-w-[220px]">
                         <div className="font-semibold text-gray-900 truncate max-w-[300px]" title={c.name}>{c.name}</div>
                         <a href={c.website} target="_blank" rel="noreferrer noopener nofollow" className="text-12 text-indigo-600 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{c.domain}</span><ExternalLink size={10} className="shrink-0" /></a>
                         {c.rating ? <span className="ml-2 text-12 text-gray-500 inline-flex items-center gap-0.5"><Star size={11} className="text-amber-500" />{c.rating}{c.reviews ? ` (${c.reviews})` : ''}</span> : null}
                       </td>
-                      <td className="px-3 py-2.5  tabular-nums">{c.pages_watched || (d.running ? <span className="text-xs text-gray-400" title="Its pages are being visited now">Visiting…</span> : <span className="text-xs text-gray-400" title="The watch has not visited this competitor yet. Press Visit now.">Not visited yet</span>)}</td>
+                      <td className="px-3 py-1.5  tabular-nums">{c.pages_watched || (d.running ? <span className="text-xs text-gray-400" title="Its pages are being visited now">Visiting…</span> : <span className="text-xs text-gray-400" title="The watch has not visited this competitor yet. Press Visit now.">Not visited yet</span>)}</td>
                       {num(ch.new_page, 'text-green-700')}{num(ch.changed, 'text-amber-700')}{num(ch.removed, 'text-red-700')}
-                      <td className="px-3 py-2.5 text-12.5 text-gray-600 whitespace-nowrap">{c.last_change_at ? fmtDate(c.last_change_at) : <span className="text-gray-400">none in 30 days</span>}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-12.5 font-semibold">
+                      <td className="px-3 py-1.5 text-12.5 text-gray-600 whitespace-nowrap">{c.last_change_at ? fmtDate(c.last_change_at) : <span className="text-gray-400">none in 30 days</span>}</td>
+                      <td className="px-3 py-1.5 whitespace-nowrap text-12.5 font-semibold">
                         <span className="inline-flex gap-1.5">
                           <Link to={`/competitor-finder?tab=pages&competitor=${encodeURIComponent(c.domain)}`}><Act icon={FileText} tone="teal" tip="Top pages: the pages of this competitor that are in Google's top 10 for your keywords, with an estimate of the visits they bring." /></Link>
                           <Link to={`/competitor-finder?compare=${encodeURIComponent(c.domain)}`}><Act icon={Columns3} tone="indigo" tip="Compare: open its site next to yours (speed, content, links). It is audited first if needed." /></Link>
@@ -122,15 +130,16 @@ function Body({ b }) {
         </Card>
       )}
 
-      {d.latest && <Card className="mb-4" title="This week" action={d.latest.outdated ? null : <Button size="sm" icon={Download} onClick={() => exportReport([d.latest], 'report')}>Download report</Button>}><Report r={d.latest} /></Card>}
+      {d.latest && <Card className="mb-3" title="This week" action={d.latest.outdated ? null : <Button size="sm" icon={Download} onClick={() => exportReport([d.latest], 'report')}>Download report</Button>}><Report r={d.latest} /></Card>}
 
-      <Card className="mb-4" title="What changed" subtitle="Newest first" action={d.events.length ? <Button size="sm" icon={Download} onClick={exportEvents}>Export CSV</Button> : null}>
+      <Card className="mb-3" title="What changed" subtitle="Newest first" action={d.events.length ? <Button size="sm" icon={Download} onClick={exportEvents}>Export CSV</Button> : null}>
+        {d.events.length > 0 && <div className="mb-2 inline-flex rounded-lg ring-1 ring-inset ring-gray-300 overflow-hidden" role="group" aria-label="Type of change">{[['all', `All (${d.events.length})`], ...Object.keys(KIND).map(k => [k, `${KIND[k].label} (${d.events.filter(e => e.kind === k).length})`])].map(([k, l]) => <button key={k} type="button" aria-pressed={kindF === k} onClick={() => { setKindF(k); setMore(false); }} className={`h-8 px-3 text-12 cursor-pointer ${kindF === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-gray-600 hover:bg-gray-50'}`}>{l}</button>)}</div>}
         {d.events.length === 0 ? <div className="py-6 text-center text-13 text-gray-500">{none ? 'Nothing to show yet.' : 'No changes recorded yet. The first visit only sets the starting point.'}</div> : (
-          <div className="divide-y divide-gray-100">{d.events.map((e, i) => {
+          <div className="divide-y divide-gray-100">{evShown.map((e, i) => {
             const K = KIND[e.kind]; const Icon = K.icon;
             const fields = (e.detail?.fields || []).map(f => FIELD[f] || f);
             return (
-              <div key={i} className="py-2.5 flex flex-wrap items-start gap-3">
+              <div key={i} className="py-2 flex flex-wrap items-start gap-3">
                 <Badge tone={K.tone}><Icon size={11} className="inline mr-1" />{K.label}</Badge>
                 <div className="flex-1 min-w-[240px]">
                   <div className="text-13 text-gray-900">{e.title || '(untitled page)'} <span className="text-12 text-gray-400">· {e.domain}</span></div>
@@ -145,7 +154,7 @@ function Body({ b }) {
                 </div>
                 <span className="text-12 text-gray-400">{fmtDate(e.at)}</span>
               </div>);
-          })}</div>
+          })}{evs.length > 10 && <div className="pt-2 text-center"><Button size="sm" onClick={() => setMore(m => !m)}>{more ? 'Show fewer' : `Show all ${evs.length}`}</Button></div>}</div>
         )}
       </Card>
 

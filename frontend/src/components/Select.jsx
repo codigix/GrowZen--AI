@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
+import Flag, { codeOf } from '../platform/CountryFlag';
 
 /**
  * The one dropdown used across the app: a searchable, keyboard-friendly replacement for the browser's own <select>.
@@ -18,11 +19,19 @@ function readOptions(children, group = null, out = []) {
     if (c.type === 'optgroup') return readOptions(c.props.children, c.props.label, out);
     if (c.type === 'option') {
       const label = React.Children.toArray(c.props.children).join('');
-      out.push({ value: String(c.props.value ?? label), label, disabled: Boolean(c.props.disabled), group });
+      out.push({ value: String(c.props.value ?? label), label, flag: c.props['data-flag'] || autoFlag(String(c.props.value ?? label), label), disabled: Boolean(c.props.disabled), group });
     }
   });
   return out;
 }
+
+// A country option (value a code such as IN, or a label that is a country name) gets its flag by itself.
+const autoFlag = (value, label) => {
+  const byName = codeOf(label);
+  if (byName) return byName;
+  const byCode = /^[A-Z]{2}$/.test(value) ? codeOf(value) : '';
+  try { return byCode && String(label).toLowerCase().includes(String(new Intl.DisplayNames(['en'], { type: 'region' }).of(byCode)).toLowerCase()) ? byCode : ''; } catch { return ''; }
+};
 
 const norm = (s) => String(s ?? '').toLowerCase();
 
@@ -105,7 +114,7 @@ export default function Select({
         onClick={() => (open ? setOpen(false) : openList())}
         onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); } }}
         className={`${className} !flex items-center justify-between gap-2 text-left !appearance-none ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`} {...rest}>
-        <span className={`truncate min-w-0 ${muted && selected?.value === '' ? 'text-slate-500' : ''}`}>{label}</span>
+        <span className={`truncate min-w-0 inline-flex items-center gap-2 ${muted && selected?.value === '' ? 'text-slate-500' : ''}`}>{selected?.flag && <Flag code={selected.flag} />}<span className="truncate">{label}</span></span>
         <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {name && required && <input tabIndex={-1} aria-hidden="true" className="sr-only" required value={current} onChange={() => {}} />}
@@ -126,7 +135,7 @@ export default function Select({
                 <li role="option" aria-selected={o.value === current} aria-disabled={o.disabled || undefined} data-i={i}
                   onMouseEnter={() => setActive(i)} onClick={() => pick(o)}
                   className={`mx-1 px-3 py-2 rounded-md text-13 flex items-center gap-2 ${o.disabled ? 'text-slate-300 cursor-not-allowed' : 'cursor-pointer'} ${i === active && !o.disabled ? 'bg-indigo-50 text-indigo-900' : 'text-slate-700'} ${o.value === current ? 'font-semibold' : ''}`}>
-                  <span className="flex-1 truncate">{o.label || '—'}</span>
+                  <span className="flex-1 truncate inline-flex items-center gap-2">{o.flag && <Flag code={o.flag} />}<span className="truncate">{o.label || '—'}</span></span>
                   {o.value === current && <Check size={14} className="text-indigo-600 shrink-0" />}
                 </li>
               </React.Fragment>

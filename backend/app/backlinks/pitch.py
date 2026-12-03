@@ -101,11 +101,26 @@ def send(db: Session, b: Business, domain: str, to: str, subject: str, body: str
     row = _row(db, b, domain)
     if row and row.emailed_at and row.contact_email == to_clean and (utcnow() - _aware(row.emailed_at)).total_seconds() < 60:
         raise ValueError("This was just sent to the same address")
+    from ..services import gmail_send  # noqa: PLC0415
+    gconn = gmail_send.connection_for(db, b)
+    if gmail_send.can_send(gconn):  # the connected Google account sends it: no mail password needed
+        try:
+            gmail_send.send(gconn, to_clean, subject[:200], body, reply_to=(b.contact_email or "").strip() or None)
+        except gmail_send.GmailError as exc:
+            raise ValueError(str(exc)) from exc
+        row = set_status(db, b, domain, "contacted", None, source, name)
+        row.contact_email, row.email_subject, row.emailed_at, row.email_count, row.replied_at = to_clean, subject[:200], utcnow(), (row.email_count or 0) + 1, None
+        db.commit()
+        return row
     try:
         ok = notify.send_email(to_clean, subject[:200], body, reply_to=(b.contact_email or "").strip() or None)
     except Exception as exc:  # smtplib raises many kinds
         log.warning("pitch email failed: %s", exc.__class__.__name__)
-        raise ValueError("The email could not be sent. Check the mail settings (SMTP) and try again.") from exc
+        import smtplib  # noqa: PLC0415
+        why = ("The mail server rejected the login: check SMTP_USER and SMTP_PASSWORD (Gmail needs a 16-character app password, not the account password)." if isinstance(exc, smtplib.SMTPAuthenticationError)
+               else "The mail server closed the connection while logging in: Gmail does this when it blocks the sign-in (a revoked app password, a security block on the account, or the network)." if isinstance(exc, smtplib.SMTPServerDisconnected)
+               else f"Could not reach the mail server ({exc.__class__.__name__}).")
+        raise ValueError(f"The email could not be sent. {why} Or connect the project's Google account again and allow \"send email\": the email is then sent through Gmail without a password.") from exc
     if not ok:
         raise ValueError("Email sending is not set up: add SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM to the backend settings.")
     row = set_status(db, b, domain, "contacted", None, source, name)

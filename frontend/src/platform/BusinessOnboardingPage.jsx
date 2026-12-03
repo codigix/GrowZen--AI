@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Flag from './CountryFlag';
 import { useNavigate } from 'react-router-dom';
 import {
   Search, Globe, Mail, MapPin, Phone, Building2, Star, ExternalLink, CheckCircle2, XCircle, AlertTriangle, ArrowRight, ArrowLeft,
@@ -211,7 +212,7 @@ function CountrySelect({ value, onChange, className = '' }) {
           } ${className}`}
         aria-expanded={open}
       >
-        <span className="text-base leading-none" role="img" aria-label={current.name}>{countryFlag(current.code)}</span>
+        <span className="text-base leading-none" role="img" aria-label={current.name}><Flag code={current.code} /></span>
         <span className="truncate max-w-[140px]">{current.name}</span>
         {current.dial && <span className="text-[11px] font-normal text-slate-400">(+{current.dial})</span>}
         <ChevronDown size={14} className="text-slate-400 shrink-0 ml-auto" />
@@ -241,7 +242,7 @@ function CountrySelect({ value, onChange, className = '' }) {
                 className={`w-full px-2.5 py-1.5 text-left flex items-center gap-2.5 text-[12.5px] cursor-pointer hover:bg-slate-50 transition-colors ${r.code === (value || 'IN') ? 'bg-indigo-50/80 font-semibold text-indigo-900' : 'text-slate-700'
                   }`}
               >
-                <span className="text-base leading-none" role="img" aria-label={r.name}>{countryFlag(r.code)}</span>
+                <span className="text-base leading-none" role="img" aria-label={r.name}><Flag code={r.code} /></span>
                 <span className="flex-1 truncate">{r.name}</span>
                 <span className="text-[10px]  px-1 py-0.5 rounded bg-slate-100 text-slate-500">{r.code}</span>
                 {r.dial && <span className="text-[11px]  text-slate-400">+{r.dial}</span>}
@@ -722,7 +723,7 @@ function SearchableCountryMultiSelect({ selected = [], onChange, hostCountry, po
                   key={code}
                   className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg bg-indigo-50/90 ring-1 ring-inset ring-indigo-200 text-12 font-medium text-indigo-900 shadow-2xs"
                 >
-                  <span className="text-sm leading-none" role="img" aria-label={info.name}>{countryFlag(code)}</span>
+                  <span className="text-sm leading-none" role="img" aria-label={info.name}><Flag code={code} /></span>
                   <span>{info.name}</span>
                   <span className="text-10  px-1 py-0.5 rounded bg-indigo-200/60 text-indigo-700">
                     {code}
@@ -866,7 +867,7 @@ function SearchableCountryMultiSelect({ selected = [], onChange, hostCountry, po
                         className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 accent-indigo-600 pointer-events-none cursor-pointer shrink-0"
                       />
                       <span className="text-base leading-none shrink-0" role="img" aria-label={r.name}>
-                        {countryFlag(r.code)}
+                        <Flag code={r.code} />
                       </span>
                       <span className="text-13 flex-1 truncate">{r.name}</span>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -931,7 +932,7 @@ function SearchableCountryMultiSelect({ selected = [], onChange, hostCountry, po
                   : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50 hover:ring-slate-300'
                   }`}
               >
-                <span>{countryFlag(code)}</span>
+                <span><Flag code={code} /></span>
                 <span>{countryInfo(code).name}</span>
                 {isChecked ? <Check size={11} /> : <Plus size={11} className="text-slate-400" />}
               </button>

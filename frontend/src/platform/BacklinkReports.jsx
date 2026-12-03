@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Flag from './CountryFlag';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ExternalLink, Download } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
@@ -9,7 +10,7 @@ import { downloadCsv, usePager, Pager } from './DataTable';
 const AXIS = { fontSize: 11, fill: '#64748b' };
 const COUNTRY_CC = { India: 'IN', 'United Kingdom': 'GB', 'United States': 'US', Germany: 'DE', France: 'FR', Australia: 'AU', Canada: 'CA', 'United Arab Emirates': 'AE', Singapore: 'SG', Italy: 'IT', Spain: 'ES', Netherlands: 'NL', Brazil: 'BR', Russia: 'RU', Japan: 'JP', China: 'CN', Pakistan: 'PK', Bangladesh: 'BD', Indonesia: 'ID', Turkey: 'TR', Mexico: 'MX', 'South Africa': 'ZA', Nigeria: 'NG', Kenya: 'KE', Malaysia: 'MY', Philippines: 'PH', Poland: 'PL', Sweden: 'SE', Switzerland: 'CH' };
 const TLD_OF = { 'United Kingdom': '.uk', India: '.in', 'United States': '.us', Germany: '.de', France: '.fr', Australia: '.au', Canada: '.ca', 'United Arab Emirates': '.ae', Singapore: '.sg', Italy: '.it', Spain: '.es', Netherlands: '.nl', Brazil: '.br', Russia: '.ru', Japan: '.jp', China: '.cn', Pakistan: '.pk', Bangladesh: '.bd', Indonesia: '.id', Turkey: '.tr', Mexico: '.mx', 'South Africa': '.za', Nigeria: '.ng', Kenya: '.ke', Malaysia: '.my', Philippines: '.ph', Poland: '.pl', Sweden: '.se', Switzerland: '.ch' };
-const flag = (name) => { const cc = COUNTRY_CC[name]; return cc ? String.fromCodePoint(...[...cc].map(c => 127397 + c.charCodeAt(0))) : '🌐'; };
+const flag = (name) => { const cc = COUNTRY_CC[name]; return cc ? <Flag code={cc} size={18} /> : '🌐'; };
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const pct = (v, tot) => (tot ? `${Math.round((v * 1000) / tot) / 10}%` : '0%');
 

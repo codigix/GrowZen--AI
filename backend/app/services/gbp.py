@@ -62,7 +62,7 @@ def _state_secret() -> str:
 GSC_SCOPES = "openid email profile https://www.googleapis.com/auth/webmasters.readonly"
 ADS_SCOPE = "https://www.googleapis.com/auth/adwords"
 # One consent for everything the app uses, so a user connects a Google account once: Business Profile, Search Console, Analytics and Google Ads.
-ALL_SCOPES = f"{SCOPES} https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly {ADS_SCOPE}"
+ALL_SCOPES = f"{SCOPES} https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly {ADS_SCOPE} https://www.googleapis.com/auth/gmail.send"
 
 
 def auth_url(user_id: str, purpose: str = "gbp", front: str | None = None) -> str:

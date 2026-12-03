@@ -7,11 +7,12 @@ DELETE /businesses/{id}/backlink-check/{check_id}
 """
 import threading
 from datetime import datetime, timezone
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import User, current_user
@@ -128,7 +129,7 @@ def _crawler_life(db: Session, rows: list[dict[str, Any]]) -> dict[str, dict[str
     return {u: {"first_seen": a.isoformat() if a else None, "last_seen": b.isoformat() if b else None, "links": n, "live": int(live or 0)} for u, a, b, n, live in got}
 
 
-def _with_site(db: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _with_site(db: Session, rows: list[dict[str, Any]], b: Business | None = None, own: dict[str, int] | None = None) -> list[dict[str, Any]]:
     from urllib.parse import urlsplit
 
     from ..backlinks import hub, pitch
@@ -140,6 +141,7 @@ def _with_site(db: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         sig = {}
     ranks = bc.opr_ranks([d for d in doms if d])
     life = _crawler_life(db, rows)
+    own = own if own is not None else (_own_counts(db, b) if b is not None else {})
     for r in rows:
         site = sig.get(pitch._registrable(urlsplit(r.get("source_url") or "").hostname or ""))
         dom = pitch._registrable(urlsplit(r.get("source_url") or "").hostname or "")
@@ -148,6 +150,7 @@ def _with_site(db: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         r["crawler"] = life.get(u) or life.get(u.rstrip("/")) or life.get(u.rstrip("/") + "/")
         r["domain_rank"] = (ranks.get(dom) or {}).get("rank")
         r["spam_report"] = _spam_report(r, site)
+        r["own_links"] = own.get(u) or own.get(u.rstrip("/")) or own.get(u.rstrip("/") + "/") or 0  # the backlinks of the audit that sit on this page
     return rows
 
 
@@ -160,9 +163,15 @@ def _out(r: BacklinkCheck) -> dict[str, Any]:
 
 @router.get("")
 def list_checks(b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    rows = _with_site(db, [_out(r) for r in db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id).order_by(BacklinkCheck.updated_at.desc(), BacklinkCheck.id.desc()).limit(500))])
+    own_all = _own_counts(db, b)
+    from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415 - what the Backlinks page no longer lists (Google share / post links, directories, submission pages) is not listed here either
+    saved = [_out(r) for r in db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id).order_by(BacklinkCheck.updated_at.desc(), BacklinkCheck.id.desc()).limit(3000))]
+    rows = _with_site(db, b=b, own=own_all, rows=[r for r in saved if not is_noise_page(r.get("source_url")) and not is_referral_only(r.get("source_url"))])
     missing = sum(1 for r in rows if _needs_figures(r))
-    return {"rows": rows, "missing_scores": missing if (bc.dfs_configured() or bc.moz_configured() or am.configured()) else 0, "apify": am.configured(), "summary": bc.summarise(rows), "moz": bc.moz_configured(), "opr": bc.opr_configured(), "dfs": bc.dfs_configured(), "google": bc.google_configured(), "default_target": _own_target(b), "limit": bc.MAX_SOURCES}
+    checked_pages = {r.get("source_url") for r in rows}
+    covered = sum(n for u, n in own_all.items() if u in checked_pages or u.rstrip("/") in checked_pages or u.rstrip("/") + "/" in checked_pages)
+    coverage = {"backlinks_total": sum(own_all.values()), "backlinks_checked": covered, "pages_total": len(own_all), "pages_checked": sum(1 for u in own_all if u in checked_pages or u.rstrip("/") in checked_pages or u.rstrip("/") + "/" in checked_pages)}
+    return {"rows": rows, "missing_scores": missing if (bc.dfs_configured() or bc.moz_configured() or am.configured()) else 0, "apify": am.configured(), "summary": bc.summarise(rows), "moz": bc.moz_configured(), "opr": bc.opr_configured(), "dfs": bc.dfs_configured(), "google": bc.google_configured(), "default_target": _own_target(b), "limit": bc.MAX_SOURCES, "coverage": coverage}
 
 
 def _needs_figures(d: dict[str, Any]) -> bool:
@@ -300,33 +309,127 @@ def candidates(b: Business = Depends(get_business), db: Session = Depends(get_db
     try:
         growth_content.bounded(db, 15)  # the link graph is large: a slow read must not hang the page
         rows = db.execute(select(BiPage.normalized_url).join(Backlink, Backlink.source_page_id == BiPage.id).join(BiDomain, BiDomain.id == Backlink.target_domain_id)
-                          .where(BiDomain.registrable_domain == mine, Backlink.current_status.in_(LIVE_STATES)).group_by(BiPage.normalized_url).limit(200)).all()
+                          .where(BiDomain.registrable_domain == mine, Backlink.current_status.in_(LIVE_STATES)).group_by(BiPage.normalized_url).limit(ALL_CAP)).all()
     except Exception:  # noqa: BLE001
         db.rollback()
         return {"urls": [], "note": "The link data could not be read right now."}
     done = {r.source_url for r in db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id))}
     urls = sorted((u for (u,) in rows), key=lambda u: u in done)[: bc.MAX_SOURCES * 2]
-    return {"urls": urls, "note": None if urls else "Our crawler has not found links to your website yet."}
+    return {"urls": urls, "total_found": len(rows), "note": None if urls else "Our crawler has not found links to your website yet."}
 
 
-class CheckIn(BaseModel):
-    target: str | None = Field(default=None, max_length=500)
-    sources: list[str] = Field(min_length=1, max_length=60)
+# ---------------------------------------------------------------------------------------------------------------------- the check feeds the Backlink Audit
+_TARGET_STATUS: dict[str, tuple[float, int | None]] = {}  # a page of yours -> (when it was asked, its HTTP status): each page is opened once an hour
 
 
-@router.post("")
-def run_check(body: CheckIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    if not _limit.hit(user.id):
-        raise HTTPException(429, "Too many checks: each one opens live pages. Try again in a while.")
-    target = (body.target or _own_target(b)).strip()
-    if not target:
-        raise HTTPException(422, "Enter the website the links should point to (the project has no website saved).")
+def _norm_link(u: str) -> str:
+    return re.sub(r"#.*$", "", (u or "").strip()).rstrip("/").lower().replace("://www.", "://")
+
+
+def _target_status(url: str) -> int | None:
+    import time
+    hit = _TARGET_STATUS.get(url)
+    if hit and time.monotonic() - hit[0] < 3600:
+        return hit[1]
     try:
-        tgt = bc.target_of(target)
-        rows, note = bc.check_many(body.sources[: bc.MAX_SOURCES], target)
-    except bc.CheckError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    note = " ".join(x for x in (note, _score_rows(rows)) if x) or None
+        status = bc._fetch(url)[0]
+    except Exception:  # noqa: BLE001 - an unreachable check says nothing about the page
+        status = None
+    _TARGET_STATUS[url] = (time.monotonic(), status)
+    return status
+
+
+def _own_counts(db: Session, b: Business) -> dict[str, int]:
+    """The live backlinks to this project's website that each linking page carries, by page address: the 414 links of the audit, spread over their pages."""
+    from ..backlinks import hub
+    from ..backlinks.lifecycle import LIVE_STATES
+    from ..backlinks.models import Backlink, BiDomain, BiPage
+    mine = hub.own_domain(db, b.id)
+    if not mine:
+        return {}
+    try:
+        rows = db.execute(select(BiPage.normalized_url, func.count(Backlink.id)).join(Backlink, Backlink.source_page_id == BiPage.id).join(BiDomain, BiDomain.id == Backlink.target_domain_id)
+                          .where(BiDomain.registrable_domain == mine, Backlink.current_status.in_(LIVE_STATES)).group_by(BiPage.normalized_url)).all()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return {}
+    from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415
+    return {u: int(n) for u, n in rows if not is_noise_page(u) and not is_referral_only(u)}
+
+
+def _apply_to_audit(db: Session, b: Business, rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Give each backlink of the audit what the live check just saw on its page, through the same lifecycle the crawler uses: a link found is verified (anchor, follow type and
+    whether the page it points to still loads are refreshed); a page that opens without the link moves it to "lost, pending" and to "lost" when the next check agrees; a page that
+    is gone (404 or 410) counts as the link gone; any other failure changes nothing. A page that could not be confirmed is left alone."""
+    from ..backlinks import audit, hub
+    from ..backlinks.lifecycle import FetchEvidence, LinkEvidence, apply_crawl_observation
+    from ..backlinks.models import Backlink, BiDomain, BiPage
+    from ..db import utcnow
+    out = {"backlinks": 0, "verified": 0, "lost_pending": 0, "lost": 0, "broken_target": 0, "unchanged": 0, "unmatched": 0}
+    mine = hub.own_domain(db, b.id)
+    by_url = {r["source_url"]: r for r in rows if r.get("source_url")}
+    if not mine or not by_url:
+        return out
+    variants: set[str] = set()
+    for u in by_url:
+        variants |= {u, u.rstrip("/"), u.rstrip("/") + "/"}
+    pages = {p.id: p.normalized_url for p in db.scalars(select(BiPage).where(BiPage.normalized_url.in_(variants)))}
+    if not pages:
+        return out
+    links = list(db.scalars(select(Backlink).join(BiDomain, BiDomain.id == Backlink.target_domain_id).where(Backlink.source_page_id.in_(list(pages)), BiDomain.registrable_domain == mine)))
+    now = utcnow()
+    for bl in links:
+        url = pages[bl.source_page_id]
+        r = by_url.get(url) or by_url.get(url.rstrip("/")) or by_url.get(url.rstrip("/") + "/")
+        if r is None:
+            continue
+        st = r.get("state")
+        if st == "working":
+            hit = next((x for x in (r.get("links") or []) if _norm_link(x.get("href")) == _norm_link(bl.target_url)), None)
+            if hit is None:
+                out["unmatched"] += 1
+                continue
+            ev = FetchEvidence(source_http_status=r.get("http_status") or 200, target_http_status=_target_status(hit["href"]),
+                               link=LinkEvidence(anchor_text=hit.get("anchor"), rel_attributes=list(hit.get("rel") or []), placement=hit.get("placement"), link_type=(str(hit.get("type") or "").lower() or None)))
+        elif st == "link_missing":
+            ev = FetchEvidence(source_http_status=r.get("http_status") or 200, link=None)
+        elif st == "page_error":
+            ev = FetchEvidence(source_http_status=r.get("http_status"), link=None, error_code=(r.get("error") or "")[:60] or None)
+        else:
+            out["unchanged"] += 1
+            continue
+        before = bl.current_status
+        apply_crawl_observation(db, bl, ev, now)
+        out["backlinks"] += 1
+        if bl.current_status == "LOST_PENDING":
+            out["lost_pending"] += 1
+        elif bl.current_status == "LOST_CONFIRMED":
+            out["lost"] += 1
+        elif bl.current_status == "BROKEN_TARGET":
+            out["broken_target"] += 1
+        elif ev.link is not None:
+            out["verified"] += 1
+        else:
+            out["unchanged"] += 1
+    db.flush()
+    audit.drop_health(b.id)
+    return out
+
+
+def _safe_apply(db: Session, b: Business, rows: list[dict[str, Any]]) -> dict[str, int] | None:
+    """The audit update must never make a check fail: a problem is left for the next check."""
+    try:
+        return _apply_to_audit(db, b, rows)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return None
+
+
+def _persist(db: Session, b: Business, rows: list[dict[str, Any]], tgt: dict[str, Any]) -> list[dict[str, Any]]:
+    """Save a batch of checked pages (one row per page and target) with the history of each link, and give back what was saved."""
+    for r in rows:  # does the page of yours that the link points to load? (each page is opened once an hour)
+        if r.get("state") == "working" and (r.get("link") or {}).get("href"):
+            r["target_status"] = _target_status(r["link"]["href"])
     for r in rows:  # a re-check that could not get new figures keeps the ones saved before
         old = db.scalar(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.source_url == r["source_url"], BacklinkCheck.target == tgt["label"]))
         if old is not None and _no_figures(r):
@@ -348,9 +451,144 @@ def run_check(body: CheckIn, b: Business = Depends(get_business), db: Session = 
             row.was_working, row.state, row.data, row.checks = (row.state == "working"), r["state"], r, (row.checks or 0) + 1
         db.flush()
         saved.append(_out(row))
+    return saved
+
+
+class CheckIn(BaseModel):
+    target: str | None = Field(default=None, max_length=500)
+    sources: list[str] = Field(min_length=1, max_length=60)
+
+
+@router.post("")
+def run_check(body: CheckIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if not _limit.hit(user.id):
+        raise HTTPException(429, "Too many checks: each one opens live pages. Try again in a while.")
+    target = (body.target or _own_target(b)).strip()
+    if not target:
+        raise HTTPException(422, "Enter the website the links should point to (the project has no website saved).")
+    try:
+        tgt = bc.target_of(target)
+        rows, note = bc.check_many(body.sources[: bc.MAX_SOURCES], target)
+    except bc.CheckError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    note = " ".join(x for x in (note, _score_rows(rows)) if x) or None
+    saved = _persist(db, b, rows, tgt)
+    audit_update = _safe_apply(db, b, rows)
     log(db, user.name, "backlinks_checked", b.id, count=len(saved))
     db.commit()
-    return {"rows": _with_site(db, saved), "summary": bc.summarise(saved), "note": note, "moz": bc.moz_configured(), "opr": bc.opr_configured(), "dfs": bc.dfs_configured(), "google": bc.google_configured(), "target": tgt["label"]}
+    return {"audit": audit_update, "rows": _with_site(db, saved, b), "summary": bc.summarise(saved), "note": note, "moz": bc.moz_configured(), "opr": bc.opr_configured(), "dfs": bc.dfs_configured(), "google": bc.google_configured(), "target": tgt["label"]}
+
+
+class SourceIn(BaseModel):
+    url: str = Field(min_length=8, max_length=1000)
+    html: str = Field(min_length=50, max_length=2_000_000)
+    target: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/from-html")
+def check_from_source(body: SourceIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Check a page from its source, copied from a browser: for a site that blocks automated reads. The link is looked for exactly as in a live check, the result is saved on that page's row
+    and the Backlink Audit is updated from it."""
+    target = (body.target or _own_target(b)).strip()
+    if not target:
+        raise HTTPException(422, "The project has no website saved: add it first.")
+    try:
+        tgt = bc.target_of(target)
+    except bc.CheckError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    r = bc.check_html(body.url, body.html, tgt)
+    if r["state"] == "page_error":
+        raise HTTPException(422, r.get("error") or "That page could not be read.")
+    saved = _persist(db, b, [r], tgt)
+    audit_update = _safe_apply(db, b, [r])
+    log(db, user.name, "backlinks_checked_from_source", b.id, count=1)
+    db.commit()
+    return {"audit": audit_update, "rows": _with_site(db, saved, b), "result": r["state"]}
+
+
+class ManualIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    state: str = Field(pattern="^(working|link_missing|page_error)$")
+    follow: str | None = Field(default=None, pattern="^(dofollow|nofollow|sponsored|ugc)$")
+    note: str | None = Field(default=None, max_length=300)
+
+
+def _apply_manual(db: Session, b: Business, rows: list[BacklinkCheck], state: str) -> dict[str, int]:
+    """A check done by hand (a site that refuses our checker, a link only a browser shows) is evidence as well: the backlinks on those pages are verified, or, when the person says the link
+    or the page is gone, moved to lost. A person's word is taken as a confirmed result, so a lost link is recorded twice (the lifecycle needs two absences)."""
+    from ..backlinks import audit, hub
+    from ..backlinks.lifecycle import FetchEvidence, LinkEvidence, apply_crawl_observation
+    from ..backlinks.models import Backlink, BiDomain, BiPage
+    from ..db import utcnow
+    out = {"backlinks": 0, "verified": 0, "lost": 0}
+    mine = hub.own_domain(db, b.id)
+    if not mine or not rows:
+        return out
+    by_url = {r.source_url: r for r in rows}
+    variants: set[str] = set()
+    for u in by_url:
+        variants |= {u, u.rstrip("/"), u.rstrip("/") + "/"}
+    pages = {p.id: p.normalized_url for p in db.scalars(select(BiPage).where(BiPage.normalized_url.in_(variants)))}
+    if not pages:
+        return out
+    now = utcnow()
+    for bl in db.scalars(select(Backlink).join(BiDomain, BiDomain.id == Backlink.target_domain_id).where(Backlink.source_page_id.in_(list(pages)), BiDomain.registrable_domain == mine)):
+        if state == "working":
+            ev = FetchEvidence(source_http_status=200, target_http_status=_target_status(bl.target_url),
+                               link=LinkEvidence(anchor_text=bl.anchor_text, rel_attributes=list(bl.rel_attributes or []), placement=bl.placement, link_type=bl.link_type))
+            apply_crawl_observation(db, bl, ev, now)
+            out["verified"] += 1
+        else:
+            ev = FetchEvidence(source_http_status=404 if state == "page_error" else 200, link=None)
+            apply_crawl_observation(db, bl, ev, now)
+            apply_crawl_observation(db, bl, ev, now)
+            out["lost"] += 1
+        out["backlinks"] += 1
+    db.flush()
+    audit.drop_health(b.id)
+    return out
+
+
+@router.put("/manual")
+def manual_check(body: ManualIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Record a check made by hand for one page or many: Working (the link is there), Link missing, or Page broken. It replaces what the automatic check saw and updates the Backlink Audit."""
+    rows = list(db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.id.in_(body.ids))))
+    if not rows:
+        raise HTTPException(404, "None of those pages is in the list.")
+    now = datetime.now(timezone.utc).isoformat()
+    for row in rows:
+        d = dict(row.data or {})
+        hist = list(d.get("history") or [])
+        hist.append({"at": now, "state": body.state, "follow": body.follow or d.get("follow"), "links": len(d.get("links") or []), "http": d.get("http_status"), "manual": True})
+        d.update(state=body.state, manual=True, manual_note=(body.note or "").strip() or None, checked_at=now, history=hist[-30:])
+        if body.state == "working":
+            d["error"] = None
+            if body.follow:
+                d["follow"] = body.follow
+        else:
+            d["error"] = "Marked by hand: " + ("the link is not on the page." if body.state == "link_missing" else "the page is broken.")
+        row.was_working, row.state, row.data, row.checks = (row.state == "working"), body.state, d, (row.checks or 0) + 1
+    audit_update = None
+    try:
+        audit_update = _apply_manual(db, b, rows, body.state)
+    except Exception:  # noqa: BLE001 - the saved result must not be lost over the audit update
+        db.rollback()
+        return manual_check_retry(body, b, db, user)
+    log(db, user.name, "backlinks_checked_by_hand", b.id, count=len(rows), state=body.state)
+    db.commit()
+    return {"updated": len(rows), "state": body.state, "audit": audit_update, "rows": _with_site(db, [_out(r) for r in rows], b)}
+
+
+def manual_check_retry(body: ManualIn, b: Business, db: Session, user: User):
+    """The audit update failed: keep the hand check itself."""
+    rows = list(db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.id.in_(body.ids))))
+    now = datetime.now(timezone.utc).isoformat()
+    for row in rows:
+        d = dict(row.data or {})
+        d.update(state=body.state, manual=True, manual_note=(body.note or "").strip() or None, checked_at=now)
+        row.was_working, row.state, row.data = (row.state == "working"), body.state, d
+    db.commit()
+    return {"updated": len(rows), "state": body.state, "audit": None, "rows": _with_site(db, [_out(r) for r in rows], b)}
 
 
 @router.delete("/{check_id}", status_code=204)
@@ -360,3 +598,233 @@ def delete_check(check_id: int, b: Business = Depends(get_business), db: Session
         raise HTTPException(404, "Check not found")
     db.delete(r)
     db.commit()
+
+
+# ---------------------------------------------------------------------------------------------------------------------- check every backlink
+_ALL: dict[int, dict[str, Any]] = {}  # per project: the whole check running in the background (or the last one)
+ALL_CAP = 3000  # pages one whole check will open
+BATCH = 10  # small batches: the progress moves often and each row updates soon
+
+
+def _all_view(j: dict[str, Any] | None) -> dict[str, Any]:
+    j = j or {}
+    return {"running": bool(j.get("running")), "total": j.get("total", 0), "done": j.get("done", 0), "working": j.get("working", 0), "missing": j.get("missing", 0), "errors": j.get("errors", 0),
+            "unconfirmed": j.get("unconfirmed", 0), "started_at": j.get("started_at"), "finished_at": j.get("finished_at"), "note": j.get("note"), "error": j.get("error"), "cancelled": bool(j.get("cancelled")), "audit": j.get("audit"), "current": j.get("current", [])}
+
+
+def _every_page(db: Session, b: Business) -> list[str]:
+    """Every page our crawler found linking to the project (live links), then the pages saved from earlier checks."""
+    from ..backlinks.lifecycle import LIVE_STATES
+    from ..backlinks.models import Backlink, BiDomain, BiPage
+    from ..backlinks import hub
+    mine = hub.own_domain(db, b.id)
+    urls: list[str] = []
+    if mine:
+        try:
+            urls = [u for (u,) in db.execute(select(BiPage.normalized_url).join(Backlink, Backlink.source_page_id == BiPage.id).join(BiDomain, BiDomain.id == Backlink.target_domain_id)
+                                              .where(BiDomain.registrable_domain == mine, Backlink.current_status.in_(LIVE_STATES)).group_by(BiPage.normalized_url).limit(ALL_CAP)).all()]
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    urls += [r.source_url for r in db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id).limit(ALL_CAP))]
+    from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415 - Google share / post links and directory or submission pages are not backlinks, so they are not opened
+    return list(dict.fromkeys(u for u in urls if u and not is_noise_page(u) and not is_referral_only(u)))[:ALL_CAP]
+
+
+@router.get("/scope")
+def scope(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Everything that can be checked, in one read: every page that links to the site (with its referring domain, how many backlinks it carries, when the first one was found) and when and
+    how it was last checked. The page picks from it by single link, by referring domain, by period or by last result, so nothing is asked of the server again for each choice."""
+    from sqlalchemy.orm import aliased
+    from ..backlinks import hub
+    from ..backlinks.lifecycle import LIVE_STATES
+    from ..backlinks.models import Backlink, BiDomain, BiPage
+    from ..backlinks.urls import is_noise_page, is_referral_only
+    mine = hub.own_domain(db, b.id)
+    pages: dict[str, dict[str, Any]] = {}
+    if mine:
+        SD, TD = aliased(BiDomain), aliased(BiDomain)
+        try:
+            found = db.execute(select(BiPage.normalized_url, SD.registrable_domain, func.count(Backlink.id), func.min(Backlink.first_seen_at), func.max(Backlink.last_seen_at))
+                               .join(Backlink, Backlink.source_page_id == BiPage.id).join(SD, SD.id == Backlink.source_domain_id).join(TD, TD.id == Backlink.target_domain_id)
+                               .where(TD.registrable_domain == mine, Backlink.current_status.in_(LIVE_STATES)).group_by(BiPage.normalized_url, SD.registrable_domain)).all()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            found = []
+        for url, dom, n, first, last in found:
+            if is_noise_page(url) or is_referral_only(url):
+                continue
+            pages[url] = {"url": url, "domain": dom, "links": int(n), "first_seen": first.isoformat() if first else None, "last_seen": last.isoformat() if last else None, "checked_at": None, "state": None, "lost": False}
+    for url, state, at, was in db.execute(select(BacklinkCheck.source_url, BacklinkCheck.state, BacklinkCheck.updated_at, BacklinkCheck.was_working).where(BacklinkCheck.business_id == b.id).limit(5000)):
+        if is_noise_page(url) or is_referral_only(url):
+            continue
+        key = url if url in pages else (url.rstrip("/") if url.rstrip("/") in pages else (url.rstrip("/") + "/" if url.rstrip("/") + "/" in pages else url))
+        row = pages.setdefault(key, {"url": url, "domain": _site_of(url), "links": 0, "first_seen": None, "last_seen": None, "checked_at": None, "state": None, "lost": False})
+        row["checked_at"], row["state"], row["lost"] = (at.isoformat() if at else None), state, bool(was and state != "working")
+    items = sorted(pages.values(), key=lambda x: (-x["links"], x["url"]))[:5000]
+    doms: dict[str, dict[str, Any]] = {}
+    for x in items:
+        d = doms.setdefault(x["domain"], {"domain": x["domain"], "pages": 0, "links": 0, "checked": 0, "working": 0, "broken": 0, "first_seen": None, "checked_at": None})
+        d["pages"] += 1
+        d["links"] += x["links"]
+        d["checked"] += 1 if x["state"] else 0
+        d["working"] += 1 if x["state"] == "working" else 0
+        d["broken"] += 1 if (x["state"] in ("link_missing", "page_error") or x["lost"]) else 0
+        if x["first_seen"] and (d["first_seen"] is None or x["first_seen"] < d["first_seen"]):
+            d["first_seen"] = x["first_seen"]
+        if x["checked_at"] and (d["checked_at"] is None or x["checked_at"] > d["checked_at"]):
+            d["checked_at"] = x["checked_at"]
+    return {"pages": items, "domains": sorted(doms.values(), key=lambda d: (-d["links"], d["domain"])), "total_pages": len(items), "total_links": sum(x["links"] for x in items), "limit": bc.MAX_SOURCES}
+
+
+# ---------------------------------------------------------------------------------------------------------------------- the toxicity of the linking sites
+_TOX: dict[int, dict[str, Any]] = {}  # per project: the judging running in the background (or the last one)
+
+
+def _tox_view(j: dict[str, Any] | None) -> dict[str, Any]:
+    j = j or {}
+    return {"running": bool(j.get("running")), "total": j.get("total", 0), "done": j.get("done", 0), "error": j.get("error")}
+
+
+def _start_toxicity(business_id: int) -> dict[str, Any]:
+    """Judge every linking site that has no toxicity reading yet (the Backlink Audit's reading: relevance to the business, spam signals, Moz's spam score), fifteen at a time, in the background."""
+    from ..backlinks import audit, hub, quality
+    from ..db import SessionLocal
+    cur = _TOX.get(business_id)
+    if cur and cur.get("running"):
+        return _tox_view(cur)
+    with SessionLocal() as db:
+        b = db.get(Business, business_id)
+        mine = hub.own_domain(db, business_id) if b else None
+        todo = quality.unscored_domains(db, business_id, mine, 2000) if mine else []
+    if not todo:
+        return _tox_view({"running": False, "total": 0, "done": 0})
+    job = {"running": True, "total": len(todo), "done": 0, "error": None}
+    _TOX[business_id] = job
+
+    def work() -> None:
+        try:
+            for k in range(0, len(todo), quality.BATCH):
+                with SessionLocal() as s2:
+                    biz = s2.get(Business, business_id)
+                    try:
+                        quality.score_domains(s2, biz, mine, todo[k:k + quality.BATCH])
+                    except Exception as exc:  # noqa: BLE001 - one batch must not stop the rest
+                        s2.rollback()
+                        job["error"] = f"Some sites could not be judged ({str(exc)[:100]})."
+                job["done"] = min(len(todo), k + quality.BATCH)
+            with SessionLocal() as s3:
+                audit.drop_health(business_id)
+        finally:
+            job["running"] = False
+    from ..services.durable import spawn  # noqa: PLC0415
+    spawn(work, name=f"link-toxicity-{business_id}")
+    return _tox_view(job)
+
+
+@router.post("/toxicity")
+def judge_toxicity(b: Business = Depends(get_business), user: User = Depends(current_user)):
+    """Find the toxicity of the linking sites that have none yet."""
+    return _start_toxicity(b.id)
+
+
+@router.get("/toxicity/status")
+def toxicity_status(b: Business = Depends(get_business)):
+    return _tox_view(_TOX.get(b.id))
+
+
+class RunAllIn(BaseModel):
+    sources: list[str] | None = Field(default=None, max_length=3000)  # only these pages (a bulk check of the ones ticked); omitted = every page we know of
+
+
+@router.post("/run-all")
+def run_all(body: RunAllIn | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Check every backlink page we know of, in batches, in the background: each batch is saved as it finishes, so the list fills up while it runs."""
+    cur = _ALL.get(b.id)
+    if cur and cur.get("running"):
+        return {"started": False, **_all_view(cur)}
+    if not _limit.hit(user.id):
+        raise HTTPException(429, "Too many checks: each one opens live pages. Try again in a while.")
+    target = _own_target(b).strip()
+    if not target:
+        raise HTTPException(422, "The project has no website saved: add it first.")
+    try:
+        tgt = bc.target_of(target)
+    except bc.CheckError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if body and body.sources:
+        from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415
+        urls = list(dict.fromkeys(u.strip() for u in body.sources if u and u.strip() and not is_noise_page(u) and not is_referral_only(u)))[:ALL_CAP]
+    else:
+        urls = _every_page(db, b)
+    if not urls:
+        raise HTTPException(422, "No page is known yet: our crawler has not found links to your website, and nothing is saved. Paste pages above, or wait for the crawler.")
+    job = {"running": True, "total": len(urls), "done": 0, "working": 0, "missing": 0, "errors": 0, "unconfirmed": 0, "started_at": datetime.now(timezone.utc).isoformat(), "finished_at": None, "note": None, "error": None, "cancelled": False,
+           "audit": {"backlinks": 0, "verified": 0, "lost_pending": 0, "lost": 0, "broken_target": 0, "unchanged": 0, "unmatched": 0}}
+    _ALL[b.id] = job
+    biz_id, user_name = b.id, user.name
+
+    def work() -> None:
+        from ..db import SessionLocal
+        try:
+            for i in range(0, len(urls), BATCH):
+                if job.get("cancelled"):
+                    break
+                chunk = urls[i:i + BATCH]
+                job["current"] = chunk  # the pages being opened right now
+                s2 = SessionLocal()
+                try:
+                    biz = s2.get(Business, biz_id)
+                    try:
+                        rows, note = bc.check_many(chunk, target)
+                    except bc.CheckError as exc:
+                        job["note"] = str(exc)
+                        continue
+                    job["note"] = note or job["note"]
+                    saved = _persist(s2, biz, rows, tgt)
+                    upd = _safe_apply(s2, biz, rows)
+                    s2.commit()
+                    for k, v in (upd or {}).items():
+                        job["audit"][k] = job["audit"].get(k, 0) + v
+                    sm = bc.summarise(saved)
+                    job["working"] += sm["working"]; job["missing"] += sm["missing"]; job["errors"] += sm["errors"]; job["unconfirmed"] += sm["unconfirmed"]
+                except Exception as exc:  # noqa: BLE001 - one bad batch must not stop the rest
+                    s2.rollback()
+                    job["errors"] += len(chunk)
+                    job["note"] = f"A batch could not be checked ({str(exc)[:120]})."
+                finally:
+                    s2.close()
+                    job["done"] = min(job["total"], i + len(chunk))
+            s3 = SessionLocal()
+            try:
+                biz = s3.get(Business, biz_id)
+                log(s3, user_name, "backlinks_checked", biz_id, count=job["done"])
+                s3.commit()
+            finally:
+                s3.close()
+        except Exception as exc:  # noqa: BLE001
+            job["error"] = str(exc)[:300]
+        finally:
+            job["running"] = False
+            job["current"] = []
+            job["finished_at"] = datetime.now(timezone.utc).isoformat()
+            if not job.get("cancelled"):
+                try:
+                    _start_toxicity(biz_id)  # the sites that were just checked get their toxicity reading
+                except Exception:  # noqa: BLE001
+                    pass
+    from ..services.durable import spawn  # noqa: PLC0415
+    spawn(work, name=f"backlink-check-all-{biz_id}")
+    return {"started": True, **_all_view(job)}
+
+
+@router.get("/run-all/status")
+def run_all_status(b: Business = Depends(get_business)):
+    return _all_view(_ALL.get(b.id))
+
+
+@router.post("/run-all/cancel")
+def run_all_cancel(b: Business = Depends(get_business)):
+    j = _ALL.get(b.id)
+    if j and j.get("running"):
+        j["cancelled"] = True
+    return _all_view(j)

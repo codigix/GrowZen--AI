@@ -40,6 +40,61 @@ def traffic(b: Business = Depends(get_business), db: Session = Depends(get_db)) 
     return backlink_overview.traffic(db, b)
 
 
+@router.get("/traffic/ga4")
+def traffic_ga4(b: Business = Depends(get_business), db: Session = Depends(get_db), user=Depends(current_user)) -> dict:
+    """The visits that really came from other websites (Google Analytics 4, channel Referral) in the last 28 days and the 28 before, with the sites they came from.
+    {state: "not_connected", message} when the project's Analytics is not connected yet: the page then keeps the Similarweb estimate."""
+    from datetime import date, timedelta  # noqa: PLC0415
+
+    from .. import access  # noqa: PLC0415
+    from ..services import ga4, provider_cache  # noqa: PLC0415
+    try:
+        props = access.ga4_properties(db, user, b)
+    except HTTPException as exc:
+        return {"state": "not_connected", "message": str(exc.detail if isinstance(exc.detail, str) else (exc.detail or {}).get("message") or "Connect Google Analytics for this project.")}
+    except Exception as exc:  # noqa: BLE001
+        return {"state": "not_connected", "message": f"Google Analytics could not be read ({str(exc)[:100]})."}
+    if not props:
+        return {"state": "not_connected", "message": "No Google Analytics property measures this website yet."}
+    prop = props[0]["property"]
+    end = date.today() - timedelta(days=1)
+    key = f"{prop}:{end}"
+    kept = provider_cache.get("bl_ga4_referrals2", key, 0.05)
+    if kept is not None:
+        return kept
+    # The same rows as Analytics' Source / medium report with medium "referral": a visit that came by a link on another website. That includes links on LinkedIn, Tumblr or Facebook
+    # (Analytics files those under the Social channel, so the Referral channel alone would miss them). Search engines that Analytics also marks as referral (search.google.com,
+    # duckduckgo.com...) and the site's own address are not backlinks and are left out.
+    import re  # noqa: PLC0415
+    own = hub.own_domain(db, b.id) or ""
+    not_links = r"(^|\.)(google|bing|duckduckgo|yahoo|baidu|yandex|ecosia|brave|ask|startpage|qwant|naver|seznam)\." + (r"|(^|\.)" + re.escape(own) + "$" if own else "")
+    referral = {"andGroup": {"expressions": [
+        {"filter": {"fieldName": "sessionMedium", "stringFilter": {"matchType": "EXACT", "value": "referral"}}},
+        {"notExpression": {"filter": {"fieldName": "sessionSource", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": not_links, "caseSensitive": False}}}}]}}
+
+    def q(start, stop, dims=None, filt=None, limit=10):
+        body = ga4._body(start, stop, ["sessions", "totalUsers"], dims, limit, "sessions")
+        if filt:
+            body["dimensionFilter"] = filt
+        return ga4.Ga4(b.connection).run(prop, body)
+    try:
+        now_s, now_e = end - timedelta(days=27), end
+        prev_s, prev_e = end - timedelta(days=55), end - timedelta(days=28)
+        cur, prev = q(now_s, now_e, None, referral, 1), q(prev_s, prev_e, None, referral, 1)
+        allv = q(now_s, now_e, None, None, 1)
+        src = q(now_s, now_e, ["sessionSource"], referral, 10)
+    except ga4.Ga4Error as exc:
+        return {"state": "error", "message": str(exc)}
+    n, p = (cur[0] if cur else {}), (prev[0] if prev else {})
+    sessions, before = int(n.get("sessions", 0)), int(p.get("sessions", 0))
+    total = int((allv[0] if allv else {}).get("sessions", 0))
+    out = {"state": "ok", "property": props[0].get("name"), "days": 28, "sessions": sessions, "users": int(n.get("totalUsers", 0)), "previous": before,
+           "change": round(100 * (sessions - before) / before, 1) if before else None, "total_sessions": total, "share": round(100 * sessions / total, 1) if total else None,
+           "sources": [{"source": r.get("sessionSource"), "sessions": int(r.get("sessions", 0))} for r in src]}
+    provider_cache.put("bl_ga4_referrals2", key, out)
+    return out
+
+
 class CompareIn(BaseModel):
     domains: list[str] = Field(min_length=1, max_length=4)
 
@@ -109,7 +164,7 @@ def domains_series(b: Business = Depends(get_business), db: Session = Depends(ge
 
 @router.get("/domains")
 def domains(b: Business = Depends(get_business), db: Session = Depends(get_db), sort: str = Query("links", pattern="^(links|da|domain|risk|recent)$"), q: str = Query("", max_length=200),
-            verdict: str = Query("", pattern="^(|useful|neutral|risky|unscored)$"), limit: int = Query(100, ge=1, le=300), offset: int = Query(0, ge=0)) -> dict:
+            verdict: str = Query("", pattern="^(|useful|neutral|risky|unscored)$"), limit: int = Query(100, ge=1, le=3000), offset: int = Query(0, ge=0)) -> dict:
     return hub.domains(db, b, sort=sort, q=q, verdict=verdict, limit=limit, offset=offset)
 
 
@@ -164,7 +219,14 @@ class ImportIn(BaseModel):
 def audit_import(body: ImportIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """Add backlinks found by another tool (read from a CSV on the page) to the audit."""
     from . import audit as backlink_audit
-    return backlink_audit.import_links(db, b, [x.model_dump() for x in body.rows])
+    return backlink_audit.start_import(db, b, [x.model_dump() for x in body.rows])
+
+
+@router.get("/audit/import/status")
+def audit_import_status(b: Business = Depends(get_business)) -> dict:
+    """How far a long import has got."""
+    from . import audit as backlink_audit
+    return backlink_audit.import_view(backlink_audit._IMPORTS.get(b.id))
 
 
 class ThemesIn(BaseModel):
@@ -274,6 +336,8 @@ def set_status(body: StatusIn, b: Business = Depends(get_business), db: Session 
 
 class ContactsIn(BaseModel):
     domain: str = Field(min_length=4, max_length=255)
+    refresh: bool = False  # search the site again even if its addresses are already kept
+    cached_only: bool = False  # only return what is kept, never search
 
 
 class SendIn(BaseModel):
@@ -357,12 +421,28 @@ def outreach_search_ideas(b: Business = Depends(get_business), db: Session = Dep
 
 
 @router.post("/outreach/contacts")
-def outreach_contacts(body: ContactsIn, b: Business = Depends(get_business)) -> dict:
-    """The public email addresses a website publishes (its contact and about pages)."""
+def outreach_contacts(body: ContactsIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The public email addresses a website publishes (its contact and about pages). Found once, kept for the project, and shown again without searching."""
+    from sqlalchemy import select  # noqa: PLC0415
+    from ..models import KeywordReport  # noqa: PLC0415
+    domain = body.domain.lower().strip().removeprefix("www.")
+    kept = db.scalar(select(KeywordReport).where(KeywordReport.business_id == b.id, KeywordReport.kind == "contacts", KeywordReport.keyword == domain, KeywordReport.country == "", KeywordReport.places == ""))
+    if kept and not body.refresh and (kept.payload or {}).get("contacts"):
+        return {**kept.payload, "kept": True, "found_at": kept.fetched_at.isoformat() if kept.fetched_at else None}
+    if body.cached_only:
+        return {"domain": domain, "contacts": [], "kept": False, "pages_read": 0, "note": ""}
     try:
-        return pitch.find_contacts(body.domain)
+        got = pitch.find_contacts(body.domain)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if got.get("contacts"):  # only a real find is kept: an empty answer is searched again next time
+        from ..db import utcnow  # noqa: PLC0415
+        if kept:
+            kept.payload, kept.fetched_at = got, utcnow()
+        else:
+            db.add(KeywordReport(business_id=b.id, kind="contacts", keyword=domain, country="", places="", payload=got, fetched_at=utcnow()))
+        db.commit()
+    return {**got, "kept": False}
 
 
 @router.post("/outreach/send")

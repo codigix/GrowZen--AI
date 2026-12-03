@@ -17,6 +17,15 @@ from ..deps import get_business
 from ..db import utcnow
 from ..models import Post, Review, GeoPrompt, GeoResult, Lead, PageXRayRun, SearchSnapshot, Article, Audit, BacklinkCheck, Business, Competitor, CompetitorKeyword, IndexPage, Keyword, KeywordCandidate, WorkItem
 
+import threading
+import time
+
+_lock = threading.Lock()
+_warming: set[int] = set()  # projects whose Backlink Audit reading is being worked out
+_KEPT: dict[int, tuple[float, dict[str, Any]]] = {}  # project -> (when it was worked out, the answer)
+FRESH, STALE = 60.0, 1800.0  # seconds an answer is used as it is, and how long an old one may still be shown while a new one is worked out
+_refreshing: set[int] = set()
+
 router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
 
 
@@ -50,9 +59,40 @@ def _indexing(db: Session, b: Business) -> dict[str, Any] | None:
     return {"tone": "good", "label": "OK", "tip": f"All {total - unchecked} checked pages can be found in Google."}
 
 
-def _backlink_audit(db: Session, b: Business) -> dict[str, Any] | None:
+def _kept_health(db: Session, b: Business) -> dict[str, Any] | None:
+    """The Backlink Audit's reading, only if it is already kept (a day at most). Working it out costs a whole audit, so when it is missing it is started in the background and the
+    sidebar simply shows nothing for those pages this time."""
+    import threading
     from ..backlinks import audit
-    h = audit.health(db, b)
+    from ..services import provider_cache
+    kept = provider_cache.get(audit.HEALTH_KIND, str(b.id), 1.0)
+    if kept is not None and not kept.get("stale"):
+        return {k: v for k, v in kept.items() if k != "saved_at"}
+    with _lock:
+        if b.id in _warming:
+            return None
+        _warming.add(b.id)
+
+    def warm(bid: int = b.id) -> None:
+        from ..db import SessionLocal
+        try:
+            with SessionLocal() as s2:
+                biz = s2.get(Business, bid)
+                if biz is not None:
+                    audit.health(s2, biz)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            with _lock:
+                _warming.discard(bid)
+    threading.Thread(target=warm, daemon=True, name=f"audit-health-{b.id}").start()
+    return None
+
+
+def _backlink_audit(db: Session, b: Business) -> dict[str, Any] | None:
+    h = _kept_health(db, b)
+    if not h:
+        return None
     risk = h.get("risk")
     if not risk:
         return None
@@ -172,17 +212,17 @@ def _checker(db: Session, b: Business) -> dict[str, Any] | None:
 
 
 def _backlinks(db: Session, b: Business) -> dict[str, Any] | None:
-    from ..backlinks import audit
-    h = audit.health(db, b)
+    h = _kept_health(db, b)
+    if not h:
+        return None
     if not h.get("risk") and not h.get("links"):
         return {"tone": "warn", "label": "No links yet", "tip": "Our crawler has not found backlinks for this site yet."}
     return {"tone": "good", "label": f"{h.get('links', 0)} links", "tip": f"{h.get('links', 0)} live backlinks from {h.get('domains', 0)} sites."}
 
 
 def _domains(db: Session, b: Business) -> dict[str, Any] | None:
-    from ..backlinks import audit
-    h = audit.health(db, b)
-    n = h.get("domains")
+    h = _kept_health(db, b)
+    n = (h or {}).get("domains")
     return None if n is None else {"tone": "good" if n else "warn", "label": f"{n} sites", "tip": f"{n} sites link to you."}
 
 
@@ -284,14 +324,90 @@ READERS = {
 }
 
 
+def _crawler_sync(db: Session, b: Business):
+    from ..models import BiBotConfig  # noqa: PLC0415
+    return db.scalar(select(BiBotConfig.last_run_at).where(BiBotConfig.business_id == b.id))
+
+
+def _audit_at(kind: str):
+    return lambda db, b: db.scalar(select(func.max(func.coalesce(Audit.finished_at, Audit.created_at))).where(Audit.business_id == b.id, Audit.kind == kind, Audit.status == "done"))
+
+
+# When each page's figures were last read, so the page heading can say "Updated <date>". A page not listed here shows no date (nothing is guessed).
+STAMPS = {
+    "/website-audit": _audit_at("website"), "/on-page-seo": _audit_at("onpage"), "/gmb-profile/gmb-audit": _audit_at("gbp"), "/off-page-seo/citations": _audit_at("citations"),
+    "/page-indexing": lambda db, b: db.scalar(select(func.max(IndexPage.g_checked_at)).where(IndexPage.business_id == b.id)),
+    "/backlinks/overview": _crawler_sync, "/backlinks/domains": _crawler_sync, "/backlink-audit": _crawler_sync,
+    "/backlink-checker": lambda db, b: db.scalar(select(func.max(BacklinkCheck.updated_at)).where(BacklinkCheck.business_id == b.id)),
+    "/page-xray": lambda db, b: db.scalar(select(func.max(PageXRayRun.created_at)).where(PageXRayRun.business_id == b.id)),
+    "/gmb-profile/aeo": lambda db, b: db.scalar(select(func.max(PageXRayRun.created_at)).where(PageXRayRun.business_id == b.id)),
+    "/gmb-profile/geo": lambda db, b: db.scalar(select(func.max(PageXRayRun.created_at)).where(PageXRayRun.business_id == b.id)),
+    "/search-insights": lambda db, b: db.scalar(select(func.max(SearchSnapshot.fetched_at)).where(SearchSnapshot.business_id == b.id)),
+    "/keyword-management/status": lambda db, b: db.scalar(select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id)),
+    "/rank-tracking/landscape": lambda db, b: db.scalar(select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id)),
+    "/ai-content-generation/blog": lambda db, b: db.scalar(select(func.max(Article.updated_at)).where(Article.business_id == b.id)),
+    "/geo-optimization": lambda db, b: db.scalar(select(func.max(GeoResult.created_at)).where(GeoResult.business_id == b.id)),
+    "/reviews": lambda db, b: db.scalar(select(func.max(Review.updated_at)).where(Review.business_id == b.id)),
+    "/google-posts": lambda db, b: db.scalar(select(func.max(Post.published_at)).where(Post.business_id == b.id)),
+    "/leads": lambda db, b: db.scalar(select(func.max(Lead.created_at)).where(Lead.business_id == b.id)),
+}
+
+
+def _compute(business_id: int) -> dict[str, Any]:
+    """Every reading, side by side (each in its own database session): the pages answer together instead of one after another."""
+    from ..services import parallel_db
+
+    def reader(path: str, read):
+        def job(db: Session):
+            try:
+                b = db.get(Business, business_id)
+                out = read(db, b) if b is not None else None
+                st = STAMPS.get(path)
+                if out and b is not None and st:
+                    try:
+                        at = st(db, b)
+                        if at:
+                            out = {**out, "updated": at.isoformat()}
+                    except Exception:  # noqa: BLE001 - no date is better than a failed reading
+                        db.rollback()
+                return out
+            except Exception:  # noqa: BLE001 - one page's reading must never hide the others
+                db.rollback()
+                return None
+        return job
+    paths = list(READERS)
+    got = parallel_db.read([(reader(p, READERS[p]), "call") for p in paths])
+    return {"items": {p: g for p, g in zip(paths, got) if g}}
+
+
+def _refresh(business_id: int) -> None:
+    try:
+        out = _compute(business_id)
+        with _lock:
+            _KEPT[business_id] = (time.monotonic(), out)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        with _lock:
+            _refreshing.discard(business_id)
+
+
 @router.get("")
-def sidebar_health(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for path, read in READERS.items():
-        try:
-            got = read(db, b)
-        except Exception:  # noqa: BLE001 - one page's reading must never hide the others
-            got = None
-        if got:
-            out[path] = got
-    return {"items": out}
+def sidebar_health(b: Business = Depends(get_business)) -> dict[str, Any]:
+    """Answered from the last reading (a minute old at most, or half an hour old while a new one is worked out behind it): the sidebar asks on every page."""
+    now = time.monotonic()
+    with _lock:
+        hit = _KEPT.get(b.id)
+    if hit and now - hit[0] < FRESH:
+        return hit[1]
+    if hit and now - hit[0] < STALE:
+        with _lock:
+            start = b.id not in _refreshing
+            _refreshing.add(b.id)
+        if start:
+            threading.Thread(target=_refresh, args=(b.id,), daemon=True, name=f"sidebar-health-{b.id}").start()
+        return hit[1]
+    out = _compute(b.id)
+    with _lock:
+        _KEPT[b.id] = (now, out)
+    return out

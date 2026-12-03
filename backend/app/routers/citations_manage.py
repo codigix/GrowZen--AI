@@ -63,6 +63,8 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
                 if m.get("found"):
                     row["found"] = m["found"]
         rows.append(row)
+    for r in rows:
+        r["issues"] = _issues(r)
     listed = sum(1 for r in rows if r["status"] == "listed")
     verified = sum(1 for r in rows if r["status"] == "listed" and r["confidence"] == "verified")
     return {
@@ -74,6 +76,25 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         "finished_at": audit.finished_at.isoformat() if audit and audit.finished_at else None,
         "data_source": audit.data_source if audit else None,
     }
+
+
+def _issues(r: dict[str, Any]) -> list[str]:
+    """What is wrong with a listing, in the words of a listing report: Not Present, Wrong Phone Number, No Phone Number, Wrong Address, Unknown."""
+    f = r.get("found") or {}
+    if r["status"] == "listed" and r["confidence"] != "unchecked" and f.get("address_ok") is not False:
+        return []
+    if r["status"] == "missing":
+        return ["Not Present"] if r["confidence"] in ("not_found", "verified") or not r.get("url") else ["Not found on the page"]
+    if r["status"] == "pending":
+        return ["Pending"]
+    out = []
+    if r["status"] == "inconsistent":
+        out.append("Wrong Phone Number" if f.get("phone") else "No Phone Number")
+    if f.get("address_ok") is False:
+        out.append("Wrong Address")
+    if not out:
+        out.append("Unknown")
+    return out
 
 
 def _key(b: Business, key: str) -> str:
@@ -146,6 +167,34 @@ def verify_listing(key: str, b: Business = Depends(get_business), db: Session = 
     log(db, user.name, "citation_verified", b.id, site=key, status=result["status"])
     db.commit()
     return {"status": result["status"], "found": result["found"], "note": result["note"]}
+
+
+@router.post("/scan")
+def scan_all(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Open every saved listing link and compare it with the profile (name, phone, address). Listings without a link cannot be opened: they stay as they are."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    others = site_guard.sibling_hosts(db, b)
+    todo = [(k, e["url"]) for k, e in (b.citation_listings or {}).items() if e.get("url")][:40]
+
+    def one(item):
+        try:
+            return item[0], item[1], sites.check_listing(b, item[1], others=others)
+        except Exception as exc:  # noqa: BLE001 - one unreachable page must not stop the scan
+            return item[0], item[1], {"status": None, "error": str(exc)[:120]}
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        results = list(ex.map(one, todo))
+    checked = failed = 0
+    for key, url, res in results:
+        if res.get("status") is None:
+            failed += 1
+            continue
+        entry = dict((b.citation_listings or {}).get(key) or {})
+        entry |= {"status": res["status"], "found": res["found"], "note": res["note"], "checked_at": _now(), "verified_url": url}
+        _save(db, b, key, entry)
+        checked += 1
+    log(db, user.name, "citation_scan", b.id, checked=checked)
+    db.commit()
+    return {"checked": checked, "failed": failed, "skipped": len(b.citation_listings or {}) - len(todo) if len(b.citation_listings or {}) > len(todo) else 0}
 
 
 @router.delete("/listings/{key}", status_code=204)

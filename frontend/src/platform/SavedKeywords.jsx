@@ -46,6 +46,18 @@ function Body({ b }) {
   const [checking, setChecking] = useState(false);
   const [checkNote, setCheckNote] = useState('');
   const auto = useRef(false);
+  // Keywords with no difficulty yet (added without one): it is read now from the real Google results, kept for the project, and the list reloads with it. Once per keyword and visit.
+  const kdTried = useRef(new Set());
+  useEffect(() => {
+    const need = all.filter(x => x.kd == null && !kdTried.current.has(x.keyword)).slice(0, 10).map(x => x.keyword);
+    if (!need.length) return undefined;
+    need.forEach(k => kdTried.current.add(k));
+    let alive = true;
+    api(`/businesses/${b.id}/seo/keyword-difficulty/batch`, { method: 'POST', body: { keywords: need }, timeout: 240000 })
+      .then(res => { if (alive && (res?.results || []).some(x => x.score != null)) r.reload(true); })
+      .catch(() => { /* the difficulty stays empty; the next visit tries again */ });
+    return () => { alive = false; };
+  }, [all.length, r.data]); // eslint-disable-line react-hooks/exhaustive-deps
   // Track one keyword: read its position on Google now (Search Console) and keep it in position tracking
   const track = (x) => { setMenu(null); navigate(`/rank-tracking/landscape?kw=${encodeURIComponent(x.keyword)}`); };
   const lastChecked = all.map(x => x.checked).filter(Boolean).sort().pop();
@@ -114,7 +126,7 @@ function Body({ b }) {
               {pager.rows.map(x => (
                 <tr key={x.id} data-just-added={fresh.has(x.keyword) ? '1' : undefined} className={sel.has(x.id) ? 'bg-indigo-50/50' : fresh.has(x.keyword) ? 'bg-emerald-50/50' : 'hover:bg-slate-50/60'}>
                   <td className="pl-4 py-3"><input type="checkbox" aria-label={`Select ${x.keyword}`} checked={sel.has(x.id)} onChange={() => toggle(x.id)} className="accent-indigo-600" /></td>
-                  <td className="px-3 py-3 max-w-[300px]">
+                  <td className="p-2 ">
                     <Link to={`/keyword-management/magic?q=${encodeURIComponent(x.keyword)}`} className="font-medium text-blue-700 hover:underline" title="Open this keyword in the Keyword Magic Tool">{x.keyword}</Link>
                     <div className="mt-0.5 flex flex-wrap gap-1.5">{x.role && <span className={`px-1.5 rounded text-11 font-semibold ${x.role === 'primary' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>{x.role === 'primary' ? 'Primary' : 'Secondary'}</span>}{x.priority === 'High' && <span className="px-1.5 rounded text-11 font-semibold bg-rose-50 text-rose-700">High priority</span>}{x.topic && <span className="text-11 text-slate-400 self-center capitalize">{x.topic}</span>}</div>
                   </td>

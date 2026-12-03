@@ -37,11 +37,11 @@ export function parseCsv(text) {
 }
 
 const ALIASES = {
-  source_url: ['source url', 'source', 'source page', 'source page url', 'referring page', 'referring page url', 'referring url', 'page url', 'from', 'url from', 'backlink', 'linking page', 'linking url'],
+  source_url: ['source url', 'source', 'source page', 'source page url', 'referring page', 'referring page url', 'referring url', 'page url', 'from', 'url from', 'backlink', 'backlink url', 'linking page', 'linking url'],
   target_url: ['target url', 'target', 'target page', 'target page url', 'destination', 'destination url', 'link url', 'to', 'url to', 'linked url'],
   anchor: ['anchor', 'anchor text', 'link text', 'text', 'anchor_text'],
   rel: ['rel', 'attribute', 'link attribute', 'nofollow', 'follow', 'link type'],
-  first_seen: ['first seen', 'first_seen', 'first found', 'found', 'date', 'discovered']
+  first_seen: ['first seen', 'first_seen', 'first found', 'found', 'date', 'activity date', 'discovered']
 };
 const norm = (h) => String(h || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
 
@@ -67,22 +67,24 @@ export function linksFromCsv(text, defaultTarget = '') {
   if (header) at = idx;
   else if (hasHeaderRow) {
     const src = find(LOG_SOURCE), dst = find(LOG_TARGET);
-    if (src >= 0 && (dst >= 0 || defaultTarget)) { header = true; log = true; at = { ...idx, source_url: src, target_url: dst }; }
+    if (src >= 0 && (dst >= 0 || idx.target_url >= 0 || defaultTarget)) { header = true; log = true; at = { ...idx, source_url: src, target_url: dst >= 0 ? dst : idx.target_url }; }
   }
   if (!at) at = { source_url: 0, target_url: 1, anchor: 2, rel: 3, first_seen: 4 };
   const body = header || hasHeaderRow ? rows.slice(1) : rows;
-  let defaulted = 0;
   const parsed = body.map(r => {
     let rel = at.rel >= 0 ? String(r[at.rel] || '').trim() : '';
     if (/^(false|no|0)$/i.test(rel) && names[at.rel] === 'follow') rel = 'nofollow'; else if (/^(true|yes|1)$/i.test(rel)) rel = names[at.rel] === 'follow' ? '' : 'nofollow'; else if (/^follow$/i.test(rel)) rel = '';
+    rel = rel.split(/[\s,;|]+/).map(x => x.toLowerCase()).filter(x => ['nofollow', 'sponsored', 'ugc'].includes(x)).join(' '); // "Unknown", "follow" and the like say nothing about a rel attribute
     let target = at.target_url >= 0 ? String(r[at.target_url] || '').trim() : '';
-    if (!isUrl(target) && defaultTarget && (log || at.target_url < 0)) { target = defaultTarget; defaulted += 1; }
+    let usedHome = false;
+    if (!isUrl(target) && defaultTarget) { target = defaultTarget; usedHome = true; }
     const when = at.first_seen >= 0 ? String(r[at.first_seen] || '').trim() : '';
-    return { source_url: String(r[at.source_url] || '').trim(), target_url: target, anchor: at.anchor >= 0 ? String(r[at.anchor] || '').trim() : '', rel, first_seen: toIso(when) };
+    return { usedHome, source_url: String(r[at.source_url] || '').trim(), target_url: target, anchor: at.anchor >= 0 ? String(r[at.anchor] || '').trim() : '', rel, first_seen: toIso(when) };
   });
   const links = body.length ? parsed.filter(l => isUrl(l.source_url) && isUrl(l.target_url)) : [];
+  const defaulted = links.filter(l => l.usedHome).length;
   const used = header ? { source: rows[0][at.source_url], target: at.target_url >= 0 ? rows[0][at.target_url] : null, date: at.first_seen >= 0 ? rows[0][at.first_seen] : null, log } : null;
-  return { links, header, total: body.length, skipped: body.length - links.length, defaulted: log || at.target_url < 0 ? defaulted : 0, mapping: used };
+  return { links, header, total: body.length, skipped: body.length - links.length, defaulted, mapping: used };
 }
 
 /**
@@ -102,6 +104,7 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
   const [mailResult, setMailResult] = useState(null);
   const [csv, setCsv] = useState(null); // { name, links, header, total }
   const [importResult, setImportResult] = useState(null);
+  const [importJob, setImportJob] = useState(null); // a long file is added in the background: how far it has got
   const [gsc, setGsc] = useState(null); // what the Search Console check found: { state, message, account, property, clicks_28d }
   const themes = useApi(`/businesses/${b.id}/backlink-hub/audit/themes`); // the 25 themes, the ones picked and a suggestion
   const [picked, setPicked] = useState([]);
@@ -141,13 +144,27 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
     const text = await f.text();
     setCsv({ name: f.name, ...linksFromCsv(text, d.domain ? `https://${d.domain}/` : '') });
   };
+  const finishImport = (r) => {
+    setImportResult(r); setImportJob(null); setCsv(null);
+    toast(`${r.added} backlink${r.added === 1 ? '' : 's'} added${r.updated ? `, ${r.updated} refreshed` : ''}.`);
+    onChanged();
+  };
   const doImport = () => run('import', async () => {
     const r = await api(`/businesses/${b.id}/backlink-hub/audit/import`, { method: 'POST', body: { rows: csv.links.slice(0, 5000) } });
-    setImportResult(r);
-    toast(`${r.added} backlink${r.added === 1 ? '' : 's'} added${r.updated ? `, ${r.updated} refreshed` : ''}.`);
-    setCsv(null);
-    onChanged();
+    if (r.started === undefined) { finishImport(r); return; }  // a short file is answered at once
+    setImportJob(r);                                           // a long one is added in the background: the page follows it
   });
+  useEffect(() => {
+    if (!importJob?.running) return undefined;
+    const t = setInterval(async () => {
+      try {
+        const st = await api(`/businesses/${b.id}/backlink-hub/audit/import/status`);
+        setImportJob(st);
+        if (!st.running) { clearInterval(t); finishImport(st.result || {}); if (st.error) toast(st.error); }
+      } catch { /* the next tick tries again */ }
+    }, 1500);
+    return () => clearInterval(t);
+  }, [importJob?.running]); // eslint-disable-line react-hooks/exhaustive-deps
   const connectMail = () => run('mail', async () => {
     const r = await api(`/businesses/${b.id}/backlink-hub/audit/mailbox`, { method: 'POST', body: { reply_to: replyTo.trim(), test: true } });
     setMailResult(r);
@@ -280,7 +297,7 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button size="sm" icon={Upload} onClick={() => file.current?.click()}>Choose CSV file</Button>
             <input ref={file} type="file" accept=".csv,text/csv,text/plain" className="hidden" onChange={chooseFile} aria-label="Choose a CSV file" />
-            {csv && <Button variant="primary" size="sm" busy={busy === 'import'} disabled={!csv.links.length} onClick={doImport}>Import {csv.links.length} link{csv.links.length === 1 ? '' : 's'}</Button>}
+            {csv && <Button variant="primary" size="sm" busy={busy === 'import'} disabled={!csv.links.length || importJob?.running} onClick={doImport}>Import {csv.links.length} link{csv.links.length === 1 ? '' : 's'}</Button>}
             <Button size="sm" onClick={() => setPanel(null)}>Close</Button>
           </div>
           {csv && (
@@ -288,6 +305,11 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
               <div><b>{csv.name}</b>: {csv.links.length} row{csv.links.length === 1 ? '' : 's'} read{csv.mapping ? <> (Source URL = “{csv.mapping.source}”{csv.mapping.target ? <>, Target URL = “{csv.mapping.target}”</> : ', Target URL = your home page'}{csv.mapping.date ? <>, First seen = “{csv.mapping.date}”</> : ''})</> : ' (no header row found: the first columns were used as Source URL, Target URL, Anchor)'}.{csv.defaulted > 0 && ` ${csv.defaulted} row${csv.defaulted === 1 ? ' has' : 's have'} no page of yours, so your home page is used.`}{csv.skipped > 0 && ` ${csv.skipped} row${csv.skipped === 1 ? ' was' : 's were'} skipped because they have no web address.`}{csv.links.length > 5000 && ' Only the first 5,000 are imported.'}</div>
               {csv.links.slice(0, 3).map((l, i) => <div key={i} className="mt-1 truncate text-12 text-slate-500">{l.source_url} → {l.target_url}{l.anchor ? ` (“${l.anchor}”)` : ''}</div>)}
               {!csv.links.length && <div className="mt-1 text-red-600">No links were found. Check that the file has Source URL and Target URL columns.</div>}
+            </div>)}
+          {importJob?.running && (
+            <div className="mt-3 rounded-lg bg-indigo-50 p-3 text-13 text-indigo-900" role="status">
+              <div>Adding backlinks in the background: <b>{importJob.done}</b> of <b>{importJob.total}</b>. You can close this window; the audit updates when it is done.</div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white" role="progressbar" aria-valuemin={0} aria-valuemax={importJob.total} aria-valuenow={importJob.done}><div className="h-full rounded-full bg-indigo-500" style={{ width: `${importJob.total ? Math.round(100 * importJob.done / importJob.total) : 0}%` }} /></div>
             </div>)}
           {importResult && (
             <div className="mt-3 rounded-lg bg-emerald-50 p-3 text-13 text-emerald-800" role="status">

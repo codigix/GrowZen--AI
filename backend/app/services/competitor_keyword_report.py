@@ -212,6 +212,18 @@ def kd_known(db: Session, b: Business, keywords: list[str]) -> dict[str, int]:
         return out
     for c in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id, KeywordCandidate.norm.in_(list(keys)), KeywordCandidate.kd.is_not(None))):
         out[keys[c.norm]] = c.kd
+    missing = [k for k in keywords if k not in out]
+    if missing:  # the Keyword Magic Tool keeps the difficulty it reads as a report, not on the keyword: it counts here too (the newest report of the keyword, any market)
+        from ..models import KeywordReport  # noqa: PLC0415
+        from .report_cache import _key  # noqa: PLC0415
+        norm = {_key(k, None, None)[0]: k for k in missing}
+        newest: dict[str, tuple[Any, int]] = {}
+        for r in db.scalars(select(KeywordReport).where(KeywordReport.business_id == b.id, KeywordReport.kind == "difficulty", KeywordReport.keyword.in_(list(norm)))):
+            score = (r.payload or {}).get("score") if isinstance(r.payload, dict) else None
+            if isinstance(score, (int, float)) and (r.keyword not in newest or r.fetched_at > newest[r.keyword][0]):
+                newest[r.keyword] = (r.fetched_at, int(round(score)))
+        for nk, (_at, score) in newest.items():
+            out[norm[nk]] = score
     return out
 
 
@@ -225,6 +237,32 @@ def share_kd(db: Session, b: Business, keyword: str, score: int, at: Any) -> Non
     if cand is not None and cand.kd != score:
         cand.kd = score
         cand.kd_detail = {**(cand.kd_detail or {}), "at": at.isoformat(), "note": "Read from the competitor keywords"}
+
+
+def share_kd_now(business_id: int, keyword: str, score: Any) -> None:
+    """A difficulty just read (Keyword Magic Tool, keyword report) is kept for the same keyword everywhere in the project: the saved keywords, the Keyword Workspace and the competitor
+    rows. Own session: it never fails the read it follows."""
+    if not isinstance(score, (int, float)):
+        return
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    from ..db import SessionLocal  # noqa: PLC0415
+    from ..models import Business, Keyword  # noqa: PLC0415
+    from .keyword_workspace import merge_key  # noqa: PLC0415
+    val, now = int(round(score)), datetime.now(timezone.utc)
+    try:
+        with SessionLocal() as db:
+            b = db.get(Business, business_id)
+            if b is None:
+                return
+            share_kd(db, b, keyword, val, now)
+            want = merge_key(keyword)
+            for k in db.scalars(select(Keyword).where(Keyword.business_id == business_id)):
+                if merge_key(k.keyword) == want and k.difficulty != val:
+                    k.difficulty = val
+            db.commit()
+    except Exception:  # noqa: BLE001 - sharing is a bonus
+        pass
 
 
 METRICS_FRESH_DAYS = 30  # a keyword Google Keyword Planner answered for is not asked again for this long, unless a sync is asked for

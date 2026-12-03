@@ -10,6 +10,7 @@ Without them these fields say "not available" and nothing is estimated or invent
 """
 import logging
 import re
+import threading
 import time
 from app.services.fanout import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ from ..backlinks.urls import normalize_url, registrable_domain
 from ..config import get_settings
 from ..competitors import intel
 from .net import site_client
-from .url_safety import SSRFValidationError, validate_url_shape
+from .url_safety import SSRFValidationError, resolve_and_validate, validate_url_shape
 
 log = logging.getLogger("seo.backlink_checker")
 MAX_BYTES = 2 * 1024 * 1024
@@ -240,6 +241,31 @@ def _fetch(url: str) -> tuple[int | None, str, str | None, int, str | None]:
         return None, "", None, int((time.monotonic() - began) * 1000), f"The page could not be opened ({type(exc).__name__})."
 
 
+REDIRECT_SEGMENTS = frozenset({"redirect", "out", "go", "away", "exit", "link", "outgoing", "click", "r", "l", "jump", "external", "leave", "goto", "redir"})
+REDIRECT_PARAMS = frozenset({"url", "u", "to", "target", "dest", "destination", "goto", "redirect", "redirect_to", "link", "href"})
+BLOCKED_STATUSES = frozenset({401, 403, 405, 429, 503})  # the site refused our check: that says nothing about whether the link is there
+
+
+def unwrap_redirect(href: str) -> str | None:
+    """Where a link goes when the page sends it through its own redirect (justpaste.it/redirect/<id>/https%3A%2F%2Fyour-site..., site.com/out?url=...): the address inside, or None.
+    Only a redirect-like address counts, so a "share on Facebook" button (sharer?u=...) is not taken for a link."""
+    from urllib.parse import parse_qsl, unquote
+    p = urlsplit(href)
+    segs = [x for x in p.path.lower().split("/") if x]
+    if not any(x in REDIRECT_SEGMENTS for x in segs[:-1]) and not (segs and segs[-1] in REDIRECT_SEGMENTS):
+        return None
+    for k, v in parse_qsl(p.query):
+        if k.lower() in REDIRECT_PARAMS and re.match(r"^https?://", v, re.I):
+            return v
+    m = re.search(r"(https?(?::|%3A)(?:/|%2F){2}[^\s]+)", p.path + ("?" + p.query if p.query else ""), re.I)
+    if not m:
+        return None
+    inner = unquote(m.group(1))
+    if re.match(r"^https?%3A", inner, re.I):  # encoded twice
+        inner = unquote(inner)
+    return inner if re.match(r"^https?://", inner, re.I) and (urlsplit(inner).hostname or "") != (p.hostname or "") else None
+
+
 def _matches(href: str, tgt: dict[str, str]) -> bool:
     p = urlsplit(href)
     host = (p.hostname or "").lower().removeprefix("www.")
@@ -248,9 +274,108 @@ def _matches(href: str, tgt: dict[str, str]) -> bool:
     return not tgt["path"] or (p.path.rstrip("/") + "/").startswith(tgt["path"] + "/") or p.path.rstrip("/") == tgt["path"]
 
 
+# One request at a time to a site, with a short gap: a long list of pages of one site (a paste site, a directory) would otherwise look like an attack and be answered with 429.
+_HOST_GAP = 1.2
+_host_locks: dict[str, threading.Lock] = {}
+_host_last: dict[str, float] = {}
+_gate = threading.Lock()
+
+
+def _polite(host: str) -> None:
+    with _gate:
+        lock = _host_locks.setdefault(host, threading.Lock())
+    with lock:
+        wait = _host_last.get(host, 0.0) + _HOST_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _host_last[host] = time.monotonic()
+
+
+def _blank(source_url: str) -> dict[str, Any]:
+    return {"source_url": source_url[:1000], "source_domain": "", "state": "page_error", "http_status": None, "final_url": None, "ms": None, "error": None, "links": [], "link": None,
+            "follow": None, "page_noindex": None, "page_nofollow": None, "canonical_elsewhere": None, "category": None, "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _analyse(out: dict[str, Any], html: str, final: str | None, source_url: str, tgt: dict[str, str], rendered: bool = False) -> dict[str, Any]:
+    """Read one page's HTML: is there a link to the target (also through the page's own redirect), how it is marked, and what kind of page it is. A page that draws its content with JavaScript is
+    loaded in headless Chrome (the same guarded renderer the crawler uses) and read again, so it ends as working or missing and not as undecided."""
+    import dataclasses
+    page = extract_page(html, final or source_url)
+    seen_links = []
+    for lk in page.links:  # a link sent through the page's own redirect is a link to the address inside it
+        inner = unwrap_redirect(lk.target_url)
+        seen_links.append(dataclasses.replace(lk, target_url=inner, internal=False) if inner else lk)
+    mine = [lk for lk in seen_links if not lk.internal and _matches(lk.target_url, tgt)]
+    out["page_noindex"], out["page_nofollow"] = page.noindex, page.nofollow_all
+    if page.canonical and registrable_domain((urlsplit(page.canonical).hostname or "").lower()) not in ("", out["source_domain"]):
+        out["canonical_elsewhere"] = page.canonical[:300]
+    out["category"] = categorize(final or source_url, mine[0].placement if mine else None, page.title)
+    out["title"] = (page.title or "")[:200]
+    if rendered:
+        out["rendered"] = True
+    if not mine:
+        words = len(re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", html, flags=re.I).split())
+        if words < 60 and re.search(r"<script", html, re.I) and not rendered:  # the page draws its content with JavaScript: a plain read cannot see links added by it
+            try:
+                from ..backlinks import renderer  # noqa: PLC0415
+                if renderer.available():
+                    return _analyse(out, renderer.render(final or source_url), final, source_url, tgt, rendered=True)
+                out["render_error"] = "Chrome is not installed on the server, so JavaScript pages cannot be read."
+            except Exception as exc:  # noqa: BLE001 - the plain result stands
+                out["render_error"] = str(exc)[:160]
+            out["state"], out["js_built"], out["block"] = "unconfirmed", True, "js"
+            out["error"] = "The page builds its content with JavaScript and could not be loaded in a browser here" + (f" ({out['render_error']})" if out.get("render_error") else "") + ". Use “Check from page source” on the row."
+            return out
+        # The page loads but has no link to the target. Does it carry the domain's own information? The domain written out, or the brand name taken from it: then the page is about the
+        # business and counts as working (evidence "mention" or "brand"), not as missing. A link is the strongest evidence and is kept separate.
+        text_only = re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", html, flags=re.I)
+        brand = tgt["domain"].split(".")[0]
+        if tgt["path"]:  # a link to one particular page was asked for: only that link counts
+            out["state"] = "link_missing"
+        elif re.search(re.escape(tgt["domain"]), text_only, re.I):  # in what a visitor reads, not in an address inside a link to another page
+            out["state"], out["evidence"] = "working", "mention"
+            out["note"] = "The page loads and carries your domain, but not as a link."
+        elif len(brand) >= 4 and re.search(r"(?<![a-z0-9])" + re.escape(brand) + r"(?![a-z0-9])", text_only, re.I):
+            out["state"], out["evidence"] = "working", "brand"
+            out["note"] = f"The page loads and names your brand ({brand}), but has no link to your site."
+        else:
+            out["state"] = "link_missing"
+        return out
+    out["state"], out["evidence"] = "working", "link"
+    out["links"] = [{"href": lk.target_url[:500], "anchor": lk.anchor_text, "rel": lk.rel_attributes, "type": lk.link_type, "placement": lk.placement} for lk in mine[:5]]
+    first = mine[0]
+    rel = set(first.rel_attributes)
+    out["link"] = out["links"][0]
+    out["follow"] = "nofollow" if ("nofollow" in rel or page.nofollow_all) else "sponsored" if "sponsored" in rel else "ugc" if "ugc" in rel else "dofollow"
+    return out
+
+
+def _fetch_as_browser(url: str) -> tuple[int | None, str, str | None]:
+    """A second try for a page that refused the plain check: the same request with a real Chrome's TLS and header fingerprint (curl_cffi, a local library), then the page loaded in
+    headless Chrome on this machine. No outside service. Every address is checked for private hosts first. (status, html, final_url); html is '' when both fail."""
+    status, html, final = None, "", None
+    try:
+        from curl_cffi import requests as cr  # noqa: PLC0415
+        resolve_and_validate(url)
+        r = cr.get(url, impersonate="chrome", timeout=FETCH_TIMEOUT, allow_redirects=True, max_redirects=5)
+        final = str(r.url)
+        resolve_and_validate(final)  # where the redirects ended must be a public address too
+        status, html = r.status_code, (r.text[:MAX_BYTES] if r.status_code < 400 else "")
+    except Exception:  # noqa: BLE001 - fall through to the browser
+        pass
+    if html:
+        return status, html, final
+    try:
+        from ..backlinks import renderer  # noqa: PLC0415
+        if renderer.available():
+            return 200, renderer.render(url), url
+    except Exception:  # noqa: BLE001
+        pass
+    return status, "", final
+
+
 def check_one(source_url: str, tgt: dict[str, str]) -> dict[str, Any]:
-    out: dict[str, Any] = {"source_url": source_url[:1000], "source_domain": "", "state": "page_error", "http_status": None, "final_url": None, "ms": None, "error": None, "links": [], "link": None,
-                           "follow": None, "page_noindex": None, "page_nofollow": None, "canonical_elsewhere": None, "category": None, "checked_at": datetime.now(timezone.utc).isoformat()}
+    out = _blank(source_url)
     try:
         source_url = normalize_url(source_url if re.match(r"^https?://", source_url, re.I) else f"https://{source_url}")
         validate_url_shape(source_url)
@@ -259,33 +384,53 @@ def check_one(source_url: str, tgt: dict[str, str]) -> dict[str, Any]:
         return out
     out["source_url"] = source_url[:1000]
     out["source_domain"] = registrable_domain((urlsplit(source_url).hostname or "").lower())
-    status, html, final, ms, err = _fetch(source_url)
+    host = (urlsplit(source_url).hostname or "").lower()
+    for wait in (0, 3, 8):  # a site that says "too many requests" or "busy" is asked again, politely, a little later
+        if wait:
+            time.sleep(wait)
+        _polite(host)
+        status, html, final, ms, err = _fetch(source_url)
+        if status not in (429, 503):
+            break
     out.update(http_status=status, final_url=final, ms=ms, error=err)
     if status is None or status >= 400 or not html:
         out["error"] = err or (f"The page answered {status}." if status else "The page could not be read.")
+        if status in BLOCKED_STATUSES:  # the site refused the plain check: try as a real browser would, here on the server, before giving up
+            b_status, b_html, b_final = _fetch_as_browser(source_url)
+            if b_html:
+                out.update(http_status=b_status, final_url=b_final or final, error=None, via_browser=True)
+                return _analyse(out, b_html, b_final or final, source_url, tgt)
+        if status in BLOCKED_STATUSES:  # a refusal is not a broken page, and not a missing link
+            out["state"], out["block"] = "unconfirmed", "refused"
+            out["error"] = f"The site blocks automated checks (it answered {status}). Open the page in your browser and use “Check from page source” on the row: the link is then checked properly."
         return out
-    page = extract_page(html, final or source_url)
-    mine = [lk for lk in page.links if not lk.internal and _matches(lk.target_url, tgt)]
-    out["page_noindex"], out["page_nofollow"] = page.noindex, page.nofollow_all
-    if page.canonical and registrable_domain((urlsplit(page.canonical).hostname or "").lower()) not in ("", out["source_domain"]):
-        out["canonical_elsewhere"] = page.canonical[:300]
-    out["category"] = categorize(final or source_url, mine[0].placement if mine else None, page.title)
-    out["title"] = (page.title or "")[:200]
-    if not mine:
-        words = len(re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", html, flags=re.I).split())
-        if words < 60 and re.search(r"<script", html, re.I):  # the page draws its content with JavaScript: this plain read cannot see links added by it
-            out["state"], out["js_built"] = "unconfirmed", True
-            out["error"] = "The page builds its content with JavaScript, so the link cannot be confirmed from the plain page. Open it in a browser to check."
-        else:
-            out["state"] = "link_missing"
+    return _analyse(out, html, final, source_url, tgt)
+
+
+def check_html(source_url: str, html: str, tgt: dict[str, str]) -> dict[str, Any]:
+    """The same check on a page's source that a person copied from their browser (a site that blocks automated reads): no page is fetched, the link is looked for in what was pasted."""
+    out = _blank(source_url)
+    try:
+        source_url = normalize_url(source_url if re.match(r"^https?://", source_url, re.I) else f"https://{source_url}")
+        validate_url_shape(source_url)
+    except (SSRFValidationError, ValueError):
+        out["error"] = "That is not a valid page address."
         return out
-    out["state"] = "working"
-    out["links"] = [{"href": lk.target_url[:500], "anchor": lk.anchor_text, "rel": lk.rel_attributes, "type": lk.link_type, "placement": lk.placement} for lk in mine[:5]]
-    first = mine[0]
-    rel = set(first.rel_attributes)
-    out["link"] = out["links"][0]
-    out["follow"] = "nofollow" if ("nofollow" in rel or page.nofollow_all) else "sponsored" if "sponsored" in rel else "ugc" if "ugc" in rel else "dofollow"
-    return out
+    out["source_url"] = source_url[:1000]
+    out["source_domain"] = registrable_domain((urlsplit(source_url).hostname or "").lower())
+    out["pasted"] = True
+    if len(html.strip()) < 200 or "<" not in html:
+        out["error"] = "That does not look like a page's source. In your browser press Ctrl+U on the page, select everything, copy, and paste it here."
+        return out
+    res = _analyse(out, html, None, source_url, tgt, rendered=True)
+    if res.get("state") == "link_missing":
+        # A page that draws its content with JavaScript has almost no text in its raw source (Ctrl+U), so "no link" there proves nothing: say so, and say what to copy instead.
+        words = len(re.sub(r"<(script|style)[\s\S]*?</>|<[^>]+>", " ", html, flags=re.I).split())
+        if words < 60 and re.search(r"<script", html, re.I):
+            res["state"], res["block"], res["js_built"] = "unconfirmed", "js", True
+            res["error"] = ("This source has almost no text: the page draws its content with JavaScript, so the link is not in it. In your browser press F12, open Elements, right-click the <html> line, "
+                            "choose Copy, then Copy outerHTML, and paste that here instead.")
+    return res
 
 
 MOZ_QUOTA_MSG = "Moz accepted the login but this account has no lookups left for the period (its allowance is used up or is zero), so DataForSEO is used until Moz has quota again."

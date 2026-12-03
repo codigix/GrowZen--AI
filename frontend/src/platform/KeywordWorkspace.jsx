@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { usePager, Pager, downloadCsv, IntentChip, intentOf } from './DataTable';
+import { usePager, Pager, downloadCsv, IntentPill, intentOf } from './DataTable';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronDown, Download, EyeOff, Loader2, MapPin, RefreshCw, Search, Sparkles, Star, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronDown, Download, EyeOff, Loader2, MapPin, RefreshCw, Search, Sparkles, Undo2, X } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, Modal, SkList, useAction, useToast } from './SeoUi';
 import { api, useApi } from './seoApi';
-import { Act, Head } from './TableBits';
+import { Head } from './TableBits';
 import PlacePicker from './PlacePicker';
 import Select from '../components/Select';
 
@@ -18,7 +18,7 @@ function Origin({ i }) {
   const parts = [own.length ? `${own.slice(0, 2).join(', ')}${own.length > 2 ? ` +${own.length - 2}` : ''}` : '', them.length ? `${them[0]}${them.length > 1 ? ` +${them.length - 1}` : ''}` : (i.sources.some(s => s.kind === 'competitors') && !own.length ? 'Competitor sites' : '')].filter(Boolean);
   const tip = [TAG_HELP[i.tag], ...i.sources.map(s => `${s.label}${s.detail ? ': ' + s.detail : ''}`)].filter(Boolean).join('\n');
   return (
-    <div className="min-w-0 max-w-[210px]" title={tip}>
+    <div className="min-w-0 max-w-[100px]" title={tip}>
       <div className="flex items-center gap-1.5 text-12.5 font-semibold" style={{ color: c }}><span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: c }} />{word}</div>
       <div className="mt-0.5 text-11.5 text-slate-500 truncate">{parts.join(' · ') || 'No source saved'}</div>
     </div>
@@ -27,39 +27,7 @@ function Origin({ i }) {
 const SRC_SHORT = { website: 'Website', search_console: 'Search Console', profile: 'Profile', competitors: 'Competitor', google_ideas: 'Google', planner: 'Planner', area: 'Area', brief: 'Summary', ai: 'AI' };
 const n0 = (v) => (v == null ? '—' : v.toLocaleString('en-US'));
 const PAGE = 50;
-/** A filter as a pill: grey while it is off ("Searches"), indigo with its choice once it is on ("Searches: 500+"). The real <Select> sits invisibly over it, so it works with the keyboard and on a phone. */
-function Pill({ label, value, onChange, options }) {
-  const on = value !== '';
-  const cur = options.find(o => o[0] === value);
-  return (
-    <label className={`relative inline-flex items-center h-9 rounded text-12.5 font-medium cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-indigo-400 ${on ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50'}`}>
-      <span className="pl-3 pointer-events-none">{label}{on ? ':' : ''}</span>
-      <span className="pl-1 pr-7 pointer-events-none font-semibold">{on ? (cur?.[2] || cur?.[1]) : ''}</span>
-      <ChevronDown size={13} className="absolute right-2.5 pointer-events-none opacity-70" />
-      <Select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="absolute inset-0 w-full opacity-0 cursor-pointer">
-        <option value="">Any</option>{options.map(o => <option key={o[0]} value={o[0]}>{o[1]}</option>)}
-      </Select>
-    </label>
-  );
-}
-const SHORT = (n) => (n == null ? '' : n >= 10000 ? `${Math.round(n / 1000)}K` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
-const IDX_WORD = (v) => (v < 34 ? 'low' : v < 67 ? 'medium' : 'high');
-const IDX_COLOR = (v) => (v < 34 ? '#059669' : v < 67 ? '#d97706' : '#dc2626');
 
-/** The keyword's index value (Google's competition index, 0 to 100) and, under it, how the keyword performs in Google Search Console (views, clicks, average position, last 90 days). */
-function IndexCell({ i }) {
-  const g = i.gsc || {};
-  const has = g.views != null;
-  const perf = has ? `${SHORT(g.views)} views · ${g.clicks ?? 0} click${g.clicks === 1 ? '' : 's'}` : '';
-  const tip = [i.index != null ? `Index value ${i.index} out of 100: ${IDX_WORD(i.index)} competition (Google Keyword Planner)` : 'No index value from Google for this keyword',
-  has ? `Search Console, last 90 days: ${g.views} views, ${g.clicks ?? 0} clicks${g.ctr != null ? `, click rate ${g.ctr}%` : ''}${g.position != null ? `, average position ${Math.round(g.position * 10) / 10}` : ''}` : 'No Search Console data: your site has not shown for this keyword'].join('\n');
-  return (
-    <div className="inline-flex flex-col items-end gap-0.5" title={tip}>
-      {i.index == null ? <span className="text-slate-300">—</span> : <span className="inline-flex items-center gap-1.5"><span className="tabular-nums font-semibold" style={{ color: IDX_COLOR(i.index) }}>{i.index}</span><span className="text-11.5 text-slate-500">{IDX_WORD(i.index)}</span></span>}
-      <span className="text-11 text-slate-500 tabular-nums">{perf || 'no Search Console data'}</span>
-    </div>
-  );
-}
 const KD_BAND = { easy: (v) => v < 30, medium: (v) => v >= 30 && v < 50, hard: (v) => v >= 50 && v < 70, very: (v) => v >= 70 };
 const MON = (m) => `${String(m).slice(0, 1)}${String(m).slice(1, 3).toLowerCase()}`;
 
@@ -97,10 +65,15 @@ function SortTh({ id, sort, setSort, children, right, what, why, from }) {
 }
 
 /** One chip: a way to look at the list, with how many keywords it holds. */
+const ICON_TONE = { green: 'text-emerald-700 bg-emerald-50 ring-emerald-200 hover:bg-emerald-100', amber: 'text-amber-700 bg-amber-50 ring-amber-200 hover:bg-amber-100', sky: 'text-sky-700 bg-sky-50 ring-sky-200 hover:bg-sky-100', slate: 'text-slate-600 bg-white ring-slate-300 hover:bg-slate-50' };
+function IconBtn({ icon: Icon, tip, tone = 'slate', ...rest }) {
+  return <button type="button" aria-label={tip} title={tip} {...rest} className={`h-7 w-7 inline-flex items-center justify-center rounded-md ring-1 ring-inset cursor-pointer transition-colors ${ICON_TONE[tone]}`}><Icon size={14} /></button>;
+}
+
 function View({ on, onClick, children, count, tone = 'slate' }) {
   const pill = { slate: 'bg-slate-100 text-slate-600', red: 'bg-rose-50 text-rose-700', green: 'bg-emerald-50 text-emerald-700', indigo: 'bg-indigo-50 text-indigo-700', amber: 'bg-amber-50 text-amber-700' }[tone];
   return (
-    <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`-mb-px h-11 px-4 text-13.5 font-semibold cursor-pointer inline-flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors ${on ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'}`}>
+    <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`-mb-px h-9 px-3 text-13 font-semibold cursor-pointer inline-flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors ${on ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'}`}>
       {children}<span className={`min-w-[1.5rem] px-1.5 py-0.5 rounded-full text-11.5 text-center tabular-nums ${on ? 'bg-slate-900 text-white' : pill}`}>{count}</span>
     </button>
   );
@@ -137,7 +110,7 @@ function CollectModal({ d, open, onClose, onDone }) {
         {d.sources.map(s => {
           const p = progress[s.kind];
           return (
-            <li key={s.kind} className="px-3 py-2.5 flex items-center gap-3">
+            <li key={s.kind} className="px-3 py-1.5 flex items-center gap-3">
               <input type="checkbox" aria-label={s.label} checked={on.includes(s.kind)} onChange={() => toggle(s.kind)} disabled={busy === 'go'} className="w-4 h-4 accent-indigo-600" />
               <div className="min-w-0 flex-1">
                 <div className="text-13 font-semibold text-slate-900">{s.label}{s.kind === 'ai' && <span className="ml-2 text-11 font-medium text-slate-500">on request</span>}</div>
@@ -327,7 +300,7 @@ export default function KeywordWorkspace({ b, onUse }) {
   const sourcesWith = d.sources.filter(s => s.count);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-20">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pb-20">
       <ErrorNote>{error}</ErrorNote>
       {fit.busy && <div className="flex items-center gap-2 rounded-lg bg-indigo-50 ring-1 ring-indigo-200 px-3 py-2 text-13 text-indigo-900"><Loader2 size={14} className="animate-spin" />Checking which keywords belong to {b.name || 'this project'}…</div>}
       {!fit.busy && fit.hidden > 0 && <div className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-13 text-slate-700">{fit.hidden} keyword{fit.hidden === 1 ? '' : 's'} did not belong to this project (another company's brand, service or place) and {fit.hidden === 1 ? 'was' : 'were'} put under Set aside, with the reason. You can put any back.</div>}
@@ -335,15 +308,15 @@ export default function KeywordWorkspace({ b, onUse }) {
 
       {/* What is in the list, the one thing to do first, and the way out of the page; the views of the list are the tabs under it */}
       <div className="rounded-xl bg-white ring-1 ring-slate-200 shadow-sm">
-        <div className="px-5 py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="min-w-0">
-            <div className="text-18 font-semibold text-slate-900 leading-tight">{empty ? 'No keywords yet' : <><span className="tabular-nums">{d.totals.all}</span> keywords</>}</div>
-            <div className="mt-0.5 text-13 text-slate-500">{empty ? 'Collect them from your website, Google and your competitors.' : `Collected from ${sourcesWith.length} place${sourcesWith.length === 1 ? '' : 's'}. ${d.totals.picked} picked, ${d.totals.open} still to look at.`}</div>
+        <div className="px-4 py-2 flex flex-wrap items-center gap-x-6 gap-y-1.5">
+          <div className="min-w-0 flex flex-wrap items-baseline gap-x-3">
+            <div className="text-16 font-semibold text-slate-900 leading-tight">{empty ? 'No keywords yet' : <><span className="tabular-nums">{d.totals.all}</span> keywords</>}</div>
+            <div className="text-12.5 text-slate-500">{empty ? 'Collect them from your website, Google and your competitors.' : `Collected from ${sourcesWith.length} place${sourcesWith.length === 1 ? '' : 's'}. ${d.totals.picked} picked, ${d.totals.open} still to look at.`}</div>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Link to="/keyword-management/ai"><Button>Find more ideas</Button></Link>
-            {!empty && <Button icon={Download} onClick={() => exportCsv(rows, b.name)} disabled={!rows.length} title="Download every keyword in this list (all pages, with the search and view applied) as a CSV file">Export CSV</Button>}
-            <Button variant="primary" icon={RefreshCw} onClick={() => setCollecting(true)}>{empty ? 'Collect keywords' : 'Collect again'}</Button>
+            <Link to="/keyword-management/ai"><Button size="sm">Find more ideas</Button></Link>
+            {!empty && <Button size="sm" icon={Download} onClick={() => exportCsv(rows, b.name)} disabled={!rows.length} title="Download every keyword in this list (all pages, with the search and view applied) as a CSV file">Export CSV</Button>}
+            <Button size="sm" variant="primary" icon={RefreshCw} onClick={() => setCollecting(true)}>{empty ? 'Collect keywords' : 'Collect again'}</Button>
           </div>
         </div>
         {!empty && (
@@ -368,39 +341,28 @@ export default function KeywordWorkspace({ b, onUse }) {
         <>
 
           <Card pad={false}>
-            <div className="border-b border-slate-100">
+            <div className="border-b border-slate-100 px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-2">
               {/* row 1: find. Search the list, search the Keyword Planner for new ones, pick the best */}
-              <div className="px-4 pt-4 pb-3 flex flex-wrap items-center gap-3">
-                <label className="relative flex-1 min-w-[240px] max-w-md">
+              <div className="contents">
+                <label className="relative flex-1 min-w-[200px] max-w-xs">
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input value={q} onChange={e => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search your keywords" aria-label="Search keywords" className="h-10 w-full pl-9 pr-8 text-13 rounded-lg bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none placeholder:text-slate-400" />
+                  <input value={q} onChange={e => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search your keywords" aria-label="Search keywords" className="h-9 w-full pl-9 pr-8 text-13 rounded-lg bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none placeholder:text-slate-400" />
                   {q && <button type="button" onClick={() => setQ('')} aria-label="Clear the search" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"><X size={13} /></button>}
                 </label>
-                <div className="flex items-stretch h-10 flex-1 min-w-[300px] max-w-xl rounded-lg bg-white ring-1 ring-inset ring-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
+                <div className="flex items-stretch h-9 flex-1 min-w-[260px] max-w-md rounded-lg bg-white ring-1 ring-inset ring-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
                   <Sparkles size={15} className="self-center ml-3 text-indigo-500 shrink-0" />
-                  <input value={plannerQ} onChange={e => setPlannerQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') searchPlanner(); }} placeholder="Find new keywords in Google Keyword Planner" aria-label="Search the Keyword Planner" className="flex-1 min-w-0 px-2.5 text-13 outline-none bg-transparent placeholder:text-slate-400" />
+                  <input value={plannerQ} onChange={e => setPlannerQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') searchPlanner(); }} placeholder="Find new ideas in Keyword Planner" aria-label="Search the Keyword Planner" className="flex-1 min-w-0 px-2.5 text-13 outline-none bg-transparent placeholder:text-slate-400" />
                   <button type="button" disabled={plannerQ.trim().length < 2 || busy === 'planner'} onClick={searchPlanner} className="px-4 inline-flex items-center gap-1.5 text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer transition-colors">
                     {busy === 'planner' ? <Loader2 size={14} className="animate-spin" /> : null}Find</button>
                 </div>
-                {(view === 'open' || view === 'suggested') && suggestedAll.length > 0 && (
-                  <Button className="ml-auto h-10" icon={Star} busy={busy === 'pick'} onClick={() => pick(suggestedAll.map(i => i.id))} title="The best-looking keywords: searches, ease, gaps and how many places agree">Pick {suggestedAll.length} suggested</Button>
-                )}
               </div>
               {/* row 2: the figures are for this place and this time, then the filters */}
-              <div className="px-4 pb-4 flex flex-wrap items-center gap-x-3 gap-y-2.5">
+              <div className="contents">
                 <PlacePicker b={b} value={place} places={places} onChange={setPlace} onSaved={() => placesApi.reload(true)} />
                 <label className="relative inline-flex items-center"><CalendarDays size={14} className="absolute left-3 text-slate-400 pointer-events-none z-10" />
-                  <Select value={period} onChange={e => setPeriod(e.target.value)} aria-label="Time" className="h-9 w-[170px] appearance-none rounded-lg ring-1 ring-inset ring-slate-300 bg-white pl-9 pr-8 text-13 font-medium text-slate-800 cursor-pointer hover:bg-slate-50 text-left">
+                  <Select value={period} onChange={e => setPeriod(e.target.value)} aria-label="Time" className="h-9 w-[190px] appearance-none rounded-lg ring-1 ring-inset ring-slate-300 bg-white pl-9 pr-8 text-13 font-medium text-slate-800 cursor-pointer hover:bg-slate-50 text-left">
                     <option value="12">Last 12 months</option><option value="6">Last 6 months</option><option value="3">Last 3 months</option>{[...monthChoices].reverse().map(m => <option key={m.key} value={m.key}>{m.label}</option>)}</Select>
                 </label>
-                <span className="hidden lg:block h-6 w-px bg-slate-200" aria-hidden="true" />
-                <span className="text-11.5 font-semibold uppercase tracking-wide text-slate-400">Filters</span>
-                <Pill label="Searches" value={fMin} onChange={setFMin} options={[['100', '100+ a month', '100+'], ['500', '500+ a month', '500+'], ['1000', '1,000+ a month', '1,000+'], ['5000', '5,000+ a month', '5,000+']]} />
-                <Pill label="Difficulty" value={fKd} onChange={setFKd} options={[['easy', 'Easy (under 30)', 'Easy'], ['medium', 'Medium (30 to 49)', 'Medium'], ['hard', 'Challenging (50 to 69)', 'Challenging'], ['very', 'Very hard (70+)', 'Very hard']]} />
-                <Pill label="Trend" value={fTrend} onChange={setFTrend} options={[['up', 'Rising', 'Rising'], ['steady', 'Steady', 'Steady'], ['down', 'Falling', 'Falling']]} />
-                <Pill label="Intent" value={fIntent} onChange={setFIntent} options={[['informational', 'Informational'], ['commercial', 'Commercial'], ['transactional', 'Transactional'], ['local', 'Local'], ['navigational', 'Navigational']]} />
-                <Pill label="Search Console" value={fIndex} onChange={setFIndex} options={[['data', 'Has data', 'Has data'], ['none', 'No data', 'No data']]} />
-                {(fMin || fKd || fTrend || fIntent || fIndex) && <button type="button" onClick={() => { setFMin(''); setFKd(''); setFTrend(''); setFIntent(''); setFIndex(''); }} className="text-12.5 font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1 cursor-pointer"><X size={12} />Clear filters</button>}
                 <span className="ml-auto text-12.5 text-slate-500 tabular-nums inline-flex items-center gap-2">
                   {figBusy && <span className="inline-flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" />Asking Google Ads…</span>}
                   {!figBusy && figError && <span className="text-amber-700" title={figError}>{String(figError).slice(0, 60)}</span>}
@@ -418,10 +380,8 @@ export default function KeywordWorkspace({ b, onUse }) {
                     <tr>
                       <th className="w-10 px-3 py-2"><input type="checkbox" aria-label="Select all shown" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(shown.map(i => i.id)))} /></th>
                       <SortTh id="keyword" sort={sort} setSort={setSort} what="A search people type into Google." why="Click the name to check its searches, cost and related ideas. Click the heading to sort A to Z." from="your website, Search Console, your profile, competitor sites, Google suggestions and AI.">Keyword</SortTh>
-                      <th className="px-3 py-2 text-left"><Head what="What the person typing it wants: informational (to learn), commercial (to compare), transactional (to buy or book), local (near them). Worked out from the words of the keyword." why="Shows which keywords are for blog articles and which are for service pages.">Intent</Head></th>
                       <SortTh id="volume" sort={sort} setSort={setSort} right what="How many times a month people search it in the chosen location and time, and under it what advertisers bid at the top of the page per click." why="Shows which keywords are worth the effort, and what they are worth." from="Google Ads Keyword Planner (needs Google Ads connected). Blank when Google gave no figure for that place.">Searches / mo</SortTh>
                       <SortTh id="difficulty" sort={sort} setSort={setSort} right what="How hard it is to rank for it, 0 to 100, worked out from the real top 10 on Google for the keyword: their authority, backlinks, content, the features on the page and the intent. Higher is harder. The arrow beside it shows how the searches moved in the last 12 months: green up when rising by 10% or more, red down when falling by 10% or more." why="Pick easier ones first." from="Google's results page (through Apify), Moz authority, the Google Ads search volume and our saved backlinks. It is worked out by itself, a page at a time.">Difficulty</SortTh>
-                      <SortTh id="index" sort={sort} setSort={setSort} right what="The keyword's index value: Google's competition index, 0 to 100 (higher means more advertisers compete for it). Under it, how the keyword performs in Google Search Console: views, clicks and average position in the last 90 days." why="A high index means a crowded, costly keyword; many views and few clicks mean the title needs work." from="Google Keyword Planner (index value) and Google Search Console (views, clicks, position).">Index</SortTh>
                       <th className="px-3 py-2 text-left"><Head what="Where it stands: Competitors only (a gap: they use it, you do not), You and competitors, Only you, a New idea from Google or AI, a Top 3 win, or Almost (page 2). Under it, the places it was found." why="Start with the competitors-only gaps and the page-2 keywords." from="comparing your own places (website, profile, Search Console) with the competitor sites, Google and AI. Hover for the detail.">Where it stands</Head></th>
                       <SortTh id="rank" sort={sort} setSort={setSort} right what="Your average position on Google for it, last 90 days." why="Shows where you already show up." from="Google Search Console. Blank when Google has not shown your site for it.">Your rank</SortTh>
                       <th className="px-3 py-2 "><Head right what="Things you can do with this keyword right here." why="Pick saves it to your list; Set aside hides it; Check opens its numbers.">Actions</Head></th>
@@ -430,35 +390,34 @@ export default function KeywordWorkspace({ b, onUse }) {
                   <tbody className="divide-y divide-slate-100">
                     {shown.map(i => (
                       <tr key={i.id} onClick={() => { if (!i.picked) toggle(i.id); }} className={`cursor-pointer transition-colors ${i.picked ? 'bg-emerald-50/60 shadow-[inset_3px_0_0_#10b981]' : sel.has(i.id) ? 'bg-indigo-50/70 shadow-[inset_3px_0_0_#6366f1]' : 'hover:bg-slate-50'}`}>
-                        <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>{i.picked ? <input type="checkbox" aria-label={`${i.keyword} is already in My Keywords`} title="Already in My Keywords" checked readOnly disabled className="accent-emerald-600" /> : <input type="checkbox" aria-label={`Select ${i.keyword}`} checked={sel.has(i.id)} onChange={() => toggle(i.id)} />}</td>
-                        <td className="px-3 py-2.5 min-w-[220px]">
+                        <td className="px-3 py-1.5" onClick={e => e.stopPropagation()}>{i.picked ? <input type="checkbox" aria-label={`${i.keyword} is already in My Keywords`} title="Already in My Keywords" checked readOnly disabled className="accent-emerald-600" /> : <input type="checkbox" aria-label={`Select ${i.keyword}`} checked={sel.has(i.id)} onChange={() => toggle(i.id)} />}</td>
+                        <td className="px-3 py-1.5 min-w-[220px]">
                           <span className="inline-flex items-center gap-1.5">
                             {i.suggested && <Sparkles size={12} className="text-amber-500 shrink-0" aria-label="Suggested" />}
                             <Link to={`/keyword-overview?q=${encodeURIComponent(i.keyword)}`} onClick={e => e.stopPropagation()} title="Check its searches, cost and related ideas" className="font-semibold text-slate-900 hover:text-indigo-700 hover:underline">{i.keyword}</Link>
                             {i.picked && <Badge tone="green">Picked</Badge>}
                           </span>
-                          {i.fit?.why && <span className={`block text-11.5 ${i.fit.fit === 'no' ? 'text-amber-700' : 'text-slate-500'}`}>{i.fit.fit === 'no' ? 'Hidden: ' : i.fit.fit === 'maybe' ? 'Check: ' : i.fit.for ? `Fits ${i.fit.for}: ` : 'Fits: '}{i.fit.why}</span>}
+                          <IntentPill value={i.intent || intentOf(i.keyword)} />
+                          {i.fit?.why && <span title={i.fit.why} className={`block max-w-[420px] truncate text-11.5 ${i.fit.fit === 'no' ? 'text-amber-700' : 'text-slate-500'}`}>{i.fit.fit === 'no' ? 'Hidden: ' : i.fit.fit === 'maybe' ? 'Check: ' : i.fit.for ? `Fits ${i.fit.for}: ` : 'Fits: '}{i.fit.why}</span>}
                         </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><IntentChip value={i.intent || intentOf(i.keyword)} /><span className="text-12 capitalize text-slate-600">{i.intent || intentOf(i.keyword)}</span></span></td>
-                        <td className="px-3 py-2.5 text-right" title="Searches per month in your country (Google Ads Keyword Planner)"><div className="tabular-nums font-medium text-slate-900">{n0(i.volume)}</div>{i.volume > 0 && <div className="mt-1 h-1 rounded-full bg-slate-100 ml-auto w-16"><div className="h-1 rounded-full bg-indigo-300" style={{ width: `${Math.max(5, (i.volume / topVolume) * 100)}%` }} /></div>}{i.cpc != null && <div className="mt-0.5 text-11 text-slate-500 tabular-nums">₹{i.cpc} / click</div>}</td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                        <td className="px-3 py-1.5 text-right" title="Searches per month in your country (Google Ads Keyword Planner)"><div className="tabular-nums font-medium text-slate-900">{n0(i.volume)}</div>{i.volume > 0 && <div className="mt-1 h-1 rounded-full bg-slate-100 ml-auto w-16"><div className="h-1 rounded-full bg-indigo-300" style={{ width: `${Math.max(5, (i.volume / topVolume) * 100)}%` }} /></div>}{i.cpc != null && <div className="mt-0.5 text-11 text-slate-500 tabular-nums">₹{i.cpc} / click</div>}</td>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                           <span className="inline-flex items-center justify-end gap-1.5">
                             {i.difficulty != null ? <KdChip v={i.difficulty} detail={i.kd_detail} />
                               : kdBusy.has(i.id) || !kdTried.current.has(i.id) ? <span className="inline-flex items-center gap-1.5 text-12 text-slate-500" title="Reading the top 10 on Google for this keyword; the score appears by itself"><Loader2 size={13} className="animate-spin" />Scoring…</span>
                                 : <button type="button" onClick={() => measure([i.id])} className="text-12 font-semibold text-amber-700 hover:underline cursor-pointer" title="Google's results could not be read for it. Try again.">Retry</button>}
                             <Arrow change={i.change} months={i.trend} />
                           </span></td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap"><IndexCell i={i} /></td>
-                        <td className="px-3 py-2.5"><Origin i={i} /></td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap" title={i.rank != null ? `Average position ${i.rank.toFixed(1)} on Google over the last 90 days${i.impressions ? `: ${i.impressions.toLocaleString('en-IN')} impressions, ${(i.clicks || 0).toLocaleString('en-IN')} clicks` : ''} (Search Console)` : 'Google has not shown your site for this keyword in the last 90 days'}>
+                        <td className="px-3 py-1.5"><Origin i={i} /></td>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap" title={i.rank != null ? `Average position ${i.rank.toFixed(1)} on Google over the last 90 days${i.impressions ? `: ${i.impressions.toLocaleString('en-IN')} impressions, ${(i.clicks || 0).toLocaleString('en-IN')} clicks` : ''} (Search Console)` : 'Google has not shown your site for this keyword in the last 90 days'}>
                           {i.rank != null ? (() => { const n = Math.max(1, Math.round(i.rank)); const bd = bandOf(i.rank); return <span className="inline-flex items-center justify-end gap-1.5"><span className={`font-semibold tabular-nums ${n <= 10 ? 'text-emerald-700' : 'text-slate-800'}`}>#{n}</span>{bd && <span className={`rounded-full px-1.5 py-px text-11 font-semibold ${bd[3]}`}>{bd[1]}</span>}</span>; })() : <span className="text-slate-300">—</span>}
                         </td>
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                          <span className="inline-flex gap-1.5">
-                            {!i.picked && show !== 'dismissed' && <Act icon={Check} tone="green" tip="Pick and prepare: word it the way customers search (near me, in your areas), set primary or secondary and a priority, then save it to My Keywords." onClick={() => pick([i.id])} />}
-                            {show === 'dismissed' ? <Act icon={Undo2} tone="slate" tip="Put back: return it to the list to look at." onClick={() => act('restore', [i.id], 'Put back in the list')} />
-                              : !i.picked && <Act icon={EyeOff} tone="amber" tip="Set aside: hide it from this list. It stays under Set aside if you change your mind." onClick={() => act('dismiss', [i.id], 'Set aside')} />}
-                            <Link to={`/keyword-overview?q=${encodeURIComponent(i.keyword)}`}><Act icon={Search} tone="sky" tip="Check: open its searches per month, cost and related ideas." /></Link>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                          <span className="inline-flex gap-1">
+                            {!i.picked && show !== 'dismissed' && <IconBtn icon={Check} tone="green" tip="Pick and prepare: word it the way customers search, set a priority, then save it to My Keywords." onClick={() => pick([i.id])} />}
+                            {show === 'dismissed' ? <IconBtn icon={Undo2} tone="slate" tip="Put back in the list" onClick={() => act('restore', [i.id], 'Put back in the list')} />
+                              : !i.picked && <IconBtn icon={EyeOff} tone="amber" tip="Set aside: hide it from this list. It stays under Set aside." onClick={() => act('dismiss', [i.id], 'Set aside')} />}
+                            <Link to={`/keyword-overview?q=${encodeURIComponent(i.keyword)}`}><IconBtn icon={Search} tone="sky" tip="Check its searches, cost and related ideas" /></Link>
                           </span>
                         </td>
                       </tr>))}

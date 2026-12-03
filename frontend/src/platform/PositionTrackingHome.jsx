@@ -121,7 +121,7 @@ export default function PositionTrackingHome() {
                   const ai = r.kind === 'ai';
                   return (
                     <tr key={`${r.id}-${r.kind}`}>
-                      <td className="px-4 min-w-[210px]">{link(r, 'name', <span className="block font-semibold text-slate-900">{r.name}</span>)}<span className="block text-13 text-slate-500">{r.domain || 'No website'}</span>{ai && <span className="mt-1 inline-block text-12 px-2 py-0.5 rounded-full bg-violet-50 text-violet-700">AI Search</span>}</td>
+                      <td className="px-4 min-w-[100px]">{link(r, 'name', <span className="block font-semibold text-slate-900">{r.name}</span>)}<span className="block text-13 text-slate-500">{r.domain || 'No website'}</span>{ai && <span className="mt-1 inline-block text-12 px-2 py-0.5 rounded-full bg-violet-50 text-violet-700">AI Search</span>}</td>
                       <td className="px-4"><div className="flex items-start gap-2"><D size={16} className="mt-0.5 text-slate-400 shrink-0" /><div>{link(r, 'place', r.location || 'Set a location', 'text-slate-900')}<div className="text-13 text-slate-500">{ai ? 'ChatGPT, Gemini…' : `${r.engines.join(', ')}, ${r.language}`}</div></div></div></td>
                       <td className="px-4  tabular-nums">{r.m.visibility == null ? num(null) : link(r, 'visibility', <Vis v={r.m.visibility} />)}</td>
                       <td className="px-4  tabular-nums">{link(r, 'diff', <Change v={r.m.diff} />)}</td>

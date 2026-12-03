@@ -94,8 +94,8 @@ export default function SiteAuditTable({ onNew, onOverview, projectId }) { // pr
           <input value={q} onChange={e => { setQ(e.target.value); }} placeholder="Project name or domain" aria-label="Search projects" className="w-full h-9 pl-9 pr-3 text-13 rounded bg-white border border-slate-200 focus:border-indigo-400 outline-none" />
         </label>
         <div className="flex items-center gap-2 ml-auto">
-        {projectId == null && <button type="button" onClick={exportCsv} disabled={!rows.length} className="h-9 px-3.5 rounded inline-flex items-center gap-1.5 text-13 font-semibold bg-white ring-1 ring-inset ring-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50" title="Download every project row as a CSV file"><Download size={14} /> Export CSV</button>}
-        {onNew && <button type="button" onClick={onNew} className="h-9 px-3.5 rounded inline-flex items-center gap-1.5 text-13 font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"><Plus size={14} /> Create project</button>}
+          {projectId == null && <button type="button" onClick={exportCsv} disabled={!rows.length} className="h-9 px-3.5 rounded inline-flex items-center gap-1.5 text-13 font-semibold bg-white ring-1 ring-inset ring-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50" title="Download every project row as a CSV file"><Download size={14} /> Export CSV</button>}
+          {onNew && <button type="button" onClick={onNew} className="h-9 px-3.5 rounded inline-flex items-center gap-1.5 text-13 font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"><Plus size={14} /> Create project</button>}
         </div>
       </div>
       <ErrorNote>{data.error?.message}</ErrorNote>
@@ -113,7 +113,7 @@ export default function SiteAuditTable({ onNew, onOverview, projectId }) { // pr
             <tbody className="divide-y divide-slate-100">
               {shown.map(r => (
                 <tr key={r.id} className="hover:bg-slate-50/70 align-top">
-                  <td className="px-4 py-3 min-w-[210px]">
+                  <td className="px-4 py-3 min-w-[100px]">
                     <button type="button" onClick={() => (r.last_update ? go(r.id, 'name') : open(r.id))} className="text-left cursor-pointer group">
                       <span className="block font-semibold text-indigo-600 group-hover:underline">{r.name}</span>
                       <span className="block text-12 text-slate-500">{r.domain || 'No website'}{r.market && <span className="ml-1.5 text-slate-400">· {r.market.scope}</span>}</span>

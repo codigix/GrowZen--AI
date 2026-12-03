@@ -191,7 +191,9 @@ def overview(db: Session, b: Business, period: int = 0) -> dict[str, Any]:
     from ..services import keyword_difficulty as kd  # noqa: PLC0415
     from ..services import url_overview as uo  # noqa: PLC0415
     from . import quality  # noqa: PLC0415
-    rows = hub.links(db, b, status="all", limit=hub.MAX_LINKS)["links"]
+    got = hub.links(db, b, status="all", limit=hub.MAX_LINKS)
+    rows = got["links"]  # the backlinks: pages that link to the site
+    referral_rows = got.get("referral_only", [])  # directories, bookmarking sites and submission forms: referring domains only
     live = [x for x in rows if x["is_live"]]
     now = datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -199,7 +201,7 @@ def overview(db: Session, b: Business, period: int = 0) -> dict[str, Any]:
         f_clicks = pool.submit(_gsc_clicks_of, _gsc_context(db, b))  # the account is looked up on this thread (it reads `db`); the worker gets plain values only
         release_connection(db)  # `rows` are read: no connection is held while Moz, Search Console and the DNS lookups are waited for
         doms: dict[str, dict[str, Any]] = {}
-        for x in rows:
+        for x in [*rows, *referral_rows]:
             d = doms.setdefault(x["source_domain"], {"domain": x["source_domain"], "links": 0, "live": 0, "first": None, "last": None, "cats": Counter(), "da": None, "pa": None, "spam": None})
             d["links"] += 1
             d["live"] += 1 if x["is_live"] else 0

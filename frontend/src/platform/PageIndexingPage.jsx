@@ -22,22 +22,21 @@ function IndexTable({ pages, d, gs, busy, goGoogle, onDetails, total, resetKey }
   const pager = usePager(sorted, { size: 25, resetKey: `${resetKey}|${sort?.key}|${sort?.dir}` });
   return (
     <>
-      <div className="px-5 py-2 flex justify-end border-b border-slate-100"><Button size="sm" icon={Download} disabled={!sorted.length} onClick={() => downloadCsv('page-indexing', ['Page URL', 'First seen', 'New this week', 'Can it be indexed?', 'Reasons', 'In Google', 'Last crawled by Google', 'Sent to other engines', 'Not sent because'],
-        sorted.map(p => [p.url, p.first_seen || '', p.is_new ? 'yes' : 'no', p.tech ? (TECH[p.tech.verdict] || ['Not checked'])[0] : 'Not checked', (p.tech?.reasons || []).join('; '), (STATE[p.g_state] || ['Not checked'])[0], p.g_last_crawl || '', p.submitted_at || '', p.skip_reason || '']))}>Export CSV</Button></div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-13">
-          <thead className="bg-slate-50 text-12 uppercase tracking-wide text-slate-500"><tr><th scope="col" className={`${TH} w-12`}>#</th>{[['page', 'Page'], ['tech', 'Can it be indexed?'], ['google', 'In Google'], ['crawl', 'Last crawled by Google'], ['sent', 'Sent to other engines']].map(([k, l]) => <SortTh key={k} id={k} sort={sort} onSort={onSort} className={TH.replace(' text-left', '').replace(' font-medium', '')}>{l}</SortTh>)}<th className={`${TH} text-right`}>Actions</th></tr></thead>
+      <div className="overflow-auto max-h-[68vh]">
+        <table className="w-full min-w-[900px] text-13 table-fixed">
+          <colgroup><col className="w-10" /><col className="w-[30%]" /><col className="w-[20%]" /><col className="w-[18%]" /><col className="w-[110px]" /><col className="w-[15%]" /><col className="w-[230px]" /></colgroup>
+          <thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500 sticky top-0 z-10 shadow-[0_1px_0_#e2e8f0]"><tr><th scope="col" className={`${TH} w-12`}>#</th>{[['page', 'Page'], ['tech', 'Can it be indexed?'], ['google', 'In Google'], ['crawl', 'Last crawled by Google'], ['sent', 'Sent to other engines']].map(([k, l]) => <SortTh key={k} id={k} sort={sort} onSort={onSort} className={TH.replace(' text-left', '').replace(' font-medium', '')}>{l}</SortTh>)}<th className={`${TH} text-right`}>Actions</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
             {pager.rows.map((p, i) => {
               const [lab, tone] = STATE[p.g_state] || ['Not checked', 'gray']; return (
-                <tr key={p.id} className="align-middle hover:bg-slate-50">
+                <tr key={p.id} className="align-middle hover:bg-indigo-50/40 even:bg-slate-50/40">
                   <td className="pl-4 pr-2 py-2 text-12 text-slate-400 tabular-nums">{pager.from + i + 1}</td>
-                  <td className="px-3 py-2 max-w-[260px]"><div className="font-medium text-slate-900 truncate" title={p.url}>{p.path}</div><div className="text-11.5 text-slate-500 flex items-center gap-1.5">{when(p.first_seen)}{p.is_new && <Badge tone="blue">New</Badge>}{p.changed_at && <Badge tone="amber">Changed</Badge>}{!p.in_sitemap && <span className="text-slate-400">not in the sitemap now</span>}</div></td>
-                  <td className="px-3 py-2 max-w-[300px]">{p.tech ? <><Badge tone={(TECH[p.tech.verdict] || ['', 'gray'])[1]}>{(TECH[p.tech.verdict] || ['Not checked'])[0]}</Badge>{p.tech.reasons.length > 0 && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={p.tech.reasons.map(r => r.text).join('\n')}>{p.tech.reasons[0].text}{p.tech.reasons.length > 1 ? ` (+${p.tech.reasons.length - 1} more)` : ''}</div>}</> : <Badge tone="gray">Not checked</Badge>}</td>
-                  <td className="px-3 py-2 max-w-[280px]"><Badge tone={tone}>{lab}</Badge>{!p.g_state && gs && gs.state !== 'ok' && <div className="text-11.5 text-amber-800 mt-0.5">Connect Search Console to ask Google</div>}{p.g_reason && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={[p.g_reason, p.g_advice].filter(Boolean).join('\n\n')}>{p.g_reason}</div>}{p.g_checked_at && <div className="text-11 text-slate-400">checked {when(p.g_checked_at)}</div>}</td>
-                  <td className="px-3 py-2 whitespace-nowrap text-slate-600">{when(p.g_last_crawl)}</td>
-                  <td className="px-3 py-2 max-w-[240px]">{p.skip_reason ? <span className="text-amber-800 inline-flex gap-1"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{p.skip_reason}</span> : p.submitted_at ? <span className="text-emerald-700 inline-flex gap-1"><CheckCircle2 size={13} className="mt-0.5 shrink-0" />Sent {when(p.submitted_at)}</span> : p.pending ? <span className="text-indigo-700">Waiting to be sent</span> : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-3 py-2  whitespace-nowrap"><span className="inline-flex gap-1.5">
+                  <td className="px-3 py-1.5"><div className="font-medium text-slate-900 truncate" title={p.url}>{p.path}</div><div className="text-11.5 text-slate-500 flex items-center gap-1.5">{when(p.first_seen)}{p.is_new && <Badge tone="blue">New</Badge>}{p.changed_at && <Badge tone="amber">Changed</Badge>}{!p.in_sitemap && <span className="text-slate-400">not in the sitemap now</span>}</div></td>
+                  <td className="px-3 py-1.5">{p.tech ? <><Badge tone={(TECH[p.tech.verdict] || ['', 'gray'])[1]}>{(TECH[p.tech.verdict] || ['Not checked'])[0]}</Badge>{p.tech.reasons.length > 0 && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={p.tech.reasons.map(r => r.text).join('\n')}>{p.tech.reasons[0].text}{p.tech.reasons.length > 1 ? ` (+${p.tech.reasons.length - 1} more)` : ''}</div>}</> : <Badge tone="gray">Not checked</Badge>}</td>
+                  <td className="px-3 py-1.5"><Badge tone={tone}>{lab}</Badge>{!p.g_state && gs && gs.state !== 'ok' && <div className="text-11.5 text-amber-800 mt-0.5">Connect Search Console to ask Google</div>}{p.g_reason && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={[p.g_reason, p.g_advice].filter(Boolean).join('\n\n')}>{p.g_reason}</div>}{p.g_checked_at && <div className="text-11 text-slate-400">checked {when(p.g_checked_at)}</div>}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-600">{when(p.g_last_crawl)}</td>
+                  <td className="px-3 py-1.5">{p.skip_reason ? <span className="text-amber-800 inline-flex gap-1"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{p.skip_reason}</span> : p.submitted_at ? <span className="text-emerald-700 inline-flex gap-1"><CheckCircle2 size={13} className="mt-0.5 shrink-0" />Sent {when(p.submitted_at)}</span> : p.pending ? <span className="text-indigo-700">Waiting to be sent</span> : <span className="text-slate-300">—</span>}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap text-right"><span className="inline-flex gap-1.5">
                     <Act icon={ExternalLink} tone={p.g_state === 'indexed' ? 'sky' : 'indigo'} busy={busy === `go${p.url}`} onClick={() => goGoogle(p)}
                       tip={p.g_state === 'indexed' ? "Check: ask Google about this page and open its report in Search Console." : "Index it: ask Google about this page, send it to the other search engines, and open its report in Search Console, where you press Request indexing."}>{p.g_state === 'indexed' ? 'Check' : 'Index it'}</Act>
                     <Act icon={Eye} tone="violet" tip="Details: what Google holds for this page (like Search Console's URL inspection) and a fresh test of the page." onClick={() => onDetails(p.url)}>Details</Act>
@@ -63,6 +62,8 @@ function Indexing({ b }) {
   const [toast, toastNode] = useToast();
   const [keyMsg, setKeyMsg] = useState(null);
   const [detail, setDetail] = useState(null); // the address of the page whose details are open
+  const [linkText, setLinkText] = useState('');
+  const [linkErr, setLinkErr] = useState('');
   const [notice, setNotice] = useState(null); // what the last Index it / Check press did
   const d = o.data;
   const tried = useRef(false);
@@ -124,7 +125,7 @@ function Indexing({ b }) {
   const gs = g.data;
   const last = d.last_scan || {};
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {(() => {
         const hist = d.history || [];
         const tr = (k) => trendOf(hist, k);
@@ -132,12 +133,12 @@ function Indexing({ b }) {
         const idx = tr('indexed');
         const Move = ({ k, now, low }) => { const x = tr(k); return x.before == null ? null : <Delta now={now} before={x.before} since={x.since} lowerIsBetter={low} />; };
         const Dot = ({ color, label, n }) => <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: color }} />{label} <b className="tabular-nums text-slate-900">{n}</b></span>;
-        const Mini = ({ label, n, k, low, hint }) => <div className="px-5 py-3 min-w-0" title={hint}><div className="text-12 text-slate-500">{label}</div><div className="flex items-baseline gap-2"><span className="text-20 font-bold tabular-nums text-slate-900">{n}</span><Move k={k} now={n} low={low} /></div></div>;
+        const Mini = ({ label, n, k, low, hint }) => <div className="px-4 py-2 min-w-0" title={hint}><div className="text-12 text-slate-500">{label}</div><div className="flex items-baseline gap-2"><span className="text-20 font-bold tabular-nums text-slate-900">{n}</span><Move k={k} now={n} low={low} /></div></div>;
         return (
           <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
             <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
-              <div className="p-5 flex items-center gap-5">
-                <Ring value={c.indexed} total={total} label="indexed" size={84} stroke={8} />
+              <div className="p-4 flex items-center gap-4">
+                <Ring value={c.indexed} total={total} label="indexed" size={72} stroke={7} />
                 <div className="min-w-0 flex-1">
                   <div className="text-12 font-semibold uppercase tracking-wide text-slate-500">In Google</div>
                   <div className="text-15 font-semibold text-slate-900"><span className="tabular-nums">{c.indexed}</span> of <span className="tabular-nums">{total}</span> pages indexed</div>
@@ -146,7 +147,7 @@ function Indexing({ b }) {
                 </div>
                 {idx.series.length > 1 && <div className="hidden xl:block shrink-0 text-right"><Spark values={idx.series} tone="#10b981" width={110} height={40} /><div className="mt-0.5"><Delta now={c.indexed} before={idx.before} since={idx.since} /></div></div>}
               </div>
-              <div className="p-5">
+              <div className="p-4">
                 <div className="text-12 font-semibold uppercase tracking-wide text-slate-500">Can Google index them? <span className="normal-case font-normal tracking-normal text-slate-400">(our own check)</span></div>
                 <div className="text-15 font-semibold text-slate-900"><span className="tabular-nums">{c.tech_ok}</span> of <span className="tabular-nums">{total}</span> can be indexed</div>
                 <div className="mt-2"><Segments total={total} parts={[{ label: 'Can be indexed', value: c.tech_ok, color: '#10b981' }, { label: 'Risky', value: c.tech_risky, color: '#f59e0b' }, { label: 'Blocked', value: c.tech_blocked, color: '#ef4444' }, { label: 'Not checked', value: c.tech_unchecked, color: '#cbd5e1' }]} /></div>
@@ -171,16 +172,31 @@ function Indexing({ b }) {
           <button type="button" onClick={() => setNotice(null)} aria-label="Close this message" className="ml-auto cursor-pointer text-lg leading-none opacity-60 hover:opacity-100">&times;</button>
         </div>)}
       <ErrorNote>{error}</ErrorNote>
+      <form className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-2.5 flex flex-wrap items-center gap-2" onSubmit={e => {
+        e.preventDefault();
+        let u = linkText.trim();
+        if (!u) return;
+        if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+        try { new URL(u); } catch { setLinkErr('That does not look like a web address.'); return; }
+        setLinkErr(''); setDetail(u);
+      }}>
+        <span className="text-13 font-semibold text-slate-800 shrink-0">Check any link</span>
+        <input value={linkText} onChange={e => { setLinkText(e.target.value); setLinkErr(''); }} placeholder="Paste a page address, e.g. https://yoursite.com/some-page" aria-label="Page link to check" className="h-9 flex-1 min-w-[240px] rounded-lg border border-slate-300 px-3 text-13" />
+        <Button size="sm" variant="primary" icon={SearchIcon} type="submit">Check if indexed</Button>
+        {linkErr && <span className="basis-full text-12 text-amber-800">{linkErr}</span>}
+      </form>
       <Card pad={false}>
-        <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
-          <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Filter" className="h-9 w-56 rounded-lg border border-slate-300 bg-white px-3 text-13">{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
-          <div className="relative"><SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a page" aria-label="Find a page" className="h-9 w-56 rounded-lg border border-slate-300 pl-8 pr-3 text-13" /></div>
+        <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-1.5">
+          <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Filter" className="h-[30px] w-44 rounded-lg border border-slate-300 bg-white px-2.5 text-12">{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <div className="relative"><SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a page" aria-label="Find a page" className="h-[30px] w-40 rounded-lg border border-slate-300 pl-8 pr-3 text-12" /></div>
           <span className="text-12 text-slate-500">{d.shown} of {c.total} pages</span>
           <span className="flex-1" />
-          <Button size="sm" icon={RefreshCw} busy={busy === 'scan'} onClick={scan}>Read the sitemap now</Button>
-          <Button size="sm" icon={ShieldCheck} busy={busy === 'tech'} onClick={() => techCheck()} title="Load each page like a crawler and check what could stop indexing">Check pages now</Button>
-          <Button size="sm" icon={SearchIcon} busy={busy === 'inspect'} onClick={() => inspect()}>Check Google for 25 pages</Button>
-          <Button size="sm" variant="primary" icon={Send} busy={busy === 'send'} disabled={!c.pending || !d.key.ready} title={d.key.ready ? '' : 'Put the key file on the site first'} onClick={() => send()}>Send {c.pending} waiting page{c.pending === 1 ? '' : 's'}</Button>
+          <Button size="sm" icon={RefreshCw} busy={busy === 'scan'} onClick={scan}>Read sitemap</Button>
+          <Button size="sm" icon={ShieldCheck} busy={busy === 'tech'} onClick={() => techCheck()} title="Load each page like a crawler and check what could stop indexing">Check pages</Button>
+          <Button size="sm" icon={SearchIcon} busy={busy === 'inspect'} onClick={() => inspect()}>Check Google (25)</Button>
+          <Button size="sm" title="Download the pages shown as a spreadsheet" icon={Download} disabled={!d.pages.length} onClick={() => downloadCsv('page-indexing', ['Page URL', 'First seen', 'New this week', 'Can it be indexed?', 'Reasons', 'In Google', 'Last crawled by Google', 'Sent to other engines', 'Not sent because'],
+        d.pages.map(p => [p.url, p.first_seen || '', p.is_new ? 'yes' : 'no', p.tech ? (TECH[p.tech.verdict] || ['Not checked'])[0] : 'Not checked', (p.tech?.reasons || []).join('; '), (STATE[p.g_state] || ['Not checked'])[0], p.g_last_crawl || '', p.submitted_at || '', p.skip_reason || '']))}>CSV</Button>
+          <Button size="sm" variant="primary" icon={Send} busy={busy === 'send'} disabled={!c.pending || !d.key.ready} title={d.key.ready ? '' : 'Put the key file on the site first'} onClick={() => send()}>Send {c.pending} waiting</Button>
         </div>
         <IndexTable pages={d.pages} d={d} gs={gs} busy={busy} goGoogle={goGoogle} onDetails={setDetail} total={c.total} resetKey={`${status}|${q}`} />
       </Card>
@@ -195,7 +211,7 @@ function Indexing({ b }) {
         <p className="mt-3 text-12.5 text-slate-500">New pages published from this app are recorded the moment they go live{d.auto && d.key.ready ? ' and sent within a minute' : ''}. Pages with an error or a noindex tag are not sent: they are listed with the reason.</p>
       </Card>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div className="grid lg:grid-cols-2 gap-3">
         <Card title="Bing, Yandex and other search engines" subtitle="IndexNow: one message reaches Bing, Yandex, Seznam, Naver and Yep at once, so new pages appear in hours instead of weeks."
           action={<Badge tone={d.key.ready ? 'green' : 'amber'}>{d.key.ready ? 'Ready' : 'Setup needed'}</Badge>}>
           <ol className="grid gap-3 text-13 text-slate-700 list-decimal pl-5">

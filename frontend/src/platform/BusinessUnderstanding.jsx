@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, Pencil, Loader2, RefreshCw, CheckCircle2, AlertTriangle, Users, MapPin, Search, Swords, ArrowRight, Target, ListChecks, Globe } from 'lucide-react';
+import { ChevronDown, ChevronUp, Sparkles, Pencil, Loader2, RefreshCw, CheckCircle2, AlertTriangle, Users, MapPin, Search, Swords, ArrowRight, Target, ListChecks, Globe } from 'lucide-react';
 import { Card, Button, Badge } from './SeoUi';
 import { api, useApi } from './seoApi';
 
@@ -83,6 +83,7 @@ export default function BusinessUnderstanding({ b }) {
   const [err, setErr] = useState('');
   const [tab, setTab] = useState('overview');
   const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false); // the full overview: closed, the business is one slim card
   const brief = made || saved.data?.brief;
   const build = async () => {
     setBusy(true); setErr('');
@@ -103,10 +104,33 @@ export default function BusinessUnderstanding({ b }) {
   }
   const f = brief.facts || {};
   const sc = f.scores || {};
+  const built = `Built ${when(brief.built_at)} from ${brief.pages?.length || 0} page${brief.pages?.length === 1 ? '' : 's'}${brief.by_ai ? '' : ' (profile only: AI was not available)'}`;
+  const toggle = <Button size="sm" icon={open ? ChevronUp : ChevronDown} onClick={() => setOpen(v => !v)} aria-expanded={open}>{open ? 'Hide details' : 'Show details'}</Button>;
+  const chips = (list, tone2, max = 5) => (list || []).slice(0, max).map(x => <span key={x} className={`rounded-full px-2 py-0.5 text-12 font-medium ${tone2}`}>{x}</span>).concat((list || []).length > max ? [<span key="more" className="text-12 text-slate-500">+{list.length - max}</span>] : []);
+  if (!open && !editing) {
+    return (
+      <Card className="p-0" pad={false}>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
+          <div className="min-w-0"><div className="flex items-center gap-2 text-14 font-semibold text-slate-900"><Sparkles size={15} className="text-indigo-600" />Business understanding</div><div className="text-11.5 text-slate-500">{built}</div></div>
+          <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 text-13">
+            <span className="text-slate-700"><span className="text-11 font-semibold uppercase tracking-wide text-slate-500">Kind </span><b className="capitalize text-slate-900">{brief.business_type || brief.business_model || '—'}</b></span>
+            {brief.market && <span className="inline-flex items-center gap-1 text-slate-700"><MapPin size={12} className="text-slate-400" /><b className="max-w-[18rem] truncate text-slate-900" title={brief.market}>{brief.market}</b></span>}
+            <span className="inline-flex flex-wrap items-center gap-1" title="What it sells"><Target size={12} className="text-slate-400" />{chips(brief.offerings, 'bg-slate-100 text-slate-700', 4)}</span>
+            <span className="inline-flex flex-wrap items-center gap-1" title="Words customers search with"><Search size={12} className="text-slate-400" />{chips(brief.customer_search_terms, 'bg-indigo-50 text-indigo-700', 4)}</span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {Object.entries(sc).slice(0, 4).map(([k, v]) => <Badge key={k} tone={tone(v)}>{k === 'onpage' ? 'On-page' : k === 'gbp' ? 'Profile' : k.charAt(0).toUpperCase() + k.slice(1)} {v}</Badge>)}
+            <Button size="sm" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>{toggle}{action}
+          </div>
+        </div>
+        {err && <p className="px-4 pb-3 text-13 text-red-600" role="alert">{err}</p>}
+      </Card>
+    );
+  }
   const TABS = [['overview', 'Overview'], ['gaps', 'Strengths and gaps'], ['market', 'Keyword themes'], ['todo', 'What to do first']];
   const counts = { gaps: (brief.strengths || []).length + (brief.weaknesses || []).length, market: (brief.keyword_themes || []).length, todo: (brief.next_steps || []).length };
   return (
-    <Card title="Business understanding" subtitle={`Built ${when(brief.built_at)} from ${brief.pages?.length || 0} page${brief.pages?.length === 1 ? '' : 's'} of the website, the audit and the profile${brief.by_ai ? '' : ' (profile only: AI was not available)'}`} action={action}>
+    <Card title="Business understanding" subtitle={`Built ${when(brief.built_at)} from ${brief.pages?.length || 0} page${brief.pages?.length === 1 ? '' : 's'} of the website, the audit and the profile${brief.by_ai ? '' : ' (profile only: AI was not available)'}`} action={<span className="flex gap-2">{toggle}{action}</span>}>
       {err && <p className="mb-2 text-13 text-red-600" role="alert">{err}</p>}
 
       {editing && <BriefEditor b={b} brief={brief} onSaved={(nb) => { setMade(nb); setEditing(false); }} onCancel={() => setEditing(false)} />}

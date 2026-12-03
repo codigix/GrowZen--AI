@@ -52,8 +52,8 @@ export function KeywordsView({ b, onOpen }) {
     const prepared = ['aeo', 'meta', 'blog', 'gmb_post', 'gbp_profile'].includes(p.key) || (p.key === 'website' && !p.to.url);
     const action = prepared ? <Act icon={FileSearch} tone="indigo" tip={`Open the page for ${p.label} with the text prepared`} onClick={() => toUse(p.key, k.keyword)}>{p.key === 'website' ? 'Create the page' : p.cta}</Act>
       : p.to.kind === 'page' ? <Act icon={Eye} tone="indigo" tip="Open the page overview and see exactly where it goes." onClick={() => onOpen(p.to.url, k.keyword)}>{p.cta}</Act>
-      : p.to.kind === 'geo' ? <Act icon={Sparkles} tone="violet" busy={busy === `${k.id}-geo`} tip="Add this question to the AI search tracker." onClick={() => askAi(k)}>{p.cta}</Act>
-        : p.to.kind === 'none' ? null : <Link to={p.to.href}><Act icon={ExternalLink} tone="indigo" tip={`${p.cta}: open the right place with the keyword ready.`}>{p.cta}</Act></Link>;
+        : p.to.kind === 'geo' ? <Act icon={Sparkles} tone="violet" busy={busy === `${k.id}-geo`} tip="Add this question to the AI search tracker." onClick={() => askAi(k)}>{p.cta}</Act>
+          : p.to.kind === 'none' ? null : <Link to={p.to.href}><Act icon={ExternalLink} tone="indigo" tip={`${p.cta}: open the right place with the keyword ready.`}>{p.cta}</Act></Link>;
     return (
       <div key={p.key} className="rounded-lg ring-1 ring-indigo-200 bg-indigo-50/40 px-4 py-3 min-w-0">
         <div className="flex flex-wrap items-center gap-2"><span className="text-13 font-semibold text-slate-900">{p.label}: {p.headline}</span>{p.used && <Badge tone="green">Already used</Badge>}{!p.used && p.planned && <Badge tone="blue">Planned</Badge>}</div>
@@ -91,7 +91,7 @@ export function KeywordsView({ b, onOpen }) {
                 <tr className="hover:bg-slate-50 align-middle">
                   <td className="px-3 py-2.5 font-semibold text-slate-900 min-w-[170px]">{k.keyword}{k.rank ? <span className="block text-11.5 font-normal text-slate-500">Google position {k.rank}</span> : null}</td>
                   <td className="px-3 py-2.5  tabular-nums">{n0(k.volume)}</td>
-                  <td className="px-3 py-2.5 min-w-[210px] text-12.5">
+                  <td className="px-3 py-2.5 min-w-[100px] text-12.5">
                     {k.meant_for ? <span><button type="button" onClick={() => onOpen(k.meant_for.url, k.keyword)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">{k.meant_for.path}</button> <span className="text-slate-500">({k.meant_for.role})</span></span>
                       : k.other_fits.length ? <span className="text-slate-600">Could go on {k.other_fits.map(f => f.path).join(', ')}</span> : <span className="text-amber-700">{k.kind === 'post' ? 'Needs a blog post' : 'Needs a new page'}</span>}
                     {k.used_on.length > 0 && <span className="block text-11.5 text-slate-500" title={k.used_on.map(u => `${u.path} in ${u.places.map(x => PLACE[x]).join(', ')}`).join('\n')}>Already on {k.used_on.slice(0, 2).map(u => u.path).join(', ')}{k.used_on.length > 2 ? ` +${k.used_on.length - 2}` : ''}</span>}

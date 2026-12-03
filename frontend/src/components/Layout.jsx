@@ -177,16 +177,27 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
                       const active = itemActive(location.pathname, location.search, item);
                       return (
                         <Link key={item.to} to={item.to} onClick={() => { setOpen(false); setPicked(section.id); }} aria-current={active ? 'page' : undefined}
-                          className={`flex items-center gap-2 min-h-8 px-3 py-1 rounded text-14 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${active ? 'bg-slate-200/80 text-slate-900 font-semibold' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'}`}>
-                          <span className="flex-1 leading-snug">{item.label}</span>
+                          className={`flex items-center gap-2 min-h-8 px-3 py-1.5 rounded text-14 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${active ? 'bg-slate-200/80 text-slate-900 font-semibold' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'}`}>
                           {(() => {
                             const h = sideHealth[item.to];
-                            if (h) {
-                              const T = { bad: 'bg-red-50 text-red-700 ring-red-300', warn: ' text-orange-800 ring-orange-300', good: 'text-emerald-700 ' }[h.tone];
-                              return <span data-testid="health-badge" data-tone={h.tone} title={h.tip} className={`shrink-0 inline-flex items-center gap-1 text-10 font-bold leading-none  ${T}`}><span className={`h-1.5 w-1.5 rounded-full bg-current ${h.tone === 'bad' ? 'animate-pulse' : ''}`} />{h.label}</span>;
-                            }
-                            return item.badge && <span className={`shrink-0 text-10 font-semibold leading-none px-1.5 py-1 rounded-md ring-1 ring-inset ${BADGE_TONES[item.badge] || 'bg-slate-500/15 text-slate-700 ring-slate-400/25'}`}>{item.badge}</span>;
+                            // the reading sits under the page name: a short bar (a score or "3/5" fills it by its value, other readings fill it in the colour of the state) and the reading in words
+                            const m = String(h?.label || '').match(/(\d+)\s*\/\s*(\d+)/);
+                            const sc = /^Score (\d+)/.exec(String(h?.label || ''));
+                            const fill = m ? Math.round((100 * m[1]) / Math.max(1, m[2])) : sc ? Number(sc[1]) : 100;
+                            const tone = h && { bad: ['bg-red-500', 'text-red-600'], warn: ['bg-amber-400', 'text-amber-700'], good: ['bg-emerald-500', 'text-slate-500'] }[h.tone];
+                            return (
+                              <span className="min-w-0 flex-1 leading-snug">
+                                <span className="block truncate">{item.label}</span>
+                                {h && tone && (
+                                  <span data-testid="health-badge" data-tone={h.tone} title={h.tip} className="mt-0.5 flex items-center gap-2">
+                                    <span role="progressbar" aria-valuenow={fill} aria-valuemin={0} aria-valuemax={100} aria-label={h.label} className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-slate-200">
+                                      <span className={`block h-full rounded-full ${tone[0]}`} style={{ width: `${Math.max(8, Math.min(100, fill))}%` }} />
+                                    </span>
+                                    <span className={`truncate text-11 font-medium tabular-nums ${tone[1]}`}>{h.label}</span>
+                                  </span>)}
+                              </span>);
                           })()}
+                          {!sideHealth[item.to] && item.badge && <span className={`shrink-0 text-10 font-semibold leading-none px-1.5 py-1 rounded-md ring-1 ring-inset ${BADGE_TONES[item.badge] || 'bg-slate-500/15 text-slate-700 ring-slate-400/25'}`}>{item.badge}</span>}
                         </Link>);
                     })}
                   </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Flag from './CountryFlag';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Download, ExternalLink, Loader2, Search, Send, X } from 'lucide-react';
 import { SeoShell, Button, ErrorNote, useAction, useToast } from './SeoUi';
@@ -79,7 +80,7 @@ function Overview({ b, keyword, country, data, kd, kdMap, askKd, send, busy, hub
             <div className="sm:border-l sm:pl-5 border-slate-200">
               <Label>Global Volume</Label><Big>{worldTotal ? kfmt(worldTotal) : '—'}</Big>
               <div className="mt-2 space-y-1.5">
-                {shownWorld.map(c => <div key={c.code} className="flex items-center gap-2 text-13"><span className="w-7 font-medium text-slate-700">{c.code}</span><div className="flex-1 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-indigo-500" style={{ width: `${Math.max(3, (c.volume / topW) * 100)}%` }} /></div><span className="w-12  tabular-nums text-slate-600">{kfmt(c.volume)}</span></div>)}
+                {shownWorld.map(c => <div key={c.code} className="flex items-center gap-2 text-13"><span className="w-12 font-medium text-slate-700 inline-flex items-center gap-1.5"><Flag code={c.code} />{c.code}</span><div className="flex-1 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-indigo-500" style={{ width: `${Math.max(3, (c.volume / topW) * 100)}%` }} /></div><span className="w-12  tabular-nums text-slate-600">{kfmt(c.volume)}</span></div>)}
                 {other > 0 && <div className="flex items-center gap-2 text-13 border-t border-slate-200 pt-1.5"><span className="w-7 text-slate-500">Other</span><div className="flex-1 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-indigo-300" style={{ width: `${Math.max(3, (other / topW) * 100)}%` }} /></div><span className="w-12  tabular-nums text-slate-600">{kfmt(other)}</span></div>}
                 {!shownWorld.length && <div className="text-12.5 text-slate-400">Google has no per-country figures for it.</div>}
               </div>

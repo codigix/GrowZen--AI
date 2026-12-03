@@ -36,7 +36,7 @@ export default function PagePositions({ b }) {
   const seed = () => run('seed', async () => { const r = await api(`/businesses/${b.id}/seo/seed-keywords`, { method: 'POST' }); toast(`${r.added} keywords added`); rep.reload(true); });
   const check = () => run('check', async () => {
     const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} });
-    toast(`Read ${r.checked} keyword${r.checked !== 1 ? 's' : ''} from Google Search Console`); rep.reload(true);
+    toast(r.message || `Read ${r.checked} keyword${r.checked !== 1 ? 's' : ''} from Google Search Console`); rep.reload(true);
   });
   const rows = useMemo(() => {
     if (!d) return [];

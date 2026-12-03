@@ -28,6 +28,10 @@ export function useCompetitorGap(b) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------- Competitor keywords
+/** A position as a coloured chip: 1-3 green, 4-10 blue, 11-20 amber, 21-50 orange, beyond red. */
+const rankTone = (n) => (n <= 3 ? 'bg-emerald-100 text-emerald-800 ring-emerald-200' : n <= 10 ? 'bg-sky-100 text-sky-800 ring-sky-200' : n <= 20 ? 'bg-amber-100 text-amber-800 ring-amber-200' : n <= 50 ? 'bg-orange-100 text-orange-800 ring-orange-200' : 'bg-rose-100 text-rose-800 ring-rose-200');
+const RankChip = ({ n }) => <span className={`inline-block min-w-[2.25rem] text-center rounded-md px-1.5 py-0.5 text-12.5 font-bold tabular-nums ring-1 ring-inset ${rankTone(n)}`} title={n <= 3 ? 'Top 3' : n <= 10 ? 'Page 1' : n <= 20 ? 'Page 2' : n <= 50 ? 'Pages 3 to 5' : 'Beyond page 5'}>#{n}</span>;
+
 export function CompetitorKeywordsTab({ b, focus = '', band: focusBand = '' }) {
   const gap = useCompetitorGap(b);
   const [topics, setTopics] = useState(null);
@@ -72,21 +76,26 @@ export function CompetitorKeywordsTab({ b, focus = '', band: focusBand = '' }) {
   };
 
   const cols = [
-    { id: 'sel', header: <input type="checkbox" aria-label="Select every row shown" checked={viewRef.current.length > 0 && viewRef.current.every(r => sel.has(r.id))} onChange={e => setSel(s0 => { const x = new Set(s0); viewRef.current.forEach(r => (e.target.checked ? x.add(r.id) : x.delete(r.id))); return x; })} className="accent-indigo-600" />, csv: false,
-      cell: r => <input type="checkbox" aria-label={`Select ${r.keyword}`} checked={sel.has(r.id)} onChange={() => setSel(s0 => { const x = new Set(s0); x.has(r.id) ? x.delete(r.id) : x.add(r.id); return x; })} className="accent-indigo-600" />, className: 'pl-3 pr-1 py-2.5 w-8', thClass: 'pl-3 pr-1 py-3 w-8' },
-    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <button type="button" onClick={() => setDrawer(r)} title="Open the keyword's details" className="font-medium text-slate-900 hover:text-indigo-700 hover:underline text-left cursor-pointer">{r.keyword}</button>, className: 'px-3 py-2.5 min-w-[140px] max-w-[240px]' },
-    { id: 'domain', header: 'Competitor', value: r => r.domain, className: 'px-3 py-2.5 max-w-[115px]', cell: r => <span className="block truncate" title={r.domain}>{r.domain}</span> },
-    { id: 'position', header: 'Position', right: true, value: r => r.position, cell: r => <span className="font-semibold">#{r.position}{r.source === 'google' && <span className="ml-1 text-11 font-normal text-slate-400" title="Seen in Google's top 10 for one of your tracked searches">top 10</span>}</span>, tip: { what: 'Where the competitor ranks on Google for it.' } },
-    { id: 'url', header: 'Ranking page', value: r => r.url || '', className: 'px-3 py-2.5 max-w-[120px]', cell: r => (r.url ? <a href={r.url} target="_blank" rel="noreferrer" title={r.url} className="text-blue-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{short(r.url)}</span><ExternalLink size={11} className="shrink-0" /></a> : <span className="text-slate-300">—</span>) },
+    { id: 'keyword', header: <span className="inline-flex items-center gap-2"><input type="checkbox" aria-label="Select every row shown" checked={viewRef.current.length > 0 && viewRef.current.every(r => sel.has(r.id))} onClick={e => e.stopPropagation()} onChange={e => setSel(s0 => { const x = new Set(s0); viewRef.current.forEach(r => (e.target.checked ? x.add(r.id) : x.delete(r.id))); return x; })} className="accent-indigo-600" />Keyword · competitor</span>, first: 'asc', value: r => `${r.keyword} (${r.domain})`,
+      cell: r => (
+        <div className="flex items-start gap-2.5">
+          <input type="checkbox" aria-label={`Select ${r.keyword}`} checked={sel.has(r.id)} onChange={() => setSel(s0 => { const x = new Set(s0); x.has(r.id) ? x.delete(r.id) : x.add(r.id); return x; })} className="accent-indigo-600 mt-1" />
+          <div className="min-w-0">
+            <button type="button" onClick={() => setDrawer(r)} title="Open the keyword's details" className="block max-w-full font-medium text-slate-900 hover:text-indigo-700 hover:underline text-left cursor-pointer truncate">{r.keyword}</button>
+            <span className="block text-12 text-slate-500 truncate" title={r.domain}>{r.domain}</span>
+          </div>
+        </div>), className: 'px-3 py-1.5 min-w-[220px] max-w-[300px]' },
+    { id: 'position', header: 'Position', right: true, value: r => r.position, cell: r => <span className="inline-flex items-center gap-1"><RankChip n={r.position} />{r.source === 'google' && <span className="ml-1 text-11 font-normal text-slate-400" title="Seen in Google's top 10 for one of your tracked searches">top 10</span>}</span>, tip: { what: 'Where the competitor ranks on Google for it.' } },
+    { id: 'url', header: 'Ranking page', value: r => r.url || '', className: 'px-3 py-1.5 max-w-[120px]', cell: r => (r.url ? <a href={r.url} target="_blank" rel="noreferrer" title={r.url} className="text-blue-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{short(r.url)}</span><ExternalLink size={11} className="shrink-0" /></a> : <span className="text-slate-300">—</span>) },
     { id: 'volume', header: 'Searches', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => num(r.volume) },
-    { id: 'kd', header: 'KD', right: true, value: r => r.kd ?? null },
-    { id: 'traffic', header: 'Est. traffic', right: true, first: 'desc', value: r => r.traffic ?? null, cell: r => (r.traffic == null ? '—' : num(Math.round(r.traffic))), tip: { what: 'Estimated visits a month this keyword brings the competitor.' } },
-    { id: 'intent', header: 'Intent', value: r => r.intent || '', cell: r => (r.intent ? <span className="text-12 capitalize text-slate-600">{r.intent}</span> : <span className="text-slate-300">—</span>) },
-    { id: 'yours', header: 'You', right: true, value: r => r.yours ?? null, cell: r => (r.yours ? `#${r.yours}` : <span className="text-slate-400">Not ranking</span>) },
-    { id: 'gap', header: 'Gap', right: true, value: r => (r.yours ? r.yours - r.position : 1000 - r.position), tip: { what: 'How far you are behind this competitor on the keyword.' }, cell: r => (!r.yours ? <span className="text-rose-600 font-semibold">you do not rank</span> : r.yours > r.position ? <span className="text-rose-600 font-semibold">{r.yours - r.position} behind</span> : <span className="text-emerald-600 font-semibold">{r.position - r.yours} ahead</span>) },
+    { id: 'kd', hide: true, header: 'KD', right: true, value: r => r.kd ?? null },
+    { id: 'traffic', header: 'Traffic', right: true, first: 'desc', value: r => r.traffic ?? null, cell: r => (r.traffic == null ? '—' : num(Math.round(r.traffic))), tip: { what: 'Estimated visits a month this keyword brings the competitor.' } },
+    { id: 'intent', hide: true, header: 'Intent', value: r => r.intent || '', cell: r => (r.intent ? <span className="text-12 capitalize text-slate-600">{r.intent}</span> : <span className="text-slate-300">—</span>) },
+    { id: 'yours', hide: true, header: 'You', right: true, value: r => r.yours ?? null, cell: r => (r.yours ? `#${r.yours}` : <span className="text-slate-400">Not ranking</span>) },
+    { id: 'gap', header: 'You vs them', right: true, value: r => (r.yours ? r.yours - r.position : 1000 - r.position), tip: { what: 'Your own position on the keyword and how far you are ahead of or behind this competitor. Not ranking means you are not in the results.' }, cell: r => (!r.yours ? <span className="text-rose-600 font-semibold">Not ranking</span> : <span className="whitespace-nowrap"><RankChip n={r.yours} /> <span className={r.yours > r.position ? 'text-rose-600 font-semibold' : 'text-emerald-600 font-semibold'}>· {Math.abs(r.yours - r.position)} {r.yours > r.position ? 'behind' : 'ahead'}</span></span>) },
     { id: 'fit', header: 'Useful', value: r => FIT[r.fit]?.[0] || '', cell: r => <span title={r.why}><Badge tone={FIT[r.fit]?.[1] || 'gray'}>{FIT[r.fit]?.[0] || '—'}</Badge></span> },
     { id: 'serp', header: 'SERP features', value: () => '', hide: true, cell: () => <span className="text-slate-300">Not available</span>, tip: { what: 'Features such as snippets or maps on the results page. The ranked-keywords source does not return them, so none are shown.' } },
-    { id: 'updated', header: 'Updated', first: 'desc', value: r => r.readAt || null, cell: r => (r.readAt ? new Date(r.readAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : <span className="text-slate-300">Not available</span>), tip: { what: 'When this competitor\'s ranked keywords were last read.' } },
+    { id: 'updated', hide: true, header: 'Updated', first: 'desc', value: r => r.readAt || null, cell: r => (r.readAt ? new Date(r.readAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : <span className="text-slate-300">Not available</span>), tip: { what: 'When this competitor\'s ranked keywords were last read.' } },
     { id: 'act', header: 'Actions', csv: false, right: true, className: 'px-2 py-1.5 text-right whitespace-nowrap', cell: r => (
       <span className="inline-flex items-center">
         <button type="button" aria-label={`Details of ${r.keyword}`} title="Details" onClick={() => setDrawer(r)} className="p-1.5 text-slate-500 hover:text-indigo-700 cursor-pointer"><Eye size={16} /></button>
@@ -103,10 +112,10 @@ export function CompetitorKeywordsTab({ b, focus = '', band: focusBand = '' }) {
     { id: 'fit', label: 'Useful', options: [['yes', 'Useful'], ['maybe', 'Maybe'], ['no', 'Not useful'], ['have', 'You have it']], test: (r, v) => r.fit === v },
   ];
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <FocusBar name={only} what={focusBand ? `its ${focusBand === 'top3' ? 'top 3' : focusBand === 'top10' ? 'top 10' : focusBand} keywords` : 'its ranking keywords'} onAll={() => setFh('')} />
       <div>
-        <DataTable columnsKey="competitor-keywords" dense key={only} initialFilters={{ ...(only ? { domain: only } : {}), ...(only && focusBand ? { pos: focusBand } : {}) }} columns={cols} rows={base} rowKey={r => r.id} filters={filters.filter(f => f.id !== 'domain')} collapseFilters filtersExtra={<>
+        <DataTable columnsKey="competitor-keywords-v4" serial={false} compactTools dense key={only} initialFilters={{ ...(only ? { domain: only } : {}), ...(only && focusBand ? { pos: focusBand } : {}) }} columns={cols} rows={base} rowKey={r => r.id} filters={filters.filter(f => f.id !== 'domain')} collapseFilters filtersExtra={<>
           {[['Position', 'pmin', 'pmax', 1, 100], ['Searches / mo', 'vmin', 'vmax', 0, null], ['Difficulty', 'kmin', 'kmax', 0, 100]].map(([l, lo, hi, min, max]) => (
             <span key={l} className="inline-flex items-center gap-1.5">{l}
               <input type="number" min={min} max={max ?? undefined} value={rng[lo]} onChange={e => setRng(r => ({ ...r, [lo]: e.target.value }))} placeholder="from" aria-label={`${l} from`} className="h-8 w-20 rounded-lg ring-1 ring-inset ring-slate-300 px-2 text-13" />
@@ -178,7 +187,7 @@ function TopicList({ b, rows }) {
   ];
   return (
     <div className="mt-3">
-      <DataTable columnsKey="topics" columns={cols} rows={rows} rowKey={r => r.keyword} filters={filters} initialSort={{ key: 'volume', dir: 'desc' }} pageSize={15} exportName="competitor-topics" searchPlaceholder="Search topics" label="keywords" bare onState={s => { viewRef.current = s.rows; }}
+      <DataTable dense compactTools columnsKey="topics" columns={cols} rows={rows} rowKey={r => r.keyword} filters={filters} initialSort={{ key: 'volume', dir: 'desc' }} pageSize={15} exportName="competitor-topics" searchPlaceholder="Search topics" label="keywords" bare onState={s => { viewRef.current = s.rows; }}
         toolbar={<Button size="sm" variant="primary" icon={Plus} busy={busy === 's'} onClick={send}>Send useful to Find Keywords</Button>} />
       {toastNode}
     </div>
@@ -205,7 +214,7 @@ export function KeywordGapTab({ b, focus = '' }) {
   const stale = c.missing === undefined && (c.gap !== undefined || c.behind !== undefined); // the server still sends the old status names: it is running code from before this page was updated
 
   const cols = [
-    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-2.5 min-w-[170px]' },
+    { id: 'keyword', header: 'Keyword', first: 'asc', value: r => r.keyword, cell: r => <span className="font-medium text-slate-900">{r.keyword}</span>, className: 'px-3 py-1.5 min-w-[170px]' },
     { id: 'status', header: 'Gap', value: r => STATUS[r.status][0], cell: r => <Badge tone={STATUS[r.status][1]} title={STATUS[r.status][2]}>{STATUS[r.status][0]}</Badge> },
     { id: 'volume', header: 'Searches', right: true, first: 'desc', value: r => r.volume ?? null, cell: r => num(r.volume) },
     { id: 'seokd', header: 'KD', right: true, first: 'desc', value: r => r.kd ?? null, cell: r => (r.kd == null ? <span className="text-slate-300" title="Not read yet. Use Read KD for the best keywords.">—</span> : <span title={`SEO difficulty ${r.kd}/100, read from the real top 10 on Google`}>{r.kd}</span>), tip: { what: 'SEO difficulty, 0 to 100 (higher is harder): worked out from the real top 10 on Google, the same way as the Keyword Magic Tool. Read only for the best useful keywords, because each read costs Apify credit.', from: 'Top 10 on Google + Moz authority (Apify), kept with the date' } },
@@ -214,13 +223,13 @@ export function KeywordGapTab({ b, focus = '' }) {
       cell: r => (r.score == null ? <span className="text-slate-300">—</span> : <span title={r.score_parts ? `Searches ${r.score_parts.searches}/30 · Ease ${r.score_parts.ease}/25 · Intent ${r.score_parts.intent}/15 · Distance ${r.score_parts.distance}/20 · Fit ${r.score_parts.fit}/10` : ''} className={`inline-flex min-w-[34px] justify-center px-2 py-0.5 rounded-md text-13 font-bold ${r.score >= 70 ? 'bg-emerald-100 text-emerald-800' : r.score >= 45 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.score}</span>) },
     ...g.competitors.filter(x => x.keywords || x.from_google).slice(0, 6).map((x, i) => ({ id: `pos:${x.domain}`, label: x.domain, header: <span className="block max-w-[80px] truncate" title={x.domain}>{x.domain}</span>, right: true, hide: i > 1, value: r => r.competitors.find(y => y.domain === x.domain)?.position ?? null, cell: r => { const p = r.competitors.find(y => y.domain === x.domain)?.position; return p ? `#${p}` : <span className="text-slate-300">—</span>; }, tip: { what: `Where ${x.domain} ranks for the keyword.` } })),
     { id: 'intent', header: 'Intent', value: r => r.intent || '', cell: r => (r.intent ? <span className="text-12 capitalize text-slate-600">{r.intent}</span> : <span className="text-slate-300">—</span>) },
-    { id: 'who', header: 'Who ranks', hide: true, value: r => r.competitors.map(x => x.domain).join(', '), className: 'px-3 py-2.5 max-w-[240px]', cell: r => <span className="block truncate" title={r.competitors.map(x => `${x.domain} #${x.position ?? '—'}`).join(', ')}>{r.competitors.slice(0, 2).map(x => `${x.domain} #${x.position ?? '—'}`).join(', ')}{r.competitors.length > 2 ? ` +${r.competitors.length - 2}` : ''}</span> },
+    { id: 'who', header: 'Who ranks', hide: true, value: r => r.competitors.map(x => x.domain).join(', '), className: 'px-3 py-1.5 max-w-[240px]', cell: r => <span className="block truncate" title={r.competitors.map(x => `${x.domain} #${x.position ?? '—'}`).join(', ')}>{r.competitors.slice(0, 2).map(x => `${x.domain} #${x.position ?? '—'}`).join(', ')}{r.competitors.length > 2 ? ` +${r.competitors.length - 2}` : ''}</span> },
     { id: 'ncomp', header: 'Competitors', right: true, first: 'desc', value: r => r.competitors.length, hide: true },
     { id: 'best', header: 'Their best', right: true, value: r => r.best?.position ?? null, cell: r => (r.best ? <b>#{r.best.position}</b> : '—') },
     { id: 'yours', header: 'You', right: true, value: r => r.yours ?? null, cell: r => (r.yours ? `#${r.yours}` : <span className="text-slate-400">Not ranking</span>) },
     { id: 'diff', header: 'Difference', right: true, value: r => r.difference ?? null, cell: r => (r.difference == null ? '—' : <span className={r.difference > 0 ? 'text-rose-600 font-semibold' : 'text-emerald-600 font-semibold'}>{r.difference > 0 ? `${r.difference} behind` : `${Math.abs(r.difference)} ahead`}</span>) },
-    { id: 'fit', header: 'Useful', value: r => FIT[r.fit]?.[0] || '', className: 'px-3 py-2.5', cell: r => <span title={r.why}><Badge tone={FIT[r.fit][1]}>{FIT[r.fit][0]}</Badge></span> },
-    { id: 'go', header: '', csv: false, right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', cell: r => ((r.fit === 'yes' || r.fit === 'maybe') ? <Link className="text-12.5 font-semibold text-indigo-600 hover:underline" to={`/keyword-management/prepare?k=${encodeURIComponent(r.keyword)}`}>Prepare</Link> : null) },
+    { id: 'fit', header: 'Useful', value: r => FIT[r.fit]?.[0] || '', className: 'px-3 py-1.5', cell: r => <span title={r.why}><Badge tone={FIT[r.fit][1]}>{FIT[r.fit][0]}</Badge></span> },
+    { id: 'go', header: '', csv: false, right: true, className: 'px-3 py-1.5 text-right whitespace-nowrap', cell: r => ((r.fit === 'yes' || r.fit === 'maybe') ? <Link className="text-12.5 font-semibold text-indigo-600 hover:underline" to={`/keyword-management/prepare?k=${encodeURIComponent(r.keyword)}`}>Prepare</Link> : null) },
   ];
   const filters = [
     { id: 'fit', label: 'Useful', options: [['worth', 'Useful or maybe'], ['yes', 'Useful'], ['maybe', 'Maybe'], ['no', 'Not useful'], ['have', 'You have it']], test: (r, v) => (v === 'worth' ? r.fit === 'yes' || r.fit === 'maybe' : r.fit === v) },
@@ -232,7 +241,7 @@ export function KeywordGapTab({ b, focus = '' }) {
     { id: 'intent', label: 'Intent', options: INTENTS, test: (r, v) => r.intent === v },
   ];
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <FocusBar name={only} what="the keywords it ranks for that you can still win" onAll={() => setFh('')} />
       <div className="flex flex-wrap items-center gap-2">
         {[['missing', 'Missing', c.missing, 'They rank and you do not'], ['weak', 'Weak', c.weak, 'Both rank and they are 4 or more positions higher'], ['shared', 'Shared', c.shared, 'Both rank, within 3 positions of each other'], ['strong', 'Strong', c.strong, 'Both rank and you are 4 or more positions higher'], ['only_you', 'Only you', c.only_you, 'You rank and no competitor read does']].map(([key, label, n, tip]) => (
@@ -243,7 +252,7 @@ export function KeywordGapTab({ b, focus = '' }) {
       </div>
       {stale && <div role="alert" className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-13 text-amber-900"><b>The backend is running old code.</b> It still answers with the old gap names (Gap, Behind, Ahead), so the cards and table cannot fill in. Stop every backend process on port 8000, start the backend again, and reload this page.</div>}
       {!hasData ? <div className="rounded-xl bg-white ring-1 ring-slate-200 p-8 text-center text-13 text-slate-500">No competitor rankings are kept yet. They are read automatically on the Competitors tab, or open <b>SERP Features</b> in Position Tracking to read Google's top 10 on your tracked searches. Then the gap appears here.</div> : (
-        <DataTable columnsKey="keyword-gap" dense key={only} columns={cols} rows={pool} rowKey={r => r.keyword} filters={only ? filters.filter(f => f.id !== 'comp') : filters} collapseFilters initialSort={{ key: 'volume', dir: 'desc' }} exportName="keyword-gap" searchPlaceholder="Search keywords or competitors" label="keywords" minWidth={860} onState={s => { viewRef.current = s.rows; }}
+        <DataTable compactTools columnsKey="keyword-gap" dense key={only} columns={cols} rows={pool} rowKey={r => r.keyword} filters={only ? filters.filter(f => f.id !== 'comp') : filters} collapseFilters initialSort={{ key: 'volume', dir: 'desc' }} exportName="keyword-gap" searchPlaceholder="Search keywords or competitors" label="keywords" minWidth={860} onState={s => { viewRef.current = s.rows; }}
           toolbar={<><Button size="sm" variant="primary" icon={Plus} busy={wsBusy === 'ws'} onClick={send}>Send useful to Find Keywords</Button>
             <Button size="sm" icon={Gauge} busy={wsBusy === 'kd'} title="Reads the real SEO difficulty (top 10 on Google) of the 20 best useful keywords that have none yet. Costs Apify credit for each keyword; already read keywords are kept and not read again." onClick={readKd}>Read KD (top 20)</Button>
             <Button size="sm" icon={RefreshCw} busy={wsBusy === 'sync'} title="Ad competition, searches and cost per click are kept once looked up. Sync asks Google Keyword Planner again and updates what changed." onClick={syncKd}>Sync figures</Button></>} empty="No keywords in this view." />

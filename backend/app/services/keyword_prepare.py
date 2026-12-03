@@ -334,7 +334,7 @@ def secondary(db: Session, b: Business, primary: str, limit: int = 40) -> dict[s
 _trends: dict[tuple[str, str], tuple[float, list[int]]] = {}
 
 
-def _trend_of(keywords: list[str], country: str) -> dict[str, list[int]]:
+def _trend_of(keywords: list[str], country: str, *, fetch: bool = True) -> dict[str, list[int]]:
     """The last twelve months of searches of each keyword from Keyword Planner, kept for a day."""
     import time  # noqa: PLC0415
     now = time.time()
@@ -346,6 +346,11 @@ def _trend_of(keywords: list[str], country: str) -> dict[str, list[int]]:
             out[k] = hit[1]
         else:
             todo.append(k)
+    if not fetch:  # a page load never waits for Keyword Planner: what is kept is shown, the rest is filled in the background
+        if todo:
+            import threading  # noqa: PLC0415
+            threading.Thread(target=_trend_of, args=(todo, country), daemon=True).start()
+        return out
     for i in range(0, len(todo), 100):
         chunk = todo[i:i + 100]
         try:
@@ -364,15 +369,27 @@ def saved(db: Session, b: Business) -> dict[str, Any]:
     from .keyword_mapping import is_blog  # noqa: PLC0415
     rows = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id).order_by(Keyword.id.desc())))
     cc = market.serp_country(b)
-    trends = _trend_of([k.keyword for k in rows][:300], cc) if rows else {}
+    trends = _trend_of([k.keyword for k in rows][:300], cc, fetch=False) if rows else {}
     from ..models import KeywordCandidate  # noqa: PLC0415
     from .keyword_workspace import merge_key  # noqa: PLC0415
     kds = {c.norm: c.kd for c in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)) if c.kd is not None}  # real difficulty read in the workspace
+    try:  # a difficulty read in the Keyword Magic Tool is kept as a report: it counts here too, and is kept on the saved keyword so every page shows it
+        from .competitor_keyword_report import kd_known  # noqa: PLC0415
+        real = kd_known(db, b, [k.keyword for k in rows])
+        fixed = False
+        for k in rows:
+            if k.difficulty is None and isinstance(real.get(k.keyword), (int, float)):
+                k.difficulty, fixed = int(real[k.keyword]), True
+        if fixed:
+            db.commit()
+    except Exception:  # noqa: BLE001 - the list must open even if this lookup fails
+        db.rollback()
+        real = {}
     out = []
     for k in rows:
         src = k.source if isinstance(k.source, dict) else {}
         text = " ".join(str(src.get(x) or "") for x in ("kind", "label", "from")).lower()
         listing = "Competitors" if ("competitor" in text or src.get("competitors")) else "Blog Ideas" if is_blog(k.keyword, k.intent) else "My List"
-        out.append({"id": k.id, "keyword": k.keyword, "list": listing, "volume": k.volume, "kd": kds.get(merge_key(k.keyword), k.difficulty), "intent": k.intent, "cpc": k.cpc, "trend": trends.get(k.keyword), "added": (k.created_at.date().isoformat() if k.created_at else None), "mapping": k.mapping_status if k.mapping_status in ("optimization", "new_page", "completed") else ("mapped" if k.target_url else "not_mapped"), "page": k.target_url, "role": k.role,
+        out.append({"id": k.id, "keyword": k.keyword, "list": listing, "volume": k.volume, "kd": kds.get(merge_key(k.keyword), real.get(k.keyword, k.difficulty)), "intent": k.intent, "cpc": k.cpc, "trend": trends.get(k.keyword), "added": (k.created_at.date().isoformat() if k.created_at else None), "mapping": k.mapping_status if k.mapping_status in ("optimization", "new_page", "completed") else ("mapped" if k.target_url else "not_mapped"), "page": k.target_url, "role": k.role,
                     "role": k.role, "priority": k.priority, "topic": k.cluster, "rank": k.rank, "prev_rank": k.prev_rank, "checked": k.rank_checked_at.isoformat() if k.rank_checked_at else None, "page": k.target_url})
     return {"rows": out, "country": cc, "lists": {n: sum(1 for r in out if r["list"] == n) for n in ("My List", "Blog Ideas", "Competitors")}}

@@ -288,6 +288,12 @@ export default function BacklinksList({ b }) {
         <Stat icon={Ban} tint="rose" label="Nofollow Links" hint="Links marked nofollow, sponsored or UGC: they bring visitors but pass little ranking value." value={fol ? fmt(nofollow) : ov.error ? '—' : undefined} sub={fol?.total ? pct(nofollow, fol.total) : null} to="/backlinks/attributes" />
       </div>
 
+      {d?.referral_domains > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-1.5 text-12.5 text-slate-700">
+          <Info size={15} className="shrink-0 text-slate-500" />
+          <span><b className="text-slate-900">{fmt(d.referral_domains)}</b> directory, bookmarking and submission platform{d.referral_domains === 1 ? ' is' : 's are'} not listed here: they are places your site is listed, so they count as <b>referring domains only</b>. <Link to="/backlinks/domains?ref=1" className="font-semibold text-indigo-700 hover:underline">See them in Referring Domains</Link></span>
+        </div>)}
+
       {live > 0 && tiles.domain_wide > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 ring-1 ring-indigo-100 px-3 py-1.5 text-12.5 text-slate-700">
           <Info size={15} className="shrink-0 text-indigo-600" />

@@ -99,7 +99,38 @@ def text_hash(text: str | None) -> bytes | None:
 NOISE_PATH_PARTS = ("/likes", "/like/", "/following", "/followers", "/follow/", "/tagged/", "/tag/", "/archive", "/comment", "/reblog", "/notes/", "/replies")
 
 
+# Google's own sharing and posting surfaces: a link from the Business Profile post, a maps share or a short link is the business linking to itself through Google, not a backlink.
+GOOGLE_SHARE_HOSTS = frozenset({"share.google", "g.co", "g.page", "goo.gl", "maps.app.goo.gl", "posts.gle", "business.google.com", "plus.google.com", "business.site"})
+GOOGLE_OWN_PATHS = ("/maps", "/localservices", "/business", "/local/business", "/search")
+
+
+def is_google_share(url: str | None) -> bool:
+    """True for a Google share / Business Profile post / maps link (share.google/..., g.co/..., maps.app.goo.gl/..., google.com/maps/...)."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    if host in GOOGLE_SHARE_HOSTS or host.endswith(".share.google"):
+        return True
+    return (host == "google.com" or host.endswith(".google.com")) and (parts.path or "").lower().startswith(GOOGLE_OWN_PATHS)
+
+
 def is_noise_page(url: str | None) -> bool:
-    """True for a page that only lists likes / follows / tags / comments (see NOISE_PATH_PARTS)."""
+    """True for a page that only lists likes / follows / tags / comments (see NOISE_PATH_PARTS), and for Google's own share and post links."""
+    if is_google_share(url):
+        return True
     path = (urlsplit(url or "").path or "").lower().rstrip("/") + "/"
     return any(p in path or path.endswith(p.rstrip("/") + "/") for p in NOISE_PATH_PARTS)
+
+
+# A directory, bookmarking or submission platform is a place the site is listed, not a page that links to it: it counts as a referring domain, never as a backlink.
+SUBMISSION_PATHS = ("/submit", "/add-url", "/addurl", "/add-site", "/addsite", "/add-link", "/listurls", "/submission", "/suggest", "/new.php", "/members/", "/add_url", "/free-submission")
+SUBMISSION_HOST_WORDS = ("directory", "submission", "bookmark", "addurl", "linklist", "webdir", "freewebsubmit", "listurls")
+
+
+def is_referral_only(url: str | None, category_key: str | None = None) -> bool:
+    """True when the linking page is on a known directory / listing site, a bookmarking site or a submission form: a referring domain, not a backlink. Decided from the address only:
+    a blog post that mentions a "listing" in its title is still a backlink."""
+    from ..competitors import intel  # noqa: PLC0415
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    path = (parts.path or "").lower()
+    return intel.is_directory(host) or any(w in host for w in SUBMISSION_HOST_WORDS) or any(p in path for p in SUBMISSION_PATHS) or "submit" in path

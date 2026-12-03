@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Flag from './CountryFlag';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import {
@@ -25,7 +26,7 @@ const RANGES = [['28d', 'Last 28 days'], ['3m', 'Last 3 months'], ['6m', 'Last 6
 const PLATFORMS = [['chatgpt', 'ChatGPT', '#10a37f'], ['gemini', 'Gemini', '#4285f4'], ['perplexity', 'Perplexity', '#20808d'], ['claude', 'Claude', '#d97757'], ['deepseek', 'DeepSeek', '#4d6bfe'], ['copilot', 'Copilot', '#0078d4'], ['grok', 'Grok', '#111827'], ['aio', 'AI Overview', '#ea4335'], ['aimode', 'AI Mode', '#fbbc04']];
 const platformKey = (name) => { const n = String(name || '').toLowerCase().replace(/[^a-z]/g, ''); return n === 'anthropic' ? 'claude' : n === 'google' || n === 'aioverview' ? 'aio' : n === 'aimode' ? 'aimode' : n; };
 const ENGINES = { chatgpt: 'ChatGPT', gemini: 'Gemini', perplexity: 'Perplexity', claude: 'Claude', anthropic: 'Claude', aio: 'AI Overview', google: 'AI Overview', copilot: 'Copilot', grok: 'Grok' };
-const flag = (code) => (/^[A-Z]{2}$/.test(code || '') ? String.fromCodePoint(...[...code].map(c => 127397 + c.charCodeAt(0))) : '🌐');
+const flag = (code) => (/^[A-Z]{2}$/.test(code || '') ? <Flag code={code} size={18} /> : '🌐');
 let names; try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { names = null; }
 const country = (code) => { try { return names?.of(code) || code; } catch (e) { return code; } };
 const short = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/, '');

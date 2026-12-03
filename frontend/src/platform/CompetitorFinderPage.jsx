@@ -1149,7 +1149,7 @@ function Research({ b }) {
 
       {/* Two slim rows keep the table on the screen: what to search and run, then the numbers and the automatic analysis. The rest is under "More". */}
       <div className="rounded-xl bg-white ring-1 ring-slate-200 shadow-sm">
-        <div className="px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="inline-flex items-center gap-1.5 text-13 font-semibold text-slate-800"><MapPin size={15} className="text-indigo-500" />Find competitors in</span>
           <PlacePicker b={b} value={place} onChange={(v) => setPlace(v)} width={220} canSave={false} places={[{ name: state?.defaults?.location || [b.area, b.city].filter(Boolean).join(', ') || 'Project area', kind: 'project area' }, ...(b.target_areas || []).map(n => ({ name: n, kind: 'area' }))]} />
           <label className="inline-flex items-center gap-1.5 text-12.5 text-slate-600">within
@@ -1199,13 +1199,13 @@ function Research({ b }) {
             </MorePanel>
           </div>
         </div>
-        <div className="px-4 py-2 border-t border-slate-100 bg-slate-50/60 rounded-b-xl flex flex-wrap items-center gap-x-6 gap-y-2">
+        {tab === 'competitors' && <div className="px-4 py-1.5 border-t border-slate-100 bg-slate-50/60 rounded-b-xl flex flex-wrap items-center gap-x-6 gap-y-1.5">
           <AnalysisStats rows={poolRows} status={statusOf} isChosen={isChosenRow} metrics={analysis.metrics} />
           <div className="ml-auto flex flex-wrap items-center gap-3">
             <Button size="sm" icon={Users} onClick={() => setPanel(true)} title="Add, choose and remove competitors">My competitors<span className="ml-1.5 px-1.5 rounded-full bg-indigo-50 text-indigo-700 text-12 font-semibold tabular-nums">{chosenTotal}</span></Button>
             <AutoControls auto={auto} />
           </div>
-        </div>
+        </div>}
       </div>
       {!isRunning(current) && result && place && result.location && !String(result.location).toLowerCase().includes(String(place).split(',')[0].toLowerCase()) && (
         <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-1.5 text-12.5 text-amber-900">The last research is for {result.location}. Press “Run research again” to read {place.split(',')[0]}.</div>
@@ -1214,14 +1214,14 @@ function Research({ b }) {
       {current?.status === 'failed' && <ErrorNote>{current.error || 'The research failed.'}</ErrorNote>}
       {isRunning(current) && <LiveResults progress={p} />}
 
-      <div className="grid gap-5 items-start">
+      <div className="grid gap-3 items-start">
         <div className="min-w-0 space-y-3">
           {!result && !isRunning(current) && <Card title="Research your competitors" subtitle="Add the searches your customers type, then run it. The Maps competitors are registered for site audits at the same time."><SetupForm b={b} defaults={defaults} onStart={start} busy={busy === 'start'} error={error} setupInfo={state.setup} hasRun={false} /></Card>}
 
           {(result || registered.length > 0) && (
             <div className={isRunning(current) ? 'space-y-3 opacity-60 pointer-events-none select-none' : 'space-y-3'} aria-busy={isRunning(current)}>
               <div>
-                <Tabs value={tab} onChange={(t) => goTo(t)} tabs={[
+                <Tabs compact value={tab} onChange={(t) => goTo(t)} tabs={[
                   { id: 'competitors', label: 'Competitors', count: poolRows.length },
                   { id: 'gap', label: 'Keyword gap' },
                   { id: 'keywords', label: 'Competitor keywords' },
@@ -1238,7 +1238,7 @@ function Research({ b }) {
                   <ErrorNote>{mapsError}</ErrorNote>
                 </>}
                 {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length > 0 && (
-              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1.5 text-12.5 text-emerald-900" role="note">
+              <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1 text-12 text-emerald-900" role="note">
                 <b>Only your {chosenPool.length} chosen competitor{chosenPool.length === 1 ? '' : 's'}:</b>
                 <span className="truncate">{chosenPool.map(c => c.host).join(', ')}</span>
                 <button type="button" onClick={() => goTo('competitors')} className="ml-auto font-semibold text-emerald-800 hover:underline cursor-pointer">Change the choice</button>

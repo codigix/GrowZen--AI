@@ -389,6 +389,10 @@ def import_links(db: Session, b: Business, rows: list[dict[str, Any]]) -> dict[s
     out = {"added": 0, "updated": 0, "not_yours": 0, "invalid": 0, "own_site": 0, "duplicates": 0}
     for r in rows[:MAX_IMPORT]:
         src, dst = str(r.get("source_url") or "").strip(), str(r.get("target_url") or "").strip()
+        from .urls import is_noise_page as _noise  # noqa: PLC0415
+        if _noise(src):  # a Google share or post link, or a likes / follow page: not a backlink
+            out["invalid"] += 1
+            continue
         if not (src.lower().startswith(("http://", "https://")) and dst.lower().startswith(("http://", "https://"))) or len(src) > 2000 or len(dst) > 2000:
             out["invalid"] += 1
             continue
@@ -410,6 +414,53 @@ def import_links(db: Session, b: Business, rows: list[dict[str, Any]]) -> dict[s
         out["added" if created else "updated"] += 1
     db.commit()
     return out
+
+
+# ------------------------------------------------------------------------------------------------------------------------ a big import runs in the background
+SYNC_IMPORT = 40  # up to this many rows are added while the request waits; more are added in the background
+IMPORT_CHUNK = 25
+_IMPORTS: dict[int, dict[str, Any]] = {}  # project -> the import running (or the last one)
+EMPTY = {"added": 0, "updated": 0, "not_yours": 0, "invalid": 0, "own_site": 0, "duplicates": 0}
+
+
+def import_view(j: dict[str, Any] | None) -> dict[str, Any]:
+    j = j or {}
+    return {"running": bool(j.get("running")), "total": j.get("total", 0), "done": j.get("done", 0), "error": j.get("error"), "result": j.get("result")}
+
+
+def start_import(db: Session, b: Business, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Few rows are added at once. A long file takes minutes (every link is several database reads and writes), so it is added in the background, a few rows at a time, and the page
+    follows the progress. Every chunk is saved as it finishes, so a stopped import keeps what it did."""
+    import threading  # noqa: PLC0415
+    if len(rows) <= SYNC_IMPORT:
+        return import_links(db, b, rows)
+    cur = _IMPORTS.get(b.id)
+    if cur and cur.get("running"):
+        return {"started": False, **import_view(cur)}
+    rows = rows[:MAX_IMPORT]
+    job = {"running": True, "total": len(rows), "done": 0, "error": None, "result": dict(EMPTY)}
+    _IMPORTS[b.id] = job
+    bid = b.id
+
+    def work() -> None:
+        from ..db import SessionLocal  # noqa: PLC0415
+        try:
+            for i in range(0, len(rows), IMPORT_CHUNK):
+                with SessionLocal() as s2:
+                    biz = s2.get(Business, bid)
+                    try:
+                        got = import_links(s2, biz, rows[i:i + IMPORT_CHUNK])
+                    except Exception as exc:  # noqa: BLE001 - one bad chunk must not stop the rest
+                        s2.rollback()
+                        job["error"] = f"Some rows could not be added ({str(exc)[:120]})."
+                        got = {}
+                for k, v in got.items():
+                    job["result"][k] = job["result"].get(k, 0) + v
+                job["done"] = min(len(rows), i + IMPORT_CHUNK)
+        finally:
+            job["running"] = False
+    threading.Thread(target=work, daemon=True, name=f"import-links-{bid}").start()
+    return {"started": True, **import_view(job)}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the mailbox for removal requests

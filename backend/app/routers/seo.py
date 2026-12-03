@@ -89,7 +89,16 @@ def check_ranks(body: CheckIn, b: Business = Depends(get_business), db: Session 
         if not first:
             if body.quiet:
                 return {"checked": 0, "already_running": True}
-            raise HTTPException(409, "A rank check for this project is already running. Wait for it to finish.")
+            # Not an error: another check of this project is already running (a second click, another tab, a check after saving keywords). Wait for it, then answer with the fact that the
+            # positions were just read by it, so the page reloads them instead of showing a red message.
+            import time  # noqa: PLC0415
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                time.sleep(2)
+                with inflight.only_one(("check_ranks", b.id)) as free:
+                    if free:
+                        return {"checked": 0, "already_running": True, "finished_by_another": True, "message": "A check of this project was already running. Its positions are saved: the page shows them now."}
+            return {"checked": 0, "already_running": True, "message": "A check of this project is still running. Its positions appear here when it finishes."}
         try:
             out = organic.check(db, b, body.keywords)
         except organic.RankCheckError as exc:
@@ -636,6 +645,8 @@ def keyword_difficulty_batch(body: BatchIn, b: Business = Depends(get_business),
             r = kd.score(word, country, use_cache=True, location=location, geo=geo)
             if r.get("score") is not None:
                 report_cache.put(b.id, "difficulty", k, country, places, r)
+                from ..services.competitor_keyword_report import share_kd_now  # noqa: PLC0415
+                share_kd_now(b.id, k, r.get("score"))  # the same figure on the saved keywords, the Workspace and the competitor rows
             return {"keyword": k, "score": r.get("score")}
         except Exception as exc:  # noqa: BLE001 -- one keyword failing must not lose the others
             return {"keyword": k, "score": None, "error": str(exc)[:120]}
@@ -656,6 +667,8 @@ def keyword_difficulty(body: DifficultyIn, b: Business = Depends(get_business), 
     out = _difficulty_live(body, b, db)
     if isinstance(out, dict) and out.get("score") is not None:
         report_cache.put(b.id, "difficulty", body.keyword, country, places, out)
+        from ..services.competitor_keyword_report import share_kd_now  # noqa: PLC0415
+        share_kd_now(b.id, body.keyword, out.get("score"))
     return out
 
 

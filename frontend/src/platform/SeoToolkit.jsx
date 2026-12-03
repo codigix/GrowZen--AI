@@ -9,6 +9,7 @@ import PlacePicker from './PlacePicker';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
 import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import Select from '../components/Select';
+import Flag from './CountryFlag';
 
 /**
  * The SEO toolkit pages, each on data the platform really has (its own crawl, tracked keywords, Google results
@@ -106,7 +107,7 @@ export function TrackedPositions({ b }) {
     const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} });
     setUrls(Object.fromEntries(r.results.filter(x => x.url).map(x => [x.keyword, x.url])));
     kw.reload(true);
-    toast(`Read ${r.checked} keyword${r.checked === 1 ? '' : 's'} from Google Search Console`);
+    toast(r.message || `Read ${r.checked} keyword${r.checked === 1 ? '' : 's'} from Google Search Console`);
   });
   const chip = (id, label, n) => <button key={id} type="button" onClick={() => setFilter(id)} className={`h-8 px-3 rounded text-12 font-semibold cursor-pointer ${filter === id ? 'bg-indigo-500 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}>{label} <span className="opacity-70">{n}</span></button>;
   if (!kw.data) return kw.error ? <ErrorNote>{kw.error.message}</ErrorNote> : <div className="space-y-4"><SkStats cols="grid-cols-2 xl:grid-cols-4" labels={["Tracked keywords", "Top 3", "Improved", "Dropped"]} /><SkCard title="Tracked keywords" pad={false}><SkTable headers={["Keyword", "Volume", "Position", "Change", "Page"]} rows={8} bare /></SkCard></div>;
@@ -343,10 +344,10 @@ function Gauge180({ value, note, tip }) {
   );
 }
 
-function Bar({ label, value, max, text, tip }) {
+function Bar({ label, value, max, text, tip, flag }) {
   return (
     <Tip tip={tip} className="rounded hover:bg-slate-50">
-      <div className="flex items-center gap-2 text-12.5"><span className="w-28 truncate text-slate-700">{label}</span>
+      <div className="flex items-center gap-2 text-12.5"><span className="w-32 truncate text-slate-700 inline-flex items-center gap-1.5">{flag && <Flag code={flag} />}<span className="truncate">{label}</span></span>
         <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-indigo-400 group-hover:bg-indigo-600 transition-colors" style={{ width: `${Math.max(3, ((value || 0) / (max || 1)) * 100)}%` }} /></div>
         <span className="w-24  tabular-nums text-slate-700">{text}</span></div>
     </Tip>
@@ -362,23 +363,6 @@ function KdDot({ v }) {
 
 const MoreBtn = ({ onClick }) => <button type="button" onClick={onClick} className="shrink-0 inline-flex items-center gap-0.5 text-12.5 font-semibold text-indigo-700 hover:text-indigo-900 hover:underline cursor-pointer">Show more<ChevronRight size={14} /></button>;
 
-/** One list of ideas: how many Google has, their total searches a month, the top five with searches and difficulty, and a way to open them all. */
-function IdeaPanel({ title, g, kdMap, go, onAll }) {
-  const rows = g.rows.slice(0, 5);
-  return (
-    <div className="min-w-0">
-      <div className="text-13 text-slate-600">{title}</div>
-      <div className="flex flex-wrap items-baseline gap-x-2"><span className="text-24 font-semibold text-indigo-600 tabular-nums">{kfmt(g.total)}</span><span className="text-12.5 text-slate-600">Total volume: <b className="text-slate-900">{kfmt(g.volume)}</b></span></div>
-      {rows.length === 0 ? <p className="mt-3 text-12.5 text-slate-500">None from Google.</p> : (
-        <table className="mt-2 w-full text-12.5"><thead><tr className="text-left text-11.5 text-slate-500 border-b border-slate-200"><th className="py-1.5 font-medium">Keywords</th><th className="py-1.5 font-medium text-right">Volume</th><th className="py-1.5 pl-2 font-medium text-right" title="Keyword difficulty, 0 to 100, from the real top 10 on Google">KD %</th></tr></thead>
-          <tbody>{rows.map(r => (
-            <tr key={r.keyword} className="border-b border-slate-100"><td className="py-2 pr-2"><button type="button" className="text-indigo-700 hover:underline cursor-pointer text-left" onClick={() => go(r.keyword)} title="Open its overview">{r.keyword}</button></td>
-              <td className="py-2  tabular-nums">{kfmt(r.v)}</td><td className="py-2 pl-2 text-right"><KdDot v={kdMap[r.keyword]} /></td></tr>))}</tbody></table>
-      )}
-      {g.total > rows.length && <button type="button" onClick={onAll} className="mt-3 rounded-lg ring-1 ring-inset ring-slate-300 px-3 py-1.5 text-12.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">View all {fmt(g.total)} keywords</button>}
-    </div>
-  );
-}
 
 /** Topics found in Google's ideas: the biggest idea of each topic, a bar for its searches, how many keywords it holds. */
 function ClusterPanel({ clusters, onAll, go }) {
@@ -397,6 +381,42 @@ function ClusterPanel({ clusters, onAll, go }) {
           </li>))}</ul>
       )}
       {clusters.length > top.length && <button type="button" onClick={onAll} className="mt-3 rounded-lg ring-1 ring-inset ring-slate-300 px-3 py-1.5 text-12.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">View all clusters</button>}
+    </div>
+  );
+}
+
+/** Related keywords, variations, questions and topics as one card with tabs: one table at a time, volume with a bar, difficulty as a coloured dot. */
+function IdeasTabs({ groups, clusters, kdMap, go, openIdeas, onClusters }) {
+  const tabs = [['related', 'Related'], ['similar', 'Variations'], ['questions', 'Questions']];
+  const [tab, setTab] = useState('related');
+  const [more, setMore] = useState(false);
+  const g = groups(tab);
+  const all = tab === 'topics' ? [] : g.rows;
+  const rows = more ? all.slice(0, 15) : all.slice(0, 8);
+  const max = Math.max(1, ...rows.map(r => r.v || 0));
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 mb-2">
+        <div role="tablist" className="flex gap-1">
+          {[...tabs.map(([k, l]) => [k, l, groups(k).total]), ['topics', 'Topics', (clusters || []).length]].map(([k, l, n]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setMore(false); }} className={`-mb-px h-9 px-3 text-13 font-semibold cursor-pointer inline-flex items-center gap-1.5 border-b-2 ${tab === k ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}<span className={`rounded-full px-1.5 text-11.5 tabular-nums ${tab === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}>{kfmt(n)}</span></button>))}
+        </div>
+        {tab !== 'topics' && <span className="ml-auto text-12.5 text-slate-500">Total volume <b className="text-slate-900 tabular-nums">{kfmt(g.volume)}</b> a month</span>}
+      </div>
+      {tab === 'topics' ? <ClusterPanel clusters={clusters || []} go={go} onAll={onClusters} /> : rows.length === 0 ? <p className="py-6 text-center text-12.5 text-slate-500">None from Google.</p> : (
+        <table className="w-full text-12.5">
+          <thead><tr className="text-left text-11.5 text-slate-500"><th className="py-1.5 font-medium">Keyword</th><th className="py-1.5 font-medium w-[40%]">Searches a month</th><th className="py-1.5 font-medium text-right w-16" title="Keyword difficulty, 0 to 100, from the real top 10 on Google">KD</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">{rows.map(r => (
+            <tr key={r.keyword} className="hover:bg-slate-50">
+              <td className="py-1.5 pr-3"><button type="button" className="text-indigo-700 hover:underline cursor-pointer text-left" onClick={() => go(r.keyword)} title="Open its overview">{r.keyword}</button></td>
+              <td className="py-1.5 pr-3"><div className="flex items-center gap-2"><span className="w-12 text-right tabular-nums text-slate-800">{kfmt(r.v)}</span><div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-indigo-400" style={{ width: `${Math.max(3, ((r.v || 0) / max) * 100)}%` }} /></div></div></td>
+              <td className="py-1.5 text-right"><KdDot v={kdMap[r.keyword]} /></td></tr>))}</tbody>
+        </table>
+      )}
+      {tab !== 'topics' && all.length > 0 && <div className="mt-2 flex items-center gap-3 text-12.5">
+        {all.length > 8 && <button type="button" onClick={() => setMore(m => !m)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">{more ? 'Show fewer' : 'Show more'}</button>}
+        {g.total > rows.length && <button type="button" onClick={() => openIdeas(tab)} className="font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer">View all {fmt(g.total)} keywords</button>}
+      </div>}
     </div>
   );
 }
@@ -557,7 +577,7 @@ function KeywordOverview({ b }) {
             <div><div className="text-slate-500">Competitive density</div><div className="text-20 font-semibold tabular-nums">{m.density != null ? m.density.toFixed(2) : '—'}</div></div><div><div className="text-slate-500">Ads / PLA on the results page</div><div className="text-20 font-semibold tabular-nums">{kd?.state === 'ready' ? `${kd.serp_counts?.ads ?? 'n/a'} / ${kd.serp_counts?.pla ?? 'n/a'}` : '…'}</div></div></div>
             : <div className="text-13"><div className="text-slate-500">Searches a month in every location (Google Keyword Planner)</div><div className="text-24 font-bold tabular-nums">{data.world_volume != null ? fmt(data.world_volume) : '—'}</div></div>}
           <table className="w-full text-13"><thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500"><tr><Th>Country</Th><Th right>Searches / mo</Th><Th right>Share</Th><Th right>Top-of-page bid</Th><Th right>Competition index</Th><Th>&nbsp;</Th></tr></thead>
-            <tbody>{list.sort((a, c) => (more === 'cpc' ? (c.cpc || 0) - (a.cpc || 0) : c.volume - a.volume)).map(x => <tr key={x.code} className="border-t border-slate-100"><td className="px-3 py-2 font-medium">{x.name}</td><td className="px-3 py-2  tabular-nums">{fmt(x.volume)}</td><td className="px-3 py-2  tabular-nums">{Math.round((x.volume * 100) / totalW)}%</td><td className="px-3 py-2  tabular-nums">{INR(x.cpc)}</td><td className="px-3 py-2  tabular-nums">{x.index ?? '—'}</td>
+            <tbody>{list.sort((a, c) => (more === 'cpc' ? (c.cpc || 0) - (a.cpc || 0) : c.volume - a.volume)).map(x => <tr key={x.code} className="border-t border-slate-100"><td className="px-3 py-2 font-medium"><span className="inline-flex items-center gap-2"><Flag code={x.code} />{x.name}</span></td><td className="px-3 py-2  tabular-nums">{fmt(x.volume)}</td><td className="px-3 py-2  tabular-nums">{Math.round((x.volume * 100) / totalW)}%</td><td className="px-3 py-2  tabular-nums">{INR(x.cpc)}</td><td className="px-3 py-2  tabular-nums">{x.index ?? '—'}</td>
               <td className="px-3 py-2 w-40"><div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-indigo-400" style={{ width: `${Math.max(3, (x.volume / Math.max(1, ...list.map(y => y.volume))) * 100)}%` }} /></div></td></tr>)}</tbody></table>
         </div>
       );
@@ -598,7 +618,7 @@ function KeywordOverview({ b }) {
           <label className="relative flex-1 min-w-[260px]"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && q.trim().length > 1 && go()} placeholder="Enter a keyword, e.g. dentist near me" aria-label="Keyword" className="w-full h-10 pl-9 pr-3 text-13 rounded-lg bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none" /></label>
           <label className="text-12 font-medium text-slate-500 flex items-center gap-1.5">Country
             <Select value={activeCountry} onChange={e => changeCountry(e.target.value === home ? '' : e.target.value)} className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-13 text-slate-800" aria-label="Country">
-              {(countriesApi.data || [{ code: home, name: home }]).map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</Select></label>
+              {(countriesApi.data || [{ code: home, name: home }]).map(c => <option key={c.code} value={c.code} data-flag={c.code}>{c.name}</option>)}</Select></label>
           <PlacePicker b={{ ...b, country: activeCountry }} multiple max={5} width={250} value={chosen.map(x => ({ label: x.label || x.name }))}
             onChange={(next) => { const n = next.map(x => ({ name: x.label, label: x.label })); setChosen(n); rerun(namesOf(n), activeCountry); }} />
           <label className="text-12 font-medium text-slate-500 flex items-center gap-1.5">Period
@@ -609,7 +629,7 @@ function KeywordOverview({ b }) {
         </div>
         {chosen.length > 1 && <p className="mt-2 text-11.5 text-slate-500">The figures are added over the {chosen.length} places chosen.</p>}
         <ErrorNote>{error}</ErrorNote>
-        <p className="text-11.5 text-slate-400 mt-2">Numbers come from the Google Ads Keyword Planner, for the country and the target areas chosen above (none chosen: the whole country). Costs are in the currency of the Google Ads account. It shows how often a keyword is searched and what it costs; who ranks for it is on Position Tracking and Competitors.</p>
+        <p className="text-11.5 text-slate-400 mt-1.5" title="Costs are in the currency of the Google Ads account. It shows how often a keyword is searched and what it costs; who ranks for it is on Position Tracking and Competitors.">Figures: Google Ads Keyword Planner, for the country and areas chosen (none chosen: the whole country).</p>
       </Card>
       {data && (
         <>
@@ -667,11 +687,11 @@ function KeywordOverview({ b }) {
                 <div title="Ads shown on Google's results page for the keyword right now"><div className="text-11.5 text-slate-500">Ads</div><div className="text-18 font-semibold tabular-nums text-slate-900">{kd?.state === 'ready' ? (kd.serp_counts?.ads ?? 'n/a') : '…'}</div></div>
                 <div title="Product listing (shopping) ads shown on Google's results page right now"><div className="text-11.5 text-slate-500">PLA</div><div className="text-18 font-semibold tabular-nums text-slate-900">{kd?.state === 'ready' ? (kd.serp_counts?.pla ?? 'n/a') : '…'}</div></div>
               </div>
-              <div className="mt-3 space-y-1.5">{(data.countries || []).filter(c => c.cpc != null).slice(0, 4).map(c => <Bar key={c.code} label={c.name} value={c.cpc} max={Math.max(...data.countries.map(x => x.cpc || 0), 0.01)} text={INR(c.cpc)} tip={<div><div className="font-semibold">{c.name}</div><div>Top-of-page bid {INR(c.cpc)} per click</div><div className="text-slate-300">Competition index {c.index ?? '—'} · {fmt(c.volume)} searches a month</div></div>} />)}</div>
+              <div className="mt-3 space-y-1.5">{(data.countries || []).filter(c => c.cpc != null).slice(0, 4).map(c => <Bar key={c.code} flag={c.code} label={c.name} value={c.cpc} max={Math.max(...data.countries.map(x => x.cpc || 0), 0.01)} text={INR(c.cpc)} tip={<div><div className="font-semibold">{c.name}</div><div>Top-of-page bid {INR(c.cpc)} per click</div><div className="text-slate-300">Competition index {c.index ?? '—'} · {fmt(c.volume)} searches a month</div></div>} />)}</div>
             </Card>
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <Card title="Global volume" action={<MoreBtn onClick={() => setMore('global')} />} subtitle="Searches per month in every country Google reports">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+                      <Card title="Global volume" action={<MoreBtn onClick={() => setMore('global')} />} subtitle="Searches per month in every country Google reports">
               {(() => {
                 const top = countriesShown.slice(0, 6);
                 const world = period === '12' ? data.world_volume : null; // the world figure is Google's 12-month average
@@ -679,24 +699,16 @@ function KeywordOverview({ b }) {
                 return countriesShown.length === 0 ? <p className="text-12 text-slate-400">Google has no figures for this keyword in other countries.</p> : (
                   <>
                     {world != null && <div className="text-28 font-bold text-slate-900 tabular-nums mb-2" title="Searches a month in every location at once (Google Keyword Planner)">{kfmt(world)}</div>}
-                    <div className="space-y-1.5">{top.map(c => <Bar key={c.code} label={c.name} value={c.v} max={top[0].v} text={`${kfmt(c.v)}${world ? ` · ${Math.round((c.v * 100) / world)}%` : ` · ${c.share}%`}`} tip={<div><div className="font-semibold">{c.name}</div><div>{fmt(c.v)} searches a month ({periodLabel})</div><div className="text-slate-300">bid {INR(c.cpc)} · index {c.index ?? '—'}</div></div>} />)}</div>
+                    <div className="space-y-1.5">{top.map(c => <Bar key={c.code} flag={c.code} label={c.name} value={c.v} max={top[0].v} text={`${kfmt(c.v)}${world ? ` · ${Math.round((c.v * 100) / world)}%` : ` · ${c.share}%`}`} tip={<div><div className="font-semibold">{c.name}</div><div>{fmt(c.v)} searches a month ({periodLabel})</div><div className="text-slate-300">bid {INR(c.cpc)} · index {c.index ?? '—'}</div></div>} />)}</div>
                     {other != null && other > 0 && <div className="mt-2 pt-2 border-t border-slate-100"><Bar label="Other" value={other} max={top[0].v} text={`${kfmt(other)} · ${Math.round((other * 100) / world)}%`} tip={<div><div className="font-semibold">All other countries</div><div>{fmt(other)} searches a month</div></div>} /></div>}
                   </>
                 );
               })()}
             </Card>
-            <div className="lg:col-span-2"><Card title="Related keywords" action={<MoreBtn onClick={() => openIdeas('related')} />} subtitle="Other searches Google connects to it">
-              <IdeaPanel title="Related keywords" g={groupsShown('related')} kdMap={kdMap} go={go} onAll={() => openIdeas('related')} />
+            <div className="lg:col-span-2"><Card title="Keyword ideas" action={<MoreBtn onClick={() => openIdeas('all')} />} subtitle="From Google Keyword Planner. KD is worked out for the first five of each list from the real top 10 on Google.">
+              <IdeasTabs groups={groupsShown} clusters={data.clusters} kdMap={kdMap} go={go} openIdeas={openIdeas} onClusters={() => setAllClusters(true)} />
             </Card></div>
           </div>
-          <Card title="Keyword ideas" action={<MoreBtn onClick={() => openIdeas('all')} />} subtitle="From Google Keyword Planner: how many it knows, their total searches, and how hard the biggest ones are">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-10 gap-y-6">
-              <IdeaPanel title="Keyword variations" g={groupsShown('similar')} kdMap={kdMap} go={go} onAll={() => openIdeas('similar')} />
-              <IdeaPanel title="Questions" g={groupsShown('questions')} kdMap={kdMap} go={go} onAll={() => openIdeas('questions')} />
-              <ClusterPanel clusters={data.clusters || []} go={go} onAll={() => setAllClusters(true)} />
-            </div>
-            <p className="mt-4 text-11.5 text-slate-400">Google Keyword Planner returns up to about 600 ideas for one keyword, so the counts are lower than in tools with their own very large keyword databases. KD % is worked out for the first five of each list by reading the real top 10 on Google; open a keyword to see it in full.</p>
-          </Card>
           {kd?.state === 'ready' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <div className="lg:col-span-2"><Card pad={false} title="SERP overview" action={<MoreBtn onClick={() => setMore('serp')} />} subtitle={`The top ${kd.organic.length} results on Google for "${data.keyword}"`}>
@@ -706,32 +718,31 @@ function KeywordOverview({ b }) {
                     <th className="px-2 py-2 font-medium " title="Authority Score, 0 to 100: how reputable the site is. It accounts for the number and quality of its backlinks (sites linking to it and their Domain Authority), its organic presence (how many keywords it ranks for) and how authentic its profile is (spam score). Worked out by us from Moz data; the site's Domain Authority is under it.">Page AS</th>
                     <th className="px-2 py-2 font-medium " title="The number of referring domains that have at least one link pointing to the URL. Moz gives this count for the whole website, not for the exact URL, so that is what is shown.">Ref. Domains</th>
                     <th className="px-2 py-2 font-medium " title="The total number of backlinks leading to the URL. Shown only for sites whose links our own crawler holds; a dash means no URL-level backlink data.">Backlinks</th>
-                    <th className="px-2 py-2 font-medium " title="The overall amount of organic traffic driven to the URL in a month. It needs a traffic database that is not connected, so it is not shown rather than estimated.">Search Traffic</th>
                     <th className="px-4 py-2 font-medium text-right" title="The number of keywords for which the URL ranks in search results. Open the page to see the searches it shows for, measured in Google now.">URL Keywords</th></tr></thead>
                   <tbody>
                     {(kd.ai_links || []).length > 0 && (
                       <>
                         <tr className="border-b border-slate-100 bg-slate-50/60 cursor-pointer hover:bg-slate-50" onClick={() => setAiOpen(o => !o)}>
-                          <td colSpan={6} className="px-4 py-2"><button type="button" aria-expanded={aiOpen} className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer"><span className={`inline-block transition-transform text-slate-400 ${aiOpen ? 'rotate-90' : ''}`}>›</span><Sparkles size={14} className="text-slate-400" />AI Overview ({kd.ai_links.length} link{kd.ai_links.length === 1 ? '' : 's'})</button></td>
+                          <td colSpan={5} className="px-4 py-2"><button type="button" aria-expanded={aiOpen} className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer"><span className={`inline-block transition-transform text-slate-400 ${aiOpen ? 'rotate-90' : ''}`}>›</span><Sparkles size={14} className="text-slate-400" />AI Overview ({kd.ai_links.length} link{kd.ai_links.length === 1 ? '' : 's'})</button></td>
                         </tr>
                         {aiOpen && kd.ai_links.map((l, n) => (
-                          <tr key={`${n}${l.url}`} className="border-b border-slate-100 bg-slate-50/40"><td colSpan={6} className="pl-10 pr-4 py-1.5"><span className="flex items-center gap-1.5 min-w-0"><Link to={`/organic-rankings/page?u=${encodeURIComponent(l.url)}&q=${encodeURIComponent(data.keyword)}`} className="text-indigo-700 hover:underline truncate" title={l.title}>{l.title || l.url}</Link>
+                          <tr key={`${n}${l.url}`} className="border-b border-slate-100 bg-slate-50/40"><td colSpan={5} className="pl-10 pr-4 py-1.5"><span className="flex items-center gap-1.5 min-w-0"><Link to={`/organic-rankings/page?u=${encodeURIComponent(l.url)}&q=${encodeURIComponent(data.keyword)}`} className="text-indigo-700 hover:underline truncate" title={l.title}>{l.title || l.url}</Link>
                             <a href={l.url} target="_blank" rel="noreferrer" aria-label="Open the page in a new tab" className="shrink-0 text-slate-400 hover:text-indigo-600"><ExternalLink size={13} /></a><span className="text-11.5 text-slate-500 shrink-0">{l.site}</span></span></td></tr>))}
                       </>
                     )}
                     {kd.organic.map(o => (
-                      <tr key={`${o.position}${o.url}`} className="border-b border-slate-100 align-top">
-                        <td className="px-4 py-2 max-w-[380px]"><div className="flex items-start gap-2 min-w-0"><span className="tabular-nums text-slate-400 w-5 shrink-0 text-right">{o.position}</span>
+                      <tr key={`${o.position}${o.url}`} className="border-b border-slate-100 align-top hover:bg-slate-50">
+                        <td className="px-4 py-1.5 max-w-[420px]"><div className="flex items-start gap-2 min-w-0"><span className="tabular-nums text-slate-400 w-5 shrink-0 text-right">{o.position}</span>
                           <div className="min-w-0"><span className="flex items-center gap-1.5 min-w-0"><Link to={`/organic-rankings/page?u=${encodeURIComponent(o.url)}&q=${encodeURIComponent(data.keyword)}`} className="text-indigo-700 hover:underline truncate" title={`Open the organic rankings of this page: ${o.title}`}>{o.title || o.url}</Link>
                             <a href={o.url} target="_blank" rel="noreferrer" aria-label="Open the page in a new tab" title="Open the page itself in a new tab" className="shrink-0 text-slate-400 hover:text-indigo-600"><ExternalLink size={13} /></a></span>
                             <span className="block text-11.5 text-slate-500 truncate" title={o.url}>{o.url.replace(/^https?:\/\/(www\.)?/, '')}</span></div></div></td>
                         <td className="px-2 py-2  tabular-nums"><div className="font-semibold text-slate-900" title={o.as != null ? `Authority Score ${o.as}: from ${o.rd != null ? `${fmt(o.rd)} referring domains, ` : ''}Domain Authority ${o.da}${o.rk != null ? `, ${fmt(o.rk)} ranking keywords` : ''}${o.spam != null ? `, spam score ${o.spam}` : ''}` : 'No Moz figures for this site'}>{o.as ?? '—'}</div>{o.da != null && <div className="text-11 text-slate-400" title="Domain Authority of the whole site (Moz)">DA {o.da}</div>}</td>
                         <td className="px-2 py-2  tabular-nums">{kfmt(o.rd)}</td>
                         <td className="px-2 py-2  tabular-nums">{o.backlinks != null ? fmt(o.backlinks) : <span className="text-slate-300">—</span>}</td>
-                        <td className="px-2 py-2 text-right text-slate-300" title="Needs a traffic database that is not connected">—</td>
                         <td className="px-4 py-2 text-right"><Link to={`/organic-rankings/page?u=${encodeURIComponent(o.url)}&q=${encodeURIComponent(data.keyword)}`} className="text-12 font-semibold text-indigo-700 hover:underline" title="Open the page: its searches and positions are measured in Google now">See</Link></td></tr>))}
                   </tbody></table>
-                <div className="px-4 py-2.5 border-t border-slate-100">
+                <details className="border-t border-slate-100 group"><summary className="px-4 py-2 cursor-pointer text-12.5 font-semibold text-indigo-700 hover:bg-slate-50 list-none">How the difficulty of {kd.score} is made <span className="font-normal text-slate-400">(show the parts)</span></summary>
+<div className="px-4 py-2.5 border-t border-slate-100">
                   <div className="text-12 font-semibold text-slate-700 mb-1.5">How the difficulty of {kd.score} is made{kd.weight_used < 100 ? ` (parts with no data are left out; the other ${kd.weight_used}% is scaled to 100%)` : ''}</div>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2">{(kd.formula || []).map(f => (
                     <div key={f.key} className={`rounded-lg ring-1 px-2.5 py-1.5 ${f.used ? 'ring-slate-200 bg-white' : 'ring-slate-100 bg-slate-50 text-slate-400'}`} title={f.used ? `${f.name}: ${f.value} out of 100, weight ${f.weight}%` : `${f.name}: no data, not counted`}>
@@ -745,24 +756,22 @@ function KeywordOverview({ b }) {
                   <span title="From our own saved backlinks: only sites we hold links for">Backlink quality <b className="text-slate-900">{kd.backlinks?.bq ?? '—'}</b> <span className="text-slate-400">({kd.backlinks?.sites_with_links ?? 0} sites{kd.backlinks?.counted ? '' : ', not counted'})</span>
                     <span className="block text-11 text-slate-400">{Object.entries(kd.backlinks?.parts || {}).map(([k, v]) => `${k} ${v ?? '—'}`).join(' · ')}</span></span>
                 </div>
+                </details>
                 <p className="px-4 pb-2 text-11.5 text-slate-500">{kd.note} DA, PA and linking sites are Moz's figures; a dash means no figure.</p>
               </Card></div>
               <Card title={`People also ask (${kd.questions.length})`} action={<MoreBtn onClick={() => setMore('paa')} />}>
                 {kd.questions.length === 0 ? <p className="text-12.5 text-slate-500">Google shows none for this search.</p> : <ul className="space-y-1.5 text-12.5">{kd.questions.map(x => <li key={x}><button type="button" className="text-indigo-700 hover:underline text-left cursor-pointer" onClick={() => go(x)}>{x}</button></li>)}</ul>}
                 {kd.related.length > 0 && <><div className="text-12 font-semibold text-slate-600 mt-3 mb-1">Related searches</div><div className="flex flex-wrap gap-1.5">{kd.related.map(x => <button key={x} type="button" onClick={() => go(x)} className="px-2 py-0.5 rounded-full bg-slate-100 text-12 text-slate-700 hover:bg-indigo-50 cursor-pointer">{x}</button>)}</div></>}
               </Card>
-              <div className="lg:col-span-3"><Card title={`Ads on this search (${kd.ads.length})`} action={<MoreBtn onClick={() => setMore('ads')} />} subtitle="What advertisers show on Google's results page for the keyword, right now">
+              {kd.ads.length > 0 && <div className="lg:col-span-3"><Card title={`Ads on this search (${kd.ads.length})`} action={<MoreBtn onClick={() => setMore('ads')} />} subtitle="What advertisers show on Google's results page for the keyword, right now">
                 {kd.ads.length === 0 ? <p className="text-12.5 text-slate-500">No ads were shown on this search when it was read.</p> : (
                   <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{kd.ads.map((a, n) => <div key={n} className="rounded-lg ring-1 ring-slate-200 p-3"><div className="text-11.5 text-slate-500 truncate">Ad · {a.site || a.url}</div><div className="text-13 font-semibold text-indigo-700">{a.title}</div><div className="text-12 text-slate-600 mt-0.5">{a.description}</div></div>)}</div>)}
-              </Card></div>
+              </Card></div>}
             </div>
           )}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <div className="lg:col-span-3"><Card title="Not available from Google">
-              <p className="text-13 text-slate-600">These sections have no source connected, so they are not shown, rather than made up:</p>
-              <ul className="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1 text-13 text-slate-500 list-disc pl-5"><li>Ranking dynamics (use Position Tracking for yours)</li><li>Ads history over the months</li><li>Domain traffic and traffic cost</li></ul>
-              <div className="mt-3 flex gap-2"><Button size="sm" onClick={() => navigate('/rank-tracking')}>Position Tracking</Button><Button size="sm" busy={busy === 'ws'} onClick={() => toWorkspace(['similar', 'related', 'questions'].flatMap(k => data.groups?.[k]?.rows || []).map(r => ({ keyword: r.keyword, volume: r.volume })))}>Add all ideas to the Keyword Workspace</Button></div>
-            </Card></div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-slate-50 ring-1 ring-slate-200 px-4 py-2.5 text-12.5 text-slate-500">
+            <span title="Ranking dynamics (use Position Tracking for yours), ads history over the months, and domain traffic and cost have no source connected, so they are not shown rather than made up.">Not shown: ranking dynamics, ads history, domain traffic (no data source).</span>
+            <span className="ml-auto flex gap-2"><Button size="sm" onClick={() => navigate('/rank-tracking')}>Position Tracking</Button><Button size="sm" busy={busy === 'ws'} onClick={() => toWorkspace(['similar', 'related', 'questions'].flatMap(k => data.groups?.[k]?.rows || []).map(r => ({ keyword: r.keyword, volume: r.volume })))}>Add all ideas to the Keyword Workspace</Button></span>
           </div>
         </>
       )}

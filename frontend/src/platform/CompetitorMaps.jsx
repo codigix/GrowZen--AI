@@ -27,15 +27,15 @@ export default function CompetitorMaps({ b, rows, legacy = null }) {
     };
   });
   const cols = [
-    { id: 'name', header: 'Business', first: 'asc', value: r => r.name, className: 'px-3 py-2.5 min-w-[180px] max-w-[260px]', cell: r => <span className="block truncate font-semibold text-slate-900" title={r.name}>{r.name}{r.chosen && <span className="ml-2 text-11 font-semibold text-emerald-700">Selected</span>}</span> },
+    { id: 'name', header: 'Business', first: 'asc', value: r => r.name, className: 'px-3 py-1.5 min-w-[180px] max-w-[260px]', cell: r => <span className="block truncate font-semibold text-slate-900" title={r.name}>{r.name}{r.chosen && <span className="ml-2 text-11 font-semibold text-emerald-700">Selected</span>}</span> },
     { id: 'category', header: 'Primary category', value: r => r.category, cell: r => r.category || NA, tip: { what: 'The category Google Maps shows for the business.', from: 'Google Places' } },
-    { id: 'address', header: 'Address', value: r => r.address, className: 'px-3 py-2.5 max-w-[260px]', cell: r => (r.address ? <span className="block truncate" title={r.address}>{r.address}</span> : NA) },
+    { id: 'address', header: 'Address', value: r => r.address, className: 'px-3 py-1.5 max-w-[260px]', cell: r => (r.address ? <span className="block truncate" title={r.address}>{r.address}</span> : NA) },
     { id: 'distance', header: 'Distance', right: true, first: 'asc', value: r => r.distance, cell: r => km(r.distance) || NA, tip: { what: 'Straight-line distance from the place you search.', from: 'Google Places' } },
     { id: 'rating', header: 'Rating', right: true, first: 'desc', value: r => r.rating, cell: r => (r.rating == null || r.rating === '' ? NA : <b>{Number(r.rating).toFixed(1)}</b>) },
     { id: 'reviews', header: 'Reviews', right: true, first: 'desc', value: r => r.reviews, cell: r => (r.reviews == null ? NA : num(r.reviews)) },
     { id: 'website', header: 'Website', value: r => r.host || '', cell: r => (r.host ? <a href={r.website} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline inline-flex items-center gap-1"><span className="truncate max-w-[160px]">{r.host}</span><ExternalLink size={10} /></a> : <span className="text-slate-400">no website</span>) },
     { id: 'maps', header: 'Google Maps', csv: false, value: r => r.mapsUrl || '', cell: r => (r.mapsUrl ? <a href={r.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline inline-flex items-center gap-1">Open<ExternalLink size={10} /></a> : NA) },
-    { id: 'services', header: 'Services on its listing', value: r => r.services.join(', '), className: 'px-3 py-2.5 max-w-[240px]', cell: r => (r.services.length ? <span className="block truncate" title={r.services.join(', ')}>{r.services.slice(0, 3).join(', ')}{r.services.length > 3 ? ` +${r.services.length - 3}` : ''}</span> : NA), tip: { what: 'Services read from its Google listing. Shown only after its listing was read; otherwise Not available.' } },
+    { id: 'services', header: 'Services on its listing', value: r => r.services.join(', '), className: 'px-3 py-1.5 max-w-[240px]', cell: r => (r.services.length ? <span className="block truncate" title={r.services.join(', ')}>{r.services.slice(0, 3).join(', ')}{r.services.length > 3 ? ` +${r.services.length - 3}` : ''}</span> : NA), tip: { what: 'Services read from its Google listing. Shown only after its listing was read; otherwise Not available.' } },
     { id: 'found', header: 'Found by', value: r => r.found, hide: true },
   ];
   const filters = [
@@ -53,7 +53,7 @@ export default function CompetitorMaps({ b, rows, legacy = null }) {
       </div>
       {part === 'found' && <>
         <div className="rounded-lg bg-sky-50 ring-1 ring-sky-200 px-3 py-2 text-12.5 text-sky-900"><b>Discovery only.</b> This is who Google Maps returned around your place: it does not show who ranks higher. Real positions are in <button type="button" onClick={() => setPart('rank')} className="font-semibold underline cursor-pointer">Local rank tracking</button>.</div>
-        <DataTable columnsKey="maps" dense columns={cols} rows={list} rowKey={r => r.id} filters={filters} collapseFilters initialSort={{ key: 'distance', dir: 'asc' }} exportName="google-maps-competitors" searchPlaceholder="Search businesses, categories or addresses" label="businesses" minWidth={860}
+        <DataTable compactTools columnsKey="maps" dense columns={cols} rows={list} rowKey={r => r.id} filters={filters} collapseFilters initialSort={{ key: 'distance', dir: 'asc' }} exportName="google-maps-competitors" searchPlaceholder="Search businesses, categories or addresses" label="businesses" minWidth={860}
           empty="No business found on Google Maps yet. Press Find or refresh on Google Maps on the Competitors tab." />
       </>}
       {part === 'rank' && <>

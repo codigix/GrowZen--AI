@@ -74,6 +74,17 @@ def _brand_forms(name: str) -> list[str]:
     return [f for f in dict.fromkeys(forms) if f]
 
 
+def _address_ok(address: str | None, text: str, flat: str) -> bool | None:
+    """Does the page carry the profile's address? The postal code is the proof when there is one, else the first words of the address. None when there is no address to compare."""
+    if not (address or "").strip():
+        return None
+    pin = re.search(r"(?<!\d)\d{5,6}(?!\d)", address)
+    if pin:
+        return pin.group(0) in re.sub(r"[^0-9a-z]", "", text.lower())
+    words = [re.sub(r"[^a-z0-9]", "", w) for w in re.findall(r"[A-Za-z0-9]{3,}", address.lower())][:3]
+    return bool(words) and all(w in flat for w in words)
+
+
 def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, others: tuple[str, ...] | list[str] = ()) -> dict[str, Any]:
     """Open the listing page and compare it with the business.
     Evidence: the business's name (as written in full, or as its short brand name), its website address, and its phone number. Page text and the page's own
@@ -105,6 +116,7 @@ def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, 
     title = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
     found = {"name": re.sub(r"\s+", " ", unescape(title.group(1))).strip()[:140] if title else None, "phone": next(iter(phones), None), "address": None}
     is_social = any(c[4] == "social" and c[2] in (urlsplit(url).hostname or "") for c in CATALOG)
+    found["address_ok"] = None if is_social else _address_ok(getattr(business, "address", None), text, flat)
     if is_social:
         found["phone"] = next((p for p in phones if countries.same_phone(mine, p, country)), None) if mine else None  # a social page's stray numbers are ids, not its phone
     if not (name_hit or (brand_hit and (site_hit or phone_hit or is_social)) or (site_hit and is_social)):

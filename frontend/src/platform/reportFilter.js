@@ -31,6 +31,12 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
 export function resolveRange(f = state) {
   const today = new Date();
   switch (f.preset) {
+    case 'today': return { from: iso(today), to: iso(today) };
+    case 'yesterday': return { from: iso(daysAgo(1)), to: iso(daysAgo(1)) };
+    case 'this_week': return { from: iso(daysAgo(today.getDay())), to: iso(today) }; // weeks start on Sunday, as in Analytics
+    case 'last_week': return { from: iso(daysAgo(today.getDay() + 7)), to: iso(daysAgo(today.getDay() + 1)) };
+    case '30d': return { from: iso(daysAgo(29)), to: iso(today) };
+    case 'all': return { from: '2015-01-01', to: iso(today) };
     case '7d': return { from: iso(daysAgo(6)), to: iso(today) };
     case '28d': return { from: iso(daysAgo(27)), to: iso(today) };
     case '90d': return { from: iso(daysAgo(89)), to: iso(today) };
@@ -79,7 +85,7 @@ export function filterQuery() {
 
 /** A project path with the filter added (other paths are left alone). */
 export function withFilter(path) {
-  if (!/^\/businesses\/\d+/.test(path)) return path;
+  if (!/^\/(businesses\/\d+|analytics\/ga4\/)/.test(path)) return path; // project paths, and the Google Analytics reports of the project
   const q = filterQuery();
   if (!q) return path;
   return `${path}${path.includes('?') ? '&' : '?'}${q}`;
@@ -102,6 +108,12 @@ export function useFilterVersion() { useReportFilter(); return version; }
 const fmt = (s) => new Date(`${s}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 export function describePeriod(f = state) {
   if (f.preset === 'default') return 'Default period';
+  if (f.preset === 'today') return 'Today';
+  if (f.preset === 'yesterday') return 'Yesterday';
+  if (f.preset === 'this_week') return 'This week';
+  if (f.preset === 'last_week') return 'Last week';
+  if (f.preset === '30d') return 'Last 30 days';
+  if (f.preset === 'all') return 'All time';
   if (f.preset === 'month') { const [y, m] = (f.from || '').split('-').map(Number); return y && m ? new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'Choose a month'; }
   if (f.preset === 'year') return f.from || 'Choose a year';
   if (f.preset === 'custom') { const r = resolveRange(f); return r ? `${fmt(r.from)} to ${fmt(r.to)}` : 'Custom range'; }

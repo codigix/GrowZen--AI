@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import Flag from './CountryFlag';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, ScatterChart, Scatter, PieChart, Pie, Cell, XAxis, YAxis, ZAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { RefreshCw, ExternalLink, PlugZap, Database, Download, AlertTriangle, Inbox, Search } from 'lucide-react';
 import { Card, Badge, Button, Sk, SkCard } from './SeoUi';
@@ -15,7 +16,7 @@ const INTENT = { informational: ['I', '#6658dd', 'Informational'], navigational:
 const BUCKETS = [['top3', 'Top 3', '#f59e0b'], ['p4_10', '4-10', '#4338ca'], ['p11_20', '11-20', '#6366f1'], ['p21_50', '21-50', '#a5b4fc'], ['p51_100', '51-100', '#c7d2fe']];
 const AXIS = { fontSize: 11, fill: '#64748b' };
 const Th = ({ children, c = 'text-left' }) => <th className={`px-4 py-2.5 font-semibold whitespace-nowrap ${c}`}>{children}</th>;
-const flag = (code) => (/^[A-Z]{2}$/.test(code || '') ? String.fromCodePoint(...[...code].map(c => 127397 + c.charCodeAt(0))) : '🌐');
+const flag = (code) => (/^[A-Z]{2}$/.test(code || '') ? <Flag code={code} size={18} /> : '🌐');
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
 const path = (u) => { try { const x = new URL(u); return x.pathname + x.search || '/'; } catch (e) { return u; } };
 const usd = (n) => (n == null ? '—' : `$${Number(n).toFixed(2)}`);
@@ -112,7 +113,7 @@ export function IntelBar({ intel, loading, market, setMarket, onRefresh, refresh
       {intel.mock ? <Badge tone="amber" title="DOMAIN_INTEL_MOCK is on in backend/.env"><AlertTriangle size={11} />Sample data: not real</Badge> : <span className="inline-flex items-center gap-1.5"><Database size={13} className="text-slate-400" />Source: Google Search Console{intel.account ? ` (${intel.account})` : ''}</span>}
       {intel.markets.length > 1 && (
         <Select value={market || intel.country} onChange={e => setMarket(e.target.value)} className="h-8 px-2 text-12.5 rounded border border-slate-200 bg-white cursor-pointer" aria-label="Market">
-          {intel.markets.map(m => <option key={m.code} value={m.code}>{flag(m.code)} {m.name}</option>)}
+          {intel.markets.map(m => <option key={m.code} value={m.code} data-flag={m.code}>{m.name}</option>)}
         </Select>
       )}
       {intel.markets.length <= 1 && <span>{flag(intel.country)} {intel.country_name}</span>}

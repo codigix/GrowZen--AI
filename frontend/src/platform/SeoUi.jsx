@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import Tip from './Tip';
 import ReportFilterBar from './ReportFilterBar';
 import { StepBar } from './JourneyBar';
 import { createPortal } from 'react-dom';
@@ -8,7 +9,7 @@ import { TAB_BASES, HIDE_STRIP, LIST_BASES } from './tabPages';
 import {
   ChevronDown, Check, X, Loader2, AlertTriangle, AlertCircle, CheckCircle2, Info, MapPin,
   Plug, ServerCrash, Plus, Mail, Store, RefreshCw, Sparkles, Building2, ExternalLink, Cpu,
-  Bell, Calendar
+  Bell, Calendar, ShieldAlert
 } from 'lucide-react';
 import { api, toUi, SEO_API, useApi } from './seoApi';
 import NotificationBell from '../components/NotificationBell';
@@ -297,6 +298,36 @@ const NoBusinesses = ({ onCreated }) => {
 /**
  * Top Page Shell: High-tech obsidian glass header with breadcrumbs and business switcher.
  */
+const HEALTH_LOOK = {
+  bad: ['bg-red-600 text-white', ShieldAlert],
+  warn: ['bg-amber-500 text-white', AlertTriangle],
+  good: ['bg-emerald-600 text-white', CheckCircle2],
+};
+const hostOf = (u) => { try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const stamp = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
+
+/** The heading every page shares: the page name, then the active project's site (a link to open it), the health of this page's data, and when that data was last updated. */
+const PageHeading = ({ title, business, here }) => {
+  const host = hostOf(business?.website);
+  const [cls, Icon] = HEALTH_LOOK[here?.tone] || HEALTH_LOOK.warn;
+  const at = stamp(here?.updated);
+  return (
+    <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-18 font-semibold tracking-tight text-slate-900">
+      <span>{title}</span>
+      {host && (
+        <>
+          <span className="h-5 w-px bg-slate-300" aria-hidden="true" />
+          <a href={`https://${host}`} target="_blank" rel="noreferrer" title={`Open ${host}. This page shows the data of this project.`} className="inline-flex items-center gap-1.5 text-16 font-bold text-sky-700 hover:underline">
+            {host}<ExternalLink size={14} className="text-slate-400" />
+          </a>
+        </>
+      )}
+      {here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-13 font-semibold ${cls}`}><Icon size={14} />{here.label}</span>}
+      {at && <span className="text-12.5 font-normal text-slate-500" title="When the data of this page was last read">Updated {at}</span>}
+    </h1>
+  );
+};
+
 export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null, hideTitle = false }) => {
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
@@ -332,7 +363,7 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
         <div className="pt-3 pb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <Breadcrumbs title={title} />
-            {!hideTitle && <h1 className="text-18 font-semibold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">{title}{here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-12 font-semibold ring-1 ring-inset ${{ bad: "bg-red-50 text-red-700 ring-red-300", warn: "bg-orange-100 text-orange-800 ring-orange-300", good: "bg-emerald-50 text-emerald-700 ring-emerald-200" }[here.tone]}`}><span className={`h-1.5 w-1.5 rounded-full bg-current ${here.tone === "bad" ? "animate-pulse" : ""}`} />{here.label}</span>}</h1>}
+            {!hideTitle && <PageHeading title={title} business={business} here={here} />}
             {subtitle && !hideTitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
           </div>
           {step && business && !error && <StepBar bid={business.id} step={step} />}
@@ -530,8 +561,8 @@ export const useUrlTab = (fallback, valid) => {
   return [tab, setTab];
 };
 
-export const Tabs = ({ tabs, value, onChange, wrap = false }) => (onChange && onChange.locked ? null : (
-  <div className={`flex gap-1 p-1 bg-white shadow-card rounded mb-5 max-w-full ${wrap ? 'flex-wrap' : 'overflow-x-auto no-scrollbar w-fit'}`}>
+export const Tabs = ({ tabs, value, onChange, wrap = false, compact = false }) => (onChange && onChange.locked ? null : (
+  <div className={`flex gap-1 p-1 bg-white shadow-card rounded ${compact ? 'mb-2' : 'mb-5'} max-w-full ${wrap ? 'flex-wrap' : 'overflow-x-auto no-scrollbar w-fit'}`}>
     {tabs.map(t => {
       const id = typeof t === 'string' ? t : t.id;
       const label = typeof t === 'string' ? t : t.label;
@@ -540,7 +571,7 @@ export const Tabs = ({ tabs, value, onChange, wrap = false }) => (onChange && on
         <button
           key={id}
           onClick={() => onChange(id)}
-          className={`px-4 py-1.5 text-13 font-semibold whitespace-nowrap rounded-lg transition-all duration-150 cursor-pointer flex items-center gap-1.5 ${active
+          className={`${compact ? 'px-3' : 'px-4'} py-1.5 text-13 font-semibold whitespace-nowrap rounded-lg transition-all duration-150 cursor-pointer flex items-center gap-1.5 ${active
             ? 'bg-indigo-500 text-white font-semibold'
             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
             }`}
@@ -558,7 +589,7 @@ export const Tabs = ({ tabs, value, onChange, wrap = false }) => (onChange && on
   </div>
 ));
 
-export const Button = ({ variant = 'secondary', size = 'md', icon: Icon, busy, children, className = '', ...rest }) => {
+export const Button = ({ variant = 'secondary', size = 'md', icon: Icon, busy, children, className = '', title, ...rest }) => {
   const v = {
     primary: 'bg-indigo-500 hover:bg-indigo-600 text-white border-indigo-500 hover:border-indigo-600',
     secondary: 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200',
@@ -569,9 +600,10 @@ export const Button = ({ variant = 'secondary', size = 'md', icon: Icon, busy, c
 
   const s = size === 'sm' ? 'h-[30px] px-3 text-xs rounded-lg' : 'h-9 px-4 text-13 rounded';
 
-  return (
+  const btn = (
     <button
       {...rest}
+      aria-label={rest['aria-label'] || (typeof title === 'string' && !children ? title : undefined)}
       disabled={busy || rest.disabled}
       className={`inline-flex items-center justify-center gap-2 border font-semibold whitespace-nowrap cursor-pointer active:scale-[0.98] transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${v} ${s} ${className}`}
     >
@@ -579,6 +611,7 @@ export const Button = ({ variant = 'secondary', size = 'md', icon: Icon, busy, c
       {children}
     </button>
   );
+  return title ? <Tip text={title} wide align="center">{btn}</Tip> : btn;
 };
 
 export const Modal = ({ open, title, onClose, children, footer, width = 'max-w-lg' }) => {

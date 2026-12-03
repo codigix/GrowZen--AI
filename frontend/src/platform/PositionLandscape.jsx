@@ -286,7 +286,7 @@ export default function PositionLandscape({ b, tab: forced, onTab }) {
   const d = data.data;
   const check = () => run('check', async () => {
     const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} });
-    toast(`Read ${r.checked} keyword${r.checked !== 1 ? 's' : ''} from Google Search Console`);
+    toast(r.message || `Read ${r.checked} keyword${r.checked !== 1 ? 's' : ''} from Google Search Console`);
     data.reload(true);
     setTick(t => t + 1); // the table of current positions reads the new check too
   });

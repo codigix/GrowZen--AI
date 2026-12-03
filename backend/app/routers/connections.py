@@ -30,7 +30,7 @@ def list_connections(db: Session = Depends(get_db), user: User = Depends(current
     for c in db.scalars(only_my_connections(select(GoogleConnection), user).order_by(GoogleConnection.email)):
         n = len(list(db.scalars(only_mine(select(Business.id), user).where(Business.connection_id == c.id))))
         sc = c.scopes or ""
-        out.append(row(c) | {"businesses": n, "permissions": {"business_profile": "business.manage" in sc, "search_console": "webmasters.readonly" in sc, "analytics": "analytics.readonly" in sc, "google_ads": gbp.ADS_SCOPE in sc}})
+        out.append(row(c) | {"businesses": n, "permissions": {"business_profile": "business.manage" in sc, "send_email": "gmail.send" in sc, "search_console": "webmasters.readonly" in sc, "analytics": "analytics.readonly" in sc, "google_ads": gbp.ADS_SCOPE in sc}})
     return out
 
 

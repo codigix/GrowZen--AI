@@ -241,13 +241,10 @@ export function AnalysisStats({ rows, status, isChosen, metrics }) {
   const uniq = (list) => new Set(list.map(c => c.host || `name:${(c.name || '').toLowerCase()}`)).size;
   const das = [...new Map(rows.filter(c => c.host).map(c => [c.host, metrics[c.host]?.da])).values()].filter(v => v != null);
   const discovered = uniq(rows);
-  const selected = uniq(rows.filter(isChosen));
   const analyzed = uniq(rows.filter(c => status(c) === 'analyzed'));
   const items = [
     [Users, discovered, 'discovered', `${discovered} unique domains found`, 'Unique competitor websites found on Google Maps or added by hand. A business seen twice counts once. Found does not mean selected.', 'text-indigo-600'],
-    [CheckCircle2, selected, 'selected', 'confirmed by you', 'Competitors you confirmed. Only these are watched and compared in the other tabs.', 'text-emerald-600'],
     [BarChart3, analyzed, 'analyzed', `${discovered - analyzed} not fully read`, 'Competitors whose Domain Authority and ranked keywords were both read. Reading only one of them is Partly read and does not count here.', 'text-sky-600'],
-    [Layers, das.length ? Math.round(das.reduce((x, v) => x + v, 0) / das.length) : '—', 'avg. authority', das.length ? `from ${das.length} of ${discovered} sites` : 'analyze a competitor to read it', 'Average Domain Authority of the sites that have one. Sites without a figure are left out, not counted as zero.', 'text-violet-600'],
   ];
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
@@ -366,7 +363,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
       cell: c => <input type="checkbox" aria-label={`Choose ${c.name} for Competitor Watch`} title={c.chosen ? 'Chosen: followed in Competitor Watch. Untick to take it out.' : 'Tick to choose it: it is then followed in Competitor Watch'} checked={c.chosen} onChange={() => choose([c], !c.chosen)} className="accent-indigo-600" />, className: 'pl-3 pr-1 py-2.5 w-8', thClass: 'pl-3 pr-1 py-3 w-8'
     },
     {
-      id: 'name', header: 'Competitor', first: 'asc', value: c => [c.name, c.host, city(c), c.maps?.distance_m != null ? `${(c.maps.distance_m / 1000).toFixed(1)} km` : ''].filter(Boolean).join(' · '), className: 'px-3 py-2.5 min-w-[220px] max-w-[280px]',
+      id: 'name', header: 'Competitor', first: 'asc', value: c => [c.name, c.host, city(c), c.maps?.distance_m != null ? `${(c.maps.distance_m / 1000).toFixed(1)} km` : ''].filter(Boolean).join(' · '), className: 'px-3 py-1.5 min-w-[220px] max-w-[280px]',
       tip: { what: 'The competitor, its website and where it is. The distance is from the place you are searching. Press the name for its full profile.', from: 'Google Places' },
       cell: c => (
         <div className="flex items-center gap-2.5">
@@ -379,12 +376,12 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
         </div>)
     },
     {
-      id: 'source', header: 'Found by', value: c => (c.reg?.discovery?.length ? c.reg.discovery : [c.reg?.source || (c.maps ? 'google_places' : '')]).filter(Boolean).map(x => SOURCE[x] || x).join(', '), className: 'px-3 py-2.5 text-12.5 text-slate-600', hide: true,
+      id: 'source', header: 'Found by', value: c => (c.reg?.discovery?.length ? c.reg.discovery : [c.reg?.source || (c.maps ? 'google_places' : '')]).filter(Boolean).map(x => SOURCE[x] || x).join(', '), className: 'px-3 py-1.5 text-12.5 text-slate-600', hide: true,
       tip: { what: 'How it was found. A business found on Google Maps is a local competitor; it is not automatically a competitor for organic search.', from: 'Google Places, organic search or added by hand' },
       cell: c => <span>{(c.reg?.discovery?.length ? c.reg.discovery : [c.reg?.source || (c.maps ? 'google_places' : '')]).filter(Boolean).map(x => SOURCE[x] || x).join(', ') || <span className="text-slate-300">Not available</span>}</span>
     },
     {
-      id: 'kind', header: 'Type', value: c => (KIND[kindOf(c)] || ['Not judged'])[0], className: 'px-3 py-2.5 whitespace-nowrap',
+      id: 'kind', header: 'Type', value: c => (KIND[kindOf(c)] || ['Not judged'])[0], className: 'px-3 py-1.5 whitespace-nowrap',
       tip: { what: 'Your own judgement: a direct competitor sells what you sell to the same customers; an indirect one overlaps only in part. Press to change it.' },
       cell: c => { const k = kindOf(c); const next = k === 'direct' ? 'indirect' : k === 'indirect' ? '' : 'direct'; return <button type="button" onClick={() => setKind(c, next)} title={`Press to set: ${next ? KIND[next][0] : 'not judged'}`} className={`text-12 font-semibold px-2 py-0.5 rounded-full ring-1 cursor-pointer ${k ? KIND[k][1] : 'text-slate-400 ring-slate-200 bg-white'}`}>{k ? KIND[k][0] : 'Not judged'}</button>; }
     },
@@ -394,7 +391,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
     { id: 'listing', hide: true, header: 'Listing score', right: true, first: 'desc', value: c => c.reg?.listing_score ?? null,
       tip: { what: 'How complete its Google listing is, 0 to 100: category, description, phone, website, hours, photos, reviews and rating.', from: 'Google Maps listing' },
       cell: c => (c.reg?.listing_score == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{c.reg.listing_score}</span>) },
-    { id: 'da', header: 'DA', value: c => c.m.da ?? null, first: 'desc', tip: { what: 'Domain Authority, 0 to 100: how strongly a site is likely to rank. It is not the Match score.', from: 'Moz, read through Apify' }, className: 'px-3 py-2.5', thClass: 'px-3 py-3', cell: c => <Go tip={`Domain Authority of ${c.host || c.name}: ${c.m.da ?? 'not read yet'}. Open the backlink comparison for it`} onClick={() => onGo('backlinks', c.host)}><span className={`inline-flex items-center justify-center min-w-[34px] h-7 px-2 rounded-md text-13 font-bold ${daTone(c.m.da)}`}>{c.m.da ?? '—'}</span></Go> },
+    { id: 'da', header: 'DA', value: c => c.m.da ?? null, first: 'desc', tip: { what: 'Domain Authority, 0 to 100: how strongly a site is likely to rank. It is not the Match score.', from: 'Moz, read through Apify' }, className: 'px-3 py-1.5', thClass: 'px-3 py-2', cell: c => <Go tip={`Domain Authority of ${c.host || c.name}: ${c.m.da ?? 'not read yet'}. Open the backlink comparison for it`} onClick={() => onGo('backlinks', c.host)}><span className={`inline-flex items-center justify-center min-w-[34px] h-7 px-2 rounded-md text-13 font-bold ${daTone(c.m.da)}`}>{c.m.da ?? '—'}</span></Go> },
     { id: 'kw', header: 'Keywords', right: true, first: 'desc', value: c => c.m.keywords ?? null, tip: { what: 'How many keywords it ranks for in a ranked-keywords read, for the market below. Not available until analyzed.', from: 'Ranked-keywords read (Apify)' }, cell: c => <Go tip={`See the ${num0(c.m.keywords)} keywords ${c.name} ranks for, and where you stand against it`} onClick={() => onGo('keywords', c.host)}>{num0(c.m.keywords)}</Go> },
     { id: 'top3', hide: true, header: 'Top 3', right: true, first: 'desc', value: c => c.m.top3 ?? null, tip: { what: 'Keywords where it holds one of the first three positions.', from: 'Counted from its ranked keywords' }, cell: c => <Go tip={`See the keywords where ${c.name} is in the top 3`} onClick={() => onGo('keywords', c.host, 'top3')}>{num0(c.m.top3)}</Go> },
     { id: 'top10', hide: true, header: 'Top 10', right: true, first: 'desc', value: c => c.m.top10 ?? null, tip: { what: 'Keywords on page 1 of Google.', from: 'Counted from its ranked keywords' }, cell: c => <Go tip={`See the keywords where ${c.name} is on page 1`} onClick={() => onGo('keywords', c.host, 'top10')}>{num0(c.m.top10)}</Go> },
@@ -406,11 +403,11 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
       cell: c => (!c.maps?.relevance && rating?.loading ? <span className="inline-flex items-center gap-1 text-12 text-slate-400"><Loader2 size={12} className="animate-spin" />rating…</span> : c.maps?.relevance ? <Go tip={`${c.maps.relevance.label_text || 'Match'}, score ${c.maps.relevance.score}/100. Press to see which factors make it up`} onClick={() => setWhy(c)}><span className="inline-flex items-center gap-1.5"><b className="tabular-nums">{c.maps.relevance.score}</b><span className={`w-2 h-2 rounded-full ${c.maps.relevance.label === 'direct' ? 'bg-emerald-500' : c.maps.relevance.label === 'related' ? 'bg-amber-400' : 'bg-slate-300'}`} /></span></Go> : <span className="text-slate-300">—</span>)
     },
     {
-      id: 'last', hide: true, header: 'Last analyzed', first: 'desc', value: c => c.m.kw_read_at || c.m.site_read_at || null, className: 'px-3 py-2.5 whitespace-nowrap text-12.5 text-slate-600', tip: { what: 'When its figures were last read. Not available until it has been analyzed.' },
+      id: 'last', hide: true, header: 'Last analyzed', first: 'desc', value: c => c.m.kw_read_at || c.m.site_read_at || null, className: 'px-3 py-1.5 whitespace-nowrap text-12.5 text-slate-600', tip: { what: 'When its figures were last read. Not available until it has been analyzed.' },
       cell: c => { const t = c.m.kw_read_at || c.m.site_read_at; return t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : <span className="text-slate-300">Not available</span>; }
     },
     {
-      id: 'status', header: 'Status', value: c => (STATUS[c.status] || STATUS.pending)[0], className: 'px-3 py-2.5 whitespace-nowrap',
+      id: 'status', header: 'Status', value: c => (STATUS[c.status] || STATUS.pending)[0], className: 'px-3 py-1.5 whitespace-nowrap',
       cell: c => {
         const done = c.status === 'analyzed' || c.status === 'partial' || c.status === 'listing';
         const busy = c.status === 'running' || c.status === 'queued';
@@ -435,12 +432,11 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
   const toolbar = (
     <>
       <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Which competitors">
-        {[[false, `All found (${data.length})`], [true, `Chosen (${data.filter(c => c.chosen).length})`]].map(([v, l]) => <button key={String(v)} type="button" aria-pressed={onlyChosen === v} onClick={() => setOnlyChosen(v)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${onlyChosen === v ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
+        {[[false, `All (${data.length})`], [true, `Chosen (${data.filter(c => c.chosen).length})`]].map(([v, l]) => <button key={String(v)} type="button" aria-pressed={onlyChosen === v} onClick={() => setOnlyChosen(v)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${onlyChosen === v ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
       </div>
       <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Where">
-        {[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} of ${placeName || 'the place'} (${nearCount})`], ['all', `Everywhere (${allCount})`]].map(([k, l]) => <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${scope === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
+        {[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} (${nearCount})`], ['all', `Everywhere (${allCount})`]].map(([k, l]) => <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${scope === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
       </div>
-      <Button size="sm" icon={MapPin} busy={findBusy} onClick={onFindMaps} title="Find more competitors on Google Maps around the place">Find more</Button>
       <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
       <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
     </>
@@ -457,14 +453,14 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
           {addError && <div className="w-full"><ErrorNote>{addError}</ErrorNote></div>}
         </form>
       )}
-      <DataTable columnsKey="competitors" dense columns={cols} rows={shown} rowKey={c => c.key} toolbar={toolbar} initialSort={{ key: 'match', dir: 'desc' }} pageSize={10} serial minWidth={860} label="competitors"
+      <DataTable columnsKey="competitors" compactTools dense columns={cols} rows={shown} rowKey={c => c.key} toolbar={toolbar} initialSort={{ key: 'match', dir: 'desc' }} pageSize={15} serial minWidth={900} label="competitors"
         exportName="competitors" searchPlaceholder="Search competitor by name or domain" onState={s => { viewRef.current = s.rows; }}
         rowClass={c => (sel.has(c.key) ? 'bg-indigo-50/50' : c.chosen ? 'bg-emerald-50/30 hover:bg-emerald-50/60' : 'hover:bg-slate-50')}
         empty={rows.length ? 'No competitor matches these filters.' : scope === 'near' ? `No competitor found within ${radius >= 1000 ? `${radius / 1000} km` : `${radius} m`} of ${placeName || 'this place'}. Try Everywhere, a larger distance or Find more.` : 'No competitors yet. Find them on Google Maps or add one by its website.'} />
       <p className="text-12 text-slate-500">Ranking keywords, Top 3, Top 10, average position and traffic are for the market of this project{rating?.market ? ` (${rating.market})` : ''}, read from each competitor's ranked keywords. Distance and Match are for {placeName || 'the chosen place'}.</p>
 
       {chosenRows.length > 0 && (
-        <div className="sticky bottom-3 z-20"><div role="toolbar" aria-label="Chosen competitors" className="rounded-xl bg-white shadow-xl ring-1 ring-slate-200 px-4 py-3 flex flex-wrap items-center gap-3">
+        <div className="sticky bottom-3 z-20"><div role="toolbar" aria-label="Chosen competitors" className="rounded-xl bg-white shadow-xl ring-1 ring-slate-200 px-4 py-2 flex flex-wrap items-center gap-3">
           <span className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 text-13.5 font-semibold">{chosenRows.length} chosen</span>
           <span className="text-12.5 text-slate-500">Followed in Competitor Watch. Untick a row to take it out.</span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -580,12 +576,11 @@ export function TrafficTab({ b, rows, analysis, focus = '' }) {
   const compTotal = list.reduce((a, c) => a + (analysis.metrics[c.host]?.traffic || 0), 0);
   const cols = [
     { id: 'site', header: 'Site', first: 'asc', value: r => r.host, cell: r => <span className="font-medium">{r.host}{r.you && <span className="ml-2 text-11 font-semibold text-emerald-700">You</span>}</span> },
-    { id: 'traffic', header: 'Organic traffic', right: true, first: 'desc', value: r => r.traffic ?? null, cell: r => (r.traffic == null ? <span className="text-slate-300">Not available</span> : kfmt(r.traffic)), tip: { what: 'Competitors: estimated visits a month from their ranked keywords (an estimate). Yours: Google clicks in the last 28 days (verified).' } },
-    { id: 'basis', header: 'Traffic basis', value: r => (r.you ? 'Verified' : r.traffic != null ? 'Estimated' : ''), cell: r => (r.you ? <Badge tone="green">Verified</Badge> : r.traffic != null ? <Badge tone="gray">Estimated</Badge> : <span className="text-slate-300">—</span>), tip: { what: 'Verified = measured by Google for your own site (Search Console). Estimated = worked out from the keywords a competitor ranks for and their positions; it is not their real analytics.', from: 'Search Console / ranked keywords (Apify)' } },
-    { id: 'share', header: 'Share of competitors', right: true, first: 'desc', value: r => (r.you || r.traffic == null || !compTotal ? null : r.traffic / compTotal), cell: r => (r.you || r.traffic == null || !compTotal ? <span className="text-slate-300">—</span> : `${Math.round((r.traffic / compTotal) * 100)}%`), tip: { what: 'Its part of all the estimated competitor traffic shown. Your own figure is not included: it is measured another way.' } },
+    { id: 'traffic', header: 'Organic traffic', right: true, first: 'desc', value: r => r.traffic ?? null, cell: r => (r.traffic == null ? <span className="text-slate-300">Not available</span> : <span className="inline-flex items-center gap-1.5"><b className="tabular-nums">{kfmt(r.traffic)}</b>{r.you ? <Badge tone="green">Verified</Badge> : <span className="text-11 text-slate-400">est.</span>}</span>), tip: { what: 'Competitors: estimated visits a month from their ranked keywords (an estimate). Yours: Google clicks in the last 28 days (verified).' } },
+    { id: 'basis', hide: true, header: 'Traffic basis', value: r => (r.you ? 'Verified' : r.traffic != null ? 'Estimated' : ''), cell: r => (r.you ? <Badge tone="green">Verified</Badge> : r.traffic != null ? <Badge tone="gray">Estimated</Badge> : <span className="text-slate-300">—</span>), tip: { what: 'Verified = measured by Google for your own site (Search Console). Estimated = worked out from the keywords a competitor ranks for and their positions; it is not their real analytics.', from: 'Search Console / ranked keywords (Apify)' } },
+    { id: 'share', header: 'Share of competitors', right: true, first: 'desc', value: r => (r.you || r.traffic == null || !compTotal ? null : r.traffic / compTotal), cell: r => (r.you || r.traffic == null || !compTotal ? <span className="text-slate-300">—</span> : <span className="inline-flex items-center gap-2"><span className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full bg-indigo-500" style={{ width: `${Math.round((r.traffic / compTotal) * 100)}%` }} /></span><span className="tabular-nums">{Math.round((r.traffic / compTotal) * 100)}%</span></span>), tip: { what: 'Its part of all the estimated competitor traffic shown. Your own figure is not included: it is measured another way.' } },
     { id: 'keywords', header: 'Ranking keywords', right: true, first: 'desc', value: r => r.keywords ?? null, cell: r => num(r.keywords) },
-    { id: 'top3', header: 'Top 3', right: true, first: 'desc', value: r => r.top3 ?? null },
-    { id: 'top10', header: 'Top 10', right: true, first: 'desc', value: r => r.top10 ?? null },
+    { id: 'top10', header: 'Top 3 / Top 10', right: true, first: 'desc', value: r => r.top10 ?? null, cell: r => (r.top10 == null && r.top3 == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums"><b className="text-emerald-700">{r.top3 ?? 0}</b> <span className="text-slate-300">/</span> <b className="text-amber-700">{r.top10 ?? 0}</b></span>) },
     { id: 'avg', header: 'Avg position', right: true, value: r => r.avg_position ?? null, cell: r => (r.avg_position == null ? '—' : `#${r.avg_position}`) },
     { id: 'da', header: 'DA', right: true, first: 'desc', value: r => r.da ?? null },
     { id: 'read', header: 'Keywords read', value: r => r.kw_read_at || '', cell: r => (r.kw_read_at ? new Date(r.kw_read_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : r.you ? 'Search Console' : <span className="text-slate-400">not read</span>) },
@@ -598,8 +593,8 @@ export function TrafficTab({ b, rows, analysis, focus = '' }) {
     <div className="space-y-4">
       <FocusBar name={fh} what="its traffic, rankings and authority" onAll={() => setFh('')} />
       {n > 0 && <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-12.5 text-amber-900">{n} competitor{n === 1 ? ' has' : 's have'} not been analyzed yet, so {n === 1 ? 'its' : 'their'} traffic is “not read”. They are analyzed automatically; you can also select them on the Competitors tab and press Analyze selected.</div>}
-      <DataTable columnsKey="traffic" columns={cols} rows={data} rowKey={r => r.host} filters={filters} collapseFilters initialSort={{ key: 'read', dir: 'desc' }} exportName="traffic-comparison" searchPlaceholder="Search sites" label="sites" rowClass={r => (r.you ? 'bg-emerald-50/50' : 'hover:bg-slate-50')} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <DataTable dense compactTools columnsKey="traffic-v2" columns={cols} rows={data} rowKey={r => r.host} filters={filters} collapseFilters initialSort={{ key: 'traffic', dir: 'desc' }} exportName="traffic-comparison" searchPlaceholder="Search sites" label="sites" rowClass={r => (r.you ? 'bg-emerald-50/50' : 'hover:bg-slate-50')} />
+      <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
         <Panel title="Organic traffic: estimated vs verified" sub="Competitors are estimated; you (green) are verified Google clicks, last 28 days."><Bars rows={mk('traffic')} /></Panel>
         <Panel title="Ranking keywords" sub="Keywords each one ranks for (yours: tracked keywords that rank)."><Bars rows={mk('keywords')} fmt={num} color="#0ea5e9" /></Panel>
         <Panel title="Where the competitors' traffic is" sub="Each competitor's share of the estimated competitor traffic.">
@@ -632,7 +627,7 @@ export function BacklinkTab({ rows, analysis, focus = '' }) {
   const cols = [
     { id: 'site', header: 'Site', first: 'asc', value: r => r.host, cell: r => <span className="font-medium">{r.host}{r.you && <span className="ml-2 text-11 font-semibold text-emerald-700">You</span>}</span> },
     { id: 'name', header: 'Name', value: r => r.name, hide: true },
-    { id: 'da', header: 'Domain Authority', first: 'desc', value: r => r.da ?? null, className: 'px-3 py-2.5', cell: r => <span className={`inline-flex min-w-[34px] h-6 items-center justify-center rounded-md px-2 font-bold ${daTone(r.da)}`}>{r.da ?? '—'}</span> },
+    { id: 'da', header: 'Domain Authority', first: 'desc', value: r => r.da ?? null, className: 'px-3 py-1.5', cell: r => <span className={`inline-flex min-w-[34px] h-6 items-center justify-center rounded-md px-2 font-bold ${daTone(r.da)}`}>{r.da ?? '—'}</span> },
     { id: 'pa', header: 'Page Authority', right: true, first: 'desc', value: r => r.pa ?? null },
     { id: 'rd', header: 'Referring domains', right: true, first: 'desc', value: r => r.rd ?? null, cell: r => num(r.rd) },
     { id: 'spam', header: 'Spam score', right: true, value: r => r.spam ?? null, cell: r => (r.spam == null ? '—' : `${r.spam}%`) },
@@ -649,7 +644,7 @@ export function BacklinkTab({ rows, analysis, focus = '' }) {
         <Panel title="Domain Authority" sub="How strong each site is, 0 to 100 (Moz, through Apify)."><Bars rows={bar('da')} fmt={num} color="#8b5cf6" /></Panel>
         <Panel title="Referring domains" sub="How many different websites link to each site (Moz)."><Bars rows={bar('rd')} fmt={num} color="#6366f1" /></Panel>
       </div>
-      <DataTable columnsKey="backlinks" columns={cols} rows={data} rowKey={r => r.host} filters={filters} collapseFilters initialSort={{ key: 'read', dir: 'desc' }} exportName="backlink-comparison" searchPlaceholder="Search sites" label="sites" rowClass={r => (r.you ? 'bg-emerald-50/50' : 'hover:bg-slate-50')} />
+      <DataTable dense compactTools columnsKey="backlinks" columns={cols} rows={data} rowKey={r => r.host} filters={filters} collapseFilters initialSort={{ key: 'read', dir: 'desc' }} exportName="backlink-comparison" searchPlaceholder="Search sites" label="sites" rowClass={r => (r.you ? 'bg-emerald-50/50' : 'hover:bg-slate-50')} />
       <p className="text-12 text-slate-500">The links themselves, the sites that link to a competitor and not to you, are on the <Link className="text-indigo-600 underline" to="/backlinks/overview">Backlinks</Link> page (Compare).</p>
     </div>
   );
@@ -698,7 +693,7 @@ function PageDrawer({ b, pg, all, onClose }) {
       {near.length ? <><p className="text-12 text-slate-500">Keywords where this page is on page 2 or low on page 1 (position 4 to 20): the ones a competitor could lose, or you could take.</p><div className="mt-1 flex flex-wrap gap-1.5">{near.map(k => <span key={k.keyword} className="px-2.5 py-1 rounded-full text-12.5 bg-amber-50 border border-amber-200 text-amber-900">{k.keyword} <b>#{k.position}</b></span>)}</div></> : <p className="text-13 text-slate-500">None of its keywords sit between position 4 and 20.</p>}
       <h4 className="mt-4 text-13 font-semibold text-slate-900">Related search terms</h4>
       {related.length ? <div className="mt-1 flex flex-wrap gap-1.5">{related.map(k => <span key={k.keyword} className="px-2.5 py-1 rounded-full text-12.5 bg-slate-50 border border-slate-200 text-slate-700">{k.keyword}{k.volume != null && <span className="ml-1 text-slate-400">{num(k.volume)}</span>}</span>)}</div> : <p className="text-13 text-slate-500">No other kept keyword of this competitor shares a word with this page's top keyword ({pg.top_keyword || '—'}).</p>}
-      <div className="mt-4 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-3 py-2.5">
+      <div className="mt-4 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2"><h4 className="text-13 font-semibold text-emerald-900">Content opportunities for your website</h4>
           <Button size="sm" variant="primary" icon={Plus} busy={busy} disabled={!opps.length} className="ml-auto" onClick={() => add(opps)}>Add {opps.length} to My Keywords</Button></div>
         {opps.length ? <p className="mt-1 text-12.5 text-emerald-900">This page ranks for {opps.length} keyword{opps.length === 1 ? '' : 's'} where your site does not show: {opps.slice(0, 5).map(k => k.keyword).join(', ')}{opps.length > 5 ? '…' : ''}. A page of yours on this topic could compete for them.</p> : <p className="mt-1 text-12.5 text-emerald-900">You already rank for every keyword listed above.</p>}
@@ -733,18 +728,22 @@ export function TopPagesTab({ b, rows, focus = '' }) {
   if (!list) return <div className="flex items-center justify-center gap-2 py-14 text-13 text-slate-500"><Loader2 size={16} className="animate-spin" />Loading…</div>;
   const NA = <span className="text-slate-300">Not available</span>;
   const cols = [
-    { id: 'url', header: 'Page URL', first: 'asc', value: p => p.url, className: 'px-3 py-2.5 max-w-[340px]', cell: p => <button type="button" onClick={() => setOpen(p)} title={`Open the details of ${p.url}`} className="text-left text-blue-700 hover:underline max-w-full truncate cursor-pointer block">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</button> },
+    { id: 'url', header: 'Page · competitor', first: 'asc', value: p => `${p.url} (${p.domain})`, className: 'px-3 py-1.5 min-w-[260px] max-w-[380px]', cell: p => (
+      <div className="min-w-0">
+        <button type="button" onClick={() => setOpen(p)} title={`Open the details of ${p.url}`} className="text-left text-blue-700 hover:underline max-w-full truncate cursor-pointer block">{p.url.replace(/^https?:\/\/(www\.)?[^/]+/, '') || '/'}</button>
+        <span className="flex items-center gap-1.5 text-12 text-slate-500 min-w-0"><span className="truncate">{p.domain}</span>{p.live === false ? <Badge tone="red" title={`The page answered ${p.page_status}: it no longer exists, so its traffic is not counted`}>Gone</Badge> : p.live ? <Badge tone="green" title="The page answers">Live</Badge> : null}</span>
+      </div>) },
     { id: 'title', header: 'Page title', value: p => p.title || '', cell: p => p.title || NA, hide: true, tip: { what: 'The page title is not read by any data source connected here.' } },
-    { id: 'domain', header: 'Competitor', value: p => p.domain },
-    { id: 'live', header: 'Page', value: p => (p.live === false ? 'Gone' : p.live ? 'Live' : 'Not checked'), cell: p => (p.live === false ? <Badge tone="red" title={`The page answered ${p.page_status}: it no longer exists, so its traffic is not counted`}>Gone</Badge> : p.live ? <Badge tone="green" title="The page answers">Live</Badge> : <span className="text-slate-300" title={p.checked_at ? 'It could not be reached when asked' : 'Not checked yet'}>—</span>), tip: { what: 'Whether the page still exists, asked directly (a plain page request). A page that answers 404 or 410 is gone: its ranking is out of date and its traffic is not counted.' } },
+    { id: 'domain', hide: true, header: 'Competitor', value: p => p.domain },
+    { id: 'live', hide: true, header: 'Page', value: p => (p.live === false ? 'Gone' : p.live ? 'Live' : 'Not checked'), cell: p => (p.live === false ? <Badge tone="red" title={`The page answered ${p.page_status}: it no longer exists, so its traffic is not counted`}>Gone</Badge> : p.live ? <Badge tone="green" title="The page answers">Live</Badge> : <span className="text-slate-300" title={p.checked_at ? 'It could not be reached when asked' : 'Not checked yet'}>—</span>), tip: { what: 'Whether the page still exists, asked directly (a plain page request). A page that answers 404 or 410 is gone: its ranking is out of date and its traffic is not counted.' } },
     { id: 'read', header: 'Rankings read', value: p => p.read_at || '', cell: p => (p.read_at ? fdate(p.read_at) : '—'), hide: true, tip: { what: 'When the ranked keywords of this page were read from the data provider. Rankings change, and a page can disappear after that day.' } },
     { id: 'traffic', header: 'Est. organic traffic', right: true, first: 'desc', value: p => p.traffic, cell: p => (p.live === false ? <span title={`It was credited with about ${kfmt(p.traffic_was)} before the page was found gone`} className="text-slate-400">0 <span className="text-11 line-through">{kfmt(p.traffic_was)}</span></span> : kfmt(p.traffic)), tip: { what: 'Estimated visits a month to the page from the keywords it ranks for. An estimate, not verified traffic.', from: 'Ranked keywords (Apify)' } },
     { id: 'keywords', header: 'Ranking keywords', right: true, first: 'desc', value: p => p.keywords },
-    { id: 'top', header: 'Top keyword', value: p => p.top_keyword || '', tip: { what: 'The most searched keyword the page ranks for.' } },
-    { id: 'topkd', header: 'Top keyword KD', right: true, value: p => p.top_kd ?? null, cell: p => (p.top_kd == null ? <span className="text-slate-300" title="Not read yet. Open the page and use Read KD.">—</span> : p.top_kd), tip: { what: 'SEO difficulty (0 to 100) of its top keyword, from the real top 10 on Google. Read on demand (open the page, then Read KD) because each read costs Apify credit.' } },
-    { id: 'toppos', header: 'Top keyword position', right: true, value: p => p.top_position ?? null, cell: p => (p.top_position ? `#${p.top_position}` : '—') },
+    { id: 'top', header: 'Top keyword', value: p => p.top_keyword || '', className: 'px-3 py-1.5 max-w-[240px]', tip: { what: 'The most searched keyword the page ranks for, with its position and difficulty (KD, 0 to 100, read on demand).' }, cell: p => (p.top_keyword ? <div className="min-w-0"><span className="block truncate" title={p.top_keyword}>{p.top_keyword}</span><span className="text-12 text-slate-500">{p.top_position ? `#${p.top_position}` : '—'}{p.top_kd != null ? ` · KD ${p.top_kd}` : ''}</span></div> : <span className="text-slate-300">—</span>) },
+    { id: 'topkd', hide: true, header: 'Top keyword KD', right: true, value: p => p.top_kd ?? null, cell: p => (p.top_kd == null ? <span className="text-slate-300" title="Not read yet. Open the page and use Read KD.">—</span> : p.top_kd), tip: { what: 'SEO difficulty (0 to 100) of its top keyword, from the real top 10 on Google. Read on demand (open the page, then Read KD) because each read costs Apify credit.' } },
+    { id: 'toppos', hide: true, header: 'Top keyword position', right: true, value: p => p.top_position ?? null, cell: p => (p.top_position ? `#${p.top_position}` : '—') },
     { id: 'best', header: 'Best position', right: true, value: p => p.best ?? null, cell: p => (p.best ? `#${p.best}` : '—'), hide: true },
-    { id: 'backlinks', header: 'Backlinks', right: true, value: p => p.backlinks ?? null, cell: () => NA, tip: { what: 'Backlinks to a single page are not read by any data source connected here.' } },
+    { id: 'backlinks', hide: true, header: 'Backlinks', right: true, value: p => p.backlinks ?? null, cell: () => NA, tip: { what: 'Backlinks to a single page are not read by any data source connected here.' } },
     { id: 'act', header: 'Actions', csv: false, right: true, className: 'px-2 py-1.5 text-right whitespace-nowrap', cell: p => <span className="inline-flex"><button type="button" onClick={() => setOpen(p)} aria-label="Page details" title="Details and content opportunities" className="p-1.5 text-slate-500 hover:text-indigo-700 cursor-pointer"><Eye size={16} /></button><a href={p.url} target="_blank" rel="noreferrer" aria-label="Open the page" title="Open the page" className="p-1.5 text-slate-500 hover:text-indigo-700"><ExternalLink size={16} /></a></span> },
   ];
   const filters = [
@@ -753,7 +752,7 @@ export function TopPagesTab({ b, rows, focus = '' }) {
     { id: 'traffic', label: 'Traffic', options: [['100', '100+ a month'], ['1000', '1,000+ a month']], test: (p, v) => p.traffic >= Number(v) },
     { id: 'opp', label: 'Opportunity', options: [['yes', 'Has keywords you do not rank for']], test: (p, v) => (p.list || []).some(k => !k.yours) },
   ];
-  return <><FocusBar name={fh} what="its best pages" onAll={() => setFh('')} />{note && <p className="mb-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-13 text-slate-700">{note}</p>}<DataTable columnsKey="pages" key={fh} toolbar={<Button size="sm" icon={Eye} busy={checking} onClick={() => checkPages(true)} title="Asks each page whether it still exists. Pages that are gone stop counting toward traffic.">Check pages are live</Button>} columns={cols} rows={list} rowKey={p => `${p.domain}|${p.url}`} filters={filters} collapseFilters initialSort={{ key: 'traffic', dir: 'desc' }} exportName="competitor-top-pages" searchPlaceholder="Search pages or keywords" label="pages" empty="No pages yet. Analyze a competitor on the Competitors tab: the pages its keywords rank with appear here." />
+  return <><FocusBar name={fh} what="its best pages" onAll={() => setFh('')} />{note && <p className="mb-2 rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-13 text-slate-700">{note}</p>}<DataTable dense compactTools columnsKey="pages-v2" key={fh} toolbar={<Button size="sm" icon={Eye} busy={checking} onClick={() => checkPages(true)} title="Asks each page whether it still exists. Pages that are gone stop counting toward traffic.">Check pages are live</Button>} columns={cols} rows={list} rowKey={p => `${p.domain}|${p.url}`} filters={filters} collapseFilters initialSort={{ key: 'traffic', dir: 'desc' }} exportName="competitor-top-pages" searchPlaceholder="Search pages or keywords" label="pages" empty="No pages yet. Analyze a competitor on the Competitors tab: the pages its keywords rank with appear here." />
     {open && <PageDrawer b={b} pg={open} all={all} onClose={() => setOpen(null)} />}</>;
 }
 

@@ -44,7 +44,7 @@ export default function PlacePicker({ b, value, places: placesProp, onChange, on
   useEffect(() => {
     if (!shown) return;
     chosen.filter(c => !known(c)).forEach(c => {
-      api(`/businesses/${b.id}/keyword-workspace/area-pin?label=${encodeURIComponent(c.label)}&country=${country}`).then(r => { if (r.pin) setPins(p => ({ ...p, [c.label]: { lat: r.pin.lat, lng: r.pin.lng } })); }).catch(() => {});
+      api(`/businesses/${b.id}/keyword-workspace/area-pin?label=${encodeURIComponent(c.label)}&country=${country}`).then(r => { if (r.pin) setPins(p => ({ ...p, [c.label]: { lat: r.pin.lat, lng: r.pin.lng } })); }).catch(() => { });
     });
   }, [shown, labels.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   const mapPlaces = chosen.map(c => ({ label: c.label, ...(known(c) || {}) })).filter(p => p.lat != null);
@@ -101,7 +101,7 @@ export default function PlacePicker({ b, value, places: placesProp, onChange, on
           {chosen.map((c, i) => (
             <li key={c.label} className={`inline-flex items-center gap-1.5 h-7 pl-1.5 pr-1 rounded-full text-12 ring-1 ring-inset ${i === 0 ? 'bg-indigo-50 ring-indigo-200 text-indigo-800' : 'bg-sky-50 ring-sky-200 text-sky-800'}`}>
               <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-10 font-bold text-white ${i === 0 ? 'bg-indigo-600' : 'bg-sky-500'}`}>{i + 1}</span>
-              <span className="max-w-[210px] truncate" title={c.label}>{c.label}</span>
+              <span className="max-w-[100px] truncate" title={c.label}>{c.label}</span>
               <button type="button" aria-label={`Remove ${c.label}`} onClick={() => pick(c.label)} className="p-0.5 rounded-full hover:bg-black/10 cursor-pointer"><X size={11} /></button>
             </li>
           ))}

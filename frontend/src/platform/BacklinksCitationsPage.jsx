@@ -8,6 +8,8 @@ import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import { Segments } from './StatBits';
 import OutreachHub from './OutreachHub';
+import LocalScan from './LocalScan';
+import FlowSteps from './FlowSteps';
 
 const sameDigits = (a, b) => { const x = String(a || '').replace(/\D/g, ''), y = String(b || '').replace(/\D/g, ''); return x.length >= 7 && y.length >= 7 && (x.endsWith(y.slice(-8)) || y.endsWith(x.slice(-8))); };
 const STATUS_PILL = { listed: ['good', 'Correct'], inconsistent: ['warning', 'Mismatch'], pending: ['info', 'Waiting'], missing: ['critical', 'Missing'] };
@@ -167,6 +169,21 @@ function Links({ b, tab }) {
   return (
     <>
       <ErrorNote>{error}</ErrorNote>
+      {tab === 'citations' && ov.data && (() => {
+        const d = ov.data.directories || [];
+        const nap = ov.data.nap || {};
+        const napOk = !!(nap.name && nap.address && nap.phone);
+        const withLink = d.filter(x => x.url).length;
+        const checked = d.filter(x => x.confidence === 'verified').length;
+        const fix = d.filter(x => (x.issues || []).length).length;
+        return <FlowSteps steps={[
+          { title: 'Set your details', detail: napOk ? 'Name, address and phone are set: every listing is compared with them.' : 'Add the name, address and phone in the business profile first.', done: napOk },
+          { title: 'Add listing links', detail: withLink ? `${withLink} of ${d.length} sites have a saved link.` : 'Paste the link of each listing you have, or open "Add" to create one.', done: withLink > 0 },
+          { title: 'Scan', detail: checked ? `${checked} listing${checked === 1 ? '' : 's'} opened and compared.` : 'Press Scan listings: each saved link is opened and compared.', done: checked > 0 },
+          { title: 'Fix the differences', detail: checked ? (fix ? `${fix} listing${fix === 1 ? '' : 's'} to fix or add.` : 'Every listing matches.') : 'Mismatches and missing listings show here.', done: checked > 0 && fix === 0 },
+        ]} />;
+      })()}
+      {tab === 'citations' && ov.data && <LocalScan b={b} ov={ov} />}
       {tab === 'citations' && (!ov.data
         ? <SkTable cols={['w-1/3', 'w-20', 'w-20', 'w-16']} rows={6} />
         : <Listings b={b} ov={ov.data} reload={() => ov.reload(true)} toast={toast} finishedAt={ct.data?.finished_at || ov.data.finished_at} source={ov.data.data_source || ct.data?.data_source} running={busy === 'run' || waiting !== null} onRecheck={runAudit} />)}

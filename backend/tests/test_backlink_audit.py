@@ -306,3 +306,267 @@ def test_every_sidebar_reader_runs_without_error(client, world):
         for path, read in READERS.items():
             got = read(db, b)  # no try: a broken reader must fail here, not be hidden
             assert got is None or (got["tone"] in ("bad", "warn", "good") and got["label"]), path
+
+
+def test_check_all_runs_in_the_background_in_batches(client, world, monkeypatch):
+    from app.routers import backlink_check as _rc
+    monkeypatch.setattr(_rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())  # these tests must not use up the real hourly allowance other tests share
+    import time
+    from app.services import backlink_checker as bc
+    seen = []
+
+    def fake(sources, target):
+        seen.append(len(sources))
+        return [{"source_url": u, "final_url": u, "state": "working" if i % 2 == 0 else "link_missing", "follow": "dofollow", "links": [], "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00"} for i, u in enumerate(sources)], None
+    monkeypatch.setattr(bc, "check_many", fake)
+    r = client.post(f"/api/v1/businesses/{world}/backlink-check/run-all")
+    assert r.status_code in (200, 422), r.text
+    if r.status_code == 422:  # the test world has no pages to check: nothing more to prove
+        return
+    assert r.json()["total"] >= 1
+    for _ in range(60):
+        st = client.get(f"/api/v1/businesses/{world}/backlink-check/run-all/status").json()
+        if not st["running"]:
+            break
+        time.sleep(0.2)
+    assert not st["running"] and st["done"] == st["total"], st
+    assert st["working"] + st["missing"] + st["errors"] + st["unconfirmed"] == st["total"], st
+    assert all(n <= bc.MAX_SOURCES for n in seen)
+    rows = client.get(f"/api/v1/businesses/{world}/backlink-check").json()["rows"]
+    assert len(rows) >= 1
+
+
+def test_the_check_updates_the_backlink_audit(client, world, monkeypatch):
+    from app.routers import backlink_check as _rc
+    monkeypatch.setattr(_rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())  # these tests must not use up the real hourly allowance other tests share
+    from app.services import backlink_checker as bc
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, "<html></html>", url, 5, None))
+    state = {"missing": True}
+
+    def fake(sources, target):
+        out = []
+        for u in sources:
+            if "healthblog" in u:
+                out.append({"source_url": u, "final_url": u, "state": "working", "follow": "dofollow", "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00",
+                            "links": [{"href": f"https://{ME}/", "anchor": "Audit Clinic", "rel": [], "type": "Text", "placement": "content"}], "link": {"anchor": "Audit Clinic"}})
+            else:
+                out.append({"source_url": u, "final_url": u, "state": "link_missing", "follow": None, "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00", "links": [], "link": None})
+        return out, None
+    monkeypatch.setattr(bc, "check_many", fake)
+    before = report(client, world)["totals"]
+    url = f"/api/v1/businesses/{world}/backlink-check"
+    r1 = client.post(url, json={"sources": ["https://healthblog.com/best-clinics", "https://listings.in/dir/hub"]})
+    assert r1.status_code == 200, r1.text
+    a1 = r1.json()["audit"]
+    assert a1["verified"] == 1 and a1["lost_pending"] == 1, a1          # one confirmed, one waiting for a second look
+    r2 = client.post(url, json={"sources": ["https://listings.in/dir/hub"]})
+    a2 = r2.json()["audit"]
+    assert a2["lost"] == 1, a2                                            # the next check agrees: the link is gone
+    after = report(client, world)["totals"]
+    assert after["links"] < before["links"], (before, after)              # the audit no longer counts it as a live backlink
+    rows = client.get(url).json()
+    assert rows["coverage"]["backlinks_total"] >= 1 and all("own_links" in x for x in rows["rows"])
+
+
+def test_a_long_import_runs_in_the_background(client, world, monkeypatch):
+    import time
+    rows = [{"source_url": f"https://bulk-{i}.example/p", "target_url": f"https://{ME}/", "anchor": "x"} for i in range(75)]
+    r = client.post(f"/api/v1/businesses/{world}/backlink-hub/audit/import", json={"rows": rows})
+    assert r.status_code == 200 and r.json().get("started") is True and r.json()["total"] == 75, r.text
+    for _ in range(80):
+        st = client.get(f"/api/v1/businesses/{world}/backlink-hub/audit/import/status").json()
+        if not st["running"]:
+            break
+        time.sleep(0.25)
+    assert not st["running"] and st["done"] == 75 and st["result"]["added"] == 75, st
+    small = client.post(f"/api/v1/businesses/{world}/backlink-hub/audit/import", json={"rows": rows[:3]})
+    assert small.json()["updated"] == 3 and "started" not in small.json()  # a short file is still answered at once
+
+
+def test_google_share_and_post_links_are_not_backlinks(client, world):
+    from datetime import datetime, timezone
+    from app.backlinks.repository import LinkRecord, upsert_imported_link
+    now = datetime.now(timezone.utc)
+    before = report(client, world)
+    db = SessionLocal()
+    try:
+        for u in ("https://share.google/AbC123", "https://maps.app.goo.gl/xyz", "https://www.google.com/maps/place/Audit+Clinic"):  # already saved by an earlier import or sync
+            upsert_imported_link(db, LinkRecord(source_url=u, target_url=f"https://{ME}/", anchor_text=None, rel_attributes=[], link_type="dofollow", first_seen=now, last_seen=now, is_lost=False), "csv_import", "internal", now)
+        db.commit()
+    finally:
+        db.close()
+    after = report(client, world)
+    assert len(after["links"]) == len(before["links"]), "the Google links must not appear"
+    assert not any("google" in x["source_url"] or "goo.gl" in x["source_url"] for x in after["links"])
+    got = client.post(f"/api/v1/businesses/{world}/backlink-hub/audit/import", json={"rows": [{"source_url": "https://share.google/zzz", "target_url": f"https://{ME}/"}, {"source_url": "https://newsite.example/a", "target_url": f"https://{ME}/"}]}).json()
+    assert got["added"] == 1 and got["invalid"] == 1, got
+
+
+def test_directories_are_referring_domains_not_backlinks(client, world):
+    from datetime import datetime, timezone
+    from app.backlinks.repository import LinkRecord, upsert_imported_link
+    now = datetime.now(timezone.utc)
+    before_links = len(report(client, world)["links"])
+    before_ov = client.get(f"/api/v1/businesses/{world}/backlink-hub/overview").json()["totals"]
+    db = SessionLocal()
+    try:
+        for u in ("https://www.highrankdirectory.com/submit.php", "https://www.bookmark4you.com/new.php", "https://www.activesearchresults.com/members/listurls.php"):
+            upsert_imported_link(db, LinkRecord(source_url=u, target_url=f"https://{ME}/", anchor_text=None, rel_attributes=[], link_type="dofollow", first_seen=now, last_seen=now, is_lost=False), "csv_import", "internal", now)
+        db.commit()
+    finally:
+        db.close()
+    assert len(report(client, world)["links"]) == before_links, "a directory or submission page is not a backlink"
+    ov = client.get(f"/api/v1/businesses/{world}/backlink-hub/overview").json()["totals"]
+    assert ov["backlinks"] == before_ov["backlinks"], (before_ov, ov)
+    assert ov["referring_domains"] == before_ov["referring_domains"] + 3, (before_ov, ov)   # but the platforms are referring domains
+    doms = client.get(f"/api/v1/businesses/{world}/backlink-hub/domains").json()["domains"]
+    assert {d["domain"] for d in doms if d.get("referral_only")} >= {"highrankdirectory.com", "bookmark4you.com", "activesearchresults.com"}
+
+
+def test_the_checker_list_leaves_out_what_the_backlinks_page_leaves_out(client, world, monkeypatch):
+    from app.services import backlink_checker as bc
+    from app.routers import backlink_check as rc
+    monkeypatch.setattr(rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())
+    def fake(sources, target):
+        return [{"source_url": u, "final_url": u, "state": "working", "follow": "dofollow", "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00", "links": [], "link": None} for u in sources], None
+    monkeypatch.setattr(bc, "check_many", fake)
+    urls = ["https://healthblog.com/best-clinics", "https://share.google/abc123", "https://www.highrankdirectory.com/submit.php", "https://www.bookmark4you.com/new.php"]
+    assert client.post(f"/api/v1/businesses/{world}/backlink-check", json={"sources": urls}).status_code == 200
+    rows = client.get(f"/api/v1/businesses/{world}/backlink-check").json()["rows"]
+    got = {r["source_url"] for r in rows}
+    assert "https://healthblog.com/best-clinics" in got and not (got & set(urls[1:])), got
+
+
+def test_a_link_through_the_pages_own_redirect_counts_and_a_refusal_is_not_a_missing_link(monkeypatch):
+    from app.services import backlink_checker as bc
+    html = ('<html><head><title>Paste</title></head><body><p>' + "word " * 80 + '</p>'
+            '<a target="_blank" rel="nofollow" href="https://paste.example/redirect/abc/https%3A%2F%2Fcodigix.co%2Fpromote%2F">https://codigix.co/promote/</a>'
+            '<a href="https://www.facebook.com/sharer/sharer.php?u=https://other-site.example/">share</a></body></html>')
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, html, url, 5, None))
+    r = bc.check_one("https://paste.example/abc", bc.target_of("https://codigix.co/"))
+    assert r["state"] == "working" and r["follow"] == "nofollow" and r["links"][0]["href"] == "https://codigix.co/promote/", r
+    monkeypatch.setattr(bc, "_fetch", lambda url: (429, "Too many requests", url, 5, None))
+    r = bc.check_one("https://paste.example/abc", bc.target_of("https://codigix.co/"))
+    assert r["state"] == "unconfirmed" and "blocks automated checks" in r["error"], r
+
+
+def test_a_check_by_hand_for_one_page_and_for_many(client, world, monkeypatch):
+    from app.services import backlink_checker as bc
+    from app.routers import backlink_check as rc
+    monkeypatch.setattr(rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, "<html></html>", url, 5, None))
+    monkeypatch.setattr(bc, "check_many", lambda sources, target: ([{"source_url": u, "final_url": u, "state": "unconfirmed", "follow": None, "http_status": 429, "error": "refused", "checked_at": "2026-12-02T10:00:00+00:00", "links": [], "link": None} for u in sources], None))
+    base = f"/api/v1/businesses/{world}/backlink-check"
+    assert client.post(base, json={"sources": ["https://healthblog.com/best-clinics", "https://listings.in/dir/hub"]}).status_code == 200
+    rows = client.get(base).json()["rows"]
+    assert {r["state"] for r in rows} == {"unconfirmed"}
+    ids = {r["source_url"]: r["id"] for r in rows}
+    one = client.put(f"{base}/manual", json={"ids": [ids["https://healthblog.com/best-clinics"]], "state": "working", "follow": "dofollow", "note": "seen in the browser"})
+    assert one.status_code == 200 and one.json()["audit"]["verified"] == 1, one.text
+    many = client.put(f"{base}/manual", json={"ids": [ids["https://listings.in/dir/hub"]], "state": "link_missing"})
+    assert many.json()["audit"]["lost"] == 1, many.text
+    got = {r["source_url"]: r for r in client.get(base).json()["rows"]}
+    assert got["https://healthblog.com/best-clinics"]["state"] == "working" and got["https://healthblog.com/best-clinics"]["manual"] is True
+    assert got["https://listings.in/dir/hub"]["state"] == "link_missing"
+    assert client.put(f"{base}/manual", json={"ids": [999999], "state": "working"}).status_code == 404
+
+
+def test_a_bulk_check_of_chosen_pages_and_the_page_of_yours_is_asked_about(client, world, monkeypatch):
+    import time
+    from app.services import backlink_checker as bc
+    from app.routers import backlink_check as rc
+    monkeypatch.setattr(rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())
+    monkeypatch.setattr(bc, "_fetch", lambda url: (404, "", url, 5, None))   # the page of yours that the link points to is broken
+    rc._TARGET_STATUS.clear()
+    seen = []
+
+    def fake(sources, target):
+        seen.extend(sources)
+        return [{"source_url": u, "final_url": u, "state": "working", "follow": "dofollow", "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00",
+                 "links": [{"href": f"https://{ME}/", "anchor": "x", "rel": [], "type": "Text", "placement": "content"}], "link": {"href": f"https://{ME}/", "anchor": "x"}} for u in sources], None
+    monkeypatch.setattr(bc, "check_many", fake)
+    base = f"/api/v1/businesses/{world}/backlink-check"
+    r = client.post(f"{base}/run-all", json={"sources": ["https://healthblog.com/best-clinics", "https://share.google/zzz", "https://listings.in/dir/hub"]})
+    assert r.status_code == 200 and r.json()["total"] == 2, r.text            # the Google share link is left out
+    for _ in range(80):
+        st = client.get(f"{base}/run-all/status").json()
+        if not st["running"]:
+            break
+        time.sleep(0.25)
+    assert st["done"] == 2 and set(seen) == {"https://healthblog.com/best-clinics", "https://listings.in/dir/hub"}, (st, seen)
+    rows = client.get(base).json()["rows"]
+    assert all(x["target_status"] == 404 for x in rows if x["state"] == "working"), rows
+
+
+def test_the_checker_scope_lists_pages_domains_and_what_was_checked(client, world, monkeypatch):
+    from app.services import backlink_checker as bc
+    from app.routers import backlink_check as rc
+    monkeypatch.setattr(rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, "", url, 5, None))
+    monkeypatch.setattr(bc, "check_many", lambda sources, target: ([{"source_url": u, "final_url": u, "state": "working", "follow": "dofollow", "http_status": 200, "checked_at": "2026-12-02T10:00:00+00:00", "links": [], "link": None} for u in sources], None))
+    base = f"/api/v1/businesses/{world}/backlink-check"
+    sc = client.get(f"{base}/scope").json()
+    assert sc["total_pages"] >= 3 and sc["total_links"] >= 3 and all(p["state"] is None for p in sc["pages"]), sc
+    doms = {d["domain"]: d for d in sc["domains"]}
+    assert doms["footer-site.xyz"]["pages"] == 6, doms          # a site that links from six pages is one referring domain with six pages
+    client.post(base, json={"sources": ["https://healthblog.com/best-clinics"]})
+    sc2 = client.get(f"{base}/scope").json()
+    one = next(p for p in sc2["pages"] if p["url"] == "https://healthblog.com/best-clinics")
+    assert one["state"] == "working" and one["checked_at"], one
+    assert {d["domain"]: d for d in sc2["domains"]}["healthblog.com"]["checked"] == 1
+
+
+def test_blocked_and_javascript_pages_are_read_properly(client, world, monkeypatch):
+    from app.services import backlink_checker as bc
+    from app.backlinks import renderer
+    from app.routers import backlink_check as rc
+    monkeypatch.setattr(rc, "_limit", type("NoLimit", (), {"hit": lambda self, key: True})())
+    monkeypatch.setattr(bc, "_HOST_GAP", 0)
+    monkeypatch.setattr(bc.time, "sleep", lambda s: None)                      # no real waiting in the test
+    tgt = bc.target_of(f"https://{ME}/")
+    # 1. a site that says "too many requests" twice and then answers: the link is found, not "cannot confirm"
+    page = '<html><body><p>' + 'word ' * 90 + f'</p><a href="https://{ME}/x">Audit Clinic</a></body></html>'
+    answers = iter([(429, "Too many", "u", 5, None), (429, "Too many", "u", 5, None), (200, page, "https://paste.example/a", 5, None)])
+    monkeypatch.setattr(bc, "_fetch", lambda url: next(answers))
+    r = bc.check_one("https://paste.example/a", tgt)
+    assert r["state"] == "working", r
+    # 2. a page built by JavaScript is rendered in Chrome and read again
+    shell = '<html><head><script src="app.js"></script></head><body><div id="root"></div></body></html>'
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, shell, url, 5, None))
+    monkeypatch.setattr(renderer, "available", lambda: True)
+    monkeypatch.setattr(renderer, "render", lambda url: f'<html><body><p>{"text " * 90}</p><a href="https://{ME}/">Audit Clinic</a></body></html>')
+    r = bc.check_one("https://spa.example/a", tgt)
+    assert r["state"] == "working" and r.get("rendered") is True, r
+    # 3. a site that keeps refusing: undecided, and the row says what to do
+    monkeypatch.setattr(bc, "_fetch", lambda url: (403, "", url, 5, None))
+    r = bc.check_one("https://blocked.example/a", tgt)
+    assert r["state"] == "unconfirmed" and r["block"] == "refused" and "page source" in r["error"], r
+    # 4. its source pasted from a browser decides it
+    got = client.post(f"/api/v1/businesses/{world}/backlink-check/from-html", json={"url": "https://blocked.example/a", "html": page})
+    assert got.status_code == 200 and got.json()["result"] == "working", got.text
+    # 5. the domain written as text is reported as such
+    text_only = '<html><body><p>' + 'word ' * 90 + f' see {ME} for more</p></body></html>'
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, text_only, url, 5, None))
+    r = bc.check_one("https://mention.example/a", tgt)
+    assert r["state"] == "working" and r.get("evidence") == "mention", r          # the page loads and carries the domain: working, with its evidence named
+    nothing = '<html><body><p>' + 'word ' * 90 + '</p></body></html>'
+    monkeypatch.setattr(bc, "_fetch", lambda url: (200, nothing, url, 5, None))
+    assert bc.check_one("https://empty.example/a", tgt)["state"] == "link_missing"   # nothing of the domain on the page: missing
+
+
+def test_toxicity_is_judged_for_the_linking_sites_in_the_background(client, world, monkeypatch):
+    import time
+    from app.routers import backlink_check as rc
+    base = f"/api/v1/businesses/{world}/backlink-check"
+    r = client.post(f"{base}/toxicity")
+    assert r.status_code == 200 and r.json()["total"] >= 1, r.text
+    for _ in range(80):
+        st = client.get(f"{base}/toxicity/status").json()
+        if not st["running"]:
+            break
+        time.sleep(0.25)
+    assert not st["running"] and st["done"] == st["total"], st
+    again = client.post(f"{base}/toxicity").json()
+    assert again["total"] == 0, again                                              # every site now has its reading
+    dom = {d["domain"]: d for d in report(client, world)["domains"]}
+    assert all(d["toxicity"] is not None for d in dom.values()), dom

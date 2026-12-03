@@ -25,6 +25,7 @@ TOTAL_METRICS = ["activeUsers", "newUsers", "sessions", "engagedSessions", "enga
 # number (session length). So ask for the total engagement time and derive the average, kept under the averageSessionDuration key.
 ASK_TOTALS = [("userEngagementDuration" if m == "averageSessionDuration" else m) for m in TOTAL_METRICS]
 PERCENT = {"engagementRate", "bounceRate"}
+MIN_DATE = date(2015, 8, 14)  # the earliest date the GA4 Data API accepts
 
 
 class Ga4Error(RuntimeError):
@@ -166,34 +167,87 @@ def _change(now: dict[str, Any], prev: dict[str, Any]) -> dict[str, float | None
     return {m: (round((now.get(m, 0) - prev.get(m, 0)) * 100 / prev[m], 1) if prev.get(m) else None) for m in [*TOTAL_METRICS, "engagementTimePerUser"]}
 
 
+SEARCH_ENGINES = ("google", "bing", "duckduckgo", "yahoo", "baidu", "yandex", "ecosia", "brave", "ask", "startpage", "qwant", "naver", "seznam")
+SOCIAL = ("facebook", "instagram", "linkedin", "lnkd", "twitter", "t.co", "x.com", "tumblr", "reddit", "pinterest", "youtube", "whatsapp", "wl.co", "telegram", "quora", "medium.com", "snapchat", "tiktok", "threads", "mastodon")
+AI_ASSIST = ("chatgpt", "openai", "perplexity", "gemini", "copilot", "claude", "bard", "you.com", "phind")
+ORIGINS = ["Google search", "Other search engines", "Backlinks (other websites)", "Social media", "AI assistants", "Paid ads", "Email", "Direct", "Untagged / other"]
+
+
+def origin_of(source_medium: str) -> str:
+    """Where a visit came from, in plain groups, from Analytics' "source / medium": search engines are told apart from links on other websites (backlinks), which Analytics itself mixes."""
+    src, _, med = (source_medium or "").partition(" / ")
+    src, med = src.strip().lower(), med.strip().lower()
+    host_is = lambda names: any(src == n or src.startswith(n + ".") or src.endswith("." + n) or n in src for n in names)  # noqa: E731
+    if med in ("cpc", "ppc", "paidsearch", "paid", "cpm", "display", "paid_social", "paidsocial", "paid-social"):
+        return "Paid ads"
+    if med == "email" or src in ("email", "newsletter"):
+        return "Email"
+    if med == "ai-assistant" or host_is(AI_ASSIST):
+        return "AI assistants"
+    if src == "(direct)" or med == "(none)":
+        return "Direct"
+    if med == "organic" or host_is(SEARCH_ENGINES):
+        return "Google search" if src.startswith("google") or src == "search.google.com" else "Other search engines"
+    if med in ("referral", "link", "app", "affiliate") and src not in ("", "(not set)"):
+        return "Backlinks (other websites)"  # a link on another website, social sites included (a LinkedIn or Facebook post that links to you is a backlink)
+    if host_is(SOCIAL) or med in ("social", "social-network", "social-media", "sm", "social network", "paid-social"):
+        return "Social media"  # social visits that carry no link: tagged campaigns and apps
+    return "Untagged / other"
+
+
+def origins(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The visits of the period grouped by where they came from, each group with its biggest sources. Groups with no visits are left out."""
+    groups: dict[str, dict[str, Any]] = {k: {"origin": k, "sessions": 0, "users": 0, "sources": []} for k in ORIGINS}
+    for x in sources:
+        g = groups[origin_of(x["source_medium"])]
+        g["sessions"] += int(x["sessions"])
+        g["users"] += int(x["active_users"])
+        g["sources"].append({"source_medium": x["source_medium"], "sessions": int(x["sessions"])})
+    total = sum(g["sessions"] for g in groups.values())
+    out = []
+    for g in groups.values():
+        if g["sessions"]:
+            g["sources"] = sorted(g["sources"], key=lambda z: -z["sessions"])[:6]
+            g["share"] = round(100 * g["sessions"] / total, 1) if total else 0
+            out.append(g)
+    return sorted(out, key=lambda g: -g["sessions"])
+
+
 def report(ga: Ga4, prop: str, days: int = 28) -> dict[str, Any]:
     """The GA4 overview for one property: totals with the previous period, timeline, channels, countries, pages, devices, sources, realtime.
     A part Google refuses is recorded under `errors` and the rest still loads."""
     from . import report_filter  # noqa: PLC0415
-    end = datetime.now(ga.timezone(prop)).date() - timedelta(days=1)  # GA4's "last N days" stop at yesterday, in the property's own time zone
+    today = datetime.now(ga.timezone(prop)).date()
+    end = today - timedelta(days=1)  # GA4's "last N days" stop at yesterday, in the property's own time zone
     f = report_filter.current()
     if f.has_period:  # the period chosen in the page header
-        end = min(f.end, end)
+        end = min(f.end, today)  # a period the person chose may include today
         days = (end - min(f.start, end)).days + 1
-    start = end - timedelta(days=days - 1)
+    start = max(end - timedelta(days=days - 1), MIN_DATE)  # the Data API refuses dates before 14 Aug 2015, which "All time" would otherwise ask for
+    days = (end - start).days + 1
     p_end, p_start = start - timedelta(days=1), start - timedelta(days=days)
+    no_prev = p_start < MIN_DATE  # no earlier period of the same length exists to compare with
     parts = {
         "now": lambda: ga.run(prop, _body(start, end, ASK_TOTALS)),
-        "prev": lambda: ga.run(prop, _body(p_start, p_end, ASK_TOTALS)),
+        "prev": (lambda: []) if no_prev else (lambda: ga.run(prop, _body(p_start, p_end, ASK_TOTALS))),
         "key_events": lambda: ga.run(prop, _body(start, end, ["keyEvents"])),
-        "timeline": lambda: ga.run(prop, _body(start, end, ["activeUsers", "sessions", "eventCount"], ["date"], 400)),
+        "timeline": lambda: ga.run(prop, _body(start, end, ["activeUsers", "newUsers", "sessions", "eventCount", "screenPageViews", "engagedSessions", "userEngagementDuration"], ["date"], 5000)),
+        "prev_timeline": (lambda: []) if no_prev else (lambda: ga.run(prop, _body(p_start, p_end, ["activeUsers", "sessions"], ["date"], 5000))),
+        "events_by_name": lambda: ga.run(prop, _body(start, end, ["eventCount", "totalUsers"], ["eventName"], 50, "eventCount")),
+        "key_events_by_name": lambda: ga.run(prop, _body(start, end, ["keyEvents"], ["eventName"], 25, "keyEvents")),
+        "locations": lambda: ga.run(prop, _body(start, end, ["activeUsers", "sessions"], ["country", "city"], 100, "activeUsers")),
         "channels": lambda: ga.run(prop, _body(start, end, ["sessions", "engagedSessions", "engagementRate", "userEngagementDuration", "eventsPerSession", "eventCount"], ["sessionPrimaryChannelGroup"], 25, "sessions")),
-        "channel_timeline": lambda: ga.run(prop, _body(start, end, ["sessions"], ["date", "sessionPrimaryChannelGroup"], 2000)),
-        "countries": lambda: ga.run(prop, _body(start, end, ["activeUsers", "sessions"], ["country"], 25, "activeUsers")),
+        "channel_timeline": lambda: ga.run(prop, _body(start, end, ["sessions"], ["date", "sessionPrimaryChannelGroup"], 25000)),
+        "countries": lambda: ga.run(prop, _body(start, end, ["activeUsers", "newUsers", "sessions", "engagedSessions"], ["country"], 250, "activeUsers")),
         "pages": lambda: ga.run(prop, _body(start, end, ["screenPageViews", "activeUsers", "eventCount", "bounceRate"], ["pageTitle"], 25, "screenPageViews")),
         "paths": lambda: ga.run(prop, _body(start, end, ["screenPageViews", "activeUsers", "userEngagementDuration", "eventCount", "keyEvents"], ["unifiedPagePathScreen"], 50, "screenPageViews")),
         "first_sources": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["firstUserSourceMedium"], 25, "activeUsers")),
-        "new_vs_returning": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["date", "newVsReturning"], 1000)),
+        "new_vs_returning": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["date", "newVsReturning"], 10000)),
         "cities": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["city"], 25, "activeUsers")),
         "audiences": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["audienceName"], 25, "activeUsers")),
         "key_events_platform": lambda: ga.run(prop, _body(start, end, ["keyEvents"], ["platform"], 10, "keyEvents")),
         "devices": lambda: ga.run(prop, _body(start, end, ["activeUsers", "sessions"], ["deviceCategory"], 10, "sessions")),
-        "sources": lambda: ga.run(prop, _body(start, end, ["sessions", "activeUsers"], ["sessionSourceMedium"], 25, "sessions")),
+        "sources": lambda: ga.run(prop, _body(start, end, ["sessions", "activeUsers"], ["sessionSourceMedium"], 250, "sessions")),
         "realtime": lambda: ga.realtime(prop),
     }
     got: dict[str, Any] = {}
@@ -218,10 +272,14 @@ def report(ga: Ga4, prop: str, days: int = 28) -> dict[str, Any]:
         "period": {"days": days, "start": start.isoformat(), "end": end.isoformat(), "previous_start": p_start.isoformat(), "previous_end": p_end.isoformat()},
         "realtime": got["realtime"],
         "totals": now, "previous": prev, "change_percent": _change(now, prev),
-        "timeline": sorted(({"date": day(r["date"]), "active_users": r["activeUsers"], "sessions": r["sessions"], "events": r["eventCount"]} for r in got["timeline"]), key=lambda x: x["date"]),
+        "timeline": sorted(({"date": day(r["date"]), "active_users": r["activeUsers"], "new_users": r["newUsers"], "sessions": r["sessions"], "events": r["eventCount"], "views": r["screenPageViews"], "engaged": r["engagedSessions"], "engagement_s": r["userEngagementDuration"]} for r in got["timeline"]), key=lambda x: x["date"]),
+        "prev_timeline": sorted(({"date": day(r["date"]), "active_users": r["activeUsers"], "sessions": r["sessions"]} for r in got["prev_timeline"]), key=lambda x: x["date"]),
+        "events_by_name": [{"event": x["eventName"], "count": x["eventCount"], "users": x["totalUsers"]} for x in got["events_by_name"]],
+        "key_events_by_name": [{"event": x["eventName"], "count": x["keyEvents"]} for x in got["key_events_by_name"] if x["keyEvents"]],
+        "locations": [{"country": x["country"], "city": x["city"], "active_users": x["activeUsers"], "sessions": x["sessions"]} for x in got["locations"]],
         "channels": [_clean(r) | {"channel": r["sessionPrimaryChannelGroup"]} for r in got["channels"]],
         "channel_timeline": sorted(({"date": day(r["date"]), "channel": r["sessionPrimaryChannelGroup"], "sessions": r["sessions"]} for r in got["channel_timeline"]), key=lambda x: (x["date"], x["channel"])),
-        "countries": [{"country": r["country"], "active_users": r["activeUsers"], "sessions": r["sessions"]} for r in got["countries"]],
+        "countries": [{"country": r["country"], "active_users": r["activeUsers"], "new_users": r["newUsers"], "sessions": r["sessions"], "engaged": r["engagedSessions"]} for r in got["countries"]],
         "pages": [{"title": r["pageTitle"], "views": r["screenPageViews"], "active_users": r["activeUsers"], "event_count": r["eventCount"], "bounce_rate": round(r["bounceRate"] * 100, 1)} for r in got["pages"]],
         "paths": [{"path": r["unifiedPagePathScreen"], "views": r["screenPageViews"], "active_users": r["activeUsers"],
                    "views_per_user": round(r["screenPageViews"] / r["activeUsers"], 2) if r["activeUsers"] else 0,
@@ -233,7 +291,8 @@ def report(ga: Ga4, prop: str, days: int = 28) -> dict[str, Any]:
         "audiences": [{"audience": r["audienceName"], "active_users": r["activeUsers"]} for r in got["audiences"]],
         "key_events_platform": [{"platform": r["platform"], "key_events": r["keyEvents"]} for r in got["key_events_platform"] if r["keyEvents"]],
         "devices": [{"device": r["deviceCategory"], "active_users": r["activeUsers"], "sessions": r["sessions"]} for r in got["devices"]],
-        "sources": [{"source_medium": r["sessionSourceMedium"], "sessions": r["sessions"], "active_users": r["activeUsers"]} for r in got["sources"]],
+        "sources": [{"source_medium": r["sessionSourceMedium"], "origin": origin_of(r["sessionSourceMedium"]), "sessions": r["sessions"], "active_users": r["activeUsers"]} for r in got["sources"]],
+        "origins": origins([{"source_medium": r["sessionSourceMedium"], "sessions": r["sessions"], "active_users": r["activeUsers"]} for r in got["sources"]]),
         "errors": errors,
     }
 

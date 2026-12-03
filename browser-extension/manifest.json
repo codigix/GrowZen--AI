@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "GrowZen Backlink Browser Check",
+  "version": "1.0.0",
+  "description": "Opens the pages that refuse automated checks in your own browser, one at a time, and hands their content back to GrowZen so the link can be checked.",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["http://localhost:3100/*", "http://127.0.0.1:3100/*", "http://localhost:5173/*"], "js": ["content.js"], "run_at": "document_idle" }
+  ]
+}

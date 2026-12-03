@@ -103,8 +103,10 @@ function GeoGridMap({ m }) {
       <div className="grid sm:grid-cols-[auto,1fr] gap-5 items-start">
         <div>
           <div className="inline-grid gap-1.5" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
-            {Array.from({ length: n * n }, (_, i) => { const x = i % n, y = Math.floor(i / n); const p = at(x, y); const centre = x === (n - 1) / 2 && y === (n - 1) / 2;
-              return <div key={i} title={p?.rank ? `Position ${p.rank} here` : 'Not shown in the top 20 here'} className={`w-9 h-9 rounded-full flex items-center justify-center text-12 font-bold ${RANK_STYLE(p?.rank)} ${centre ? 'ring-2 ring-indigo-600 ring-offset-2' : ''}`}>{p?.rank || '–'}</div>; })}
+            {Array.from({ length: n * n }, (_, i) => {
+              const x = i % n, y = Math.floor(i / n); const p = at(x, y); const centre = x === (n - 1) / 2 && y === (n - 1) / 2;
+              return <div key={i} title={p?.rank ? `Position ${p.rank} here` : 'Not shown in the top 20 here'} className={`w-9 h-9 rounded-full flex items-center justify-center text-12 font-bold ${RANK_STYLE(p?.rank)} ${centre ? 'ring-2 ring-indigo-600 ring-offset-2' : ''}`}>{p?.rank || '–'}</div>;
+            })}
           </div>
           <p className="text-11 text-slate-500 mt-2">The ringed dot is your business. North is up.</p>
         </div>
@@ -187,13 +189,12 @@ function ParameterCard({ x, open, onToggle, toast, drafts }) {
       {open && (
         <div className="border-t border-slate-200/70 bg-slate-50/40 p-5 sm:p-6 space-y-5 text-13">
           {/* Header Diagnostic Banner */}
-          <div className={`flex items-start gap-3 p-4 rounded-xl border shadow-2xs ${
-            x.status === 'ok'
+          <div className={`flex items-start gap-3 p-4 rounded-xl border shadow-2xs ${x.status === 'ok'
               ? 'bg-emerald-50/90 border-emerald-200/80 text-emerald-950'
               : x.status === 'bad'
                 ? 'bg-rose-50/90 border-rose-200/80 text-rose-950'
                 : 'bg-amber-50/90 border-amber-200/80 text-amber-950'
-          }`}>
+            }`}>
             {x.status === 'ok' ? (
               <CheckCircle2 size={18} className="text-emerald-600 shrink-0 mt-0.5" />
             ) : x.status === 'bad' ? (
@@ -233,14 +234,12 @@ function ParameterCard({ x, open, onToggle, toast, drafts }) {
                   return (
                     <div
                       key={f.label}
-                      className={`bg-slate-50/80 p-3.5 rounded-xl border border-slate-100/90 flex flex-col justify-between ${
-                        isLong ? 'sm:col-span-2' : ''
-                      }`}
+                      className={`bg-slate-50/80 p-3.5 rounded-xl border border-slate-100/90 flex flex-col justify-between ${isLong ? 'sm:col-span-2' : ''
+                        }`}
                     >
                       <div className="text-11.5 font-bold text-slate-500 mb-1.5">{f.label}</div>
-                      <div className={`text-13 font-semibold text-slate-900 whitespace-pre-line break-words leading-relaxed ${
-                        isLong && valStr.length > 180 ? 'max-h-36 overflow-y-auto pr-2' : ''
-                      }`}>
+                      <div className={`text-13 font-semibold text-slate-900 whitespace-pre-line break-words leading-relaxed ${isLong && valStr.length > 180 ? 'max-h-36 overflow-y-auto pr-2' : ''
+                        }`}>
                         {valStr}
                       </div>
                     </div>
@@ -254,11 +253,10 @@ function ParameterCard({ x, open, onToggle, toast, drafts }) {
           {x.issues?.map((q, i) => (
             <div
               key={i}
-              className={`rounded-2xl border p-4.5 sm:p-5 space-y-3.5 shadow-2xs ${
-                q.severity === 'bad'
+              className={`rounded-2xl border p-4.5 sm:p-5 space-y-3.5 shadow-2xs ${q.severity === 'bad'
                   ? 'bg-rose-50/40 border-rose-200 text-rose-950'
                   : 'bg-amber-50/40 border-amber-200 text-amber-950'
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
@@ -982,9 +980,8 @@ export default function GbpAudit({ b }) {
             {/* Tile 2: Critical Fixes */}
             <div
               onClick={() => setFilter(filter === 'bad' ? 'all' : 'bad')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${
-                filter === 'bad' ? 'border-rose-400 ring-2 ring-rose-200 bg-rose-50/40' : 'border-slate-200/80 hover:border-rose-300'
-              }`}
+              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${filter === 'bad' ? 'border-rose-400 ring-2 ring-rose-200 bg-rose-50/40' : 'border-slate-200/80 hover:border-rose-300'
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-11 font-bold uppercase tracking-wider text-rose-600">Critical Fixes</span>
@@ -1003,9 +1000,8 @@ export default function GbpAudit({ b }) {
             {/* Tile 3: Optimizations */}
             <div
               onClick={() => setFilter(filter === 'warn' ? 'all' : 'warn')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${
-                filter === 'warn' ? 'border-amber-400 ring-2 ring-amber-200 bg-amber-50/40' : 'border-slate-200/80 hover:border-amber-300'
-              }`}
+              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${filter === 'warn' ? 'border-amber-400 ring-2 ring-amber-200 bg-amber-50/40' : 'border-slate-200/80 hover:border-amber-300'
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-11 font-bold uppercase tracking-wider text-amber-600">Opportunities</span>
@@ -1024,9 +1020,8 @@ export default function GbpAudit({ b }) {
             {/* Tile 4: Optimal Parameters */}
             <div
               onClick={() => setFilter(filter === 'ok' ? 'all' : 'ok')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${
-                filter === 'ok' ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/40' : 'border-slate-200/80 hover:border-emerald-300'
-              }`}
+              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-xs min-h-[128px] flex flex-col justify-between ${filter === 'ok' ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/40' : 'border-slate-200/80 hover:border-emerald-300'
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-11 font-bold uppercase tracking-wider text-emerald-600">Passed Checks</span>
@@ -1064,16 +1059,14 @@ export default function GbpAudit({ b }) {
                       key={tab.id}
                       type="button"
                       onClick={() => setFilter(tab.id)}
-                      className={`px-3.5 py-2 rounded-xl text-12 font-bold cursor-pointer transition-all flex items-center gap-2 ${
-                        filter === tab.id
+                      className={`px-3.5 py-2 rounded-xl text-12 font-bold cursor-pointer transition-all flex items-center gap-2 ${filter === tab.id
                           ? 'bg-indigo-600 text-white shadow-xs scale-[1.02]'
                           : 'bg-white hover:bg-slate-100/80 text-slate-600 border border-slate-200/70'
-                      }`}
+                        }`}
                     >
                       <span>{tab.label}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-10.5 font-black ${
-                        filter === tab.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                      }`}>
+                      <span className={`px-2 py-0.5 rounded-full text-10.5 font-black ${filter === tab.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                        }`}>
                         {tab.count}
                       </span>
                     </button>
@@ -1147,11 +1140,10 @@ export default function GbpAudit({ b }) {
                         <div
                           key={p.key}
                           onClick={() => openParam(p)}
-                          className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center gap-3.5 ${
-                            isBad
+                          className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center gap-3.5 ${isBad
                               ? 'bg-white hover:bg-rose-50/60 border-rose-200/90 shadow-2xs hover:border-rose-300'
                               : 'bg-white hover:bg-amber-50/60 border-amber-200/90 shadow-2xs hover:border-amber-300'
-                          }`}
+                            }`}
                         >
                           <span className="w-6.5 h-6.5 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-11 shrink-0">
                             {idx + 1}
@@ -1198,7 +1190,7 @@ export default function GbpAudit({ b }) {
                         className="group cursor-pointer space-y-1.5 py-0.5"
                       >
                         <div className="flex items-center justify-between text-12.5">
-                          <span className="font-semibold text-slate-700 group-hover:text-indigo-600 transition-colors truncate max-w-[210px]">
+                          <span className="font-semibold text-slate-700 group-hover:text-indigo-600 transition-colors truncate max-w-[100px]">
                             {p.label}
                           </span>
                           <span className="font-bold tabular-nums text-slate-900 text-12">

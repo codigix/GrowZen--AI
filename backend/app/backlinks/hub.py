@@ -24,7 +24,7 @@ from ..models import Business
 from . import analytics, quality
 from .lifecycle import LIVE_STATES
 from .models import Backlink, BacklinkObservation, BiBotConfig, BiDomain, BiDomainMetric, BiPage, BiTrackedTarget
-from .urls import is_noise_page, normalize_url
+from .urls import is_noise_page, is_referral_only, normalize_url
 
 METRIC_TTL = timedelta(days=14)
 MAX_LINKS = 5000
@@ -235,7 +235,7 @@ def _link_out(bl: Backlink, page: BiPage, dom: str, score: dict | None, metric: 
             "status": bl.current_status, "status_label": STATUS_LABEL.get(bl.current_status, bl.current_status.title()), "is_live": bl.current_status in LIVE_STATES,
             "verified": bl.verification_status == "CRAWLER_VERIFIED", "first_seen": _aware(bl.first_seen_at).isoformat() if bl.first_seen_at else None,
             "last_seen": _aware(bl.last_seen_at).isoformat() if bl.last_seen_at else None, "last_verified": _aware(bl.last_verified_at).isoformat() if bl.last_verified_at else None,
-            "category": {"key": cat["key"], "label": cat["label"]}, "quality": ({"relevance": score["relevance"], "risk": score["risk"], "verdict": score["verdict"], "reason": score["reason"], "method": score["method"]} if score else None),
+            "category": {"key": cat["key"], "label": cat["label"]}, "referral_only": is_referral_only(page.normalized_url, cat["key"]), "quality": ({"relevance": score["relevance"], "risk": score["risk"], "verdict": score["verdict"], "reason": score["reason"], "method": score["method"]} if score else None),
             "metrics": metric, "useful": j["label"], "useful_why": j["why"],
             "authority": _authority_of(metric)}
 
@@ -317,6 +317,9 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     brand = brand_terms(b, domain)
     all_out = [_link_out(bl, page, dom, scores.get(dom), metrics.get(dom), brand) for bl, page, dom in rows]
     out = _dedupe(all_out)
+    dup_hidden = len(all_out) - len(out)
+    referral = [x for x in out if x["referral_only"]]  # directories, bookmarking sites and submission forms: referring domains, not backlinks
+    out = [x for x in out if not x["referral_only"]]
     # Link scope: a site that links to you from SITEWIDE_PAGES or more of its pages is giving a domain-wide link (usually in a header, footer or sidebar); fewer pages is a page-level link
     pages_of: dict[str, set[str]] = {}
     for x in out:
@@ -370,7 +373,7 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     else:
         page = shown[offset:offset + limit]
     _attach_lost_reason(db, page)
-    return {"state": "ok", "domain": domain, "links": page, "total": len(shown), "sites_total": sites_total, "live_total": len(live), "duplicates_hidden": len(all_out) - len(out), "offset": offset, "limit": limit,
+    return {"state": "ok", "domain": domain, "referral_only": referral, "referral_domains": len({x["source_domain"] for x in referral}), "links": page, "total": len(shown), "sites_total": sites_total, "live_total": len(live), "duplicates_hidden": dup_hidden, "offset": offset, "limit": limit,
             "facets": {k: dict(v) for k, v in facets.items()}, "metrics_ready": bool(metrics), "scores": _scores_info(live),
             "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": len(out) - len(live), "broken": sum(1 for x in out if x["status"] == "BROKEN_TARGET"), "domain_wide": sum(1 for x in live if x["scope"] == "domain"), "page_level": sum(1 for x in live if x["scope"] == "page"), "sitewide_pages": SITEWIDE_PAGES}}
 
@@ -392,10 +395,13 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
         g["links"] += 1
         live = bl.current_status in LIVE_STATES
         g["live" if live else "lost"] += 1
+        g.setdefault("statuses", Counter())[bl.current_status or "UNKNOWN"] += 1
         if live:
             g["dofollow" if follow_of(bl.rel_attributes) == "dofollow" else "nofollow"] += 1
             g["anchors"][" ".join((bl.anchor_text or "").split()) or "(no anchor)"] += 1
-            g["categories"][bc.categorize(page.normalized_url, bl.placement, page.title)["key"]] += 1
+            _ck = bc.categorize(page.normalized_url, bl.placement, page.title)["key"]
+            g["categories"][_ck] += 1
+            g["referral"] = g.get("referral", 0) + (1 if is_referral_only(page.normalized_url, _ck) else 0)
             g["pages"].add(page.id)
         fs, ls = _aware(bl.first_seen_at), _aware(bl.last_seen_at)
         g["first_seen"] = min([x for x in (g["first_seen"], fs) if x], default=None)
@@ -408,7 +414,7 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
         follow = "dofollow" if g["dofollow"] >= g["nofollow"] and g["dofollow"] else "nofollow" if g["nofollow"] else "dofollow"
         sc, mt = scores.get(dom), metrics.get(dom)
         j = judge(follow, sc, mt, cat)
-        out.append({"domain": dom, "links": g["links"], "live": g["live"], "lost": g["lost"], "dofollow": g["dofollow"], "nofollow": g["nofollow"], "pages": len(g["pages"]), "category": {"key": cat, "label": bc.categorize(f"https://{dom}/", None, None)["label"] if cat == "website" else bc.categorize(g["sample"], None, g["title"])["label"]},
+        out.append({"domain": dom, "referral_only": g["links"] > 0 and g.get("referral", 0) == g["links"], "links": g["links"], "live": g["live"], "lost": g["lost"], "statuses": dict(g.get("statuses", {})), "dofollow": g["dofollow"], "nofollow": g["nofollow"], "pages": len(g["pages"]), "category": {"key": cat, "label": bc.categorize(f"https://{dom}/", None, None)["label"] if cat == "website" else bc.categorize(g["sample"], None, g["title"])["label"]},
                     "anchors": [a for a, _ in g["anchors"].most_common(3)], "first_seen": g["first_seen"].isoformat() if g["first_seen"] else None, "last_seen": g["last_seen"].isoformat() if g["last_seen"] else None,
                     "quality": ({"relevance": sc["relevance"], "risk": sc["risk"], "verdict": sc["verdict"], "reason": sc["reason"], "method": sc["method"]} if sc else None), "metrics": mt, "useful": j["label"], "useful_why": j["why"], "sample_url": g["sample"]})
     needle = q.strip().lower()
@@ -417,7 +423,7 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
     out.sort(key=key, reverse=sort == "recent")
     page = out[offset:offset + limit]
     from . import overview as _ov  # noqa: PLC0415
-    ips = _ov._ips([x["domain"] for x in page])  # where each site is hosted, read from DNS (kept for hours)
+    ips = _ov._ips([x["domain"] for x in page[:150]])  # where each site is hosted, read from DNS (kept for hours); only for the first 150 so a long list stays fast
     for x in page:
         x["ip"] = ips.get(x["domain"])
         x["country"] = _ov.COUNTRY_TLDS.get(x["domain"].rsplit(".", 1)[-1])  # only a country ending names a country

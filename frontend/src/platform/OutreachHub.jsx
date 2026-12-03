@@ -5,6 +5,7 @@ import { Card, Button, Badge, ErrorNote, SkList, useAction, useToast } from './S
 import { api, useApi } from './seoApi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import Tiles from './BacklinkTiles';
+import FlowSteps from './FlowSteps';
 import { AdviceModal } from './BacklinkHubPage';
 
 const date = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -18,6 +19,7 @@ const STAGES = {
 };
 const SOURCE = { competitor: 'Competitor gap', ai: 'AI suggestion', manual: 'Added by you' };
 const stageOf = (x) => (x.status === 'skipped' ? 'skipped' : x.status === 'live' ? 'live' : x.replied_at ? 'replied' : x.follow_up_due ? 'follow' : x.emailed_at ? 'waiting' : 'todo');
+
 
 /** The outreach pipeline: every place in the link plan, how far the email conversation has got, and the real send, reply and link-check tools. */
 export default function OutreachHub({ b, tasks }) {
@@ -55,6 +57,12 @@ export default function OutreachHub({ b, tasks }) {
 
   return (
     <div className="space-y-3">
+      <FlowSteps steps={[
+        { title: 'Find sites', detail: rows.length ? `${rows.length} site${rows.length === 1 ? '' : 's'} in your plan.` : 'Find sites that link to competitors but not to you.', done: rows.length > 0 },
+        { title: 'Email them', detail: emailed ? `${emailed} emailed, ${n('todo')} still to contact.` : 'Open a site, find its contact and send a short email.', done: emailed > 0 && n('todo') === 0 },
+        { title: 'Follow up', detail: n('follow') ? `${n('follow')} did not reply for over a week.` : replied ? `${replied} replied.` : 'Replies and follow-ups are tracked here.', done: emailed > 0 && n('follow') === 0 && n('waiting') === 0 },
+        { title: 'Get the link', detail: live ? `${live} link${live === 1 ? ' is' : 's are'} live${confirmed ? `, ${confirmed} confirmed by the crawler` : ''}.` : 'The checker confirms when your link is on their page.', done: live > 0 },
+      ]} />
       <Tiles cols="lg:grid-cols-6" items={[
         { label: 'To contact', value: n('todo'), sub: 'In the plan, not emailed', onClick: () => setStage(stage === 'todo' ? '' : 'todo'), active: stage === 'todo' },
         { label: 'Waiting for a reply', value: n('waiting'), sub: 'Emailed, no answer yet', tone: 'text-sky-700', onClick: () => setStage(stage === 'waiting' ? '' : 'waiting'), active: stage === 'waiting' },

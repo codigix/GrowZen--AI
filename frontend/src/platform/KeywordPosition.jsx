@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Country } from './CountryFlag';
 import { Link, useNavigate } from 'react-router-dom';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowDown, ArrowRight, ArrowUp, Check, CheckCircle2, XCircle, ChevronDown, ExternalLink, Loader2, RefreshCw, Search, X } from 'lucide-react';
@@ -296,7 +297,7 @@ export default function KeywordPosition({ b, keyword }) {
                     </Card>
                     <Card pad={false} title="By country">
                       <Table head={[['Country'], ['Clicks', 1], ['Impr.', 1], ['Pos.', 1]]} empty="No country data."
-                        rows={G.countries.slice(0, 5).map(r => <tr key={r.country}><td className="px-4 py-2.5">{cc[r.country] || r.country}</td><td className="px-4 py-2.5  tabular-nums">{num(r.clicks)}</td><td className="px-4 py-2.5  tabular-nums">{num(r.impressions)}</td><td className="px-4 py-2.5  tabular-nums font-medium">#{r.position}</td></tr>)} />
+                        rows={G.countries.slice(0, 5).map(r => <tr key={r.country}><td className="px-4 py-2.5"><Country code={r.country} name={cc[r.country] || r.country} /></td><td className="px-4 py-2.5  tabular-nums">{num(r.clicks)}</td><td className="px-4 py-2.5  tabular-nums">{num(r.impressions)}</td><td className="px-4 py-2.5  tabular-nums font-medium">#{r.position}</td></tr>)} />
                     </Card>
                   </div>
                 </div>

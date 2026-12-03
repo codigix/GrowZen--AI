@@ -164,24 +164,26 @@ function RemoveTab({ b, rep, markers, toast, go }) {
                 <div className="mx-auto max-w-lg"><div className="text-14 font-semibold text-slate-900">No removal requests yet</div>
                   <ol className="mx-auto mt-2 inline-block space-y-1 text-left text-13 text-slate-600"><li><b>1.</b> In the Audit tab, press Remove on a site you want to ask.</li><li><b>2.</b> It lands here. Write the ready message and send it.</li><li><b>3.</b> Set the status as the owner answers.</li></ol>
                   <div className="mt-3"><button type="button" onClick={() => go?.('audit', 'toxic')} className="inline-flex h-8 items-center rounded-md bg-slate-900 px-3 text-13 font-semibold text-white hover:bg-slate-700 cursor-pointer">Review toxic sites</button></div></div>)}</td></tr>}
-            {pg.rows.map(d => { const m = mail(d); const st = STAGE[d.review] || STAGE.to_contact; return (
-              <tr key={d.domain} className="align-middle hover:bg-slate-50">
-                <td className="p-2 pl-5 max-w-[240px]"><a href={`https://${d.domain}`} target="_blank" rel="noreferrer" className="block truncate font-semibold text-indigo-700 hover:underline">{d.domain}</a>{d.anchor && <div className="truncate text-12 text-slate-500" title={d.anchor}>“{d.anchor}”</div>}</td>
-                <td className="p-2 whitespace-nowrap"><ToxicityCell d={d} markers={markers} /></td>
-                <td className="p-2 max-w-[240px]"><MarkerChips d={d} markers={markers} /></td>
-                <td className="p-2 tabular-nums">{fmt(d.links)}{d.pages > 1 && <div className="text-11.5 text-slate-400">{d.pages} pages</div>}</td>
-                <td className="p-2 whitespace-nowrap text-slate-600">{date(d.first_seen)}</td>
-                <td className="p-2"><span className="inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${st.bar}`} /><Select value={d.review} onChange={e => decide([d.domain], e.target.value, 'Status updated.')} className="h-8 text-13 min-w-[130px]" aria-label={`Status for ${d.domain}`}>{Object.entries(STAGE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</Select></span></td>
-                <td className="p-2 whitespace-nowrap"><span className="inline-flex gap-1.5">
-                  {canSend
-                    ? <button type="button" onClick={() => setWriting(d)} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-12 font-semibold text-white hover:bg-slate-700 cursor-pointer"><Mail size={13} />Send email</button>
-                    : <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('audit:open-panel', { detail: 'mail' }))} title="Connect your email to send from here" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 cursor-pointer"><Mail size={13} />Connect email</button>}
-                  <a href={`mailto:?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"><Mail size={13} />Write email</a>
-                  <button type="button" onClick={() => copy(d)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 cursor-pointer"><Copy size={13} />Copy</button></span></td>
-                <td className="p-2 pr-5 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1.5">
-                  <button type="button" disabled={busy === 'decide'} onClick={() => decide([d.domain], 'disavow', 'Moved to the disavow list.')} title="The site did not answer: ask Google to ignore it" className="rounded-md px-2 py-1 text-12 font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-50 cursor-pointer">Disavow</button>
-                  <button type="button" title="Back to review" aria-label={`Move ${d.domain} back to review`} onClick={() => decide([d.domain], null, 'Moved back to review.')} className="text-slate-500 hover:text-slate-900 cursor-pointer"><Undo2 size={15} /></button></span></td>
-              </tr>); })}
+            {pg.rows.map(d => {
+              const m = mail(d); const st = STAGE[d.review] || STAGE.to_contact; return (
+                <tr key={d.domain} className="align-middle hover:bg-slate-50">
+                  <td className="p-2 pl-5 max-w-[240px]"><a href={`https://${d.domain}`} target="_blank" rel="noreferrer" className="block truncate font-semibold text-indigo-700 hover:underline">{d.domain}</a>{d.anchor && <div className="truncate text-12 text-slate-500" title={d.anchor}>“{d.anchor}”</div>}</td>
+                  <td className="p-2 whitespace-nowrap"><ToxicityCell d={d} markers={markers} /></td>
+                  <td className="p-2 max-w-[240px]"><MarkerChips d={d} markers={markers} /></td>
+                  <td className="p-2 tabular-nums">{fmt(d.links)}{d.pages > 1 && <div className="text-11.5 text-slate-400">{d.pages} pages</div>}</td>
+                  <td className="p-2 whitespace-nowrap text-slate-600">{date(d.first_seen)}</td>
+                  <td className="p-2"><span className="inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${st.bar}`} /><Select value={d.review} onChange={e => decide([d.domain], e.target.value, 'Status updated.')} className="h-8 text-13 min-w-[130px]" aria-label={`Status for ${d.domain}`}>{Object.entries(STAGE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</Select></span></td>
+                  <td className="p-2 whitespace-nowrap"><span className="inline-flex gap-1.5">
+                    {canSend
+                      ? <button type="button" onClick={() => setWriting(d)} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-12 font-semibold text-white hover:bg-slate-700 cursor-pointer"><Mail size={13} />Send email</button>
+                      : <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('audit:open-panel', { detail: 'mail' }))} title="Connect your email to send from here" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 cursor-pointer"><Mail size={13} />Connect email</button>}
+                    <a href={`mailto:?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"><Mail size={13} />Write email</a>
+                    <button type="button" onClick={() => copy(d)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-12 font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 cursor-pointer"><Copy size={13} />Copy</button></span></td>
+                  <td className="p-2 pr-5 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1.5">
+                    <button type="button" disabled={busy === 'decide'} onClick={() => decide([d.domain], 'disavow', 'Moved to the disavow list.')} title="The site did not answer: ask Google to ignore it" className="rounded-md px-2 py-1 text-12 font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-50 cursor-pointer">Disavow</button>
+                    <button type="button" title="Back to review" aria-label={`Move ${d.domain} back to review`} onClick={() => decide([d.domain], null, 'Moved back to review.')} className="text-slate-500 hover:text-slate-900 cursor-pointer"><Undo2 size={15} /></button></span></td>
+                </tr>);
+            })}
           </tbody></table></div>
         <Pager p={pg} label="requests" sizes={[10, 25, 50]} />
       </Card>
@@ -224,12 +226,18 @@ function DisavowTab({ b, rep, toast }) {
   const csv = () => downloadCsv(`disavow-${data.domain}`, ['Domain', 'Status', 'Toxicity Score', 'Backlinks', 'First seen'], shown.map(d => [d.domain, d.review === 'disavowed' ? 'Disavowed' : 'In file, not uploaded yet', d.toxicity ?? '', d.links, date(d.first_seen)]));
   // the three steps, each with its own button and a state that follows the data
   const steps = [
-    { n: 1, title: 'Build the list', state: rows.length ? 'done' : 'now', text: rows.length ? `${rows.length} site${rows.length === 1 ? ' is' : 's are'} on the list.` : 'Press Disavow on a site in the Audit tab, or import a file you already have.',
-      action: <Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button> },
-    { n: 2, title: 'Export and upload', state: !rows.length ? 'wait' : waiting.length ? 'now' : 'done', text: 'Upload the whole file in Google Search Console, Disavow links tool. A new file replaces the old one, and Google can take weeks to apply it.',
-      action: <Button size="sm" icon={Download} variant="primary" onClick={exportTxt} disabled={!rows.length}>Export to TXT</Button> },
-    { n: 3, title: 'Confirm', state: !rows.length ? 'wait' : waiting.length ? 'next' : 'done', text: 'We cannot see Google\'s side. Press “I uploaded it” and the sites are marked as disavowed.',
-      action: <Button size="sm" icon={CheckCircle2} busy={busy2 === 'confirm'} onClick={confirm} disabled={!waiting.length} title="Mark every site waiting in the list as disavowed">I uploaded it ({waiting.length})</Button> },
+    {
+      n: 1, title: 'Build the list', state: rows.length ? 'done' : 'now', text: rows.length ? `${rows.length} site${rows.length === 1 ? ' is' : 's are'} on the list.` : 'Press Disavow on a site in the Audit tab, or import a file you already have.',
+      action: <Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button>
+    },
+    {
+      n: 2, title: 'Export and upload', state: !rows.length ? 'wait' : waiting.length ? 'now' : 'done', text: 'Upload the whole file in Google Search Console, Disavow links tool. A new file replaces the old one, and Google can take weeks to apply it.',
+      action: <Button size="sm" icon={Download} variant="primary" onClick={exportTxt} disabled={!rows.length}>Export to TXT</Button>
+    },
+    {
+      n: 3, title: 'Confirm', state: !rows.length ? 'wait' : waiting.length ? 'next' : 'done', text: 'We cannot see Google\'s side. Press “I uploaded it” and the sites are marked as disavowed.',
+      action: <Button size="sm" icon={CheckCircle2} busy={busy2 === 'confirm'} onClick={confirm} disabled={!waiting.length} title="Mark every site waiting in the list as disavowed">I uploaded it ({waiting.length})</Button>
+    },
   ];
   const dotCls = { done: 'bg-emerald-500 text-white', now: 'bg-indigo-600 text-white', next: 'bg-slate-200 text-slate-600', wait: 'bg-slate-200 text-slate-500' };
   return (
@@ -355,7 +363,7 @@ export default function BacklinkAudit({ b }) {
           {rep.data?.domain
             ? <a href={`https://${rep.data.domain}`} target="_blank" rel="noreferrer" title="Report scope: all links to this site. Open the website" className="inline-flex items-center gap-1.5 text-16 font-bold text-sky-700 hover:underline">{rep.data.domain}<ExternalLink size={14} className="text-slate-400" /></a>
             : <span className="inline-block h-6 w-40 rounded bg-slate-100 animate-pulse" />}
-          {['High', 'Medium'].includes(rep.data?.summary?.risk) && <button type="button" data-testid="risk-chip" onClick={() => go('audit', 'toxic')} title="Share of your backlinks that come from toxic sites. Click to review them." className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-12 font-semibold ring-1 ring-inset cursor-pointer ${rep.data.summary.risk === 'High' ? 'bg-red-600 text-white ring-red-700 hover:bg-red-700' : 'bg-orange-100 text-orange-800 ring-orange-300 hover:bg-orange-200'}`}><ShieldBan size={13} />{rep.data.summary.risk} toxicity {rep.data.summary.toxic_share}%</button>}
+          {['High', 'Medium'].includes(rep.data?.summary?.risk) && <button type="button" data-testid="risk-chip" onClick={() => go('audit', 'toxic')} title="Share of your backlinks that come from toxic sites. Click to review them." className={`inline-flex items-center gap-1.5  text-12 font-semibold  cursor-pointer ${rep.data.summary.risk === 'High' ? 'bg-red-600 text-white ring-red-700 hover:bg-red-700' : 'bg-orange-100 text-orange-800 ring-orange-300 hover:bg-orange-200'}`}><ShieldBan size={13} />{rep.data.summary.risk} toxicity {rep.data.summary.toxic_share}%</button>}
           <span className="text-12.5 text-slate-500" title="When our crawler last read your backlinks">Updated {lastUpdate ? new Date(lastUpdate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">

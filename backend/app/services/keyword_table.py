@@ -101,6 +101,15 @@ def merge(db: Session, b: Business, stored: dict[str, Any] | None) -> dict[str, 
         real = _ck.kd_known(db, b, [k.keyword for k in tracked])
     except Exception:  # noqa: BLE001 -- the table must open even if this lookup fails
         real = {}
+    changed = False
+    for k in tracked:  # a difficulty found anywhere is kept on the saved keyword too, so every page that reads it shows it
+        if k.difficulty is None and isinstance(real.get(k.keyword), (int, float)):
+            k.difficulty, changed = int(real[k.keyword]), True
+    if changed:
+        try:
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
     for k in tracked:
         s = slow.get(k.keyword) or {}
         src = k.source or {}
