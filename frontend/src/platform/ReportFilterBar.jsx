@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Segmented } from './SeoUi';
 import { Calendar, ChevronDown, MapPin, RotateCcw, Search, X } from 'lucide-react';
 import { api, useApi } from './seoApi';
 import PlacePicker from './PlacePicker';
@@ -45,7 +46,7 @@ export default function ReportFilterBar({ business }) {
           <div className="flex items-center mb-3"><div className="text-14 font-semibold">Report filter</div><button type="button" onClick={() => setOpen(false)} aria-label="Close" className="ml-auto p-1 text-slate-400 hover:text-slate-700 cursor-pointer"><X size={15} /></button></div>
 
           <Lbl>Period</Lbl>
-          <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden mb-2" role="tablist">{MODES.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={`px-3 h-8 text-12.5 cursor-pointer ${mode === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}</div>
+          <div className="mb-2"><Segmented size="sm" value={mode} onChange={setMode} options={MODES} /></div>
           {mode === 'presets' && <div className="grid grid-cols-2 gap-1.5">{PRESETS.map(([k, l]) => <button key={k} type="button" aria-pressed={f.preset === k} onClick={() => setFilter({ preset: k, from: '', to: '' })} className={`h-8 rounded-lg text-12.5 text-left px-2.5 cursor-pointer ring-1 ring-inset ${f.preset === k ? 'bg-indigo-50 ring-indigo-300 text-indigo-700 font-semibold' : 'ring-slate-200 text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}</div>}
           {mode === 'month' && <div><input type="month" aria-label="Month" max={`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`} value={f.preset === 'month' ? f.from : ''} onChange={e => e.target.value && setFilter({ preset: 'month', from: e.target.value, to: '' })} className={fieldCls} /></div>}
           {mode === 'year' && <div className="flex flex-wrap gap-1.5">{years.map(y => <button key={y} type="button" aria-pressed={f.preset === 'year' && f.from === y} onClick={() => setFilter({ preset: 'year', from: y, to: '' })} className={`h-8 px-3 rounded-lg text-12.5 cursor-pointer ring-1 ring-inset ${f.preset === 'year' && f.from === y ? 'bg-indigo-50 ring-indigo-300 text-indigo-700 font-semibold' : 'ring-slate-200 text-slate-700 hover:bg-slate-50'}`}>{y}</button>)}</div>}

@@ -6,6 +6,7 @@ import { api } from './seoApi';
 import { FEATURES } from '../components/featureCatalog';
 import Select from '../components/Select';
 import { downloadFile } from './DataTable';
+import OwnTraffic, { TRAFFIC_VIEWS } from './OwnTraffic';
 
 const sel = 'h-10 px-3 text-13 rounded border border-slate-200 bg-white text-slate-700 cursor-pointer';
 
@@ -214,6 +215,7 @@ export function FeaturePage() {
   const { slug } = useParams();
   const f = FEATURES[slug];
   if (!f) return <Navigate to="/dashboard" replace />;
+  if (TRAFFIC_VIEWS[slug]) return <SeoShell title={f.title} subtitle={f.does}>{(b) => <OwnTraffic b={b} slug={slug} />}</SeoShell>;
   return (
     <SeoShell title={f.title} subtitle={f.does} needsBusiness={false}>
       <Card>

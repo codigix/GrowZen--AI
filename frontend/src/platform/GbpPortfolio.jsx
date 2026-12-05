@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Star, ArrowRight, CheckCircle2, PlugZap, AlertTriangle, RefreshCw, Eye, MousePointerClick, MessageSquare, FileText, Image as ImageIcon, Pencil, Layers } from 'lucide-react';
-import { Card, Button, Badge, ErrorNote, SkList } from './SeoUi';
+import { Card, Button, Badge, ErrorNote, SkList, Segmented } from './SeoUi';
 import { useApi, fmtDateTime } from './seoApi';
 import DataTable from './DataTable';
 import { Spark, Delta } from './StatBits';
@@ -52,10 +52,7 @@ export default function GbpPortfolio({ onOpen }) {
           </div>
 
           <Card pad={false} title={`Projects (${rows.length})`} subtitle="Click a project to open its overview: progress month by month, Google results and updates."
-            action={<div className="flex gap-1" role="tablist" aria-label="Show projects">
-              {[['all', 'All'], ['attention', 'Need attention'], ['connected', 'Connected'], ['not', 'Not connected']].map(([k, l]) => (
-                <button key={k} type="button" role="tab" aria-selected={only === k} onClick={() => setOnly(k)} className={`h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ${only === k ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}
-            </div>}>
+            action={<Segmented size="sm" label="Show projects" value={only} onChange={setOnly} options={[['all', 'All'], ['attention', 'Need attention'], ['connected', 'Connected'], ['not', 'Not connected']]} />}>
             <DataTable bare rows={rows} rowKey={p => p.id} pageSize={10} sizes={[10, 25, 50]} exportName="all-projects" label="projects" searchPlaceholder="Search projects" minWidth={1180} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
               empty="No projects match."
               columns={[

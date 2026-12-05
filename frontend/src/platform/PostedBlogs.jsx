@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react';
-import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList } from './SeoUi';
+import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList, Segmented } from './SeoUi';
 import { Act } from './TableBits';
 import DataTable from './DataTable';
 import { api, useApi, fmtDateTime } from './seoApi';
@@ -71,8 +71,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
       {note && <p className="text-12.5 text-slate-600">{note}</p>}
       <Card pad={false} title={`Posted blogs (${live.length})`} subtitle="Every blog that is live on your website. Delete removes it from your connected website and from this list."
         action={<div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1" role="tablist" aria-label="Show">{[['live', `Live ${live.length}`], ['drafts', `Not posted yet ${drafts.length}`], ['site', `Found on my website${site.data ? ` ${found.length}` : ''}`], ['removed', `Removed ${removed.length}`]].map(([k, l]) => (
-            <button key={k} type="button" role="tab" aria-selected={only === k} onClick={() => setOnly(k)} className={`h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ${only === k ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}</div>
+          <Segmented size="sm" label="Show" value={only} onChange={setOnly} options={[['live', `Live ${live.length}`], ['drafts', `Not posted yet ${drafts.length}`], ['site', `Found on my website${site.data ? ` ${found.length}` : ''}`], ['removed', `Removed ${removed.length}`]]} />
           <Button size="sm" icon={RefreshCw} busy={busy === 'sync'} onClick={() => fetchPosted(false)} title="Fetch the posts of your connected WordPress website into this list">Fetch from my website</Button>
           <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>Add a blog already on my site</Button>
           <Button size="sm" variant="primary" icon={PenLine} onClick={onWrite}>Write a new blog</Button>

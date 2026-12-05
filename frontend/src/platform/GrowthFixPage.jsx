@@ -69,8 +69,9 @@ function CodeBlock({ blk }) {
   );
 }
 
-function Fix({ b }) {
-  const { id } = useParams();
+export function Fix({ b, id: idProp = null, embedded = false }) {
+  const params = useParams();
+  const id = idProp ?? params.id;
   const [d, setD] = useState(null);
   const [sol, setSol] = useState(null);
   const [state, setState] = useState('loading'); // loading | working | ready | error
@@ -109,7 +110,7 @@ function Fix({ b }) {
   const done = a.status === 'verified';
   return (
     <div className="space-y-5 max-w-4xl">
-      <Link to="/growth#issues" className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline"><ArrowLeft size={14} />All issues</Link>
+      {!embedded && <Link to="/growth#issues" className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline"><ArrowLeft size={14} />All issues</Link>}
 
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2 mb-2"><Chip cls={sv[1]}>{sv[0]}</Chip>{done && <Chip cls="bg-emerald-50 text-emerald-700"><CheckCircle2 size={12} />Fixed</Chip>}

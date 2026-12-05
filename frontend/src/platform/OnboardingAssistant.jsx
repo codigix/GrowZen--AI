@@ -3,7 +3,7 @@ import {
   Sparkles, RefreshCw, AlertTriangle, CircleHelp, CircleDashed, ShieldCheck, Wand2, Check, Loader2, Globe, Store, ChevronDown, ChevronRight,
   ListTodo, ExternalLink, X
 } from 'lucide-react';
-import { Button, ErrorNote, useAction } from './SeoUi';
+import { Button, ErrorNote, useAction, Segmented } from './SeoUi';
 import { api } from './seoApi';
 import { countryInfo, nationalNumber, phoneOk, hasPostcode } from './countries';
 
@@ -436,15 +436,7 @@ export function AssistantPanel({ assist, form, setForm, onGo, onApplyAll, onUseN
       {tabs.length > 0 && (
         <>
           {/* One group at a time */}
-          <div role="tablist" className="mt-3 flex gap-1 p-0.5 rounded-lg bg-slate-100">
-            {tabs.map(([id, label, n]) => (
-              <button key={id} type="button" role="tab" aria-selected={current === id} onClick={() => { setTab(id); setOpen(null); }}
-                className={`flex-1 min-w-0 h-7 px-1.5 rounded-md text-11 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${current === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
-                <span className="truncate">{label}</span>
-                <span className={`min-w-4 h-4 px-1 rounded-full text-10 leading-4 ${id === 'fill' ? 'bg-amber-100 text-amber-800' : id === 'decide' ? 'bg-red-100 text-red-700' : id === 'outside' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-600'}`}>{n}</span>
-              </button>
-            ))}
-          </div>
+          <Segmented full size="sm" className="mt-3" value={current} onChange={(id) => { setTab(id); setOpen(null); }} options={tabs.map(([id, label, n]) => ({ id, label, count: n, tone: id === 'fill' ? 'amber' : id === 'decide' ? 'red' : id === 'outside' ? 'indigo' : undefined }))} />
 
           <ul className="mt-2 space-y-0.5">
             {current === 'fill' && missing.map(i => (

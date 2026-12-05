@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Flag from './CountryFlag';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Download, ExternalLink, Loader2, Search, Send, X } from 'lucide-react';
-import { SeoShell, Button, ErrorNote, useAction, useToast } from './SeoUi';
+import { SeoShell, Button, ErrorNote, useAction, useToast, LinkTabs } from './SeoUi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
@@ -181,8 +181,19 @@ function Bulk({ b, country }) {
   const [text, setText] = useState('');
   const [rows, setRows] = useState(null);
   const [busy, error, run] = useAction();
-  const list = useMemo(() => [...new Set(text.split(/[\n,]/).map(x => x.trim().toLowerCase()).filter(Boolean))].slice(0, 100), [text]);
+  const [toast, toastNode] = useToast();
+  const [sort, setSort] = useState({ key: 'volume', dir: 'desc' });
+  const [band, setBand] = useState('');
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(() => new Set());
+  const all = useMemo(() => text.split(/[\n,]/).map(x => x.trim().toLowerCase()).filter(Boolean), [text]);
+  const list = useMemo(() => [...new Set(all)].slice(0, 100), [all]);
+  const dupes = all.length - new Set(all).size, over = Math.max(0, new Set(all).size - 100);
+  const done = rows ? rows.filter(r => r.kd !== undefined).length : 0;
+  const running = busy === 'bulk';
+  const SAMPLE = 'digital marketing agency\nseo services in pune\nwebsite development company\nsocial media marketing\ngoogle ads management';
   const go = () => run('bulk', async () => {
+    setSel(new Set());
     const m = await api(`/businesses/${b.id}/keyword-workspace/bulk-metrics`, { method: 'POST', body: { keywords: list, country: country || null } });
     const base = new Map((m.rows || []).map(r => [r.keyword, r]));
     setRows(list.map(k => ({ keyword: k, ...(base.get(k) || {}) })));
@@ -194,22 +205,86 @@ function Bulk({ b, country }) {
       setRows(prev => (prev || []).map(x => (x.keyword in out ? { ...x, kd: out[x.keyword] } : x)));
     }
   });
+  const sortBy = (k, first = 'desc') => setSort(s => ({ key: k, dir: s.key === k ? (s.dir === 'asc' ? 'desc' : 'asc') : first }));
+  const Th = ({ id, children, right, first }) => <th className={`px-3 py-2.5 font-medium ${right ? 'text-right' : 'text-left'}`}><button type="button" onClick={() => sortBy(id, first)} className="cursor-pointer hover:text-slate-900">{children}{sort.key === id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>;
+  const shown = useMemo(() => (rows || []).filter(r => (!q || r.keyword.includes(q.toLowerCase())) && (!band || (typeof r.kd === 'number' && (band === 'easy' ? r.kd < 30 : band === 'mid' ? r.kd >= 30 && r.kd < 60 : r.kd >= 60))))
+    .sort((x, y) => { const g = (r) => r[sort.key]; const a1 = g(x), b1 = g(y); if (a1 == null) return 1; if (b1 == null) return -1; const o = typeof a1 === 'string' ? a1.localeCompare(b1) : a1 - b1; return sort.dir === 'asc' ? o : -o; }), [rows, q, band, sort]);
+  const nums = (rows || []).filter(r => r.volume != null);
+  const kds = (rows || []).filter(r => typeof r.kd === 'number');
+  const quick = (rows || []).filter(r => typeof r.kd === 'number' && r.kd < 30 && (r.volume || 0) >= 100).length;
+  const toggle = (k) => setSel(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const save = () => run('save', async () => {
+    const pick = (sel.size ? shown.filter(r => sel.has(r.keyword)) : shown);
+    const r = await api(`/businesses/${b.id}/keyword-workspace/add`, { method: 'POST', body: { ideas: pick.slice(0, 500).map(i => ({ keyword: i.keyword, volume: i.volume, detail: 'Keyword Magic Tool 2.0: Bulk Analysis' })), label: 'Keyword Magic Tool 2.0' } });
+    toast(r.added ? `${r.added} keyword${r.added === 1 ? '' : 's'} saved to the Keyword Workspace` : 'Already in the Keyword Workspace');
+  });
+  const tile = (label, val, sub, tone = 'text-slate-900') => <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-200"><div className="text-12 text-slate-500">{label}</div><div className={`mt-0.5 text-24 font-bold leading-tight tabular-nums ${tone}`}>{val}</div><div className="text-12 text-slate-500">{sub}</div></div>;
+  const maxVol = Math.max(1, ...nums.map(r => r.volume || 0));
   return (
     <div className="space-y-4">
       <Card>
-        <h2 className="text-16 font-bold text-slate-900">Bulk Analysis</h2>
-        <p className="text-13 text-slate-500 mt-1">Paste up to 100 keywords, one per line. Each gets its real monthly searches from Google Keyword Planner and its difficulty from the real top 10 on Google.</p>
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={6} aria-label="Keywords to analyse" placeholder={'digital marketing near me\nseo services in pune'} className="ai-glass-input mt-3 w-full p-3 text-13 rounded" />
-        <div className="mt-3 flex items-center gap-3"><Button variant="primary" busy={busy === 'bulk'} disabled={!list.length} onClick={go}>Analyse {list.length || ''} keywords</Button>{error && <ErrorNote>{error}</ErrorNote>}</div>
-      </Card>
-      {rows && (
-        <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-x-auto">
-          <table className="w-full text-13">
-            <thead className="text-12 text-slate-500 bg-slate-50/60"><tr><th className="px-4 py-2.5 text-left">Keyword</th><th className="px-3 py-2.5 text-right">Volume</th><th className="px-3 py-2.5 text-right">KD %</th><th className="px-3 py-2.5 text-right">CPC</th></tr></thead>
-            <tbody className="divide-y divide-slate-100">{rows.map(r => <tr key={r.keyword}><td className="px-4 py-2 font-medium">{r.keyword}</td><td className="px-3 py-2  tabular-nums">{kfmt(r.volume)}</td><td className="px-3 py-2 "><KdCell v={r.kd} /></td><td className="px-3 py-2  tabular-nums">{r.cpc != null ? `₹${r.cpc}` : '—'}</td></tr>)}</tbody>
-          </table>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-16 font-bold text-slate-900">Bulk Analysis</h2>
+            <p className="mt-1 max-w-2xl text-13 text-slate-500">Check many keywords at once. Each gets its real monthly searches from Google Keyword Planner and its difficulty from the real top 10 on Google.</p>
+          </div>
+          <ol className="flex flex-wrap gap-2 text-12 text-slate-600">{['Paste up to 100 keywords', 'Analyse', 'Pick the easy ones with searches', 'Save them'].map((t, i) => <li key={t} className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 ring-1 ring-inset ring-slate-200"><span className="grid h-4 w-4 place-items-center rounded-full bg-indigo-600 text-11 font-bold text-white">{i + 1}</span>{t}</li>)}</ol>
         </div>
-      )}
+        <textarea value={text} onChange={e => setText(e.target.value)} rows={6} aria-label="Keywords to analyse" placeholder={'digital marketing near me\nseo services in pune'} className="ai-glass-input mt-3 w-full p-3 text-13 rounded" />
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-12.5 text-slate-500">
+          <span><b className="tabular-nums text-slate-800">{list.length}</b> of 100 keywords</span>
+          {dupes > 0 && <span>{dupes} repeated, counted once</span>}
+          {over > 0 && <span className="text-orange-700">{over} over the limit are ignored</span>}
+          <span>Separate with a new line or a comma</span>
+          {!text && <button type="button" onClick={() => setText(SAMPLE)} className="cursor-pointer font-semibold text-indigo-700 hover:underline">Try an example</button>}
+          {text && !running && <button type="button" onClick={() => { setText(''); setRows(null); }} className="cursor-pointer text-slate-500 hover:text-slate-800">Clear</button>}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3"><Button variant="primary" busy={running} disabled={!list.length} onClick={go}>{rows ? 'Analyse again' : `Analyse ${list.length || ''} keywords`}</Button>
+          {running && rows && <span className="text-13 text-slate-500">Difficulty read for {done} of {rows.length}. Reading Google's top 10 takes a few seconds each.</span>}
+          {error && <ErrorNote>{error}</ErrorNote>}</div>
+        {running && rows && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-1.5 rounded-full bg-indigo-500 transition-all" style={{ width: `${(done / Math.max(1, rows.length)) * 100}%` }} /></div>}
+      </Card>
+      {rows && (<>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tile('Keywords checked', rows.length, `${nums.length} have search figures`)}
+          {tile('Searches a month', kfmt(nums.reduce((a, r) => a + (r.volume || 0), 0)), 'all keywords together')}
+          {tile('Average difficulty', kds.length ? Math.round(kds.reduce((a, r) => a + r.kd, 0) / kds.length) : '—', kds.length ? kdWord(kds.reduce((a, r) => a + r.kd, 0) / kds.length) : 'still reading', kds.length ? '' : 'text-slate-400')}
+          {tile('Worth going for', quick, 'difficulty under 30 and 100+ searches', quick ? 'text-emerald-600' : 'text-slate-900')}
+        </div>
+        <div className="rounded-xl bg-white ring-1 ring-slate-200">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Filter" aria-label="Filter keywords" className="ai-glass-input h-8 w-44 rounded px-3 text-13" />
+            <Select value={band} onChange={e => setBand(e.target.value)} aria-label="Difficulty" className="h-8 rounded bg-white px-2 text-13 ring-1 ring-inset ring-slate-300"><option value="">Difficulty</option><option value="easy">Under 30 (easy)</option><option value="mid">30 to 59</option><option value="hard">60 and over</option></Select>
+            {(q || band) && <button type="button" onClick={() => { setQ(''); setBand(''); }} className="inline-flex cursor-pointer items-center gap-1 text-13 text-indigo-600 hover:underline"><X size={12} />Clear</button>}
+            <span className="text-12.5 text-slate-500">{shown.length} shown</span>
+            <div className="ml-auto flex gap-2">
+              <Button size="sm" variant="primary" icon={Send} busy={busy === 'save'} disabled={!shown.length || running} onClick={save}>{sel.size ? `Save ${sel.size} keywords` : 'Save keywords'}</Button>
+              <Button size="sm" icon={Download} disabled={!shown.length} onClick={() => downloadCsv('bulk-analysis', ['Keyword', 'Volume', 'KD %', 'Difficulty', 'CPC'], shown.map(r => [r.keyword, r.volume ?? '', r.kd ?? '', typeof r.kd === 'number' ? kdWord(r.kd) : '', r.cpc ?? '']))}>Export</Button>
+            </div>
+          </div>
+          <div className="overflow-x-auto border-t border-slate-100">
+            <table className="w-full text-13">
+              <thead className="bg-slate-50/60 text-12 text-slate-500"><tr>
+                <th className="w-8 px-4 py-2.5"><input type="checkbox" aria-label="Select all shown" checked={shown.length > 0 && shown.every(r => sel.has(r.keyword))} onChange={e => setSel(e.target.checked ? new Set(shown.map(r => r.keyword)) : new Set())} className="accent-indigo-600" /></th>
+                <Th id="keyword" first="asc">Keyword</Th><Th id="volume" right>Searches / mo</Th><Th id="kd" right>Difficulty</Th><Th id="cpc" right>CPC</Th><th className="px-3 py-2.5 text-left font-medium">Verdict</th>
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">{shown.map(r => {
+                const v = typeof r.kd !== 'number' ? (r.kd === undefined ? 'Reading Google…' : 'Google results not read') : r.volume == null ? 'No search figures' : r.kd < 30 && r.volume >= 100 ? 'Worth going for' : r.kd >= 60 ? 'Hard to rank' : r.volume < 10 ? 'Almost no searches' : 'Possible';
+                return (
+                  <tr key={r.keyword} className={sel.has(r.keyword) ? 'bg-indigo-50/50' : 'hover:bg-slate-50/60'}>
+                    <td className="px-4 py-2"><input type="checkbox" aria-label={`Select ${r.keyword}`} checked={sel.has(r.keyword)} onChange={() => toggle(r.keyword)} className="accent-indigo-600" /></td>
+                    <td className="px-3 py-2 font-medium text-slate-900"><Link to={`/keyword-management/magic2?q=${encodeURIComponent(r.keyword)}${country ? `&c=${country}` : ''}`} className="hover:text-indigo-700 hover:underline">{r.keyword}</Link></td>
+                    <td className="px-3 py-2 text-right tabular-nums"><div className="flex items-center justify-end gap-2"><span className="hidden h-1.5 w-20 rounded bg-slate-100 sm:block"><span className="block h-1.5 rounded bg-indigo-400" style={{ width: `${Math.max(2, ((r.volume || 0) / maxVol) * 100)}%` }} /></span>{kfmt(r.volume)}</div></td>
+                    <td className="px-3 py-2 text-right"><KdCell v={r.kd} /></td>
+                    <td className="px-3 py-2 text-right tabular-nums">{r.cpc != null ? `₹${r.cpc}` : '—'}</td>
+                    <td className="px-3 py-2"><span className={`text-12.5 font-semibold ${v === 'Worth going for' ? 'text-emerald-600' : v === 'Hard to rank' ? 'text-red-600' : v === 'Possible' ? 'text-amber-700' : 'text-slate-500'}`}>{v}</span></td>
+                  </tr>);
+              })}{!shown.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">No keyword matches these filters.</td></tr>}</tbody>
+            </table>
+          </div>
+        </div>
+      </>)}
+      {toastNode}
     </div>
   );
 }
@@ -262,9 +337,7 @@ function Body({ b, hub = '' }) {
           <Select value={data?.country || country || ''} onChange={e => navigate(url({ c: e.target.value }))} aria-label="Database (country)" className="h-10 rounded-lg ring-1 ring-inset ring-slate-300 bg-white px-2 text-13 text-slate-800">{!(data?.country || country) && <option value="">Your country</option>}{(countries.data || []).map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</Select>
         </label>
       </form>
-      {!hub && <div className="flex gap-6 border-b border-slate-200" role="tablist">
-        {[['overview', 'Overview and Research'], ['bulk', 'Bulk Analysis']].map(([id, l]) => <Link key={id} role="tab" aria-selected={tab === id} to={url({ tab: id === 'bulk' ? 'bulk' : '' })} className={`-mb-px pb-2.5 text-14 font-medium border-b-2 ${tab === id ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}</Link>)}
-      </div>}
+      {!hub && <LinkTabs label="Keyword Magic Tool 2.0" className="!mb-0" active={tab} tabs={[['overview', 'Overview and Research'], ['bulk', 'Bulk Analysis']].map(([id, l]) => ({ id, label: l, to: url({ tab: id === 'bulk' ? 'bulk' : '' }) }))} />}
       {tab === 'bulk' ? <Bulk b={b} country={country} />
         : keyword.length < 2 ? <div className="rounded-xl bg-white ring-1 ring-slate-200 p-10 text-center text-slate-500">Enter a keyword to see its volume, difficulty, global volume, intent, the first results on Google and every related keyword grouped into topics.</div>
           : data?.state === 'loading' || !data ? <div className="flex items-center justify-center gap-2 py-16 text-13 text-slate-500"><Loader2 className="animate-spin" size={16} /> Reading Google Keyword Planner for “{keyword}”… {countryName || ''}</div>

@@ -108,6 +108,7 @@ export const SIDEBAR_SECTIONS = [
   { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), page('/tracking-overview'), page('/onboarding')] }, { title: 'Search visibility', items: [link('/areas', 'All six areas'), link('/areas/seo', 'SEO'), link('/areas/sxo', 'SXO'), link('/areas/aeo', 'AEO'), link('/areas/geo', 'GEO'), link('/areas/aio', 'AIO'), link('/areas/gmb', 'GMB')] }] },
   {
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
+      { items: [link('/plan/seo', 'Growth Plan')] },
       { items: [link('/areas/seo', 'SEO overview')] },
       { title: 'On-page · Audit', items: [page('/website-audit', { label: 'Website audit' }), link('/page-indexing', 'Page Indexing')] },
       { title: 'Competitors', items: [page('/competitor-finder'), go('/competitor-watch', 'Competitor Watch', 'traffic'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },
@@ -120,13 +121,14 @@ export const SIDEBAR_SECTIONS = [
         page('/keyword-management/tracked', { label: 'My Keywords' }),
         link('/keyword-management/topics', 'Keyword Topics'),
         { to: '/keyword-management/mapping', label: 'Keyword Mapping', also: ['/keyword-management/use'] }] },
-      { title: 'On-page · Update', items: [go('/ai-content-generation/blog', 'Write content', 'Blogs'), link('/fix-plan', 'Fix Plan')] },
+      { title: 'On-page · Update', items: [go('/ai-content-generation/blog', 'Write content', 'Blogs')] },
       { title: 'Tracking', items: [page('/rank-tracking/landscape', { label: 'Position Tracking', also: ['/rank-tracking'] }), link('/keyword-management/status', 'Keyword Status'), link('/search-insights', 'Search & Visitor Insights'), go('/traffic', 'Traffic', 'traffic')] },
-      { title: 'Off-page · Links', items: [{ to: '/backlinks/overview', label: 'Backlinks', also: ['/backlinks/links', '/backlinks/graph', '/backlinks/anchors', '/backlinks/pages', '/backlinks/outbound', '/backlinks/sites'] }, link('/backlinks/domains', 'Referring Domains'), link('/backlink-audit', 'Backlink Audit'), link('/backlinks/opportunities', 'Link Opportunities'), link('/backlinks/gap', 'Competitor Gap'), page('/off-page-seo/outreach'), link('/off-page-seo/citations', 'Local Listings'), link('/off-page-seo/tasks', 'Link Tasks'), page('/backlink-checker')] },
+      { title: 'Off-page · Links', items: [{ to: '/backlinks/overview', label: 'Backlinks', also: ['/backlinks/links', '/backlinks/graph', '/backlinks/anchors', '/backlinks/pages', '/backlinks/outbound', '/backlinks/sites'] }, link('/backlinks/domains', 'Referring Domains'), link('/backlink-audit', 'Backlink Audit'), link('/backlinks/opportunities', 'Link Opportunities'), link('/backlinks/gap', 'Competitor Gap'), page('/off-page-seo/outreach'), link('/off-page-seo/citations', 'Local Listings'), page('/backlink-checker')] },
     ]
   },
   {
     id: 'GMB', label: 'GMB', title: 'GMB', icon: MapPin, groups: [
+      { items: [link('/plan/gmb', 'Growth Plan')] },
       { items: [link('/areas/gmb', 'GMB overview')] },
       {
         items: [link('/gmb-profile/overview', 'Dashboard'), link('/gmb-profile/project', 'Project Overview'), link('/gmb-profile/gmb-audit', 'GMB Audit'), link('/gmb-profile/profile', 'GBP Optimization'), link('/gmb-profile/performance', 'Performance'), link('/gmb-profile/traffic', 'Website Traffic'),
@@ -140,17 +142,20 @@ export const SIDEBAR_SECTIONS = [
   },
   {
     id: 'chatgpt', label: 'ChatGPT', title: 'ChatGPT', icon: MessageSquare, groups: [
+      { items: [link('/plan/chatgpt', 'Growth Plan')] },
       { items: [link('/chatgpt-business/claim', 'Claim & Verification'), link('/chatgpt-business/profile', 'Profile & Policies'), link('/chatgpt-business/feed', 'Product / Service Feed'), link('/chatgpt-business/agent', 'Business Agent & Insights')] }
     ]
   },
   {
     id: 'Blogs', label: 'Blogs', title: 'Blogs', icon: FileText, groups: [
+      { items: [link('/plan/blogs', 'Growth Plan')] },
       { items: [link('/ai-content-generation/trends', 'Topic Finder'), link('/ai-content-generation/blog', 'AI Article Generator'), link('/seo-brief', 'SEO Brief Generator')] },
       { items: [link('/ai-content-generation/articles', 'Written, Not Posted'), link('/ai-content-generation/posted', 'Posted Blogs'), link('/ai-content-generation/promote', 'Promote & Track Links'), link('/ai-content-generation/calendar', 'Content Calendar'), link('/ai-content-generation/publishing', 'Publishing Setup')] }
     ]
   },
   {
     id: 'ai', label: 'AI', title: 'AI Visibility (AIO)', icon: Sparkles, groups: [
+      { items: [link('/plan/aio', 'Growth Plan')] },
       { items: [link('/areas/aio', 'AIO overview'), link('/areas/geo', 'GEO overview'), link('/areas/aeo', 'AEO overview')] },
       { title: '1 · AI readiness', items: [page('/website-audit', { label: 'Site Audit' }), link('/page-xray', 'Page X-Ray'), link('/geo-optimization/files', 'llms.txt')] },
       { title: '2 · AI research', items: [link('/geo-optimization', 'Visibility Overview'), link('/gmb-profile/aeo', 'AEO'), link('/gmb-profile/geo', 'GEO'), link('/ai-questions', 'Prompt Research'), soon('ai-competitors')] },
@@ -161,33 +166,37 @@ export const SIDEBAR_SECTIONS = [
   },
   {
     id: 'sxo', label: 'SXO', title: 'Search Experience (SXO)', icon: MousePointerClick, groups: [
+      { items: [link('/plan/sxo', 'Growth Plan')] },
       { items: [link('/areas/sxo', 'SXO overview')] },
       { title: '1 · Page experience', items: [page('/website-audit', { label: 'Site Audit' }), link('/page-xray', 'Page X-Ray'), link('/page-indexing', 'Page Indexing')] },
       { title: '2 · Search intent', items: [link('/serp-xray', 'SERP X-Ray'), link('/keyword-management/mapping', 'Keyword Mapping'), link('/seo-brief', 'SEO Brief Generator')] },
-      { title: '3 · Content & usability', items: [link('/on-page-seo', 'On-page SEO'), go('/ai-content-generation/blog', 'Content Creation (Blogs)', 'Blogs'), link('/fix-plan', 'Fix Plan')] },
+      { title: '3 · Content & usability', items: [link('/on-page-seo', 'On-page SEO'), go('/ai-content-generation/blog', 'Content Creation (Blogs)', 'Blogs')] },
       { title: '4 · Measure the experience', items: [link('/search-insights', 'Search & Visitor Insights'), link('/rank-tracking/landscape', 'Position Tracking'), go('/traffic', 'Traffic & search performance', 'traffic'), link('/leads', 'Leads & Conversions')] }
     ]
   },
   {
     id: 'traffic', label: 'Traffic & Market', title: 'Traffic & Market', icon: BarChart3, groups: [
+      { items: [link('/plan/traffic', 'Growth Plan')] },
       { items: [page('/traffic', { label: 'Traffic Analytics' }), page('/domain-overview', { label: 'My Search Performance', also: ['/organic-rankings', '/top-pages'] }), page('/competitor-watch', { label: 'Competitor Watch' })] },
       { title: 'Traffic Distribution', items: ['tm-ai-traffic', 'tm-referral', 'tm-organic-search', 'tm-paid-search', 'tm-organic-social', 'tm-paid-social', 'tm-email', 'tm-display', 'tm-sources'].map(soon) },
       { title: 'Pages and Categories', items: [link('/organic-rankings/subdomains', 'Subfolders & Subdomains'), soon('tm-page-groups')] },
       { title: 'Regional Trends', items: ['tm-usa', 'tm-business-regions', 'tm-geo-regions'].map(soon) },
       { title: 'Audience Profile', items: ['tm-demographics', 'tm-overlap', 'tm-socio', 'tm-behavior'].map(soon) },
-      { title: 'Advanced', items: ['tm-daily', 'tm-industry', 'tm-api', 'tm-trending'].map(soon) }
+      { title: 'Advanced', items: [soon('tm-daily'), link('/compare-domains', 'Industry & Bulk Analysis'), soon('tm-api'), soon('tm-trending')] }
     ]
   },
 
 
   {
     id: 'ad', label: 'Ad', title: 'Advertising', icon: Megaphone, groups: [
+      { items: [link('/plan/ads', 'Growth Plan')] },
       { items: [soon('ads-start')] },
       { items: [link('/ads-assistant', 'Ads Launch Assistant'), soon('ads-agent'), soon('ads-research'), soon('ads-pla'), soon('ads-adclarity')] }
     ]
   },
   {
     id: 'aipr', label: 'AI PR', title: 'AI PR', icon: Newspaper, groups: [
+      { items: [link('/plan/aipr', 'Growth Plan')] },
       { items: [soon('pr-dashboard'), link('/geo-optimization/sources', 'AI-Cited Media')] },
       { title: 'Media Database', items: [soon('pr-contacts'), soon('pr-lists')] },
       { title: 'Emails', items: [soon('pr-emails'), soon('pr-senders')] },
@@ -196,6 +205,7 @@ export const SIDEBAR_SECTIONS = [
   },
   {
     id: 'social', label: 'Social', title: 'Social', icon: MessageCircle, groups: [
+      { items: [link('/plan/social', 'Growth Plan')] },
       { items: [soon('social-dashboard')] },
       { title: 'Core', items: [link('/social-poster', 'Social Poster'), soon('social-tracker'), soon('social-insights'), soon('social-analytics')] },
       { title: 'Advanced', items: [soon('social-influencers'), soon('social-monitoring')] }

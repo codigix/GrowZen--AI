@@ -2,7 +2,6 @@ import { useCrumb } from './crumbs';
 import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Play, Copy, Check, ExternalLink, Link2, ShieldCheck, Trash2, Clock3, Pencil, Download } from 'lucide-react';
-import ProcessTasks from './ProcessTasks';
 import { SeoShell, Card, Tabs, Stat, StatusPill, Badge, Button, SourceTag, ErrorNote, SERIES, useToast, useAction, useUrlTab, useDoubleConfirm, inputCls, SkTable, SkList } from './SeoUi';
 import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -198,16 +197,16 @@ function Links({ b, tab }) {
 }
 
 export default function BacklinksCitationsPage() {
-  const [tab, setTab] = useUrlTab('citations', ['citations', 'backlinks', 'outreach', 'tasks']);
-  useCrumb({ citations: 'Citations & NAP', outreach: 'Outreach', tasks: 'Tasks' }[tab]);
+  const [tab, setTab] = useUrlTab('citations', ['citations', 'backlinks', 'outreach']);
+  useCrumb({ citations: 'Citations & NAP', outreach: 'Outreach' }[tab]);
   // Backlinks moved to Backlink Intelligence (our own discovery bot); old bookmarks and links keep working.
   if (tab === 'backlinks') return <Navigate to="/backlinks/links" replace />;
   return (
     <SeoShell step="links" title="Citations & outreach" subtitle="Consistent listings everywhere, and outreach for the links worth earning, never bought">
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'citations', label: 'Citations & NAP' }, { id: 'outreach', label: 'Outreach' }, { id: 'tasks', label: 'Tasks' }]} />
-          {tab === 'tasks' ? <ProcessTasks b={b} areas={['backlinks']} /> : <Links key={b.id} b={b} tab={tab} />}
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'citations', label: 'Citations & NAP' }, { id: 'outreach', label: 'Outreach' }]} />
+          <Links key={b.id} b={b} tab={tab} />
         </>
       )}
     </SeoShell>

@@ -158,6 +158,8 @@ class ComposeIn(BaseModel):
     topic: str = ""
     post_type: str = "Update"
     what: str = "all"  # all | text | hashtags
+    title: str = ""        # a heading the person already wrote: the text is written to match it
+    image_url: str = ""    # a picture the person already chose: the heading and text are written from what it shows
 
 
 def _clean_tags(tags, limit: int = 8) -> list[str]:
@@ -169,20 +171,70 @@ def _clean_tags(tags, limit: int = 8) -> list[str]:
     return out[:limit]
 
 
+def _post_picture(url: str, business_id: int) -> tuple[bytes, str] | None:
+    """The bytes of the picture chosen for a post: read from this server when it is an upload, otherwise fetched from the public address. None when it cannot be read."""
+    import re
+    from pathlib import Path
+    import httpx
+    from ..services import featured_images as fi
+    from ..services.url_safety import SSRFSafeTransport
+    url = (url or "").strip()
+    if not url:
+        return None
+    data = b""
+    m = re.search(r"/public/gbp-post-image/upload/(\d+)/([0-9a-f]{24})\.jpg", url)
+    if m:
+        if int(m.group(1)) != int(business_id):
+            return None
+        path = Path(fi.UPLOAD_ROOT) / "post-pictures" / m.group(1) / f"{m.group(2)}.jpg"
+        data = path.read_bytes() if path.is_file() else b""
+    elif url.lower().startswith(("http://", "https://")):
+        try:
+            with httpx.Client(transport=SSRFSafeTransport(retries=0), timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; GrowZenBot/1.0)"}) as c:
+                r = c.get(url)
+            if r.status_code == 200:
+                data = r.content
+        except Exception:  # noqa: BLE001 - an unreadable picture only means the text is written without it
+            return None
+    if not data or len(data) > 5 * 1024 * 1024:
+        return None
+    kind = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else "image/gif" if data[:3] == b"GIF" else ""
+    return (data, kind) if kind else None
+
+
 @router.post("/posts/compose")
 def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    """AI text and hashtags for one post, grounded in the profile. Nothing is saved: the editor shows it for a person to check."""
+    """AI heading, text and hashtags for one post, grounded in the profile and in what the person already gave: a heading, a picture or a topic. Nothing is saved: the editor shows it for a person to check."""
     if not ai.is_configured():
         raise HTTPException(503, "AI is not set up on the SEO platform.")
+    profile = ai.profile_text(b)
+    bid = b.id
     release_connection(db)  # nothing more is read from the database: no connection is held while the AI writes
     kind = body.post_type if body.post_type in ("Update", "Offer", "Event") else "Update"
-    out = ai.complete_json(
-        f"You write Google Business Profile posts.\n{ai.RULES}\n- Do not put hashtags inside the text; return them separately.",
-        f"Business profile:\n{ai.profile_text(b)}\n\nWrite one {kind} post{' about: ' + body.topic.strip() if body.topic.strip() else ' about one main service'}. "
-        "Friendly, specific, 400 to 900 characters, short paragraphs, end with a clear next step. "
-        "Also give 5 to 8 relevant hashtags (local area, service, category), no spaces inside a hashtag. "
-        'Return JSON {"title": string, "body": string, "hashtags": [string]}.')
-    return {"title": (out.get("title") or "")[:90], "body": str(out.get("body", ""))[:1200], "hashtags": _clean_tags(out.get("hashtags"))}
+    topic, heading = body.topic.strip(), body.title.strip()
+    pic = _post_picture(body.image_url, bid) if body.image_url else None
+    given = []
+    if heading:
+        given.append(f'The post heading is: "{heading}". Keep this heading exactly and write the text so it fits it.')
+    if topic:
+        given.append(f"The post is about: {topic}.")
+    if pic:
+        given.append("A picture is attached to the post. Look at it: write a heading and text about what it really shows (the product, service, place, people or occasion). Do not describe things that are not in it, and do not invent prices, dates or offers.")
+    if not given:
+        given.append("The post is about one main service.")
+    system = f"You write Google Business Profile posts.\n{ai.RULES}\n- Do not put hashtags inside the text; return them separately."
+    user = (f"Business profile:\n{profile}\n\nWrite one {kind} post. " + " ".join(given) + " "
+            "Friendly, specific, 400 to 900 characters, short paragraphs, end with a clear next step. The heading is short (under 58 characters). "
+            "Also give 5 to 8 relevant hashtags (local area, service, category), no spaces inside a hashtag. "
+            'Return JSON {"title": string, "body": string, "hashtags": [string]}.')
+    try:
+        out = ai.complete_json_with_image(system, user, pic[0], pic[1]) if pic else ai.complete_json(system, user)
+    except ai.AiUnavailable:
+        if not pic:
+            raise
+        out = ai.complete_json(system, user)  # the picture could not be read: write from the heading and topic alone
+        pic = None
+    return {"title": (heading or out.get("title") or "")[:58], "body": str(out.get("body", ""))[:1200], "hashtags": _clean_tags(out.get("hashtags")), "used_picture": bool(pic)}
 
 
 class PostImageIn(BaseModel):

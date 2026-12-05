@@ -13,7 +13,7 @@ import {
   Pencil, PenLine, Eye, TrendingUp, TrendingDown, Download, Flame, HelpCircle, Navigation, Tag, Wrench, ExternalLink, ArrowLeft, ArrowRight
 } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { SeoShell, Card, Tabs, Badge, Button, inputCls, Meter, ErrorNote, useToast, useAction, useUrlTab, useDoubleConfirm, SkTable, SkCard } from './SeoUi';
+import { SeoShell, Card, Tabs, Badge, Button, inputCls, Meter, ErrorNote, useToast, useAction, useUrlTab, useDoubleConfirm, SkTable, SkCard, Segmented } from './SeoUi';
 import { api, useApi, usePoll, fmtDateTime, fmt, SEO_API } from './seoApi';
 import { pathOnly as pathOf } from './siteUtils';
 import Select from '../components/Select';
@@ -1044,7 +1044,7 @@ function Topics({ b, kw }) {
         </div>)}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a topic or keyword" className={`${inputCls} pl-8 w-64`} aria-label="Find a topic or keyword" /></div>
-        <div role="tablist" className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">{VIEWS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={`h-8 px-3 rounded-md text-12.5 font-semibold cursor-pointer ${view === id ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500 hover:text-slate-800'}`}>{label}{id === 'ungrouped' && stats.loose ? ` ${stats.loose}` : ''}</button>)}</div>
+        <Segmented label="Views" value={view} onChange={setView} options={VIEWS.map(([id, label]) => ({ id, label, count: id === 'ungrouped' && stats.loose ? stats.loose : undefined }))} />
         <div className="ml-auto flex items-center gap-2">
           <Button icon={Download} disabled={!shown.length} onClick={() => downloadCsv(`keyword-topics-${b.name}`, ['Topic', 'Keyword', 'Searches per month', 'Google rank', 'Page'],
             shown.flatMap(x => x.list.map(k => [x.topic === NOT_GROUPED ? 'Not grouped' : x.topic, k.keyword, k.volume ?? '', k.rank ?? '', k.target_url || ''])))} title="Download every keyword of the topics shown, with its topic, searches, rank and page, as a CSV file">Export CSV</Button>
@@ -1702,17 +1702,7 @@ function FindHeader({ tab, setTab, typed, setTyped, onSearch, seedText }) {
   return (
     <div className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm mb-3 overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-3 pt-2 pb-2">
-        <div role="tablist" aria-label="Where the ideas come from" className="flex flex-wrap gap-1">
-          {FIND_CARDS.map(([id, label, text]) => {
-            const Icon = FIND_ICON[id];
-            const on = tab === id;
-            return (
-              <button key={id} type="button" role="tab" aria-selected={on} onClick={() => setTab(id)} title={text}
-                className={`h-9 px-3 rounded-lg text-13.5 font-semibold cursor-pointer inline-flex items-center gap-2 transition-colors ${on ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-                <Icon size={15} />{label}
-              </button>);
-          })}
-        </div>
+        <Segmented label="Where the ideas come from" value={tab} onChange={setTab} options={FIND_CARDS.map(([id, label, text]) => ({ id, label, title: text, icon: FIND_ICON[id] }))} />
         <form onSubmit={(e) => { e.preventDefault(); onSearch(); }} role="search" className="flex flex-1 min-w-[260px] gap-2 lg:ml-auto lg:max-w-xl">
           <label className="relative flex-1"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Search a keyword or topic" aria-label="Search keywords" className="w-full h-9 pl-9 pr-3 text-13.5 rounded-lg bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none" /></label>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePager, Pager, downloadCsv, IntentPill, intentOf } from './DataTable';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, Check, CheckCircle2, ChevronDown, Download, EyeOff, Loader2, MapPin, RefreshCw, Search, Sparkles, Undo2, X } from 'lucide-react';
-import { Card, Button, Badge, ErrorNote, Modal, SkList, useAction, useToast } from './SeoUi';
+import { Card, Button, Badge, ErrorNote, Modal, SkList, useAction, useToast, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { Head } from './TableBits';
 import PlacePicker from './PlacePicker';
@@ -320,14 +320,7 @@ export default function KeywordWorkspace({ b, onUse }) {
           </div>
         </div>
         {!empty && (
-          <div role="tablist" aria-label="Which keywords" className="flex overflow-x-auto px-2 border-t border-slate-200">
-            <View on={view === 'open'} onClick={() => go('open')} count={d.totals.open}>To look at</View>
-            <View on={view === 'suggested'} onClick={() => go('suggested')} count={d.totals.suggested || 0} tone="indigo"><Sparkles size={13} className="text-amber-500" />Suggested</View>
-            <View on={view === 'gap'} onClick={() => go('gap')} count={count('gap')} tone="red">Gaps</View>
-            <View on={view === 'almost'} onClick={() => go('almost')} count={count('almost')} tone="amber">Almost there</View>
-            <View on={view === 'picked'} onClick={() => go('picked')} count={d.totals.picked} tone="green">Picked</View>
-            {d.totals.dismissed > 0 && <View on={view === 'dismissed'} onClick={() => go('dismissed')} count={d.totals.dismissed}>Set aside</View>}
-          </div>
+          <Tabs label="Which keywords" className="!mb-0 border-t border-slate-200 px-4" value={view} onChange={go} tabs={[{ id: 'open', label: 'To look at', count: d.totals.open }, { id: 'suggested', label: 'Suggested', icon: Sparkles, count: d.totals.suggested || 0, tone: 'indigo' }, { id: 'gap', label: 'Gaps', count: count('gap'), tone: 'red' }, { id: 'almost', label: 'Almost there', count: count('almost'), tone: 'amber' }, { id: 'picked', label: 'Picked', count: d.totals.picked, tone: 'green' }, ...(d.totals.dismissed > 0 ? [{ id: 'dismissed', label: 'Set aside', count: d.totals.dismissed }] : [])]} />
         )}
       </div>
 

@@ -57,11 +57,16 @@ const SearchInsightsPage = lazy(() => import('./platform/SearchInsightsPage'));
 const GrowthFixPage = lazy(() => import('./platform/GrowthFixPage'));
 const BacklinksCitationsPage = lazy(() => import('./platform/BacklinksCitationsPage'));
 const AreasPage = lazy(() => import('./platform/AreasPage'));
+/** The Fix plan is part of the Growth Plan now: old links and bookmarks open its Fix plan tab. */
+function FixPlanRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/growth${search}#fixes`} replace />;
+}
 function FixPlanArea() {
   const { area } = useParams();
-  return <Navigate to={`/fix-plan?area=${area}`} replace />;
+  return <Navigate to={`/growth?area=${area}#fixes`} replace />;
 }
-const FixPlanPage = lazy(() => import('./platform/FixPlanPage'));
+const SectorPlanPage = lazy(() => import('./platform/SectorPlanPage'));
 const BacklinkHubPage = lazy(() => import('./platform/BacklinkHubPage'));
 const BacklinkAuditPage = lazy(() => import('./platform/BacklinkAuditPage'));
 const CompetitorWatchPage = lazy(() => import('./platform/CompetitorWatchPage'));
@@ -222,6 +227,7 @@ export default function App() {
         <Route path="page-xray" element={<XRayRedirect />} />
         <Route path="serp-xray" element={<Navigate to="/keyword-overview" replace />} />
         <Route path="growth" element={<GrowthPlanPage />} />
+        <Route path="plan/:sector" element={<SectorPlanPage />} />
         <Route path="autopilot" element={<Navigate to="/google-posts" replace />} />
         <Route path="growth/fix/:id" element={<GrowthFixPage />} />
         <Route path="on-page-seo" element={<Navigate to="/website-audit?tab=site" replace />} />
@@ -233,7 +239,7 @@ export default function App() {
         <Route path="areas/:area" element={<AreasPage />} />
         <Route path="search-insights" element={<SearchInsightsPage />} />
         <Route path="projects/:id/journey" element={<Navigate to="/tracking-overview" replace />} />
-        <Route path="fix-plan" element={<FixPlanPage />} />
+        <Route path="fix-plan" element={<FixPlanRedirect />} />
         <Route path="fix-plan/:area" element={<FixPlanArea />} />
         <Route path="backlinks" element={<Navigate to="/backlinks/overview" replace />} />
         <Route path="backlinks/audit" element={<KeepSearch to="/backlink-audit" />} />

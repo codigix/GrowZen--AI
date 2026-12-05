@@ -22,7 +22,7 @@ import CompetitorSection from './GbpCompetitors';
 import LocalSeoSection from './GbpLocalSeo';
 import GbpReportsSection from './GbpReports';
 import { viewPath } from './tabPages';
-import { api, useApi, fmtDate, fmtDateTime } from './seoApi';
+import { api, useApi, fmtDate, fmtDateTime, SEO_API } from './seoApi';
 import { useCountries } from './countries';
 import { BusinessAvatar, SECTION_IDS, TAB_ALIAS, TRAFFIC_VIEWS, SectionHead, ClientBar, OverviewSection, PerformanceMetrics, ReviewsSection, ToolSection, TasksSection, SyncSection, SettingsSection } from './GbpWorkspace';
 import Select from '../components/Select';
@@ -500,11 +500,7 @@ function GooglePreview({ b, p, stars, pub }) {
               <span className="text-12 text-slate-300">{l}</span>
             </div>))}
         </div>
-        <div role="tablist" className="flex border-b border-slate-200 mt-5 -mx-5 px-3 text-13">
-          {[['overview', 'Overview'], ['reviews', 'Reviews'], ['photos', 'Photos'], ['about', 'About']].map(([id, t]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`px-3 py-2.5 cursor-pointer ${tab === id ? 'text-blue-700 border-b-2 border-blue-600 font-medium' : 'text-slate-500 hover:text-slate-800'}`}>{t}</button>
-          ))}
-        </div>
+        <Tabs label="Google Business Profile" className="mt-5 !mb-0 -mx-5 px-5" value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['reviews', 'Reviews'], ['photos', 'Photos'], ['about', 'About']]} />
 
         {tab === 'overview' && (
           <div className="mt-4 divide-y divide-slate-100">
@@ -592,6 +588,8 @@ function GooglePreview({ b, p, stars, pub }) {
   );
 }
 
+/** A picture uploaded to this server is saved with its public address (the tunnel Google reaches it by). When that address is down or unknown to this browser the picture does not load, so it is shown from this server's own address instead. */
+const localPic = (u) => { const m = String(u || '').match(/\/public\/gbp-post-image\/.*$/); return m ? `${SEO_API}${m[0]}` : u; };
 const cleanTag = (t) => { const s = String(t).replace(/[^\p{L}\p{N}_]/gu, ''); return s ? `#${s}` : ''; };
 const dayStr = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const shortDay = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -649,11 +647,11 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
   const total = postText(edit).length;
   const addTags = (raw) => { const add = String(raw).split(/[\s,]+/).map(cleanTag).filter(Boolean); if (add.length) set({ tags: [...new Set([...(edit.tags || []), ...add])].slice(0, 10) }); setTag(''); };
   const upload = (file) => file && run('up', async () => {
-    if (!/^image\/(jpeg|png)$/.test(file.type)) throw new Error('Use a JPG or PNG photo.');
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Use a JPG, PNG or WebP photo.');
     if (file.size > 25 * 1024 * 1024) throw new Error('Photos must be under 25 MB.');
     // Kept for this post only: it is not added to the profile's Photos.
     const r = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: await readBase64(file), name: file.name } });
-    setBroken(false); set({ image_url: r.url }); toast('Picture attached to this post');
+    setBroken(false); set({ image_url: r.url }); toast('Picture attached to this post'); autoWrite({ image_url: r.url });
   });
   const makeCard = (style) => run('card', async () => {
     const r = await api(`/businesses/${b.id}/posts/image`, {
@@ -668,11 +666,19 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
     const r = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: card.image_base64 } });
     setBroken(false); set({ image_url: r.url }); setCard(null); toast('Picture attached to this post');
   });
-  const compose = (tagsOnly) => run('ai', async () => {
-    const r = await api(`/businesses/${b.id}/posts/compose`, { method: 'POST', body: { topic: tagsOnly ? (edit.body || topic).slice(0, 300) : topic, post_type: edit.post_type } });
-    set(tagsOnly ? { tags: r.hashtags } : { body: r.body, tags: r.hashtags, ...(edit.post_type !== 'Update' && r.title ? { title: r.title } : {}) });
-    toast(tagsOnly ? 'Hashtags suggested' : 'AI draft ready: read it and change anything you like');
+  // The heading, the picture and the topic the person already gave steer the text; with a picture and no heading, the heading is written too.
+  const compose = (tagsOnly, over = {}) => run('ai', async () => {
+    const image = over.image_url !== undefined ? over.image_url : edit.image_url;
+    const title = over.title !== undefined ? over.title : edit.title;
+    const r = await api(`/businesses/${b.id}/posts/compose`, { method: 'POST', timeout: 90000, body: { topic: tagsOnly ? (edit.body || topic).slice(0, 300) : topic, post_type: edit.post_type, title: tagsOnly ? '' : title || '', image_url: tagsOnly ? '' : image || '' } });
+    set(tagsOnly ? { tags: r.hashtags } : { body: r.body, tags: r.hashtags, ...(r.title ? { title: r.title } : {}) });
+    toast(tagsOnly ? 'Hashtags suggested' : r.used_picture ? 'Heading and text written from your picture: read them and change anything you like' : 'AI draft ready: read it and change anything you like');
   });
+  // Choosing a picture, or typing a heading, writes the rest straight away when the text is still empty: never over text the person wrote.
+  const autoWrite = (over) => { if (!edit.body.trim()) compose(false, over); };
+  const [over, setOver] = useState(false);
+  const dropped = (e) => { e.preventDefault(); setOver(false); const f = [...(e.dataTransfer?.files || [])].find(x => x.type.startsWith('image/')); if (f) upload(f); };
+  const pasted = (e) => { const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/')); if (f) { e.preventDefault(); upload(f); } };
   const img = edit.image_url && !broken ? edit.image_url : null;
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
@@ -680,27 +686,28 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
         <div className="flex gap-1 p-1 bg-slate-100 rounded-lg w-fit">{['Update', 'Offer', 'Event'].map(t => <button key={t} type="button" onClick={() => set({ post_type: t })} className={`h-8 px-4 text-13 rounded-md cursor-pointer font-medium ${edit.post_type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{t === 'Update' ? 'What’s new' : t}</button>)}</div>
 
         <section>
-          <div className="text-13 font-semibold text-slate-800 mb-2">1 · Picture <span className="text-red-600" title="Required">*</span> <span className="font-normal text-12 text-slate-500">Every post needs a picture. 1200 × 900 px is Google's recommended size.</span></div>
+          <div className="text-13 font-semibold text-slate-800 mb-2">1 · Picture <span className="font-normal text-12 text-slate-500">Needed to post or schedule; a draft can wait. 1200 × 900 px is Google's recommended size.</span></div>
           {img ? (
             <div className="flex items-center gap-3 p-2 rounded-lg ring-1 ring-slate-200">
-              <img src={img} alt="" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-cover bg-slate-100" onError={() => setBroken(true)} />
+              <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-cover bg-slate-100" onError={() => setBroken(true)} />
               <div className="flex-1 min-w-0 text-12 text-slate-500 truncate">{edit.image_url}</div>
               <Button size="sm" onClick={() => set({ image_url: '' })}>Remove</Button>
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-slate-300 p-4">
+            <div onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={dropped} onPaste={pasted} className={`rounded-lg border border-dashed p-4 transition-colors ${over ? 'border-indigo-500 bg-indigo-50' : 'border-slate-300'}`}>
+              <p className="mb-2 text-12.5 text-slate-600">{over ? 'Drop the picture here' : 'Drag a picture here, paste one (Ctrl+V), or choose one below.'}</p>
               {broken && edit.image_url && <div className="text-12 text-red-600 mb-2">That picture could not be loaded. Use a public JPG or PNG link, or upload one.</div>}
               <div className="flex flex-wrap items-center gap-2">
-                <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
-                <Button icon={Upload} busy={busy === 'up'} disabled={!linked} title={linked ? '' : 'Connect the Google account to upload'} onClick={() => fileRef.current?.click()}>Upload photo</Button>
+                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+                <Button icon={Upload} busy={busy === 'up'} onClick={() => fileRef.current?.click()}>Upload photo</Button>
                 {linked && <Button icon={ImageIcon} onClick={() => setPick(v => !v)}>{pick ? 'Hide profile photos' : 'Profile photos'}</Button>}
-                <input className={`${inputCls} flex-1 min-w-[180px]`} placeholder="or paste a public image link (https://…)" value={broken ? '' : edit.image_url || ''} onChange={e => { setBroken(false); set({ image_url: e.target.value.trim() }); }} />
+                <input className={`${inputCls} flex-1 min-w-[180px]`} placeholder="or paste a public image link (https://…)" value={broken ? '' : edit.image_url || ''} onChange={e => { setBroken(false); set({ image_url: e.target.value.trim() }); }} onBlur={e => { const u = e.target.value.trim(); if (/^https?:\/\//i.test(u)) autoWrite({ image_url: u }); }} />
               </div>
-              {!linked && <p className="text-12 text-slate-400 mt-2">Uploading needs the Google account connected. You can still paste a public image link.</p>}
+              
               {pick && (photos.length === 0 ? <p className="text-12 text-slate-400 mt-3">No photos on the profile yet.</p> : (
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 mt-3">{photos.map(m => <button key={m.id} type="button" onClick={() => { setBroken(false); set({ image_url: m.url }); setPick(false); }} className="aspect-square rounded-md overflow-hidden ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400 cursor-pointer"><img src={m.thumb || m.url} alt="" className="w-full h-full object-cover" loading="lazy" /></button>)}</div>
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 mt-3">{photos.map(m => <button key={m.id} type="button" onClick={() => { setBroken(false); set({ image_url: m.url }); setPick(false); autoWrite({ image_url: m.url }); }} className="aspect-square rounded-md overflow-hidden ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400 cursor-pointer"><img src={m.thumb || m.url} alt="" className="w-full h-full object-cover" loading="lazy" /></button>)}</div>
               ))}
-              <p className="text-11.5 text-slate-400 mt-2">Best: a clear JPG or PNG, 1200 × 900 px or larger, no phone numbers or links on it.</p>
+              <p className="text-11.5 text-slate-400 mt-2">Best: a clear JPG, PNG or WebP, 1200 × 900 px or larger, no phone numbers or links on it.</p>
               <div className="mt-3 pt-3 border-t border-slate-200">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="ai" icon={Sparkles} busy={busy === 'card'} disabled={!edit.body.trim() && !edit.title.trim()} title={edit.body.trim() || edit.title.trim() ? '' : 'Write the post first: the picture is made from its words'} onClick={() => makeCard(card?.style)}>{card ? 'Make it again' : 'Create a picture from this post'}</Button>
@@ -713,8 +720,8 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
                       <div className="text-12 font-semibold text-slate-600">Colours</div>
                       <div className="flex flex-wrap gap-1.5">{card.styles.map(st => <button key={st} type="button" onClick={() => makeCard(st)} aria-pressed={card.style === st} className={`h-8 px-3 rounded-full text-12 capitalize cursor-pointer ring-1 ring-inset ${card.style === st ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{st}</button>)}</div>
                       <div className="text-11.5 text-slate-500">{card.width} × {card.height} px · JPG · {Math.round(card.size / 1024)} KB</div>
-                      <div className="flex gap-2 pt-1"><Button variant="primary" icon={Upload} busy={busy === 'up'} disabled={!linked} title={linked ? '' : 'Connect the Google account to add the picture'} onClick={useCard}>Use this picture</Button><Button onClick={() => setCard(null)}>Discard</Button></div>
-                      {!linked && <p className="text-11.5 text-slate-400">Google needs the picture uploaded to your profile, so the Google account must be connected.</p>}
+                      <div className="flex gap-2 pt-1"><Button variant="primary" icon={Upload} busy={busy === 'up'} onClick={useCard}>Use this picture</Button><Button onClick={() => setCard(null)}>Discard</Button></div>
+                      
                     </div>
                   </div>
                 )}
@@ -729,7 +736,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
             <Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'ai'} onClick={() => compose(false)}>Write with AI</Button>
           </div>
           <input className={inputCls} value={topic} onChange={e => setTopic(e.target.value)} placeholder="Optional: what is this post about? e.g. wedding season lehenga rentals" />
-          {edit.post_type !== 'Update' && <Field label={`Title (required for an ${edit.post_type.toLowerCase()})`}><input className={inputCls} value={edit.title} onChange={e => set({ title: e.target.value.slice(0, 58) })} placeholder={edit.post_type === 'Offer' ? 'e.g. 20% off this weekend' : 'e.g. Open day'} /></Field>}
+          <Field label={edit.post_type === 'Update' ? 'Heading (optional: written for you from the picture, and used on a picture made from the post)' : `Title (required for an ${edit.post_type.toLowerCase()})`}><input className={inputCls} value={edit.title} onChange={e => set({ title: e.target.value.slice(0, 58) })} onBlur={e => { if (e.target.value.trim()) autoWrite({ title: e.target.value.trim() }); }} placeholder={edit.post_type === 'Offer' ? 'e.g. 20% off this weekend' : edit.post_type === 'Event' ? 'e.g. Open day' : 'e.g. Wedding season is here'} /></Field>
           <textarea rows={7} className={areaCls} value={edit.body} onChange={e => set({ body: e.target.value.slice(0, 1400) })} placeholder="Tell customers what is new, what you offer, and what to do next." aria-label="Post description" />
           <p className="text-11.5 text-slate-400">No phone numbers or links in the text: the button below carries the link.</p>
         </section>
@@ -801,11 +808,11 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
       </div>
 
       <aside className="lg:sticky lg:top-0 self-start space-y-2">
-        {!edit.image_url && <div className="text-12 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">This post has no picture yet. Add one, or create one from the post, to save it.</div>}
+        {!edit.image_url && <div className="text-12 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">This post has no picture yet. You can save it as a draft, but add one (or create one from the post) before you post it or schedule it.</div>}
         <div className="text-12 font-semibold uppercase tracking-wide text-slate-400">How it will look on Google</div>
         <div className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2.5 p-3"><BusinessAvatar name={b.name} src={b.logo} size="w-9 h-9" /><div className="min-w-0"><div className="text-13 font-medium text-slate-900 truncate">{b.name}</div><div className="text-11.5 text-slate-500">Just now · {edit.post_type === 'Update' ? 'Update' : edit.post_type}</div></div></div>
-          {img ? <img src={img} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" onError={() => setBroken(true)} /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex flex-col items-center justify-center gap-1 text-slate-400"><ImageIcon size={28} /><span className="text-12">Add a picture</span></div>}
+          {img ? <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" onError={() => setBroken(true)} /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex flex-col items-center justify-center gap-1 text-slate-400"><ImageIcon size={28} /><span className="text-12">Add a picture</span></div>}
           <div className="p-3.5">
             {edit.title && edit.post_type !== 'Update' && <div className="text-14 font-medium text-slate-900 mb-1">{edit.title}</div>}
             {edit.post_type !== 'Update' && (edit.starts_on || edit.ends_on) && <div className="text-12.5 text-slate-500 mb-1.5">{shortDay(edit.starts_on)}{edit.start_time && edit.post_type === 'Event' ? `, ${edit.start_time}` : ''}{edit.ends_on && edit.ends_on !== edit.starts_on ? ` – ${shortDay(edit.ends_on)}` : ''}{edit.end_time && edit.post_type === 'Event' ? `${edit.ends_on && edit.ends_on !== edit.starts_on ? ', ' : ' – '}${edit.end_time}` : ''}</div>}
@@ -904,7 +911,7 @@ function PostsTab({ b, toast }) {
             columns={[
               {
                 id: 'heading', header: 'Heading and text', value: r => r.heading, className: 'px-3 py-2.5 min-w-[280px] max-w-[420px]', thClass: 'px-3 py-2.5',
-                cell: r => <div className="flex gap-3 border-l-4 pl-3 -ml-1" style={{ borderColor: (POST_LOOK[r.status] || POST_LOOK.draft)[0] }}>{r.image && <img src={r.image} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded object-cover shrink-0 bg-slate-100" />}<div className="min-w-0"><div className="text-13 font-semibold text-slate-900 truncate" title={r.heading}>{r.heading}</div><p className="text-12 text-slate-500 line-clamp-2" title={r.text}>{r.text}</p></div></div>
+                cell: r => <div className="flex gap-3 border-l-4 pl-3 -ml-1" style={{ borderColor: (POST_LOOK[r.status] || POST_LOOK.draft)[0] }}>{r.image && <img src={localPic(r.image)} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded object-cover shrink-0 bg-slate-100" />}<div className="min-w-0"><div className="text-13 font-semibold text-slate-900 truncate" title={r.heading}>{r.heading}</div><p className="text-12 text-slate-500 line-clamp-2" title={r.text}>{r.text}</p></div></div>
               },
               { id: 'type', header: 'Type', value: r => r.type, className: 'px-3 py-2.5 whitespace-nowrap', cell: r => <Badge tone={r.type === 'offer' ? 'orange' : r.type === 'event' ? 'violet' : 'blue'}>{r.type}</Badge> },
               {
@@ -944,7 +951,7 @@ function PostsTab({ b, toast }) {
         {review && <ItemCard key={review.id} it={review} bid={b.id} onChanged={async () => { setReview(null); await Promise.all([auto.reload(true), posts.reload(true), live.reload(true)]); }} />}
       </Modal>
       {liveEdit && <LivePostEditor b={b} post={liveEdit} onClose={() => setLiveEdit(null)} onSaved={() => { setLiveEdit(null); toast('Post updated on Google'); live.reload(true); }} />}
-      <Modal open={Boolean(edit)} title="New post" onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || !edit?.image_url || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={!edit?.image_url ? 'Add a picture first' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : 'Save draft'}</Button></>}>
+      <Modal open={Boolean(edit)} title="New post" onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || (edit?.timing !== 'draft' && !edit?.image_url) || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={edit?.timing !== 'draft' && !edit?.image_url ? 'Add a picture to post it or schedule it' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : 'Save draft'}</Button></>}>
         {edit && <PostEditor b={b} edit={edit} setEdit={setEdit} toast={toast} error={error} />}
       </Modal>
       <Modal open={Boolean(reschedule)} title="When should it go live?" onClose={() => setReschedule(null)} width="max-w-sm"
@@ -1010,7 +1017,7 @@ function HoursTab({ b, toast }) {
     toast(pushedMsg(r, 'Hours saved'));
   });
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4 items-start">
       <div className="xl:col-span-2"><StatusCard value={status} onChange={setStatus} /></div>
       <Card title="Opening hours">
         <QuickHoursActions setRows={setRows} />
@@ -1032,7 +1039,7 @@ function HoursTab({ b, toast }) {
         )}
       </Card>
       <div className="xl:col-span-2"><MoreHoursCard value={more} onChange={setMore} /></div>
-      <div className="xl:col-span-2"><ErrorNote>{error}</ErrorNote><Button className="mt-1" variant="primary" icon={Save} busy={busy === 'save'} onClick={save}>Save hours</Button></div>
+      <div className="xl:col-span-2"><ErrorNote>{error}</ErrorNote><div className="sticky bottom-3 z-10 flex items-center gap-3 rounded-xl bg-white/95 p-3 shadow-card ring-1 ring-slate-200 backdrop-blur"><Button variant="primary" icon={Save} busy={busy === 'save'} onClick={save}>Save hours</Button><span className="text-12 text-slate-500">Changes go to Google when you save.</span></div></div>
     </div>
   );
 }

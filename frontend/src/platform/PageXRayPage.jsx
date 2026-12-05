@@ -2,7 +2,7 @@ import React, { createContext, useContext, useCallback, useEffect, useMemo, useR
 import { Link, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Check, X, Plus, Search, Globe, Copy, Download, RefreshCw, ChevronDown, ExternalLink, Loader2, AlertTriangle, ShieldCheck, Lock, FileText, History, Wrench, Share2, Braces, Cpu, Bot, Layers, Columns3, Gauge as GaugeIcon } from 'lucide-react';
-import { SeoShell, Card, Button, Badge, Modal } from './SeoUi';
+import { SeoShell, Card, Button, Badge, Modal, Segmented, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { HistoryPanel, RenderingCard, SiteScan } from './PageXRayHistory';
 import { usePager, Pager, useSorted, SortTh, downloadCsv, downloadFile } from './DataTable';
@@ -12,7 +12,7 @@ import Select from '../components/Select';
 
 const MAX_URLS = 3;
 // The fix tasks of the page on screen (own website only): { 'seo.title': {id, status, severity, how, ...} }, and the project id.
-const FixCtx = createContext({ tasks: {}, bid: null, reason: null });
+const FixCtx = createContext({ tasks: {}, bid: null, reason: null, readOnly: false });
 const FIX_STATUS = {
   todo: ['Pending', 'bg-amber-50 text-amber-800 ring-amber-200'], unverified: ['Not confirmed', 'bg-orange-50 text-orange-800 ring-orange-200'], failed: ['Overdue', 'bg-red-50 text-red-700 ring-red-200'],
   done: ['Done, not checked', 'bg-indigo-50 text-indigo-700 ring-indigo-200'], verified: ['Fixed', 'bg-emerald-50 text-emerald-700 ring-emerald-200'], skipped: ['Skipped', 'bg-slate-100 text-slate-600 ring-slate-200'], blocked: ['Blocked', 'bg-slate-100 text-slate-600 ring-slate-200']
@@ -111,7 +111,8 @@ function RangeMeter({ value, min, max, unit = 'characters' }) {
 }
 
 function FixBox({ t, bad }) {
-  const { reason } = useContext(FixCtx);
+  const { reason, readOnly } = useContext(FixCtx);
+  if (readOnly) return null; // inside the website audit the page only reports: fixes are planned in the Growth plan
   if (!t) return bad && reason === null ? null : null;
   const st = FIX_STATUS[t.status] || FIX_STATUS.todo;
   const fixed = t.status === 'verified';
@@ -137,7 +138,7 @@ function FixBox({ t, bad }) {
 }
 
 function CheckCard2({ label, hint, area, filter, areaKey }) {
-  const { tasks } = useContext(FixCtx);
+  const { tasks, readOnly } = useContext(FixCtx);
   const checks = arr(area?.checks);
   const failed = checks.filter(c => !c.passed), passed = checks.filter(c => c.passed);
   const row = (c, bad) => (
@@ -146,7 +147,7 @@ function CheckCard2({ label, hint, area, filter, areaKey }) {
       <div className="min-w-0 flex-1">
         <div className="text-14 font-medium text-slate-900 leading-snug">{c.label}{c.weight != null && <span className="ml-2 text-11 text-slate-400 font-normal">weight {c.weight}</span>}</div>
         {c.detail && <div className="text-13 text-slate-500 mt-0.5 break-words">{c.detail}</div>}
-        {bad && c.fix && <div className="mt-2 rounded-lg bg-indigo-50 text-indigo-900 text-13 px-3 py-2 leading-snug"><b className="font-semibold">Fix: </b>{c.fix}</div>}
+        {bad && c.fix && !readOnly && <div className="mt-2 rounded-lg bg-indigo-50 text-indigo-900 text-13 px-3 py-2 leading-snug"><b className="font-semibold">Fix: </b>{c.fix}</div>}
         <FixBox t={tasks[`${areaKey}.${c.key}`]} bad={bad} />
       </div>
     </li>
@@ -204,12 +205,13 @@ const Clip = ({ text, lines = 2 }) => (text ? <Tip text={String(text).length > 7
 
 /** The whole check in one window: what it is, what was found, why it counts, the fix, the fix task and its status. */
 function CheckModal({ r, onClose }) {
+  const { readOnly } = useContext(FixCtx);
   const t = r?.task;
   const fixed = t?.status === 'verified';
   const st = t ? (FIX_STATUS[t.status] || FIX_STATUS.todo) : null;
   return (
     <Modal open={Boolean(r)} onClose={onClose} width="max-w-2xl" title={r ? r.label : ''}
-      footer={r && t ? <><Button onClick={onClose}>Close</Button><Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${t.id}`}><Button variant="primary" icon={Wrench}>{fixed ? 'See the fix' : 'Open the fix guide'}</Button></Link></> : <Button onClick={onClose}>Close</Button>}>
+      footer={r && t && !readOnly ? <><Button onClick={onClose}>Close</Button><Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${t.id}`}><Button variant="primary" icon={Wrench}>{fixed ? 'See the fix' : 'Open the fix guide'}</Button></Link></> : <Button onClick={onClose}>Close</Button>}>
       {r && (
         <div className="space-y-4 text-13 text-slate-700">
           <div className="flex flex-wrap items-center gap-2">
@@ -220,14 +222,14 @@ function CheckModal({ r, onClose }) {
             {r.impact > 0 && <span className="rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-12 font-semibold">{r.passed ? `Worth ${r.impact} points of the ${r.area.toUpperCase()} score` : `Fixing it adds about ${r.impact} points to the ${r.area.toUpperCase()} score`}</span>}
           </div>
           <section><h4 className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1">What was found</h4><p className="break-words">{r.detail || 'The check ran and returned no extra detail.'}</p></section>
-          {!r.passed && (
+          {!r.passed && !readOnly && (
             <section><h4 className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1">How to fix it</h4>
               {r.fix && <p className="rounded-lg bg-indigo-50 text-indigo-900 px-3 py-2 leading-snug">{r.fix}</p>}
               {t?.how?.length > 0 && !fixed && <ol className="mt-2 list-decimal pl-5 space-y-1">{t.how.map((h, i) => <li key={i}>{h}</li>)}</ol>}
               {t?.closes_when && !fixed && <p className="mt-2 text-12.5 text-slate-500"><b>Fixed when:</b> {t.closes_when}</p>}
             </section>
           )}
-          <section><h4 className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1">Fix task</h4>
+          {!readOnly && <section><h4 className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1">Fix task</h4>
             {t ? (
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`inline-flex items-center gap-1 rounded-full ring-1 ring-inset px-2.5 py-0.5 text-12 font-semibold ${st[1]}`}>{fixed ? <Check size={12} /> : <AlertTriangle size={12} />}{fixed ? 'Fixed: this scan passes it' : st[0]}</span>
@@ -237,7 +239,7 @@ function CheckModal({ r, onClose }) {
                 {t.last_check && t.status !== 'todo' && <span className="w-full text-12 text-amber-800">Last result: {t.last_check}</span>}
               </div>
             ) : <p className="text-slate-500">{r.passed ? 'Nothing to fix.' : 'No fix task has been created for this check yet. Scan again, or open the Growth Plan.'}</p>}
-          </section>
+          </section>}
         </div>
       )}
     </Modal>
@@ -518,9 +520,7 @@ function Report({ d, onRerun, busy, extra, deep, history, siteScan }) {
     checks: (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3">
-          <div role="tablist" aria-label="Filter checks" className="inline-flex rounded-lg bg-slate-100 p-1">
-            {[['all', 'All'], ['failed', `Failed (${failedTotal})`], ['passed', 'Passed']].map(([id, l]) => <button key={id} type="button" role="tab" aria-selected={filter === id} onClick={() => setFilter(id)} className={`h-8 px-4 rounded-md text-13 font-medium cursor-pointer ${filter === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{l}</button>)}
-          </div>
+          <Segmented size="md" label="Filter checks" value={filter} onChange={setFilter} options={[['all', 'All'], ['failed', `Failed (${failedTotal})`], ['passed', 'Passed']]} />
           <FixSummary failedTotal={failedTotal} />
         </div>
         <ChecksTable d={d} filter={filter} />
@@ -662,19 +662,7 @@ function Report({ d, onRerun, busy, extra, deep, history, siteScan }) {
       {warn}
       <div ref={sentinel} aria-hidden="true" className="h-px -mb-4" />
       <div className={`sticky top-2 z-20 bg-white rounded-xl border border-slate-200 transition-shadow ${stuck ? 'shadow-md' : 'shadow-sm'}`}>
-        <div role="tablist" aria-label="Report sections" onKeyDown={onTabKey} className="flex flex-nowrap overflow-x-auto px-2" style={{ scrollbarWidth: 'none' }}>
-          {NAV.map(([key, label, Icon]) => {
-            const i = info[key]; const on = group === key; return (
-              <button key={key} id={`xray-tab-${key}`} type="button" role="tab" aria-selected={on} aria-controls="xray-panel" tabIndex={on ? 0 : -1} onClick={() => setGroup(key)}
-                className={`shrink-0 h-12 px-4 inline-flex items-center gap-2 text-14 whitespace-nowrap border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${on ? 'border-indigo-600 text-indigo-700 font-semibold' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
-                <span className={`w-2 h-2 rounded-full shrink-0 ${i.dot}`} aria-hidden="true" />
-                <Icon size={15} className="shrink-0 opacity-70" aria-hidden="true" />
-                {label}
-                {i.count != null && <span className={`text-12 font-semibold tabular-nums rounded-full px-1.5 py-0.5 leading-none ${i.red ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{i.count}</span>}
-              </button>
-            );
-          })}
-        </div>
+        <Tabs label="Report sections" className="!mb-0 !border-b-0 px-4" value={group} onChange={setGroup} tabs={NAV.map(([key, label, Icon]) => ({ id: key, label, icon: Icon, dot: info[key].dot, count: info[key].count, tone: info[key].red ? 'red' : undefined }))} />
       </div>
       <div key={group} id="xray-panel" role="tabpanel" aria-labelledby={`xray-tab-${group}`} className="min-w-0">{views[group]}</div>
     </div>
@@ -864,7 +852,7 @@ export function XRay({ b, embedded = false, trigger = null, onBusy = null, onSav
   }, [fixUrl, fixFresh, b.id]);
 
   return (
-    <FixCtx.Provider value={{ tasks: fixes.tasks, reason: fixes.reason, bid: b.id }}>
+    <FixCtx.Provider value={{ tasks: fixes.tasks, reason: fixes.reason, bid: b.id, readOnly: embedded }}>
       <div className="space-y-6 min-w-0 w-full" style={{ contain: 'inline-size' }}>{/* the page never grows wider than the screen because of a long row of tabs or a wide table */}
         {!embedded && <Card>
           <div className="flex flex-wrap gap-2">

@@ -187,6 +187,8 @@ app.include_router(backlink_check_router.router, prefix=settings.api_prefix)
 app.include_router(autopilot_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.overview_router, prefix=settings.api_prefix)
+from .routers import sector_plan as sector_plan_router  # noqa: E402
+app.include_router(sector_plan_router.router, prefix=settings.api_prefix)
 from .routers import page_xray_lighthouse  # noqa: E402
 app.include_router(page_xray_lighthouse.router, prefix=settings.api_prefix)
 from .routers import dev_audit  # noqa: E402

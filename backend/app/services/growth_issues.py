@@ -170,6 +170,26 @@ def _listing_issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
+def _index_counts(db: Session, b: Business) -> tuple[int, int, int]:
+    """(pages in the sitemap, not in Google, blocked) from the Page Indexing results already saved."""
+    from ..models import IndexPage
+    rows = db.execute(select(IndexPage.g_state, IndexPage.tech).where(IndexPage.business_id == b.id, IndexPage.in_sitemap.is_(True))).all()
+    blocked = sum(1 for g, t in rows if g == "blocked" or (t or {}).get("verdict") == "blocked")
+    return len(rows), sum(1 for g, t in rows if g == "not_indexed"), blocked
+
+
+def _indexing_issues(db: Session, b: Business) -> list[dict[str, Any]]:
+    total, missing, blocked = _index_counts(db, b)
+    out: list[dict[str, Any]] = []
+    if blocked:
+        out.append(make("index.blocked", "seo", "Page Indexing", "critical", f"{blocked} page{'s' if blocked != 1 else ''} in the sitemap {'are' if blocked != 1 else 'is'} blocked from Google",
+                        "A blocked page (robots.txt, noindex or an error) can never appear in search.", ["Open Page Indexing and look at the blocked pages and the reason for each.", "Remove the block (robots.txt rule, noindex tag or error), or take the page out of the sitemap if it should stay hidden.", "Press Re-check in Page Indexing."], 30, "/page-indexing", {"type": "index_clean", "what": "blocked"}))
+    if missing:
+        out.append(make("index.missing", "seo", "Page Indexing", "serious" if missing / max(total, 1) >= 0.3 else "warning", f"Get {missing} page{'s' if missing != 1 else ''} into Google ({missing} of {total} not indexed)",
+                        "Pages Google has not indexed cannot rank or bring visitors.", ["Open Page Indexing: each page has its reason and what to do.", "Make thin pages useful, link to them from main pages and keep them in the sitemap.", "Submit them and re-check in a few days."], 45, "/page-indexing", {"type": "index_clean", "what": "not_indexed"}))
+    return out
+
+
 def _ranking_issues(db: Session, b: Business) -> list[dict[str, Any]]:
     from ..routers import seo
     out: list[dict[str, Any]] = []
@@ -216,7 +236,7 @@ def collect(db: Session, b: Business, live: bool = False) -> dict[str, Any]:
     report, why = _homepage_report(db, b, live) if (b.website or "").strip() else (None, "No website on the project")
     url = (report or {}).get("final_url") or (report or {}).get("url") or (b.website or "")
     for name, fn in (("website audits", lambda: _audit_issues(db, b, report)), ("homepage checks", lambda: _xray_issues(report, url)), ("Google profile", lambda: _gbp_issues(db, b)),
-                     ("listings", lambda: _listing_issues(db, b)), ("rankings", lambda: _ranking_issues(db, b)), ("ChatGPT", lambda: _chatgpt_issues(db, b)),
+                     ("listings", lambda: _listing_issues(db, b)), ("rankings", lambda: _ranking_issues(db, b)), ("ChatGPT", lambda: _chatgpt_issues(db, b)), ("page indexing", lambda: _indexing_issues(db, b)),
                      ("keywords, content and backlinks", lambda: growth_content.issues(db, b, report))):
         try:
             issues += fn()
@@ -323,6 +343,11 @@ def verify_rule(db: Session, b: Business, rule: dict[str, Any], ctx: Any, today:
     kind = rule.get("type")
     if kind in growth_content.KINDS:
         return growth_content.verify(db, b, rule, ctx, today)
+    if kind == "index_clean":
+        from .growth_plan import _result
+        total, missing, blocked = _index_counts(db, b)
+        n = blocked if rule.get("what") == "blocked" else missing
+        return _result(n == 0, f"{n} page{'s' if n != 1 else ''} still {'blocked' if rule.get('what') == 'blocked' else 'not in Google'} out of {total} in the sitemap." + ("" if n == 0 else " Not there yet."), None, n)
     if kind == "xray_path":
         rep = ctx.xray(rule["url"])
         v = _walk(rep, rule["path"])
@@ -404,7 +429,7 @@ def fix_mode(key: str) -> str:
 
 SOURCE_LABEL = {"audit:onpage": "Website audit (on-page crawl)", "audit:technical": "Website audit (technical)", "page_xray": "Page X-Ray of the live homepage", "gbp": "Google profile checklist",
                 "listings": "Listing Management (NAP check)", "rankings": "Position Tracking (Google and Maps)", "chatgpt": "Business in ChatGPT checklist", "keywords": "Keyword Management and your content", "competitors": "Competitor research", "backlinks": "Backlink Intelligence (our crawler)",
-                "content": "Blog and content"}
+                "content": "Blog and content", "Page Indexing": "Page Indexing (Google)"}
 
 
 def closes_when(rule: dict[str, Any]) -> str:
@@ -431,6 +456,8 @@ def closes_when(rule: dict[str, Any]) -> str:
         return "The listing is found, and its name and phone match the Google profile (press Check on Listing Management)."
     if k == "ranking":
         return f"The business appears in the Google Maps results for “{rule.get('keyword')}” at the next rank check."
+    if k == "index_clean":
+        return "Page Indexing shows no " + ("blocked" if rule.get("what") == "blocked" else "not-indexed") + " pages in the sitemap after the next re-check."
     if k == "chatgpt_item":
         return "The item is complete in the Business-in-ChatGPT checklist."
     texts = {"kw_count": f"At least {rule.get('min')} keywords are tracked.", "kw_grouped": "Every tracked keyword belongs to a topic group.", "kw_targets": "Every tracked keyword has a target page.",

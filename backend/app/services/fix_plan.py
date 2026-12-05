@@ -99,6 +99,43 @@ def plan(db: Session, b: Business, area: str, listing: dict[str, Any] | None = N
             "note": None if score or area not in SCORED else ("Add the project's website first." if not home else "Scan the homepage to get this score: press “Check my fixes”.")}
 
 
+# The same problem found by two checks (or per page and site-wide) is one fix: kept key -> the keys folded into it.
+SAME = {
+    "fix.site.meta.title_duplicate": ["fix.onpage.duplicate_titles"],
+    "fix.site.meta.h1_missing": ["fix.onpage.h1_count", "fix.xray.one_h1"],
+    "fix.site.meta.title_length": ["fix.onpage.title_length"],
+    "fix.site.meta.alt": ["fix.onpage.missing_alt"],
+    "fix.site.meta.og_image": ["fix.xray.og"],
+    "fix.onpage.missing_meta_description": ["fix.xray.description"],
+    "fix.kw.use.website.digital-marketing-agency": ["fix.kw.use.blog.digital-marketing-agency"],
+}
+
+
+def _merge_same(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fold duplicate findings into one row; the row says which checks found it."""
+    by_key = {i["key"]: i for i in items}
+    drop: set[str] = set()
+    for keep, others in SAME.items():
+        k = by_key.get(keep)
+        found = [by_key[o] for o in others if o in by_key and by_key[o]["area"] == (k or {}).get("area")]
+        if not k and found:  # the kept one is already fixed: promote the first duplicate
+            k, found = found[0], found[1:]
+            keep = k["key"]
+        if not k:
+            continue
+        for o in found:
+            drop.add(o["key"])
+            k.setdefault("also_found_by", [])
+            if o["source"] not in k["also_found_by"] and o["source"] != k["source"]:
+                k["also_found_by"].append(o["source"])
+            k["points"] = max(k.get("points") or 0, o.get("points") or 0)
+            if (ORDER.get(o["severity"], 9)) < ORDER.get(k["severity"], 9):
+                k["severity"] = o["severity"]
+        if found:
+            k["why"] = f"{k['why']} (Also reported as: {'; '.join(o['title'] for o in found)}.)"
+    return [i for i in items if i["key"] not in drop]
+
+
 def overview(db: Session, b: Business) -> dict[str, Any]:
     """Every area on one page: each area's score and counts, and one list of all the changes to make (each tagged with its area)."""
     listing = growth_issues.listing(db, b)
@@ -111,6 +148,7 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
             closed_all.append({**i, "area": key, "area_label": p["label"]})
         areas.append({"key": key, "label": p["label"], "about": p["about"], "scored": p["scored"], "score": p["score"], "history": p["history"], "counts": p["counts"], "open_total": p["open_total"],
                       "closed_total": len(p["closed"]), "potential": p["potential"], "gained": p["gained"]})
+    open_all = _merge_same(open_all)
     order = {k: i for i, k in enumerate(AREAS)}
     open_all.sort(key=lambda i: (ORDER.get(i["severity"], 9), order[i["area"]], -(i["points"] or 0)))
     return {"has_website": bool(_home(b)), "areas": areas, "open": open_all, "closed": closed_all, "open_total": len(open_all),

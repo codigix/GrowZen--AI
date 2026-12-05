@@ -76,6 +76,7 @@ export default function AreaRanks({ b }) {
       <Card title="Measure by area" subtitle="Pick the areas and the keywords. Each keyword is searched on Google Maps as if from the centre of each area, and where you show up is recorded.">
         {!d ? <SkList rows={3} avatar={false} /> : (
           <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <div>
               <div className="text-12 font-semibold text-slate-600 mb-1.5">Areas ({areas.length})</div>
               <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +99,8 @@ export default function AreaRanks({ b }) {
                 <Button size="sm" onClick={() => addMore(more)} disabled={!more.trim()}>Add</Button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            </div>
+            <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
               <Button variant="primary" icon={busy === 'scan' ? Loader2 : Play} disabled={busy === 'scan' || !areas.length || !chosen.length || !d.ready} onClick={measure}>{busy === 'scan' ? 'Measuring…' : `Measure ${areas.length} area${areas.length === 1 ? '' : 's'} × ${chosen.length} keyword${chosen.length === 1 ? '' : 's'}`}</Button>
               <span className="text-12 text-slate-500">{progress || `About ${requests} Google Maps requests. Each measurement is kept, so you can see the change next time.`}</span>
               {!d.ready && <span className="text-12 text-amber-700">Google Maps results are not set up on the server (GOOGLE_PLACES_API_KEY).</span>}
@@ -122,9 +124,11 @@ export default function AreaRanks({ b }) {
           })}
         </div>)}
 
-      {d && areas.length > 0 && keywordsShown.length > 0 && (
+      {d && areas.length > 0 && !(d.cells || []).length && <div className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 p-5 text-center text-13 text-slate-600"><MapPin size={18} className="mx-auto mb-1 text-indigo-500" />Nothing is measured yet. Press <b>Measure</b> above: each keyword is searched on Google Maps from the centre of each area, and the ranks fill a grid here.</div>}
+
+      {d && areas.length > 0 && keywordsShown.length > 0 && (d.cells || []).length > 0 && (
         <Card pad={false} title="Every area, every keyword" subtitle="Position in Google Maps from each area's centre. Green is the top 3, amber 4 to 10, orange 11 to 20, a dash is not in the first 20. Arrows show the change since the measurement before.">
-          <DataTable bare rows={keywordsShown.map(k => ({ keyword: k }))} rowKey={r => r.keyword} pageSize={15} sizes={[15, 30, 60]} exportName={`area-ranks-${b.name}`} label="keywords" searchPlaceholder="Search keywords" minWidth={Math.max(640, 200 + areas.length * 110)} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
+          <DataTable bare rows={keywordsShown.map(k => ({ keyword: k }))} rowKey={r => r.keyword} pageSize={10} sizes={[10, 30, 60]} exportName={`area-ranks-${b.name}`} label="keywords" searchPlaceholder="Search keywords" minWidth={Math.max(640, 200 + areas.length * 110)} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
             columns={[
               { id: 'keyword', header: 'Keyword', value: r => r.keyword, className: 'px-3 py-2 font-medium text-slate-900 min-w-[200px]', cell: r => r.keyword },
               ...areas.map(a => ({

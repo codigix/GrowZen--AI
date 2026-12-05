@@ -6,6 +6,8 @@ import Tip from './Tip';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api } from './seoApi';
 
+// The advanced filter row (toxic markers, attribute, score, anchors, category, authority, link type) is switched off; set to true to bring it back.
+const SHOW_ADVANCED_FILTERS = false;
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const date = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const NEW_DAYS = 30;
@@ -217,7 +219,7 @@ export default function BacklinkWorkTable({ b, rep, markers, toast, links, infoO
         </div>
 
         {[['New', onlyNew, setOnlyNew], ['Target URL error', onlyErr, setOnlyErr]].map(([l, on, set]) => <label key={l} className={`inline-flex h-9 items-center gap-2 rounded-lg px-3 text-13 cursor-pointer ring-1 ring-inset ${on ? 'bg-sky-50 font-semibold text-sky-700 ring-sky-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}><input type="checkbox" className={box} checked={on} onChange={e => set(e.target.checked)} />{l}</label>)}
-        <button type="button" onClick={() => setAdv(v => !v)} aria-expanded={adv} className={`inline-flex h-9 items-center gap-2 rounded-lg px-3 text-13 ring-1 ring-inset cursor-pointer ${adv || advCount ? 'bg-sky-50 text-sky-700 ring-sky-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}><SlidersHorizontal size={14} />Advanced filters<span className={`grid h-4.5 min-w-[18px] place-items-center rounded-full px-1 text-11 font-semibold text-white ${advCount ? 'bg-sky-500' : 'bg-slate-400'}`}>{advCount}</span></button>
+        {SHOW_ADVANCED_FILTERS && <button type="button" onClick={() => setAdv(v => !v)} aria-expanded={adv} className={`inline-flex h-9 items-center gap-2 rounded-lg px-3 text-13 ring-1 ring-inset cursor-pointer ${adv || advCount ? 'bg-sky-50 text-sky-700 ring-sky-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}><SlidersHorizontal size={14} />Advanced filters<span className={`grid h-4.5 min-w-[18px] place-items-center rounded-full px-1 text-11 font-semibold text-white ${advCount ? 'bg-sky-500' : 'bg-slate-400'}`}>{advCount}</span></button>}
         {extraFilters}
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -233,7 +235,7 @@ export default function BacklinkWorkTable({ b, rep, markers, toast, links, infoO
         </div>
       </div>
 
-      {adv && (
+      {SHOW_ADVANCED_FILTERS && adv && (
         <div className="relative rounded-lg bg-white p-4 ring-1 ring-slate-200">
           <button type="button" onClick={() => setAdv(false)} aria-label="Close the filters" className="absolute right-3 top-3 text-sky-600 hover:text-sky-800 cursor-pointer"><X size={14} /></button>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-7 pr-6">

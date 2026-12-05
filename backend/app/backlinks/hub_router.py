@@ -475,6 +475,13 @@ def advice(body: AdviceIn, b: Business = Depends(get_business), db: Session = De
     return playbook.advice(db, b, body.domain, body.refresh)
 
 
+@router.get("/publish-platforms")
+def publish_platforms(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The blogging, article, portfolio, community and newsletter platforms where the business can publish and earn a link, SEO priorities first."""
+    from ..services import blog_platforms
+    return blog_platforms.seo_list(db, b)
+
+
 @router.post("/platforms/suggest")
 def suggest_platforms(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """Websites where this kind of business could earn a link, suggested by AI (not tied to competitors)."""

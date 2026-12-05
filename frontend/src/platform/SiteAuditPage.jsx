@@ -30,7 +30,7 @@ const Pill = ({ state, label, sub }) => (
   </span>
 );
 
-function SiteAudit({ b, openFold }) {
+export function SiteAudit({ b, openFold }) {
   const sa = useSiteAudit(b);
   const [overview, setOverview] = useState(null); // that project's audit Overview replaces the page until closed
   const [trigger, setTrigger] = useState({ n: 0, url: '' });
@@ -113,7 +113,7 @@ function SiteAudit({ b, openFold }) {
         {loading && !sa.running ? <div className="h-24 rounded-xl bg-slate-100 animate-pulse" role="status" aria-busy="true" /> : (
           <>
             <WebsiteSnapshot b={b} sa={sa} tick={xrayTick} />
-            {b.website && <MergedFindings key={`${b.id}-${sa.report?.id || 'none'}-${xrayTick}`} bid={b.id} />}
+            {b.website && <MergedFindings report key={`${b.id}-${sa.report?.id || 'none'}-${xrayTick}`} bid={b.id} />}
             {!sa.report && !sa.running && !busy && <Card><div className="py-6 text-center text-13 text-slate-500"><ScanSearch size={18} className="inline mr-1.5 -mt-0.5" /><ShieldCheck size={18} className="inline mr-1.5 -mt-0.5" />Press <b>Check website</b> to run the audit and Page X-Ray. The scores and what to fix appear here.</div></Card>}
           </>
         )}

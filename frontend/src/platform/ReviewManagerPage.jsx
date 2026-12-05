@@ -5,7 +5,6 @@ import { useSearchParams } from 'react-router-dom';
 import { ReviewsSection } from './GbpWorkspace';
 import { AutopilotPanel } from './AutopilotPanels';
 import { Star, Sparkles, Send, MessageCircle, Mail, Smartphone, Copy, ShieldCheck, Check, Pencil, RefreshCw } from 'lucide-react';
-import ProcessTasks from './ProcessTasks';
 import { SeoShell, Card, Tabs, Stat, Badge, StatusPill, Button, Field, inputCls, areaCls, Meter, ErrorNote, SERIES, useToast, useAction, SkStats, SkList, SkCard } from './SeoUi';
 import { api, useApi, fmtDate } from './seoApi';
 import Select from '../components/Select';
@@ -159,15 +158,15 @@ function Reviews({ b, tab }) {
 
 export default function ReviewManagerPage() {
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (['inbox', 'requests', 'google', 'tasks'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
+  const [tab, setTab] = useState(() => (['inbox', 'requests', 'google'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
   const [toast, toastNode] = useToast();
-  useCrumb({ inbox: 'Review inbox', requests: 'Review requests', google: 'Replies on Google', tasks: 'Tasks' }[tab]);
+  useCrumb({ inbox: 'Review inbox', requests: 'Review requests', google: 'Replies on Google' }[tab]);
   return (
     <SeoShell step="reviews" title="Reviews" subtitle="Reply to every review within 24 hours, ask every customer for one, and see what people talk about">
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'requests', label: 'Review requests' }, { id: 'google', label: 'Replies on Google' }, { id: 'tasks', label: 'Tasks' }]} />
-          {tab === 'tasks' ? <ProcessTasks b={b} areas={['reviews']} /> : tab === 'google' ? <AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel bid={b.id} feature="replies" /><ReviewsSection key={b.id} b={b} toast={toast} /></div></AccessGate> : <AccessGate b={b} kind="gmb"><Reviews key={b.id} b={b} tab={tab} /></AccessGate>}
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'requests', label: 'Review requests' }, { id: 'google', label: 'Replies on Google' }]} />
+          {tab === 'google' ? <AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel bid={b.id} feature="replies" /><ReviewsSection key={b.id} b={b} toast={toast} /></div></AccessGate> : <AccessGate b={b} kind="gmb"><Reviews key={b.id} b={b} tab={tab} /></AccessGate>}
           {toastNode}
         </>
       )}

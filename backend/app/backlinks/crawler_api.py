@@ -11,7 +11,7 @@ from ..auth import current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import Business
-from ..services import crawler_client as cc
+from ..services import crawler_client as cc, provider_cache
 from . import sync
 
 router = APIRouter(prefix="/backlink-intel/crawler", tags=["backlinks"], dependencies=[Depends(current_user)])
@@ -51,11 +51,14 @@ def status() -> dict:
             "sources": [{k: s.get(k) for k in ("name", "enabled", "status", "items_imported", "last_run")} for s in d.get("sources", [])]}
 
 
+GAP_KIND = "crawler_gap"
+GAP_FRESH_DAYS = 0.25  # six hours
+
 biz_router = APIRouter(prefix="/businesses/{business_id}/backlink-intel/crawler", tags=["backlinks"], dependencies=[Depends(current_user)])
 
 
 @biz_router.get("/gap")
-def gap(competitor: str | None = Query(None, max_length=300), limit: int = Query(200, ge=1, le=2000), b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+def gap(competitor: str | None = Query(None, max_length=300), limit: int = Query(200, ge=1, le=2000), refresh: bool = Query(False), b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """Competitor backlink gap from our crawler for this business: who links the competitors but not the business. `competitor` (a domain) narrows it to
     one competitor; without it all of the business's competitors are included. Also returns the competitors to choose from."""
     domain = sync._domain_of(b.website)
@@ -66,6 +69,11 @@ def gap(competitor: str | None = Query(None, max_length=300), limit: int = Query
             competitor = cc.normalize_domain(competitor)
         except ValueError:
             raise HTTPException(422, f"Not a valid domain: {competitor!r}") from None
+    key = f"{domain}|{competitor or ''}|{limit}"
+    if not refresh:  # the crawler is a separate service and its gap report is slow: keep the last answer for a while (Refresh asks for a new one)
+        kept = provider_cache.get(GAP_KIND, key, GAP_FRESH_DAYS)
+        if kept is not None:
+            return {**kept, "cached": True}
     g_all = None
     try:
         listed = cc.business_competitors(domain).get("competitors", [])
@@ -83,4 +91,9 @@ def gap(competitor: str | None = Query(None, max_length=300), limit: int = Query
     if not choices:
         return {"business_domain": domain, "competitors_available": [], "selected": None, "gap": None}
     g = _guard(cc.backlink_gap, domain, competitor, limit)
-    return {"business_domain": domain, "competitors_available": choices, "selected": competitor, "gap": g}
+    out = {"business_domain": domain, "competitors_available": choices, "selected": competitor, "gap": g}
+    try:
+        provider_cache.put(GAP_KIND, key, out)
+    except Exception:  # noqa: BLE001 - failing to keep the answer must never fail the page
+        pass
+    return out

@@ -1,11 +1,11 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Search, Smartphone, Monitor, Download, CheckCircle2, XCircle, CircleDashed, History, ArrowUp, ArrowDown, Loader2, Globe, Gauge,
   FileText, Layers, X, ShieldCheck, RotateCw, ListChecks, ExternalLink, Accessibility, BadgeCheck, Sparkles, Clock, ArrowRight
 } from 'lucide-react';
-import { Card, Button, Badge, ScoreRing, Tabs, inputCls, ErrorNote, useToast, useAction, SkList, LoadMore } from './SeoUi';
+import { Card, Button, Badge, ScoreRing, Tabs, inputCls, ErrorNote, useToast, useAction, SkList, LoadMore, Segmented } from './SeoUi';
 import { api, useApi, usePaged, usePoll, fmtDateTime } from './seoApi';
-import Improvements from './OnPageImprovements';
 import NewAuditModal from './NewAuditModal';
 import { PagesCard } from './SitePages';
 import { pathOnly as pathOf, hostOf, LEVEL_ORDER, SEVERITY_TONE as TONE } from './siteUtils';
@@ -51,7 +51,7 @@ function TechStack({ url }) {
 const WeeklyTasks = lazy(() => import('./WorkPlanPage').then(m => ({ default: m.ThisWeek }))); // loaded only when the tab opens
 const SiteResearch = lazy(() => import('./WorkPlanPage').then(m => ({ default: m.Research })));
 const SITE_AREAS = ['technical', 'metadata', 'content', 'seo'];
-import { AuditSummary, PageRewrites } from './AuditAI';
+import { AuditSummary } from './AuditAI';
 import Select from '../components/Select';
 import { downloadCsv } from './DataTable';
 
@@ -681,12 +681,33 @@ export function AuditStep({ sa, business, onOpenReport }) {
 }
 
 /** Step 2: the report for the scan: summary, ranked improvements, Google checks, vitals, foundations, pages. */
+/** What the audit found, as a report only: how serious, what it is, where. The changes to make are planned and tracked in the Growth plan. */
+function Findings({ issues, business }) {
+  const [lv, setLv] = useState('all');
+  const list = issues.filter(i => lv === 'all' || i.level === lv);
+  const n = (l) => issues.filter(i => i.level === l).length;
+  const pill = (on) => `h-7 px-2.5 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
+  return (
+    <Card title="Findings" subtitle="What this audit found on the site. It only reports: the changes to make are planned and tracked in the Growth plan."
+      action={business ? <Link to="/plan/seo" className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-12.5 font-semibold text-white hover:bg-slate-700">Fix these in the Growth plan<ArrowRight size={13} /></Link> : null}>
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        <button type="button" className={pill(lv === 'all')} onClick={() => setLv('all')}>All {issues.length}</button>
+        {LEVELS.filter(l => n(l) > 0).map(l => <button key={l} type="button" className={pill(lv === l)} onClick={() => setLv(l)}>{l[0].toUpperCase() + l.slice(1)} {n(l)}</button>)}
+      </div>
+      {list.length === 0 ? <p className="py-6 text-center text-13 text-emerald-700">Nothing found at this level.</p> : (
+        <ul className="divide-y divide-slate-100">{list.map((i, k) => (
+          <li key={k} className="flex items-start gap-3 py-2.5">
+            <span className={`mt-0.5 shrink-0 text-10.5 font-bold px-1.5 py-0.5 rounded ring-1 ring-inset ${TONE[i.level] || TONE.info}`}>{i.level}</span>
+            <div className="min-w-0 flex-1"><div className="text-13.5 font-semibold text-slate-900">{i.title}</div>{(i.detail || i.description) && <div className="text-12.5 text-slate-600 mt-0.5">{i.detail || i.description}</div>}</div>
+          </li>))}</ul>)}
+    </Card>
+  );
+}
+
 export function ReportStep({ sa, business, onNext }) {
   const [toast, toastNode] = useToast();
   const [tab, setTab] = useState('fixes'); // fixes | pages | speed | google
-  const [planning, setPlanning] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(''); // the text shown on the download button while the report is built
-  const [tasksKey, setTasksKey] = useState(0);
   const a = sa.report;
   const byDevice = a?.result?.pagespeed_devices;
   const devicesAvailable = byDevice ? Object.keys(byDevice).filter(d => byDevice[d]) : [];
@@ -716,16 +737,6 @@ export function ReportStep({ sa, business, onNext }) {
 
   if (!a) return <Card><div className="py-12 text-center text-13 text-slate-500">{sa.running ? 'The audit is still running. The report opens here when it finishes.' : 'Run an audit first to get the report.'}</div></Card>;
   if (a.status === 'failed') return <Card><ErrorNote>The audit failed: {a.error || 'the site could not be reached.'}</ErrorNote></Card>;
-
-  const createTasks = async () => {
-    setPlanning(true);
-    try {
-      const r = await api(`/businesses/${business.id}/workplan/generate`, { method: 'POST' });
-      toast(`Weekly tasks ready: ${r.added} new, ${r.carried} carried over.`);
-      setTasksKey(k => k + 1);
-      showTab('tasks');
-    } catch (e) { toast(e.message || 'Could not create the tasks'); } finally { setPlanning(false); }
-  };
 
   const downloadPdf = async () => {
     setPdfBusy('Preparing the report…');
@@ -773,19 +784,11 @@ export function ReportStep({ sa, business, onNext }) {
           </div>
           <div className="flex items-center gap-2">
             {devicesAvailable.length > 1 && (
-              <div className="flex gap-0.5 p-0.5 bg-slate-100 rounded-lg" role="tablist" aria-label="Lighthouse device">
-                {DEVICE_TABS.map(([d, I, l]) => (
-                  <button key={d} type="button" role="tab" aria-selected={device === d} disabled={!byDevice[d]} onClick={() => setDevice(d)}
-                    className={`h-8 px-3 flex items-center gap-1.5 text-12 font-semibold rounded-md cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${device === d ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}>
-                    <I size={13} /> {l}
-                  </button>
-                ))}
-              </div>
+              <Segmented label="Lighthouse device" value={device} onChange={setDevice} options={DEVICE_TABS.map(([d, I, l]) => ({ id: d, label: l, icon: I, disabled: !byDevice[d] }))} />
             )}
             {business?.id && <DevLinkButton business={business} toast={toast} />}
-            {business && <Button size="sm" icon={ListChecks} busy={planning} onClick={createTasks}>Create weekly tasks</Button>}
             <Button size="sm" icon={Download} busy={Boolean(pdfBusy)} disabled={Boolean(pdfBusy)} onClick={downloadPdf} title="A report with each issue explained, where to change it, the target, and screenshots of your own pages">{pdfBusy || "PDF report"}</Button>
-            <Button size="sm" icon={Download} onClick={() => downloadCsv(`seo-audit-issues-${hostOf(a.target)}`, ['Severity', 'Issue', 'How to fix'], issues.map(i => [i.level, i.title, i.fix || '']))} disabled={!issues.length}>Issues CSV</Button>
+            <Button size="sm" icon={Download} onClick={() => downloadCsv(`seo-audit-issues-${hostOf(a.target)}`, ['Severity', 'Issue'], issues.map(i => [i.level, i.title]))} disabled={!issues.length}>Issues CSV</Button>
             <Button size="sm" variant="primary" icon={RotateCw} busy={sa.busy === 'start' || sa.running} onClick={rerun}>Re-check</Button>
           </div>
         </div>
@@ -820,24 +823,22 @@ export function ReportStep({ sa, business, onNext }) {
           <CategoryScores categories={a.result?.categories} pages={pages.length} />
           <div id="report-tabs" className="scroll-mt-24">
             <Tabs value={tab} onChange={setTab} tabs={[
-              { id: 'fixes', label: 'Fixes', count: issues.length },
-              { id: 'tasks', label: 'Weekly tasks' },
+              { id: 'fixes', label: 'Findings', count: issues.length },
               { id: 'research', label: 'Website R&D' },
               { id: 'pages', label: 'Pages', count: pages.length },
               { id: 'speed', label: 'Speed', count: (ps?.speed_problems || []).length },
               { id: 'google', label: 'Google checks', count: (ps?.seo_checks || []).filter(c => c.status === 'fail').length }
             ]} />
           </div>
-          {tab === 'tasks' && (business ? <Suspense fallback={<SkList rows={4} />}><WeeklyTasks key={`${business.id}-${tasksKey}`} b={business} areas={SITE_AREAS} /></Suspense> : <Card><div className="py-8 text-center text-13 text-slate-500">Weekly tasks are kept for saved projects. Add this website as a project first.</div></Card>)}
           {tab === 'research' && (business ? <Suspense fallback={<SkList rows={4} />}><SiteResearch key={business.id} b={business} /></Suspense> : null)}
-          {tab === 'fixes' && <Improvements issues={issues} pages={pages} business={subject} score={crawl?.score} technical={ps} onRecheck={rerun} rechecking={sa.busy === 'start' || sa.running} />}
-          {tab === 'pages' && (pages.length ? <><PageRewrites pages={pages} subject={subject} /><PagesCard pages={pages} siteIssues={issues} /></> : <Card><div className="py-8 text-center text-13 text-slate-500">No pages were crawled in this audit.</div></Card>)}
+          {tab === 'fixes' && <Findings issues={issues} business={business} />}
+          {tab === 'pages' && (pages.length ? <PagesCard pages={pages} siteIssues={issues} /> : <Card><div className="py-8 text-center text-13 text-slate-500">No pages were crawled in this audit.</div></Card>)}
           {tab === 'speed' && (ps ? <><Vitals ps={ps} /><SpeedProblems problems={ps.speed_problems} /></> : <Card><div className="py-8 text-center text-13 text-slate-500">Google Lighthouse didn't finish for this audit, so there are no speed results. Re-run the audit.</div></Card>)}
           {tab === 'google' && <>{ps && <LighthouseChecks checks={ps.seo_checks || []} />}<LighthouseDetails auditId={ps?.lighthouse_audit_id} target={normalise(a.target)} pages={pages} strategy={ps?.strategy || 'mobile'} fallbackReason={ps?.fallback_reason} /></>}
         </div>
         <aside className="space-y-5 min-w-0 xl:sticky xl:top-24">
           {crawl && <Foundations crawl={crawl} />}
-          <Card title="Next" subtitle="After the fixes">
+          <Card title="Next" subtitle="After the audit">
             <div className="space-y-2">
               <Button className="w-full" variant="primary" icon={ArrowRight} onClick={() => onNext('schema')}>Structured data (schema)</Button>
             </div>

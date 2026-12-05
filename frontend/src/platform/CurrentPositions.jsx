@@ -97,7 +97,7 @@ export default function CurrentPositions({ b, onChecked }) {
   }, [d, q, sort, bucket]);
 
   const { sorted, sort: colSort, onSort } = useSorted(rows, colValue);
-  const pager = usePager(sorted, { size: 25, resetKey: `${q}|${sort}|${bucket}` });
+  const pager = usePager(sorted, { size: 10, resetKey: `${q}|${sort}|${bucket}` });
   const noKey = d && !d.rank_ready;
   const check_btn = <Button variant="primary" icon={RefreshCw} busy={busy === 'check'} disabled={noKey || !d?.summary.keywords} onClick={check}
     title={noKey ? 'Link the Google account that owns this site (Search Console) first' : !d?.summary.keywords ? 'Add tracked keywords first' : 'Reads each keyword\'s average position from Google Search Console (last 28 days) and its place in Google Maps'}>Check positions now</Button>;
@@ -154,9 +154,9 @@ export default function CurrentPositions({ b, onChecked }) {
                   sorted.map(r => { const o = r.organic || {}; return [r.keyword, r.checked ? 'Yes' : 'No', r.checked ? (o.page ?? '') : '', r.checked && o.found ? (o.average_position ?? o.position ?? '') : '', r.checked ? (o.impressions ?? '') : '', r.checked ? (o.clicks ?? '') : '', r.maps?.found ? r.maps.position : '', r.maps?.in_pack ? 'Yes' : 'No', r.checked ? (o.change_vs_previous ?? '') : '', o.url || '', r.who_is_first?.maps || '']; }))} />
               </div>
 
-              <div className="overflow-auto max-h-[680px] rounded ring-1 ring-inset ring-slate-100">
+              <div className="overflow-x-auto rounded ring-1 ring-inset ring-slate-100">
                 <table className="w-full text-13">
-                  <thead className="sticky top-0 bg-slate-50 text-11.5 text-slate-500">
+                  <thead className="bg-slate-50 text-11.5 text-slate-500">
                     <tr><SortTh id="keyword" sort={colSort} onSort={onSort} className="px-4 py-2.5 whitespace-nowrap">Keyword</SortTh><SortTh id="page" sort={colSort} onSort={onSort} className="px-4 py-2.5 whitespace-nowrap">Google page</SortTh><SortTh id="position" sort={colSort} onSort={onSort} right className="px-4 py-2.5 whitespace-nowrap">Position</SortTh><SortTh id="maps" sort={colSort} onSort={onSort} className="px-4 py-2.5 whitespace-nowrap">Maps / local pack</SortTh><SortTh id="change" sort={colSort} onSort={onSort} right first="desc" className="px-4 py-2.5 whitespace-nowrap">Change</SortTh><SortTh id="url" sort={colSort} onSort={onSort} className="px-4 py-2.5 whitespace-nowrap">Ranking page</SortTh><SortTh id="leader" sort={colSort} onSort={onSort} className="px-4 py-2.5 whitespace-nowrap">Maps leader</SortTh></tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

@@ -17,7 +17,7 @@ function PlatformToggle({ d, on, set }) {
   return <label className="inline-flex items-center gap-1.5 text-12.5 text-slate-600 cursor-pointer"><input type="checkbox" checked={on} onChange={e => set(e.target.checked)} />Include directories &amp; social sites ({d.platform_total})</label>;
 }
 const withPlatforms = (d, on) => (on ? [...(d.competitors_all || []), ...(d.platforms || []).map(p => ({ ...p, platform: true }))] : (d.competitors_all || []));
-const TC = 'px-4 py-2.5 whitespace-nowrap';
+const TC = 'px-2.5 py-2.5 whitespace-nowrap';
 const numOf = (v) => (v == null || v === '' ? null : Number(v));
 const statusRank = (x, ranked) => (x.competing ? 0 : ranked ? 1 : 2);
 const pageValue = (p, k) => ({ page: p.url, status: statusRank(p, p.ranking), affected: numOf(p.affected), pos: numOf(p.avg_position), diff: numOf(p.avg_position_change), traffic: numOf(p.traffic), tdiff: numOf(p.traffic_change), volume: numOf(p.volume) })[k];
@@ -54,27 +54,22 @@ export function Distribution({ d }) {
             </tr>))}</tbody>
         </table>
       </Card>
-      {[[3, 'top3'], [10, 'top10'], [20, 'top20']].map(([n, key]) => {
-        const rows = [...list].sort((a, b) => b[key].count - a[key].count);
-        const max = Math.max(1, ...rows.map(c => c[key].count));
-        return (
-          <Card key={key} title={`Rankings in TOP ${n}`} subtitle={`Keywords where the domain is in Google's first ${n} results`} pad={false}>
-            <table className="w-full text-13">
-              <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><Th>Domain</Th><Th c="text-right"># keywords in top {n}</Th><Th> </Th><Th c="text-right">Diff</Th><Th c="text-right">New</Th><Th c="text-right">Improved</Th><Th c="text-right">Lost</Th><Th c="text-right">Declined</Th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{rows.map(c => (
-                <tr key={c.domain} className={c.you ? 'bg-indigo-50/40' : ''}>
-                  <td className="px-4 py-2.5">{link(c)}</td>
-                  <td className="px-4 py-2.5  tabular-nums font-semibold">{c[key].count}</td><td className="px-2"><Bar v={c[key].count} max={max} color="#f59e0b" /></td>
-                  <td className="px-4 py-2.5 text-right">{num(c[key].diff)}</td>
-                  <td className="px-4 py-2.5  tabular-nums">{c[key].new ?? Dash}</td>
-                  <td className="px-4 py-2.5  tabular-nums">{c.improved ?? Dash}</td>
-                  <td className="px-4 py-2.5  tabular-nums">{c[key].lost ?? Dash}</td>
-                  <td className="px-4 py-2.5  tabular-nums">{c.declined ?? Dash}</td>
-                </tr>))}</tbody>
-            </table>
-          </Card>
-        );
-      })}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {[[3, 'top3', '#10b981'], [10, 'top10', '#6366f1'], [20, 'top20', '#f59e0b']].map(([n, key, color]) => {
+          const rows = [...list].sort((a, b) => b[key].count - a[key].count);
+          const max = Math.max(1, ...rows.map(c => c[key].count));
+          return (
+            <Card key={key} title={`In the top ${n}`} subtitle={`Keywords in Google's first ${n} results`} pad={false}>
+              <ul className="divide-y divide-slate-100">{rows.map(c => (
+                <li key={c.domain} className={`px-4 py-3 ${c.you ? 'bg-indigo-50/40' : ''}`}>
+                  <div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate text-13 font-medium text-slate-800">{c.domain}{c.you && <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-11 text-slate-500">You</span>}</span><span className="flex items-center gap-1.5 text-18 font-bold tabular-nums text-slate-900">{c[key].count}{c[key].diff != null && <Chg v={c[key].diff} better="up" d={0} />}</span></div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${Math.max(c[key].count ? 4 : 0, (c[key].count / max) * 100)}%`, background: color }} /></div>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 text-11.5 text-slate-500"><span>New <b className="text-slate-700">{c[key].new ?? '—'}</b></span><span>Lost <b className="text-slate-700">{c[key].lost ?? '—'}</b></span><span>Improved <b className="text-slate-700">{c.improved ?? '—'}</b></span><span>Declined <b className="text-slate-700">{c.declined ?? '—'}</b></span></div>
+                </li>))}</ul>
+            </Card>
+          );
+        })}
+      </div>
       {mine?.not_ranking && <p className="text-12.5 text-amber-700 bg-amber-50 rounded px-3 py-2">{d.domain} is not in Google's top 20 for any of the {d.tracked} tracked keyword{d.tracked !== 1 ? 's' : ''} yet, so its figures are 0. The Page positions tab lists what to change to get ranking.</p>}
       {!d.comparable && <p className="text-11.5 text-slate-400">New, Improved, Lost and Declined appear after a second position check.</p>}
     </div>
@@ -172,28 +167,28 @@ export function Cannibalization({ d, b }) {
   const ps = useSorted(pageRows, pageValue);
   const ks = useSorted(kwRows, kwValue);
   const list = view === 'pages' ? ps.sorted : ks.sorted;
-  const pg = usePager(list, { size: 25, resetKey: `${view}|${only}|${kq}|${uq}` });
+  const pg = usePager(list, { size: 10, resetKey: `${view}|${only}|${kq}|${uq}` });
   const slice = pg.rows;
   const gauge = [{ v: c.health, c: col }, { v: 100 - c.health, c: '#e2e8f0' }];
   const series = c.series.filter(x => x.health != null).map(x => ({ date: x.date.slice(5), health: x.health, affected: x.affected }));
   const caret = (key) => <button type="button" onClick={() => toggle(key)} aria-label="Show details" className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"><ChevronRight size={14} className={`transition-transform ${open.has(key) ? 'rotate-90' : ''}`} /></button>;
   return (
     <div className="space-y-4">
-      <Card title="Cannibalization health">
-        <div className="flex flex-wrap gap-8 pb-4 mb-4 border-b border-slate-100">
-          <div><div className="text-13 text-slate-600">Affected keywords</div><div className="text-26 font-bold tabular-nums text-slate-900">{c.affected} <span className="text-14 text-slate-400 font-normal">/ {c.keywords}</span></div></div>
-          <div className="border-l border-slate-200 pl-8"><div className="text-13 text-slate-600">Cannibal pages</div><div className="text-26 font-bold tabular-nums text-slate-900">{c.pages} <span className="text-14 text-slate-400 font-normal">/ {c.pages_total}</span></div></div>
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6 items-center">
-          <div><div className="relative h-36">
+      <Card title="Cannibalization health" subtitle="Two of your pages competing for the same keyword split the clicks. 100% means none do.">
+        <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-[200px_170px_1fr]">
+          <div><div className="relative h-24">
             <ResponsiveContainer width="100%" height="100%">
-              <PieChart><Pie data={gauge} dataKey="v" startAngle={180} endAngle={0} cy="85%" innerRadius="68%" outerRadius="100%" stroke="none" isAnimationActive={false}>{gauge.map((x, i) => <Cell key={i} fill={x.c} />)}</Pie></PieChart>
+              <PieChart><Pie data={gauge} dataKey="v" startAngle={180} endAngle={0} cy="92%" innerRadius="68%" outerRadius="100%" stroke="none" isAnimationActive={false}>{gauge.map((x, i) => <Cell key={i} fill={x.c} />)}</Pie></PieChart>
             </ResponsiveContainer>
-            <div className="absolute inset-x-0 bottom-1 text-center leading-none"><span className="text-24 font-bold tabular-nums" style={{ color: col }}>{c.health}%</span></div>
+            <div className="absolute inset-x-0 bottom-0 text-center leading-none"><span className="text-24 font-bold tabular-nums" style={{ color: col }}>{c.health}%</span></div>
           </div>
             <div className="mt-1 text-center text-12 text-slate-500">{c.rate} rate{c.health_change != null && <span className="ml-1.5 font-semibold"><Chg v={c.health_change} d={0} unit="%" /></span>}</div></div>
+          <div className="space-y-2">
+            <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-12 text-slate-500">Affected keywords</div><div className="text-20 font-bold tabular-nums text-slate-900">{c.affected} <span className="text-13 font-normal text-slate-400">of {c.keywords}</span></div></div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-12 text-slate-500">Cannibal pages</div><div className="text-20 font-bold tabular-nums text-slate-900">{c.pages} <span className="text-13 font-normal text-slate-400">of {c.pages_total}</span></div></div>
+          </div>
           {series.length > 1 ? (
-            <div className="h-44">
+            <div className="h-36">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={series} margin={{ top: 8, right: 12, left: -10, bottom: 0 }}>
                   <defs><linearGradient id="cn-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6658dd" stopOpacity={0.25} /><stop offset="100%" stopColor="#6658dd" stopOpacity={0.03} /></linearGradient></defs>
@@ -205,7 +200,7 @@ export function Cannibalization({ d, b }) {
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-          ) : <div className="text-13 text-slate-500">The health line draws after the second position check.</div>}
+          ) : <div className="rounded-lg border border-dashed border-slate-200 p-4 text-13 text-slate-500">The health line draws after the second position check.</div>}
         </div>
       </Card>
 
@@ -218,21 +213,21 @@ export function Cannibalization({ d, b }) {
           <label className="ml-4 inline-flex items-center gap-1.5 text-12.5 text-slate-600 cursor-pointer align-middle"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Competing only ({c.page_rows?.length || 0} pages)</label></div>
         {slice.length ? (view === 'pages' ? (
           <div className="overflow-x-auto">
-            <table className="w-full text-13 min-w-[960px]">
+            <table className="w-full text-13 min-w-[800px]">
               <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><Th> </Th><SortTh id="page" sort={ps.sort} onSort={ps.onSort} className={TC}>Page</SortTh><SortTh id="status" sort={ps.sort} onSort={ps.onSort} className={TC}>Status</SortTh><SortTh id="affected" sort={ps.sort} onSort={ps.onSort} right first="desc" className={TC}>Affected keywords</SortTh><SortTh id="pos" sort={ps.sort} onSort={ps.onSort} right className={TC}>Avg. pos.</SortTh><SortTh id="diff" sort={ps.sort} onSort={ps.onSort} right className={TC}>Diff</SortTh><SortTh id="traffic" sort={ps.sort} onSort={ps.onSort} right first="desc" className={TC}>Total est. traffic</SortTh><SortTh id="tdiff" sort={ps.sort} onSort={ps.onSort} right first="desc" className={TC}>Diff</SortTh><SortTh id="volume" sort={ps.sort} onSort={ps.onSort} right first="desc" className={TC}>Total volume</SortTh><Th c="text-right">Actions</Th></tr></thead>
               <tbody className="divide-y divide-slate-100">{slice.map(p => (
                 <React.Fragment key={p.url}>
                   <tr className="hover:bg-slate-50">
                     <td className="pl-3 w-8">{caret(p.url)}</td>
-                    <td className="px-4 py-2.5"><Url u={p.url} /></td>
-                    <td className="px-4 py-2.5">{p.competing ? <Badge tone="amber">Competing</Badge> : p.ranking ? <Badge tone="green">OK</Badge> : <Badge>Not ranking</Badge>}</td>
-                    <td className="px-4 py-2.5  tabular-nums font-semibold">{p.affected}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{p.avg_position ?? Dash}</td>
-                    <td className="px-4 py-2.5 text-right"><Chg v={p.avg_position_change} better="down" d={1} />{p.avg_position_change == null && Dash}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{d.has_volume ? p.traffic : Dash}</td>
-                    <td className="px-4 py-2.5 text-right">{d.has_volume && p.traffic_change != null ? <Chg v={p.traffic_change} /> : Dash}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{p.volume != null ? fmt(p.volume) : Dash}</td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><OpenAct url={p.url} tip="Open: show this page in a new tab." /></td>
+                    <td className="px-2.5 py-2.5"><Url u={p.url} /></td>
+                    <td className="px-2.5 py-2.5">{p.competing ? <Badge tone="amber">Competing</Badge> : p.ranking ? <Badge tone="green">OK</Badge> : <Badge>Not ranking</Badge>}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums font-semibold">{p.affected}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{p.avg_position ?? Dash}</td>
+                    <td className="px-2.5 py-2.5 text-right"><Chg v={p.avg_position_change} better="down" d={1} />{p.avg_position_change == null && Dash}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{d.has_volume ? p.traffic : Dash}</td>
+                    <td className="px-2.5 py-2.5 text-right">{d.has_volume && p.traffic_change != null ? <Chg v={p.traffic_change} /> : Dash}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{p.volume != null ? fmt(p.volume) : Dash}</td>
+                    <td className="px-2.5 py-2.5 text-right whitespace-nowrap pr-3"><OpenAct url={p.url} tip="Open: show this page in a new tab." /></td>
                   </tr>
                   {open.has(p.url) && (
                     <tr className="bg-slate-50/60"><td /><td colSpan={9} className="px-4 py-3">
@@ -255,18 +250,18 @@ export function Cannibalization({ d, b }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-13 min-w-[760px]">
+            <table className="w-full text-13 min-w-[640px]">
               <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><Th> </Th><SortTh id="keyword" sort={ks.sort} onSort={ks.onSort} className={TC}>Keyword</SortTh><SortTh id="status" sort={ks.sort} onSort={ks.onSort} className={TC}>Status</SortTh><SortTh id="best" sort={ks.sort} onSort={ks.onSort} right className={TC}>Best pos.</SortTh><SortTh id="pages" sort={ks.sort} onSort={ks.onSort} right first="desc" className={TC}>Pages in results</SortTh><SortTh id="volume" sort={ks.sort} onSort={ks.onSort} right first="desc" className={TC}>Volume</SortTh><Th c="text-right">Actions</Th></tr></thead>
               <tbody className="divide-y divide-slate-100">{slice.map(r => (
                 <React.Fragment key={r.keyword}>
                   <tr className="hover:bg-slate-50">
                     <td className="pl-3 w-8">{caret(r.keyword)}</td>
-                    <td className="px-4 py-2.5 font-medium text-indigo-700">{r.keyword}</td>
-                    <td className="px-4 py-2.5">{r.competing ? <Badge tone="amber">Competing</Badge> : r.rank ? <Badge tone="green">OK</Badge> : <Badge>Not ranking</Badge>}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{r.rank ?? Dash}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{r.pages.length}</td>
-                    <td className="px-4 py-2.5  tabular-nums">{r.volume != null ? fmt(r.volume) : Dash}</td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><KeywordActs keyword={r.keyword} /></td>
+                    <td className="px-2.5 py-2.5 font-medium text-indigo-700">{r.keyword}</td>
+                    <td className="px-2.5 py-2.5">{r.competing ? <Badge tone="amber">Competing</Badge> : r.rank ? <Badge tone="green">OK</Badge> : <Badge>Not ranking</Badge>}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{r.rank ?? Dash}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{r.pages.length}</td>
+                    <td className="px-2.5 py-2.5  tabular-nums">{r.volume != null ? fmt(r.volume) : Dash}</td>
+                    <td className="px-2.5 py-2.5 text-right whitespace-nowrap"><KeywordActs keyword={r.keyword} /></td>
                   </tr>
                   {open.has(r.keyword) && (
                     <tr className="bg-slate-50/60"><td /><td colSpan={6} className="px-4 py-3">

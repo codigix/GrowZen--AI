@@ -137,17 +137,16 @@ export function PagesCard({ pages, siteIssues }) {
                             ))}
                           </div>
                           <div className="lg:col-span-2">
-                            <div className="text-12 font-semibold   text-slate-500 mb-1.5">What to fix on this page</div>
+                            <div className="text-12 font-semibold   text-slate-500 mb-1.5">Found on this page</div>
                             {r.issues.length ? (
                               <ul className="space-y-2">
                                 {[...r.issues].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]).map((i, n) => (
                                   <li key={n} className="rounded-lg bg-white ring-1 ring-inset ring-slate-200 px-3 py-2">
                                     <div className="flex items-center gap-2"><span className={`text-10 font-bold  px-1.5 py-0.5 rounded ring-1 ring-inset ${SEVERITY_TONE[i.level]}`}>{i.level}</span><span className="text-12 font-medium text-slate-900">{i.title}</span></div>
-                                    <div className="text-12 text-slate-500 mt-1">{i.fix}</div>
                                   </li>
                                 ))}
                               </ul>
-                            ) : <div className="text-12 text-emerald-700 flex items-center gap-1.5"><CheckCircle2 size={14} /> Nothing to fix on this page.</div>}
+                            ) : <div className="text-12 text-emerald-700 flex items-center gap-1.5"><CheckCircle2 size={14} /> Nothing found on this page.</div>}
                             <a href={r.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="mt-3 inline-flex items-center gap-1 text-12 font-medium text-indigo-700 hover:underline">Open page <ExternalLink size={12} /></a>
                           </div>
                         </div>

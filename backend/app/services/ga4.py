@@ -248,6 +248,10 @@ def report(ga: Ga4, prop: str, days: int = 28) -> dict[str, Any]:
         "key_events_platform": lambda: ga.run(prop, _body(start, end, ["keyEvents"], ["platform"], 10, "keyEvents")),
         "devices": lambda: ga.run(prop, _body(start, end, ["activeUsers", "sessions"], ["deviceCategory"], 10, "sessions")),
         "sources": lambda: ga.run(prop, _body(start, end, ["sessions", "activeUsers"], ["sessionSourceMedium"], 250, "sessions")),
+        "age": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["userAgeBracket"], 10, "activeUsers")),
+        "gender": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["userGender"], 5, "activeUsers")),
+        "interests": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["brandingInterest"], 25, "activeUsers")),
+        "languages": lambda: ga.run(prop, _body(start, end, ["activeUsers"], ["language"], 15, "activeUsers")),
         "realtime": lambda: ga.realtime(prop),
     }
     got: dict[str, Any] = {}
@@ -293,6 +297,10 @@ def report(ga: Ga4, prop: str, days: int = 28) -> dict[str, Any]:
         "devices": [{"device": r["deviceCategory"], "active_users": r["activeUsers"], "sessions": r["sessions"]} for r in got["devices"]],
         "sources": [{"source_medium": r["sessionSourceMedium"], "origin": origin_of(r["sessionSourceMedium"]), "sessions": r["sessions"], "active_users": r["activeUsers"]} for r in got["sources"]],
         "origins": origins([{"source_medium": r["sessionSourceMedium"], "sessions": r["sessions"], "active_users": r["activeUsers"]} for r in got["sources"]]),
+        "age": [{"name": r["userAgeBracket"], "active_users": r["activeUsers"]} for r in got["age"] if r.get("userAgeBracket") not in (None, "", "unknown")],
+        "gender": [{"name": r["userGender"], "active_users": r["activeUsers"]} for r in got["gender"] if r.get("userGender") not in (None, "", "unknown")],
+        "interests": [{"name": r["brandingInterest"], "active_users": r["activeUsers"]} for r in got["interests"] if r.get("brandingInterest") not in (None, "", "(not set)", "unknown")],
+        "languages": [{"name": r["language"], "active_users": r["activeUsers"]} for r in got["languages"] if r.get("language") not in (None, "", "(not set)")],
         "errors": errors,
     }
 

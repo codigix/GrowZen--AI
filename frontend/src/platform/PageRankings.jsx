@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ExternalLink, Gauge, Globe, Info, Link2, Loader2, Search, Swords, TrendingUp, ArrowLeft } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ScatterChart, Scatter, ZAxis } from 'recharts';
-import { SeoShell, Card, Badge, Button, ErrorNote, Tabs } from './SeoUi';
+import { SeoShell, Card, Badge, Button, ErrorNote, Tabs, Segmented } from './SeoUi';
 import DataTable from './DataTable';
 import { api, fmt } from './seoApi';
 import Select from '../components/Select';
@@ -291,7 +291,7 @@ function ChangesTable({ sc, tab, setTab, limit }) {
   const list = (sc.changes?.[tab] || []).slice(0, limit);
   return (
     <div>
-      <div className="px-5 pt-3 flex gap-1.5" role="tablist">{tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`px-3 h-7 rounded-md text-12.5 font-semibold cursor-pointer ${tab === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}{sc.counts?.[k] != null ? ` (${sc.counts[k]})` : ''}</button>)}</div>
+      <div className="px-5 pt-3"><Segmented size="sm" value={tab} onChange={setTab} options={tabs.map(([k, l]) => ({ id: k, label: l, count: sc.counts?.[k] ?? undefined }))} /></div>
       {list.length === 0 ? <p className="px-5 py-6 text-13 text-slate-500">None in this group.</p> : (
         <table className="mt-2 w-full text-12.5"><thead><tr className="text-left text-11.5 text-slate-500 border-b border-slate-200"><th className="px-5 py-1.5 font-medium">Keyword</th><th className="px-2 py-1.5 font-medium text-right">Previous</th><th className="px-2 py-1.5 font-medium text-right">Current</th><th className="px-5 py-1.5 font-medium text-right">Views</th></tr></thead>
           <tbody>{list.map(r => <tr key={r.keyword} className="border-b border-slate-100"><td className="px-5 py-2"><Link to={`/keyword-overview?q=${encodeURIComponent(r.keyword)}`} className="text-indigo-700 hover:underline">{r.keyword}</Link></td>

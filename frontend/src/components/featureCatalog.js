@@ -70,4 +70,6 @@ export const FEATURE_ROWS = [
 ];
 
 export const FEATURES = Object.fromEntries(FEATURE_ROWS.map(([slug, title, does, needs, altLabel, altTo]) => [slug, { slug, title, does, needs, alt: { label: altLabel, to: altTo } }]));
-export const soon = (slug) => ({ to: `/feature/${slug}`, label: FEATURES[slug].title, badge: 'Soon' });
+// These read the project's own Google Analytics report, so they are live pages, not "Soon".
+const LIVE = new Set(['tm-ai-traffic', 'tm-referral', 'tm-organic-search', 'tm-paid-search', 'tm-organic-social', 'tm-paid-social', 'tm-email', 'tm-display', 'tm-sources', 'tm-page-groups', 'tm-geo-regions', 'tm-daily', 'tm-behavior', 'tm-usa', 'tm-business-regions', 'tm-demographics', 'tm-overlap', 'tm-socio', 'tm-api', 'tm-trending']);
+export const soon = (slug) => ({ to: `/feature/${slug}`, label: FEATURES[slug].title, ...(LIVE.has(slug) ? {} : { badge: 'Soon' }) });

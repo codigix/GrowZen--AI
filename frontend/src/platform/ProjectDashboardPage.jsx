@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PlugZap, XCircle, Globe, MapPin, Phone, Navigation, MousePointerClick, Users, ListChecks, ArrowRight, ArrowUpRight, ArrowDownRight, Star, ScanSearch, FileText, TrendingUp, Link2, BarChart3, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { SeoShell, useSeoBusiness, Card, Badge, ScoreRing, scoreWord, SkStats, SkCard } from './SeoUi';
+import { SeoShell, useSeoBusiness, Card, Badge, ScoreRing, scoreWord, SkStats, SkCard, Tabs } from './SeoUi';
 import { useApi, api, fmt } from './seoApi';
 import SiteAuditOverview from './SiteAuditOverview';
 import { useCountries } from './countries';
@@ -86,11 +86,7 @@ const TABS = [['overview', 'Overview'], ['progress', 'Progress'], ['audit', 'Sit
 /** One screen at a time instead of one long page. */
 function TabBar({ tab, setTab }) {
   return (
-    <nav role="tablist" aria-label="Project dashboard sections" className="flex gap-1 border-b border-slate-200 overflow-x-auto">
-      {TABS.map(([id, t]) => (
-        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`px-4 py-2.5 text-14 font-semibold whitespace-nowrap border-b-2 -mb-px cursor-pointer ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{t}</button>
-      ))}
-    </nav>
+    <Tabs label="Project dashboard sections" className="!mb-0" value={tab} onChange={setTab} tabs={TABS} />
   );
 }
 

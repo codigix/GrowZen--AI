@@ -705,54 +705,82 @@ function DuplicateNotice({ b, article, title, image }) {
 function SavedKeywordPicker({ b, inUse, onAdd }) {
   const kws = useApi(`/businesses/${b.id}/blog-flow/keywords`);
   const [picked, setPicked] = useState([]);
-  const shownRows = useRef([]); // the keywords the table shows now, for "select all shown"
+  const [q, setQ] = useState('');
+  const [onlyBlog, setOnlyBlog] = useState(false);
+  const [sort, setSort] = useState({ key: 'volume', dir: 'desc' });
+  const [all, setAll] = useState(false); // false: the first 8 rows
   const list = kws.data?.keywords || [];
   const used = new Set(inUse.map(k => String(k || '').trim().toLowerCase()).filter(Boolean));
+  const isUsed = (k) => used.has(k.keyword.toLowerCase());
   const toggle = (k) => setPicked(p => (p.includes(k) ? p.filter(x => x !== k) : [...p, k]));
   const add = () => { onAdd(list.filter(k => picked.includes(k.keyword))); setPicked([]); };
+  const needle = q.trim().toLowerCase();
+  const rows = list.filter(k => (!needle || k.keyword.toLowerCase().includes(needle)) && (!onlyBlog || k.for_blog))
+    .sort((x, y) => { const g = (r) => (sort.key === 'keyword' ? r.keyword : sort.key === 'volume' ? r.volume : sort.key === 'difficulty' ? r.difficulty : r.rank); const a1 = g(x), b1 = g(y); if (a1 == null) return 1; if (b1 == null) return -1; const o = typeof a1 === 'string' ? a1.localeCompare(b1) : a1 - b1; return sort.dir === 'asc' ? o : -o; });
+  const shown = all ? rows : rows.slice(0, 8);
+  const free = shown.filter(k => !isUsed(k));
+  const sortBy = (key, first = 'desc') => setSort(st => ({ key, dir: st.key === key ? (st.dir === 'asc' ? 'desc' : 'asc') : first }));
+  const Th = ({ id, children, right, first }) => <th scope="col" className={`px-3 py-2 text-12 font-semibold ${right ? 'text-right' : 'text-left'}`}><button type="button" onClick={() => sortBy(id, first)} className="cursor-pointer hover:text-slate-900">{children}{sort.key === id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>;
+  const maxVol = Math.max(1, ...list.map(k => k.volume || 0));
+  const kd = (v) => (v == null ? <span className="text-slate-300">—</span> : <span className={`inline-block min-w-[2rem] rounded-md px-1.5 py-0.5 text-center text-12 font-semibold tabular-nums ${v < 30 ? 'bg-emerald-50 text-emerald-700' : v < 60 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`} title={v < 30 ? 'Easy to rank for' : v < 60 ? 'Possible' : 'Hard to rank for'}>{v}</span>);
   return (
-    <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
-      <div className="flex items-start gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2"><span className="text-[13px] font-bold text-slate-900">My saved keywords</span>{list.length > 0 && <span className="text-[11px] font-semibold rounded-full px-2 py-0.5 bg-slate-100 text-slate-600 tabular-nums">{list.length}</span>}</div>
-          <div className="text-[11.5px] text-slate-500 mt-0.5">Tick the keywords this blog is for, then add them. The first becomes the primary keyword.</div>
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2"><span className="text-14 font-bold text-slate-900">My saved keywords</span>{list.length > 0 && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-11 font-semibold tabular-nums text-slate-600">{list.length}</span>}</div>
+          <div className="mt-0.5 text-12 text-slate-500">Tick the keywords this blog is for, then add them. The first one ticked becomes the primary keyword. Easy ones with real searches win fastest.</div>
         </div>
         {list.length > 0 && (
-          <div className="flex items-center gap-2 shrink-0">
-            {picked.length > 0 && <><span className="text-[12px] font-semibold text-indigo-700 tabular-nums">{picked.length} ticked</span><button type="button" onClick={() => setPicked([])} className="text-[12px] font-semibold text-slate-500 hover:underline cursor-pointer">Clear</button></>}
+          <div className="flex shrink-0 items-center gap-2">
+            {picked.length > 0 && <><span className="text-12 font-semibold tabular-nums text-indigo-700">{picked.length} ticked</span><button type="button" onClick={() => setPicked([])} className="cursor-pointer text-12 font-semibold text-slate-500 hover:underline">Clear</button></>}
             <Button size="sm" variant="primary" icon={Plus} disabled={!picked.length} onClick={add}>Add to this blog</Button>
           </div>
         )}
       </div>
-      {!kws.data && !kws.error && <div className="text-[11.5px] text-slate-500"><RefreshCw size={12} className="inline animate-spin mr-1" />Loading your keywords…</div>}
+      {!kws.data && !kws.error && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Loading your keywords…</div>}
       {kws.error && <ErrorNote>{kws.error.message}</ErrorNote>}
-      {kws.data && !list.length && <p className="text-[12px] text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
-      {list.length > 0 && (
-        <div className="rounded-lg ring-1 ring-inset ring-slate-200 overflow-hidden">
-          <DataTable bare rows={list} rowKey={k => k.keyword} pageSize={10} sizes={[10, 25, 50]} label="keywords" search={false} exportName={`saved-keywords-${siteStem(b)}`} minWidth={520} columnsMenu={false}
-            onState={st => { shownRows.current = st.rows; }}
-            rowClass={k => (picked.includes(k.keyword) ? 'bg-indigo-50' : used.has(k.keyword.toLowerCase()) ? 'opacity-50' : 'hover:bg-slate-50')}
-            columns={[
-              {
-                id: 'pick', label: 'Select', csv: false, className: 'pl-3 pr-1 py-2 w-8', thClass: 'pl-3 pr-1 py-2.5 w-8',
-                header: <input type="checkbox" aria-label="Select all shown" checked={shownRows.current.length > 0 && shownRows.current.filter(k => !used.has(k.keyword.toLowerCase())).every(k => picked.includes(k.keyword))} onChange={() => { const free = shownRows.current.filter(k => !used.has(k.keyword.toLowerCase())).map(k => k.keyword); const every = free.every(k => picked.includes(k)); setPicked(pk => (every ? pk.filter(k => !free.includes(k)) : [...new Set([...pk, ...free])])); }} />,
-                cell: k => <input type="checkbox" disabled={used.has(k.keyword.toLowerCase())} checked={picked.includes(k.keyword) || used.has(k.keyword.toLowerCase())} onChange={() => toggle(k.keyword)} aria-label={`Pick ${k.keyword}`} />
-              },
-              {
-                id: 'keyword', header: 'Keyword', value: k => k.keyword, className: 'px-2 py-2',
-                cell: k => <span className="min-w-0"><span className="font-semibold text-slate-900 break-words">{k.keyword}</span>
-                  {used.has(k.keyword.toLowerCase()) && <span className="ml-2 text-[11px] rounded-full px-1.5 py-0.5 bg-indigo-50 text-indigo-700">added</span>}
-                  {k.for_blog && <span className="ml-2 text-[11px] rounded-full px-1.5 py-0.5 bg-emerald-50 text-emerald-700">meant for blogs</span>}
-                  {k.used > 0 && <span className="ml-2 text-[11px] rounded-full px-1.5 py-0.5 bg-amber-50 text-amber-700">used in {k.used} article{k.used > 1 ? 's' : ''}</span>}</span>
-              },
-              { id: 'volume', header: 'Searches / mo', right: true, first: 'desc', value: k => k.volume ?? null, className: 'px-2 py-2  tabular-nums text-slate-700', cell: k => (k.volume != null ? fmt(k.volume) : <span className="text-slate-300">—</span>) },
-              { id: 'difficulty', header: 'Difficulty', right: true, value: k => k.difficulty ?? null, className: 'px-2 py-2  tabular-nums text-slate-700', cell: k => (k.difficulty != null ? k.difficulty : <span className="text-slate-300">—</span>) },
-              { id: 'rank', header: 'Rank', right: true, value: k => k.rank ?? null, className: 'px-3 py-2  tabular-nums text-slate-700', cell: k => (k.rank != null ? `#${k.rank}` : <span className="text-slate-300">—</span>) }
-            ]} />
+      {kws.data && !list.length && <p className="text-12 text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
+      {list.length > 0 && (<>
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search my keywords" aria-label="Search my keywords" className="h-8 w-48 rounded-lg px-3 text-13 ring-1 ring-inset ring-slate-300 outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button type="button" aria-pressed={onlyBlog} onClick={() => setOnlyBlog(v => !v)} className={`h-8 cursor-pointer rounded-full px-3 text-12 font-semibold ring-1 ring-inset ${onlyBlog ? 'bg-emerald-600 text-white ring-emerald-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>Meant for blogs {list.filter(k => k.for_blog).length}</button>
+          <span className="ml-auto text-12 text-slate-500">{rows.length} shown</span>
+          <CsvLink rows={rows} name={`saved-keywords-${siteStem(b)}`} />
         </div>
-      )}
+        <div className="overflow-x-auto rounded-lg ring-1 ring-inset ring-slate-200">
+          <table className="w-full min-w-[520px] text-13">
+            <thead className="bg-slate-50 text-slate-500"><tr>
+              <th scope="col" className="w-9 py-2 pl-3 pr-1"><input type="checkbox" aria-label="Select all shown" checked={free.length > 0 && free.every(k => picked.includes(k.keyword))} onChange={() => { const f = free.map(k => k.keyword); const every = f.every(k => picked.includes(k)); setPicked(pk => (every ? pk.filter(k => !f.includes(k)) : [...new Set([...pk, ...f])])); }} className="accent-indigo-600" /></th>
+              <Th id="keyword" first="asc">Keyword</Th><Th id="volume" right>Searches / mo</Th><Th id="difficulty" right first="asc">Difficulty</Th><Th id="rank" right first="asc">Your rank</Th>
+            </tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {shown.map(k => { const u = isUsed(k), on = picked.includes(k.keyword); return (
+                <tr key={k.keyword} className={on ? 'bg-indigo-50' : u ? 'opacity-50' : 'hover:bg-slate-50'}>
+                  <td className="py-2 pl-3 pr-1"><input type="checkbox" disabled={u} checked={on || u} onChange={() => toggle(k.keyword)} aria-label={`Pick ${k.keyword}`} className="accent-indigo-600" /></td>
+                  <td className="px-3 py-2"><span className="font-semibold text-slate-900">{k.keyword}</span>
+                    <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">{u && <span className="rounded-full bg-indigo-50 px-1.5 py-0.5 text-11 text-indigo-700">added</span>}{k.for_blog && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-11 text-emerald-700">meant for blogs</span>}{k.used > 0 && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-11 text-amber-700">used in {k.used} article{k.used > 1 ? 's' : ''}</span>}</span></td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700"><span className="inline-flex items-center justify-end gap-2"><span className="hidden h-1.5 w-16 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${Math.max(k.volume ? 3 : 0, ((k.volume || 0) / maxVol) * 100)}%` }} /></span>{k.volume != null ? fmt(k.volume) : <span className="text-slate-300">—</span>}</span></td>
+                  <td className="px-3 py-2 text-right">{kd(k.difficulty)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-slate-700">{k.rank != null ? <span className={k.rank <= 10 ? 'font-semibold text-emerald-700' : ''}>#{k.rank}</span> : <span className="text-slate-300">not ranking</span>}</td>
+                </tr>); })}
+              {!shown.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">No keyword matches.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 8 && <button type="button" onClick={() => setAll(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
+      </>)}
     </div>
   );
+}
+
+/** A small CSV download of the keywords shown. */
+function CsvLink({ rows, name }) {
+  const go = () => {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = ['Keyword,Searches per month,Difficulty,Rank', ...rows.map(r => [r.keyword, r.volume, r.difficulty, r.rank].map(esc).join(','))].join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${name}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  return <button type="button" onClick={go} className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-12 font-semibold text-slate-700 hover:bg-slate-50">Export</button>;
 }
 
 function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pendingLength, startedAt, onGenerate, generating, onSaved, onScheduled, toast }) {
@@ -1339,14 +1367,20 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
 
         {/* Step 0: Keyword & Intent */}
         {step === 0 && !titleStage && (
+          <div className="space-y-4">
+          <ol className="flex flex-wrap gap-2 text-12 text-slate-600" aria-label="How this step works">
+            {['Type the topic', 'Generate the keywords', 'Add your saved keywords', 'Choose the SEO title'].map((t, i) => <li key={t} className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 ring-1 ring-inset ring-slate-200"><span className={`grid h-4 w-4 place-items-center rounded-full text-11 font-bold text-white ${(i === 0 && topicText.trim()) || (i === 1 && kwReady) ? 'bg-emerald-600' : 'bg-indigo-600'}`}>{(i === 0 && topicText.trim()) || (i === 1 && kwReady) ? '✓' : i + 1}</span>{t}</li>)}
+          </ol>
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px] gap-4 items-start">
             <div className="space-y-4 min-w-0">
-              <Field label="Topic" hint="Picked from Trending Topics Radar, or type your own topic">
-                <input className={inputCls} placeholder="e.g. social media marketing" value={topicText} onChange={e => setTopicText(e.target.value)} />
-              </Field>
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <Field label="Topic" hint="Picked from Trending Topics Radar, or type your own topic">
+                  <input className={inputCls} placeholder="e.g. social media marketing" value={topicText} onChange={e => setTopicText(e.target.value)} />
+                </Field>
+              </div>
               {onGenerate && showSaved && <SavedKeywordPicker b={b} inUse={[kw, ...secondaryList]} onAdd={addSaved} />}
             </div>
-            <aside className="space-y-3 xl:sticky xl:top-4" aria-label="This article">
+            <aside className="space-y-3" aria-label="This article">
               {onGenerate && (
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1410,6 +1444,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
               )}
               {genError && <div className="text-[12px] text-red-600">{genError}</div>}
             </aside>
+          </div>
           </div>
         )}
 

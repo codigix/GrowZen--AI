@@ -30,6 +30,7 @@ growth_router = APIRouter(prefix="/businesses/{business_id}/gbp/reports", tags=[
 public_router = APIRouter(prefix="/public/client-report", tags=["public-client-report"])
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 MONTHS = 12
+MAX_MONTHS = 60  # the longest history one request reads: five years
 
 AREAS = (("post", r"post"), ("review", r"review|reply"), ("photo", r"media|photo|logo"), ("profile", r"business_updated|profile|category|address|hours|attribute|special"), ("sync", r"gbp_synced"))
 
@@ -68,7 +69,12 @@ def growth(db: Session, b: Business, month: str, n: int = MONTHS) -> list[dict]:
     rows: list[dict] = parallel_db.read([one_month(_shift(month, back)) for back in range(n, -1, -1)])
     for prev, cur in zip(rows, rows[1:]):
         cur["change"] = {k: (round((cur[k] - prev[k]) / prev[k] * 100) if prev[k] else (100 if cur[k] else 0)) for k in ("views", "calls", "directions", "website_clicks", "actions", "new_reviews")}
-    return rows[1:] if rows and rows[0]["month"] == first else rows
+    rows = rows[1:] if rows and rows[0]["month"] == first else rows
+    if n > MONTHS:  # a long history: the months before anything was recorded are dropped, so "all time" starts where the data does
+        quiet = lambda r: not (r["views"] or r["actions"] or r["new_reviews"] or r["posts"] or r["leads"])  # noqa: E731
+        while len(rows) > 1 and quiet(rows[0]):
+            rows = rows[1:]
+    return rows
 
 
 def _did(db: Session, b: Business, month: str) -> dict[str, int]:
@@ -80,9 +86,9 @@ def _did(db: Session, b: Business, month: str) -> dict[str, int]:
     return {k: v for k, v in out.items() if v}
 
 
-def build(db: Session, b: Business, month: str) -> dict:
+def build(db: Session, b: Business, month: str, n: int = MONTHS) -> dict:
     s = reports.monthly_summary(db, b, month, ai_words=False)
-    months = growth(db, b, month)
+    months = growth(db, b, month, n)
     kws = [{"keyword": k.keyword, "rank": k.rank, "prev_rank": k.prev_rank} for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.rank.is_not(None)).order_by(Keyword.rank).limit(12))]
     return {"business": {"name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city, "website": b.website},
             "month": month, "months": months, "current": months[-1] if months else None, "previous": months[-2] if len(months) > 1 else None,
@@ -90,12 +96,12 @@ def build(db: Session, b: Business, month: str) -> dict:
 
 
 @growth_router.get("/growth")
-def growth_view(month: str | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+def growth_view(month: str | None = None, months: int = MONTHS, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """The same month-by-month data the client's page shows, for the signed-in owner."""
     m = month or date.today().strftime("%Y-%m")
     if not MONTH.match(m):
         raise HTTPException(422, "Month must look like 2026-11.")
-    return build(db, b, m)
+    return build(db, b, m, max(1, min(months, MAX_MONTHS)))
 
 
 @router.get("")

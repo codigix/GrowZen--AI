@@ -4,7 +4,7 @@ import Tiles from './BacklinkTiles';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Download, Printer, ArrowDown, ArrowRight, ArrowUp, BarChart3, ChevronDown, ExternalLink, Globe, Link2, ShieldCheck, TrendingUp, Info, Loader2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, Legend, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, RadarChart, PolarGrid, PolarAngleAxis, Radar, PieChart, Pie, Cell } from 'recharts';
-import { Card, Badge, Button, ErrorNote, Modal, SkList } from './SeoUi';
+import { Card, Badge, Button, ErrorNote, Modal, SkList, Segmented } from './SeoUi';
 import StatTip from './StatTip';
 import Tip from './Tip';
 import { api, useApi, fmt } from './seoApi';
@@ -204,7 +204,7 @@ function ScoreRing({ score }) {
 }
 
 function Toggle({ value, onChange, options }) {
-  return <div className="inline-flex gap-3 text-12.5" role="tablist">{options.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={`pb-0.5 cursor-pointer border-b-2 ${value === k ? 'border-indigo-500 text-slate-900 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}</button>)}</div>;
+  return <Segmented size="sm" value={value} onChange={onChange} options={options} />;
 }
 
 function Empty({ children }) { return <p className="py-8 text-center text-13 text-slate-500">{children}</p>; }

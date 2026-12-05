@@ -8,7 +8,7 @@ import {
 import { ReviewLinkCard } from './ReviewLink';
 import { ProfileStrength, QuickTiles, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
-import { refreshBusinesses, Card, Badge, Button, ErrorNote, ScoreRing, scoreWord, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkTable, SkList, SkScore, SkCard } from './SeoUi';
+import { refreshBusinesses, Card, Badge, Button, ErrorNote, ScoreRing, scoreWord, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkTable, SkList, SkScore, SkCard, Segmented } from './SeoUi';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
 import { Growth, Tile as GrowthTile } from './ClientReportPage';
 import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -168,7 +168,7 @@ function Kpi({ icon: Icon, label, value, sub }) {
 
 /** The project's progress, month by month: this month's numbers against last month, the 12-month growth chart and the table of changes. */
 function ProgressByMonth({ b, go }) {
-  const g = useApi(`/businesses/${b.id}/gbp/reports/growth`);
+  const g = useApi(`/businesses/${b.id}/gbp/reports/growth?months=60`);
   const rows = g.data?.months || [];
   return (
     <div className="space-y-3">
@@ -324,10 +324,7 @@ export function PerformanceMetrics({ b, children }) {
   const p = perf.data;
   const header = (
     <div className="flex flex-wrap items-center gap-3">
-      <div className="flex gap-0.5 p-0.5 bg-slate-100 rounded-lg" role="tablist" aria-label="Period">
-        {[[7, 'Last 7 days'], [28, 'Last 28 days']].map(([n, label]) => (
-          <button key={n} type="button" role="tab" aria-selected={days === n} onClick={() => setDays(n)} className={`h-8 px-3 text-12.5 font-semibold rounded-md cursor-pointer ${days === n ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800'}`}>{label}</button>))}
-      </div>
+      <Segmented size="md" label="Period" value={days} onChange={setDays} options={[[7, 'Last 7 days'], [28, 'Last 28 days']]} />
       {p?.has_data && <span className="text-12.5 text-slate-500">{shortDay(p.start)} to {shortDay(p.end)}{p.has_previous ? <span className="text-slate-400"> · compared with {shortDay(p.previous_start)} to {shortDay(new Date(new Date(`${p.start}T00:00:00`).getTime() - 86400000).toISOString().slice(0, 10))}</span> : null}</span>}
       <span className="ml-auto"><SourceBadge type="google" /></span>
     </div>

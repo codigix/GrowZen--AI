@@ -129,6 +129,28 @@ def _complete_anthropic(system: str, user: str, *, json_mode: bool = False, temp
     return "".join(parts).strip()
 
 
+def complete_json_with_image(system: str, user: str, image: bytes, media_type: str, *, max_tokens: int = 1500) -> dict[str, Any]:
+    """A JSON answer from Claude that has looked at one picture (JPEG, PNG, GIF or WebP). Needs the Claude key: other providers are not used for pictures."""
+    import base64
+    key = _key_for("claude")
+    if not key:
+        raise AiUnavailable("Reading a picture needs Claude AI: add ANTHROPIC_API_KEY to .env")
+    body = {
+        "model": claude_model(), "max_tokens": max_tokens, "thinking": {"type": "disabled"},
+        "system": system + "\n\nCRITICAL: Respond ONLY with a valid JSON object, no markdown or commentary.",
+        "messages": [{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(image).decode()}},
+            {"type": "text", "text": user}]}],
+    }
+    try:
+        r = _anthropic_post(body, key)
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise AiUnavailable(f"Claude is unreachable: {exc}", retryable=True) from exc
+    if r.status_code != 200:
+        raise AiUnavailable(f"Claude API error ({r.status_code})", retryable=r.status_code in (408, 409, 429, 500, 502, 503, 504, 529))
+    return parse_json("".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text"))
+
+
 def _complete_openai_compatible(provider: str, system: str, user: str, *, json_mode: bool, temperature: float, max_tokens: int) -> str:
     if not _key_for(provider):
         raise AiUnavailable(f"AI is not set up: add the API key for '{provider}' to .env")

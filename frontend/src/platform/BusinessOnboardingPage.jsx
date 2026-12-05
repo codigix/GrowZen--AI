@@ -6,7 +6,7 @@ import {
   Sparkles, Loader2, Plus, X, Rocket, Clock, Cpu, Store, Gauge, Link2, PenLine, ShieldCheck, Check, Tags, Layers,
   ChevronDown, ChevronUp
 } from 'lucide-react';
-import { SeoShell, Card, Badge, Button, Field, inputCls, areaCls, ErrorNote, useAction, useBusinesses, refreshBusinesses, useSeoBusiness, useModulePath, SkLines } from './SeoUi';
+import { SeoShell, Card, Badge, Button, Field, inputCls, areaCls, ErrorNote, useAction, useBusinesses, refreshBusinesses, useSeoBusiness, useModulePath, SkLines, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import LocationMap from './LocationMap';
 import { useAssist, AssistantPanel, FieldBadge, FieldFix, Suggestion, profileGaps, outsideFixes } from './OnboardingAssistant';
@@ -1277,19 +1277,7 @@ function ReviewStep({ form, setForm, source, plans, existing, onBack, onNext, on
       {existing && <div className="rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-4 py-2.5 text-13 text-amber-900 flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5" /><span>This looks like an existing project, <b>{existing.name}</b>. Launching fills in its missing details and re-runs its onboarding audit, without creating a duplicate.</span></div>}
 
       <section id="onboarding-form" className="ai-glass-card rounded overflow-hidden scroll-mt-24">
-        <div role="tablist" className="flex gap-1 overflow-x-auto px-3 pt-3 border-b border-slate-200 bg-slate-50/60">
-          {SECTIONS.map(([id, name, Icon]) => {
-            const st = status[id];
-            const todo = gaps.filter(g => !g.done && g.section === id).length;
-            return (
-              <button key={id} type="button" role="tab" aria-selected={section === id} onClick={() => go(id)}
-                className={`shrink-0 h-10 px-3 -mb-px inline-flex items-center gap-2 text-13 font-semibold border-b-2 cursor-pointer ${section === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
-                <Icon size={14} /> {name}
-                {st === 'attention' ? <AlertTriangle size={13} className="text-red-500" /> : st === 'done' && !todo ? <CheckCircle2 size={13} className="text-emerald-500" /> : null}
-              </button>
-            );
-          })}
-        </div>
+        <div className="border-b border-slate-200 bg-slate-50/60 px-4 pt-2"><Tabs label="Business onboarding" className="!mb-0 !border-b-0" value={section} onChange={go} tabs={SECTIONS.map(([id, name, Icon]) => { const todo = gaps.filter(g => !g.done && g.section === id).length; const st = status[id]; return { id, label: name, icon: Icon, dot: st === 'attention' ? 'bg-red-500' : st === 'done' && !todo ? 'bg-emerald-500' : undefined }; })} /></div>
         <div className="p-5">
           {section === 'business' && (
             <div className="space-y-4">

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import FixLink from './FixLink';
 import { Link } from 'react-router-dom';
 import { Wrench as WrenchIcon, Download, AlertTriangle, Bell, Sparkles, Check, CheckCircle2, ChevronDown, ChevronUp, Circle, ExternalLink, ShieldCheck, FileText, Loader2, Mail, Play, RefreshCw, Search, SkipForward, Wrench, XCircle } from 'lucide-react';
 import { Button, Drawer } from './SeoUi';
@@ -175,7 +176,7 @@ function IssueDetail({ a, bid, onChanged }) {
       )}
       {err && <p className="mt-3 text-13 text-red-700" role="alert">{err}</p>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${a.id}`}><Button size="sm" variant="primary" icon={WrenchIcon}>Get the exact fix</Button></Link>
+        <FixLink id={a.id}><Button size="sm" variant="primary" icon={WrenchIcon}>Get the exact fix</Button></FixLink>
         {a.link && <OpenLink link={a.link}>{a.website_side ? 'See the live page check' : 'Open where it is fixed'}</OpenLink>}
         {a.status === 'todo' && !panel && <><Button size="sm" icon={Check} onClick={() => setPanel('done')}>Mark done</Button><Button size="sm" onClick={() => setPanel('skip')}>Skip</Button></>}
         {['todo', 'done', 'unverified', 'failed'].includes(a.status) && <Button size="sm" icon={busy === 'verify' ? Loader2 : ShieldCheck} disabled={busy === 'verify'} onClick={() => call('verify')}>{busy === 'verify' ? 'Checking live data…' : 'Check now'}</Button>}
@@ -229,7 +230,7 @@ function IssueTable({ rows: allRows, bid, onChanged }) {
                     <td className="px-3 py-3.5 text-13 text-slate-600 whitespace-nowrap">{fmtDay(a.found_at || a.first_seen)}</td>
                     <td className={`px-3 py-3.5 text-13 whitespace-nowrap ${a.overdue ? 'text-red-600 font-semibold' : 'text-slate-600'}`}>{fmtDay(a.due_on)}{a.overdue && <span className="block text-11 font-medium">overdue</span>}</td>
                     <td className="px-3 py-3.5"><Chip cls={stt[1]}>{stt[0]}</Chip></td>
-                    <td className="px-3 py-3.5 text-right" onClick={e => e.stopPropagation()}><Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${a.id}`}><Button size="sm" variant="primary" icon={WrenchIcon}>Fix it</Button></Link></td>
+                    <td className="px-3 py-3.5 text-right" onClick={e => e.stopPropagation()}><FixLink id={a.id}><Button size="sm" variant="primary" icon={WrenchIcon}>Fix it</Button></FixLink></td>
                   </tr>
                   {on && <tr><td colSpan={9} className="p-0"><IssueDetail a={a} bid={bid} onChanged={onChanged} /></td></tr>}
                 </React.Fragment>
@@ -325,7 +326,7 @@ export function IssuesView({ bid }) {
           })}
           <span className="w-px bg-slate-200 mx-1" aria-hidden="true" />
           {['all', ...areas].map(k => <button key={k} type="button" aria-pressed={area === k} onClick={() => setArea(k)} className={`text-13 rounded-full px-3 py-1.5 border cursor-pointer ${area === k ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-semibold' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{k === 'all' ? 'Every area' : AREA[k] || k}{k !== 'all' && <span className="tabular-nums"> {d.by_area[k]}</span>}</button>)}
-          {['seo', 'aeo', 'geo', 'gmb', 'local', 'chatgpt'].includes(area) && <Link to={`/fix-plan?area=${area}`} className="ml-auto self-center text-13 font-semibold text-indigo-600 hover:underline">See this area in the Fix Plan →</Link>}
+          {['seo', 'aeo', 'geo', 'gmb', 'local', 'chatgpt'].includes(area) && <Link to={`/growth?area=${area}#fixes`} className="ml-auto self-center text-13 font-semibold text-indigo-600 hover:underline">See this area in the Fix Plan →</Link>}
         </div>
       </Card>
 

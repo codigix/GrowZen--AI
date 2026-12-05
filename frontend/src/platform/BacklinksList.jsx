@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ExternalLink, Search, Download, FileText, Link2, Layers, Globe, FileStack, CheckCircle2, Ban, ArrowUp, ArrowDown, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Flame, MoreVertical, Plus, Minus, Calendar, X, Info, List, Rows3, Image as ImageIcon } from 'lucide-react';
-import { Card, ErrorNote, Button } from './SeoUi';
+import { Card, ErrorNote, Button, Tabs } from './SeoUi';
 import Select from '../components/Select';
 import Tip from './Tip';
 import { api, useApi } from './seoApi';
@@ -301,12 +301,7 @@ export default function BacklinksList({ b }) {
           <Link to="/backlinks/attributes" className="ml-auto font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1">See link attributes <ExternalLink size={12} /></Link>
         </div>)}
 
-      <div className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200" role="tablist">
-        {Object.entries(TABS).map(([k, { label }]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => pickTab(k)} className={`-mb-px rounded-t-lg p-2.5 text-14 font-semibold cursor-pointer ${tab === k ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
-            {label}{counts[k] != null && <span className={`ml-1.5 font-normal tabular-nums ${tab === k ? 'text-indigo-100' : 'text-slate-400'}`}>({fmt(counts[k])})</span>}
-          </button>))}
-      </div>
+      <Tabs label="Backlinks" className="!mb-0" wrap value={tab} onChange={pickTab} tabs={Object.entries(TABS).map(([k, { label }]) => ({ id: k, label, count: counts[k] != null ? fmt(counts[k]) : undefined }))} />
 
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative flex-1 min-w-[240px] max-w-md"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search referring domain, URL or anchor text…" aria-label="Search backlinks" className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-13 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" /></label>

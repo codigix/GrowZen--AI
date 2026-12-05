@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { ExternalLink, X, Plus, Download, Settings2, Sparkles, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Card, Button, useModulePath, useAction } from './SeoUi';
+import { Card, Button, useModulePath, useAction, Segmented } from './SeoUi';
 import { api, fmt } from './seoApi';
 import { AXIS, PALETTE, Th, Chg, Empty, Filter, path } from './PositionUi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -142,7 +142,7 @@ export default function PositionOverview({ d, b, onChanged }) {
     return f;
   }, [d.all_keywords, q, filters]);
   const { sorted, sort, onSort } = useSorted(rows, overviewValue, { key: 'rank', dir: 'asc' });
-  const pager = usePager(sorted, { size: 25, resetKey: `${q}|${JSON.stringify(filters)}|${tab}` });
+  const pager = usePager(sorted, { size: 10, resetKey: `${q}|${JSON.stringify(filters)}|${tab}` });
   const active = Object.values(filters).filter(Boolean).length;
   const th = (key, label, right = true, first = right ? 'desc' : 'asc', pad = 'px-3 py-2.5 whitespace-nowrap') => <SortTh id={key} sort={sort} onSort={onSort} right={right} first={first} className={pad}>{label}</SortTh>;
   const th4 = (key, label, right = false) => th(key, label, right, right ? 'desc' : 'asc', 'px-4 py-2.5 whitespace-nowrap');
@@ -152,38 +152,42 @@ export default function PositionOverview({ d, b, onChanged }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="h-9 pl-3 pr-1.5 inline-flex items-center gap-2 rounded border border-indigo-300 bg-indigo-50 text-13 text-slate-800">{me}<span className="w-6 h-6 inline-flex items-center justify-center text-slate-500"><X size={13} className="opacity-30" /></span></span>
-        {extra.map((v, i) => (
-          <Select key={i} className={sel} value={v} aria-label={`Add domain ${i + 1}`} onChange={e => setExtra(x => x.map((y, j) => (j === i ? e.target.value : y)))}>
-            <option value="">Add domain</option>
-            {pickable.filter(x => x === v || !extra.includes(x)).map(x => <option key={x} value={x}>{x}</option>)}
-          </Select>))}
-        <span className="ml-auto text-12.5 text-slate-500">{d.period.start} → {d.period.end}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Filter value={q} onChange={setQ} placeholder="Filter by keyword" />
-        <button type="button" onClick={() => setShowFilter(o => !o)} className="h-9 px-2 inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline cursor-pointer"><Plus size={14} />Add filter{active ? ` (${active})` : ''}</button>
-        {showFilter && (
-          <>
-            <Select className={sel} value={filters.band} onChange={e => setFilters(f => ({ ...f, band: e.target.value }))} aria-label="Positions"><option value="">Positions</option><option value="top3">Top 3</option><option value="top10">Top 10</option><option value="11-20">11-20</option><option value="out">Not ranking</option></Select>
-            <Select className={sel} value={filters.intent} onChange={e => setFilters(f => ({ ...f, intent: e.target.value }))} aria-label="Intent"><option value="">Intent</option>{intents.map(i => <option key={i}>{i}</option>)}</Select>
-            {tags.length > 0 && <Select className={sel} value={filters.tag} onChange={e => setFilters(f => ({ ...f, tag: e.target.value }))} aria-label="Tag"><option value="">Tag</option>{tags.map(t => <option key={t}>{t}</option>)}</Select>}
-            {active > 0 && <button type="button" onClick={() => setFilters({ intent: '', band: '', tag: '' })} className="text-13 text-slate-500 hover:text-slate-800 cursor-pointer">Clear</button>}
-          </>
-        )}
+      <div className="space-y-2.5 rounded-xl bg-white p-3 ring-1 ring-slate-200">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex h-9 items-center gap-2 rounded border border-indigo-300 bg-indigo-50 pl-3 pr-3 text-13 font-semibold text-slate-800"><span className="h-2.5 w-2.5 rounded-full" style={{ background: colorOf(me) }} />{me}</span>
+          {pickable.length > 0 && <span className="text-12 text-slate-500">compare with</span>}
+          {pickable.length > 0 && extra.map((v, i) => (
+            <Select key={i} className={sel} value={v} aria-label={`Add domain ${i + 1}`} onChange={e => setExtra(x => x.map((y, j) => (j === i ? e.target.value : y)))}>
+              <option value="">Add domain</option>
+              {pickable.filter(x => x === v || !extra.includes(x)).map(x => <option key={x} value={x}>{x}</option>)}
+            </Select>))}
+          <span className="ml-auto text-12.5 text-slate-500">{d.period.start} → {d.period.end}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Filter value={q} onChange={setQ} placeholder="Filter by keyword" />
+          <Segmented size="sm" label="Positions" value={filters.band || 'all'} onChange={(v) => setFilters(f => ({ ...f, band: v === 'all' ? '' : v }))} options={[['all', 'All'], ['top3', 'Top 3'], ['top10', 'Top 10'], ['11-20', '11 to 20'], ['out', 'Not ranking']]} />
+          {intents.length > 0 && <Select className={sel} value={filters.intent} onChange={e => setFilters(f => ({ ...f, intent: e.target.value }))} aria-label="Intent"><option value="">Any intent</option>{intents.map(i => <option key={i}>{i}</option>)}</Select>}
+          {tags.length > 0 && <Select className={sel} value={filters.tag} onChange={e => setFilters(f => ({ ...f, tag: e.target.value }))} aria-label="Tag"><option value="">Any tag</option>{tags.map(t => <option key={t}>{t}</option>)}</Select>}
+          {active > 0 && <button type="button" onClick={() => setFilters({ intent: '', band: '', tag: '' })} className="cursor-pointer text-13 font-semibold text-indigo-600 hover:underline">Clear filters</button>}
+        </div>
       </div>
 
       <Card pad={false}>
-        <div className="px-5 pt-4 pb-3 border-b border-slate-100">
-          <div className="inline-flex rounded border border-slate-200 overflow-hidden">
-            {METRICS.map(([id, label]) => <button key={id} type="button" onClick={() => setMetric(id)} className={`h-9 px-3 text-13 border-r last:border-r-0 border-slate-200 cursor-pointer ${metric === id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{label}</button>)}
-          </div>
+        <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 md:grid-cols-3">
+          {METRICS.map(([id, label, unit, lowerBetter]) => {
+            const vals = (series[me] || []).map(x => x[id]).filter(x => x != null);
+            const now = vals.length ? vals[vals.length - 1] : null, was = vals.length ? vals[0] : null;
+            const ch = now != null && was != null && vals.length > 1 ? Math.round((now - was) * 100) / 100 : null;
+            return (
+              <button key={id} type="button" onClick={() => setMetric(id)} aria-pressed={metric === id} className={`cursor-pointer rounded-xl p-3.5 text-left ring-1 ring-inset transition ${metric === id ? 'bg-indigo-50 ring-indigo-300' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
+                <div className="text-12.5 font-semibold text-slate-500">{label}</div>
+                <div className="mt-0.5 flex items-baseline gap-2"><span className={`text-26 font-bold tabular-nums ${metric === id ? 'text-indigo-700' : 'text-slate-900'}`}>{now == null ? '—' : `${id === 'traffic' ? fmt(Math.round(now)) : now}${unit}`}</span>{ch != null && <Chg v={ch} better={lowerBetter ? 'down' : 'up'} />}</div>
+                <div className="text-11.5 text-slate-500">{lowerBetter ? 'lower is better' : id === 'traffic' ? 'visits a month, modelled' : 'share of possible clicks'}</div>
+              </button>);
+          })}
         </div>
         <div className="px-5 py-4">
-          <div className="text-13 text-slate-600">{me}</div>
-          <div className="flex items-baseline gap-2"><span className="text-28 font-bold tabular-nums text-slate-900">{big == null ? '—' : `${metric === 'traffic' ? fmt(Math.round(big)) : big}${m[2]}`}</span>{change != null && <Chg v={change} better={m[3] ? 'down' : 'up'} />}{change == null && big != null && <span className="text-12 text-slate-400">0</span>}</div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {chosen.map(dom => (
               <label key={dom} className="inline-flex items-center gap-2 text-13 text-slate-800 cursor-pointer">
                 <input type="checkbox" checked={!hidden.has(dom)} style={{ accentColor: colorOf(dom) }} onChange={() => setHidden(s => { const n = new Set(s); n.has(dom) ? n.delete(dom) : n.add(dom); return n; })} />{dom}
@@ -191,7 +195,7 @@ export default function PositionOverview({ d, b, onChanged }) {
               </label>))}
             <label className="ml-auto inline-flex items-center gap-2 text-13 text-slate-800 cursor-pointer"><input type="checkbox" checked={smart} onChange={e => setSmart(e.target.checked)} />Smart zoom</label>
           </div>
-          <div className="h-72 mt-2">
+          <div className="h-60 mt-2">
             {dates.length ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={data} margin={{ top: 8, right: 16, left: -6, bottom: 0 }}>
@@ -219,9 +223,7 @@ export default function PositionOverview({ d, b, onChanged }) {
         <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
           <Link to={path_('keyword-management')} className="h-9 px-3 rounded inline-flex items-center text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700">Add keywords</Link>
           <Button size="sm" icon={Download} onClick={() => download(`keyword-rankings-${me}`, sorted)} title="Download every keyword (all pages, with the search and filters applied) as a CSV file">Export CSV</Button>
-          <div className="inline-flex rounded border border-slate-200 overflow-hidden ml-1">
-            {TABS.map(([id, l]) => <button key={id} type="button" onClick={() => setTab(id)} className={`h-9 px-3 text-13 border-r last:border-r-0 border-slate-200 cursor-pointer ${tab === id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{id === 'all' ? `All for ${me}` : l}</button>)}
-          </div>
+          <Segmented size="sm" label="Columns to show" className="ml-1" value={tab} onChange={setTab} options={TABS.map(([id, l]) => ({ id, label: id === 'all' ? 'All columns' : l }))} />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-13 min-w-[1180px]">
@@ -243,22 +245,22 @@ export default function PositionOverview({ d, b, onChanged }) {
                   <React.Fragment key={r.keyword}>
                     <tr className={open.has(r.keyword) ? 'bg-slate-50' : 'hover:bg-slate-50'}>
                       <td className="pl-3 pt-3 w-8 align-top"><button type="button" aria-label={open.has(r.keyword) ? 'Hide the position chart' : 'Show the position chart'} onClick={() => toggleRow(r.keyword)} className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"><ChevronRight size={15} className={`transition-transform ${open.has(r.keyword) ? 'rotate-90' : ''}`} /></button></td>
-                      <td className="px-3 py-3 max-w-[260px] align-top"><button type="button" onClick={() => toggleRow(r.keyword)} className="font-medium text-indigo-700 hover:underline text-left cursor-pointer">{r.keyword}</button><div><TagPill r={r} b={b} onChanged={onChanged} /></div></td>
+                      <td className="min-w-[240px] max-w-[320px] px-3 py-3 align-top"><button type="button" onClick={() => toggleRow(r.keyword)} className="cursor-pointer text-left font-medium text-indigo-700 hover:underline">{r.keyword}</button><div className="[&_*]:whitespace-nowrap"><TagPill r={r} b={b} onChanged={onChanged} /></div></td>
                       {cols.has('intent') && <td className="px-3 py-3">{r.intent && INTENT[r.intent] ? <span title={r.intent} className={`inline-flex w-5 h-5 rounded text-[11px] font-bold items-center justify-center ${INTENT[r.intent][1]}`}>{INTENT[r.intent][0]}</span> : <span className="text-slate-400">n/a</span>}</td>}
                       {cols.has('sf') && <td className="px-3 py-3  tabular-nums">{r.sf ? <span className="inline-flex items-center gap-1" title="SERP features on this results page"><Sparkles size={12} className="text-slate-400" />{r.sf}</span> : dash}</td>}
                       {cols.has('kd') && <td className="px-3 py-3  tabular-nums">{r.kd != null ? <span className="inline-flex items-center gap-1.5">{r.kd}<span className="w-2.5 h-2.5 rounded-full" style={{ background: kdColor(r.kd) }} /></span> : dash}</td>}
                       {show('positions') && <>
                         <td className="px-3 py-3  tabular-nums">{r.was ?? dash}</td>
-                        <td className="px-3 py-3  tabular-nums font-semibold bg-slate-50/60">{r.rank ?? dash}</td>
+                        <td className="px-3 py-3 tabular-nums">{r.rank == null ? dash : <span className={`inline-block min-w-[2rem] rounded-md px-1.5 py-0.5 text-center font-bold ${r.rank <= 3 ? 'bg-emerald-50 text-emerald-700' : r.rank <= 10 ? 'bg-sky-50 text-sky-700' : r.rank <= 20 ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{r.rank}</span>}</td>
                         <td className="px-3 py-3 text-right">{r.change == null ? dash : r.change ? <Chg v={r.change} d={0} /> : <span className="text-slate-500">0</span>}</td></>}
                       {show('visibility') && <>
-                        <td className="px-3 py-3  tabular-nums">{r.visibility}%</td>
-                        <td className="px-3 py-3  tabular-nums">{vd == null ? dash : vd ? <Chg v={vd} d={3} /> : <span className="text-slate-500">0</span>}</td></>}
+                        <td className="px-3 py-3 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-12 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${Math.max(r.visibility ? 3 : 0, Math.min(100, (Number(r.visibility) || 0) * 4))}%` }} /></span>{r.visibility}%</span></td>
+                        <td className="px-3 py-3 tabular-nums">{vd == null ? dash : vd ? <Chg v={vd} d={2} /> : <span className="text-slate-500">0</span>}</td></>}
                       {show('traffic') && <>
-                        <td className="px-3 py-3  tabular-nums">{r.traffic ?? dash}</td>
+                        <td className="px-3 py-3 tabular-nums">{r.traffic != null ? fmt(Math.round(r.traffic)) : dash}</td>
                         <td className="px-3 py-3  tabular-nums">{td == null ? dash : td ? <Chg v={td} /> : <span className="text-slate-500">0</span>}</td></>}
                       {cols.has('vol') && <td className="px-3 py-3  tabular-nums">{r.volume != null ? fmt(r.volume) : dash}</td>}
-                      {cols.has('cpc') && <td className="px-3 py-3  tabular-nums">{r.cpc != null ? r.cpc : dash}</td>}
+                      {cols.has('cpc') && <td className="px-3 py-3 tabular-nums">{r.cpc != null ? `₹${Number(r.cpc).toFixed(2)}` : dash}</td>}
                       {cols.has('url') && <td className="px-3 py-3 max-w-[260px] truncate">{r.url ? <a href={r.url} target="_blank" rel="noreferrer" title={r.url} className="text-indigo-700 hover:underline inline-flex items-center gap-1">{path(r.url)}<ExternalLink size={10} className="shrink-0" /></a> : dash}</td>}
                       <td className="px-3 py-3 text-right whitespace-nowrap align-top"><KeywordActs keyword={r.keyword} url={r.url} /></td>
                     </tr>

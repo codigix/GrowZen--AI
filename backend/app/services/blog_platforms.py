@@ -133,7 +133,38 @@ CATALOG: list[tuple[str, str, str, str, str, str | None]] = [
     ("The Good Men Project", "goodmenproject.com", "https://goodmenproject.com/", ART, "lifestyle", FREE),
     ("Tiny Buddha", "tinybuddha.com", "https://tinybuddha.com/", ART, "lifestyle", FREE),
     ("mindbodygreen", "mindbodygreen.com", "https://www.mindbodygreen.com/", ART, "lifestyle", None),
+    # added from the team's list of posting platforms: English-language, still active, open to anyone, and relevant beyond one country
+    ("Dreamwidth", "dreamwidth.org", "https://www.dreamwidth.org/create", BLOG, "general lifestyle", FREE),
+    ("Mataroa", "mataroa.blog", "https://mataroa.blog/", BLOG, "general tech", PAID),
+    ("Listed", "listed.to", "https://listed.to/", BLOG, "general", FREE),
+    ("prose.sh", "prose.sh", "https://prose.sh/", BLOG, "tech", FREE),
+    ("Pika", "pika.page", "https://pika.page/", BLOG, "general", PLAN),
+    ("Pagecord", "pagecord.com", "https://pagecord.com/", BLOG, "general", PAID),
+    ("Hive", "hive.blog", "https://hive.blog/", COMM, "general tech", FREE),
+    ("Ecency", "ecency.com", "https://ecency.com/", COMM, "general", FREE),
+    ("DZone", "dzone.com", "https://dzone.com/", ART, "tech business", FREE),
+    ("Hackster.io", "hackster.io", "https://www.hackster.io/", COMM, "tech", FREE),
+    ("YouTube", "youtube.com", "https://www.youtube.com/", SOC, "general visual", FREE),
+    ("ArtStation", "artstation.com", "https://www.artstation.com/", PORT, "design visual", FREE),
+    ("Exposure", "exposure.co", "https://exposure.co/", PORT, "design visual", PLAN),
+    ("Coroflot", "coroflot.com", "https://www.coroflot.com/", PORT, "design", FREE),
+    ("ActiveRain", "activerain.com", "https://activerain.com/", COMM, "general business", FREE),
 ]
+
+# The five groups the platforms are shown in: [title, what is in it]. A platform's group follows its kind, except the ones listed in GROUP_OF.
+GROUPS = [
+    ("Web 2.0 & Blogging Platforms", "Free blogs and site builders: your own blog on their domain."),
+    ("Article Publishing Platforms", "Places that publish articles and reach their own readers."),
+    ("Profile & Portfolio Platforms", "A profile or portfolio page with a link back to you."),
+    ("Community & Niche Publishing Platforms", "Communities, forums, directories and niche sites."),
+    ("Newsletter & Content Platforms", "Newsletters and content you own and send."),
+]
+_KIND_GROUP = {BLOG: 0, SITE: 0, ART: 1, PORT: 2, COMM: 3, SOC: 3, DIR: 3, DOCS: 3, NEWS: 4}
+GROUP_OF = {"medium.com": 1, "dev.to": 1, "hashnode.com": 1, "hackernoon.com": 1, "telegra.ph": 1, "substack.com": 1, "ghost.org": 4, "ko-fi.com": 4}
+
+
+def group_of(domain: str, kind: str) -> int:
+    return GROUP_OF.get(domain, _KIND_GROUP.get(kind, 3))
 
 # Related clothing rental websites: reference websites for clothing-rental content, not publishing destinations. Nothing is hard-coded: Claude is asked for clothing
 # rental websites (local first, then wider), each one is opened, and only the ones whose own page is about renting clothes are kept. They are shown under the platform
@@ -540,7 +571,7 @@ def view(db: Session, b: Business, a: Article | None) -> dict[str, Any]:
     ctx = _context(b, a)
     items = []
     for e in _everything((data or {}).get("claude") or []):
-        items.append({**e, "fit": _fit(set(e["tags"]), ctx), "live": live.get(e["domain"]), "saved": saved.get(e["domain"])})
+        items.append({**e, "group": group_of(e["domain"], e["kind"]), "fit": _fit(set(e["tags"]), ctx), "live": live.get(e["domain"]), "saved": saved.get(e["domain"])})
     # Claude's picks first, in the order it ranked them for this business; then the rest of the built-in list by how well its tags fit
     items.sort(key=lambda i: (0, i["rank"], "") if i.get("suggested") and i.get("rank") is not None else (1, -i["fit"], i["name"].lower()))
     rental = _rental_view(db, b, a)
@@ -553,7 +584,7 @@ def view(db: Session, b: Business, a: Article | None) -> dict[str, Any]:
                 i["related"] = list(sites) if len(sites) <= 3 else [sites[(3 * k + j) % len(sites)] for j in range(3)]
                 k += 1
     return {"items": items, "total": len(items), "checked_at": (data or {}).get("checked_at"), "running": b.id in _running, "stale": _stale(data),
-            "source": (data or {}).get("source") or "built-in", "message": (data or {}).get("message") or "", "kinds": sorted({i["kind"] for i in items}),
+            "source": (data or {}).get("source") or "built-in", "message": (data or {}).get("message") or "", "kinds": sorted({i["kind"] for i in items}), "groups": [{"title": t, "about": w} for t, w in GROUPS],
             "rental": rental}
 
 
@@ -569,3 +600,53 @@ def save(db: Session, b: Business, a: Article | None, domain: str) -> None:
         db.add(BiOpportunity(business_id=b.id, domain=domain, source="platforms", status="planned", name=e["name"][:160],
                              note=f"{e['kind']} · open to publishers · {e['url']}"[:500], status_at=utcnow()))
         db.commit()
+
+
+# ------------------------------------------------------------------------------------------------------------------------ the list for Link Opportunities
+# The platforms worth the effort for SEO first (real readers, strong sites, easy to index), each with what it gives. Every other platform is a brand profile or an indexed page.
+SEO_PRIORITY = {
+    "medium.com": "Articles here can rank and bring readers on their own. Link back to the post on your site.",
+    "linkedin.com": "Reaches business readers; articles are indexed. Good for a services business.",
+    "dev.to": "Active community and strong site: tech and how-to articles rank well. Use a canonical link to your post.",
+    "hashnode.com": "Developer blog on a strong domain with a canonical-link setting.",
+    "hackernoon.com": "Editorial tech site: accepted stories get real reach.",
+    "substack.com": "An indexed newsletter that builds an audience you own.",
+    "beehiiv.com": "Newsletter with a public archive that is indexed.",
+    "ghost.org": "Newsletter and publication platform; posts are indexed.",
+    "behance.net": "Portfolio page with a link to your site, on a very strong domain. For visual work.",
+    "artstation.com": "Portfolio page on a strong domain. For visual and design work.",
+    "quora.com": "Answers rank in Google and send traffic. Give useful answers: promotional links are removed.",
+    "reddit.com": "Real traffic from the right community. Follow each community's rules on links.",
+    "dzone.com": "Editorial tech site: accepted articles get a link and readers.",
+    "hackster.io": "Tech project community; projects are indexed. Suits hardware and IoT work.",
+    "youtube.com": "A channel plus video descriptions with your link; videos also rank in Google.",
+    "wordpress.com": "Free blog on a strong domain: a quick indexed page that links to you.",
+    "blogger.com": "Free blog on a Google domain: indexes fast.",
+    "indiblogger.in": "India's biggest blog directory: a listing for an Indian business.",
+    "blogadda.com": "Indian blog directory with a community.",
+    "slideshare.net": "Slides are indexed and ranked; a good place for a link to your site.",
+}
+_GROUP_WHY = {0: "A free page that links to you; helps indexing and brand, not ranking.", 1: "Articles here reach their own readers.", 2: "A profile page that links to you.",
+              3: "A community or directory listing that links to you.", 4: "A newsletter you own and send."}
+
+
+# Where a link needs a person to say yes (an editor, a directory review): these belong in Outreach. The others you publish on yourself, from your own account.
+OUTREACH_KINDS = (ART, DIR)
+OUTREACH_EXTRA = {"dzone.com", "hackernoon.com", "bizsugar.com"}
+
+
+def needs_outreach(domain: str, kind: str) -> bool:
+    return kind in OUTREACH_KINDS or domain.removeprefix("www.") in OUTREACH_EXTRA
+
+
+def seo_list(db: Session, b: Business) -> dict[str, Any]:
+    """Every platform of the catalog for the Link Opportunities page: its group, whether it is an SEO priority, why, and whether it is already in the plan."""
+    from ..backlinks.models import BiOpportunity
+    saved = {r.domain: r.status for r in db.scalars(select(BiOpportunity).where(BiOpportunity.business_id == b.id))}
+    items = []
+    for name, domain, url, kind, tags, price in CATALOG:
+        g = group_of(domain, kind)
+        d = domain.removeprefix("www.")
+        items.append({"name": name, "domain": d, "url": url, "kind": kind, "group": g, "price": price, "priority": d in SEO_PRIORITY, "outreach": needs_outreach(d, kind), "why": SEO_PRIORITY.get(d) or _GROUP_WHY[g], "saved": saved.get(d)})
+    items.sort(key=lambda i: (not i["priority"], i["group"], i["name"].lower()))
+    return {"items": items, "groups": [{"title": t, "about": w} for t, w in GROUPS], "priority": sum(1 for i in items if i["priority"])}

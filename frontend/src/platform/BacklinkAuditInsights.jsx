@@ -7,7 +7,7 @@ import { api, useApi } from './seoApi';
 
 const SCHEDULES = [[360, 'Every 6 hours'], [720, 'Every 12 hours'], [1440, 'Every day']];
 const label = (min) => (SCHEDULES.find(s => s[0] === min) || [0, min >= 1440 ? 'Every day' : `Every ${Math.round(min / 60)} hours`])[1];
-const dark = 'inline-flex items-center rounded-md bg-slate-900 px-3 py-1.5 text-13 font-semibold text-white hover:bg-slate-700 cursor-pointer disabled:opacity-60';
+const dark = 'inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 text-12 font-semibold text-white hover:bg-slate-700 cursor-pointer disabled:opacity-60';
 const field = 'h-9 w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 text-13 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100';
 
 const About = ({ text }) => <Tip text={text} wide><span className="cursor-help border-b border-dotted border-slate-400 text-12.5 text-slate-500">About</span></Tip>;
@@ -205,6 +205,9 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
   cards.push({ k: 'outreach', level: 'blue', title: 'Build more backlinks', lines: ['Find prospects and contact site owners via Link opportunities.'], cta: 'Start outreach', to: '/backlinks/opportunities', about: 'Websites that link to your competitors but not to you, best first.' });
   for (const i of au.data?.items || []) if (!['risky', 'lost', 'unscored'].includes(i.key)) cards.push({ k: `item-${i.key}`, level: i.severity === 'serious' ? 'red' : i.severity === 'warning' ? 'orange' : 'blue', title: i.title, lines: [i.fix], cta: 'See the links', to: '/backlinks/links', about: i.why });
 
+  // what needs you first: problems (red, then orange), then steps not done yet, and what is already set up last
+  const rank = (c) => (c.done ? 3 : c.level === 'red' ? 0 : c.level === 'orange' ? 1 : 2);
+  cards.sort((x, y) => rank(x) - rank(y));
   const icon = (c) => (c.done ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-600" /> : c.level === 'blue' ? <Settings2 size={15} className="mt-0.5 shrink-0 text-sky-500" /> : c.level === 'orange' ? <AlertTriangle size={15} className="mt-0.5 shrink-0 text-orange-500" /> : <Flame size={15} className="mt-0.5 shrink-0 text-red-600" />);
   const m = mail.data;
   return (
@@ -212,11 +215,11 @@ export default function InsightStrip({ b, rep, au, sm, go, toast, onChanged }) {
       <div className="relative">
         <button type="button" onClick={() => scroll(-1)} aria-label="Previous insights" className="absolute -left-3 top-1/2 z-10 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full bg-white text-slate-500 shadow ring-1 ring-slate-200 hover:text-slate-900 cursor-pointer"><ChevronLeft size={18} /></button>
         <div ref={ref} className="flex gap-3 overflow-x-auto scroll-smooth pb-1 [scrollbar-width:none]" role="list" aria-label="Profile insights">
-          {cards.map(c => (
-            <div key={c.k} role="listitem" className={`flex w-[290px] shrink-0 flex-col rounded-xl bg-white p-4 shadow-sm ${c.border ? 'border border-red-500' : c.done ? 'ring-1 ring-emerald-200' : 'ring-1 ring-slate-200'}`}>
-              <div className="flex items-start gap-2 text-14 font-semibold leading-snug text-slate-900">{icon(c)}{c.title}</div>
-              <div className="mt-1 min-h-[44px] flex-1 pl-[23px] text-13 text-slate-700">{c.lines.map((l, i) => <div key={i}>{l}</div>)}</div>
-              <div className="mt-3 flex items-center gap-3 pl-[23px]">
+          {cards.map((c, n) => (
+            <div key={c.k} role="listitem" className={`flex w-[230px] shrink-0 flex-col rounded-lg bg-white p-3 shadow-sm ${c.border ? 'border border-red-500' : c.done ? 'ring-1 ring-emerald-200' : 'ring-1 ring-slate-200'}`}>
+              <div className="flex items-start gap-1.5 text-13 font-semibold leading-snug text-slate-900">{icon(c)}<span className="min-w-0 flex-1">{c.title}</span><span className="shrink-0 text-11 font-medium text-slate-400" title="Priority">{c.done ? 'Done' : `#${n + 1}`}</span></div>
+              <div className="mt-1 flex-1 pl-[21px] text-12 leading-snug text-slate-700 line-clamp-3">{c.lines.map((l, i) => <div key={i}>{l}</div>)}</div>
+              <div className="mt-2 flex items-center gap-2.5 pl-[21px]">
                 {c.to ? <Link to={c.to} className={dark}>{c.cta}</Link> : <button type="button" onClick={c.onClick} disabled={c.busy} className={dark}>{c.cta}</button>}
                 {c.about && <About text={c.about} />}
               </div>

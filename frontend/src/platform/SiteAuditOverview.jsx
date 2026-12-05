@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { ArrowLeft, AlertTriangle, XCircle, Info, Smartphone, Monitor, Printer, RefreshCw, ChevronDown, Calendar, Download } from 'lucide-react';
-import { Card, Button, Badge, SkList, useAction, useToast } from './SeoUi';
+import { Card, Button, Badge, SkList, useAction, useToast, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { IssuesTab, CrawledPagesTab, StatisticsTab, CompareTab, ProgressTab, JsTab } from './SiteAuditTabs';
 import { AXIS } from './PositionUi';
@@ -126,9 +126,7 @@ export default function SiteAuditOverview({ projectId, onBack, initial }) {
         <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" icon={RefreshCw} busy={busy === 'rerun'} onClick={rerun}>Rerun campaign</Button><Button size="sm" icon={Download} onClick={downloadReport}>Download report</Button><Button size="sm" icon={Printer} onClick={() => window.print()}>Print / PDF</Button><Button size="sm" icon={ArrowLeft} onClick={onBack}>All projects</Button></div>
       </div>
 
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-200">
-        {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tabId === id} onClick={() => setTabId(id)} className={`px-3 py-2.5 text-14 font-semibold whitespace-nowrap border-b-2 -mb-px cursor-pointer ${tabId === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-700 hover:text-slate-900'}`}>{label}</button>)}
-      </div>
+      <Tabs label="Site audit" className="!mb-0" value={tabId} onChange={setTabId} tabs={TABS} />
       {error && <p className="text-12.5 text-rose-600">{error}</p>}
       {tabId !== 'overview' && (report.error ? <Card><p className="text-13 text-rose-600">{report.error.message}</p></Card> : !report.data ? <SkList rows={6} /> : (
         <>

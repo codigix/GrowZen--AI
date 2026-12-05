@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, AlertTriangle, CircleDashed } from 'lucide-re
 import { SeoShell, Card, SkList } from './SeoUi';
 import { useApi } from './seoApi';
 import Tiles from './BacklinkTiles';
+import SectorGrowth from './SectorGrowth';
 import { AREAS, AREA_ORDER, areaHealth, relation, sharedAreas } from './areas';
 
 const TONE = { bad: 'bg-red-50 text-red-700 ring-red-300', warn: 'bg-orange-100 text-orange-800 ring-orange-300', good: 'bg-emerald-50 text-emerald-700 ring-emerald-200' };
@@ -38,33 +39,40 @@ export function AreaHub({ b, area }) {
   const unread = a.rows.filter(x => !x.h);
   return (
     <div className="space-y-4">
-      <div className="rounded-xl bg-white p-5 ring-1 ring-slate-200">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
-          <Ring score={a.score} color={cfg.ring} />
-          <div className="min-w-[260px] flex-1">
-            <div className="flex flex-wrap items-center gap-2"><h2 className="text-20 font-bold text-slate-900">{cfg.name}</h2><span className="text-14 text-slate-500">{cfg.long}</span><span className={`rounded-full px-2.5 py-0.5 text-12 font-semibold ring-1 ring-inset ${cfg.soft}`}>{vWord}</span></div>
-            <p className="mt-1 max-w-3xl text-13.5 text-slate-700">{cfg.purpose}</p>
-            <p className="mt-1 text-13 text-slate-500"><b className="text-slate-700">The question:</b> {cfg.question} <span className="text-slate-400">· {vText}</span></p>
+      <section className="overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200" aria-label={`${cfg.name} at a glance`}>
+        <div className="h-1.5" style={{ background: `linear-gradient(90deg, ${cfg.ring}, ${cfg.ring}55)` }} aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4 p-5">
+          <Ring score={a.score} color={cfg.ring} size={96} stroke={9} />
+          <div className="min-w-[280px] flex-1">
+            <div className="flex flex-wrap items-center gap-2"><h2 className="text-22 font-bold text-slate-900">{cfg.name}</h2><span className="text-14 text-slate-500">{cfg.long}</span><span className={`rounded-full px-2.5 py-0.5 text-12 font-semibold ring-1 ring-inset ${cfg.soft}`}>{vWord}</span></div>
+            <p className="mt-1.5 max-w-3xl text-13.5 leading-relaxed text-slate-700">{cfg.purpose}</p>
+            <p className="mt-1.5 rounded-lg bg-slate-50 px-3 py-1.5 text-13 text-slate-600 ring-1 ring-inset ring-slate-100"><b className="text-slate-800">The question this area answers:</b> {cfg.question}</p>
+          </div>
+          <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4 lg:w-auto lg:min-w-[420px]">
+            {[['Healthy', a.good, `of ${a.read} read`, 'text-emerald-600 bg-emerald-50'], ['To check', a.warn, 'orange badges', 'text-orange-700 bg-orange-50'], ['Needs attention', a.bad, 'red badges', 'text-red-600 bg-red-50'], ['Not read yet', unread.length, `of ${a.total} pages`, 'text-slate-700 bg-slate-100']].map(([l, v, sub, c]) => (
+              <div key={l} className={`rounded-xl px-3 py-2.5 ${c.split(' ')[1]}`}><div className={`text-24 font-bold leading-none tabular-nums ${c.split(' ')[0]}`}>{v}</div><div className="mt-1 text-12 font-semibold text-slate-700">{l}</div><div className="text-11 text-slate-500">{sub}</div></div>))}
           </div>
         </div>
-      </div>
-
-      <Tiles cols="lg:grid-cols-4" items={[
-        { label: 'Healthy pages', value: a.good, sub: `of ${a.read} with a reading`, tone: 'text-emerald-600' },
-        { label: 'Something to check', value: a.warn, sub: 'Orange badges', tone: 'text-orange-600' },
-        { label: 'Needs attention', value: a.bad, sub: 'Red badges', tone: 'text-red-600' },
-        { label: 'No reading yet', value: unread.length, sub: `of ${a.total} pages in this area` },
-      ]} />
+        <div className="border-t border-slate-100 px-5 py-3">
+          <div className="mb-1.5 flex items-center justify-between text-12 text-slate-500"><span>Progress through the flow</span><span>{cfg.steps.filter((st, i) => { const t = a.rows.filter(x => x.step === i).map(x => x.h?.tone).filter(Boolean); return t.length && t.every(z => z === 'good'); }).length} of {cfg.steps.length} steps healthy</span></div>
+          <div className="flex gap-1.5" aria-hidden="true">{cfg.steps.map((st, i) => { const t = a.rows.filter(x => x.step === i).map(x => x.h?.tone).filter(Boolean); const c = !t.length ? 'bg-slate-200' : t.includes('bad') ? 'bg-red-400' : t.includes('warn') ? 'bg-orange-300' : 'bg-emerald-500'; return <span key={st.title} className={`h-2 flex-1 rounded-full ${c}`} title={`${i + 1}. ${st.title}`} />; })}</div>
+        </div>
+      </section>
 
       {next.length > 0 && (
         <Card title="Do next" subtitle="The pages in this area that need you, the most urgent first.">
-          <ul className="divide-y divide-slate-100">{next.map(x => (
-            <li key={x.to} className="flex flex-wrap items-center gap-3 py-2.5">
+          <ul className="divide-y divide-slate-100">{next.map((x, n) => (
+            <li key={x.to} className="flex flex-wrap items-center gap-3 py-2.5"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-slate-900 text-11.5 font-bold text-white">{n + 1}</span>
               {x.h.tone === 'bad' ? <AlertTriangle size={16} className="shrink-0 text-red-500" /> : <CircleDashed size={16} className="shrink-0 text-orange-500" />}
               <div className="min-w-[220px] flex-1"><div className="text-13.5 font-semibold text-slate-900">{x.label} <Badge h={x.h} /></div><div className="text-12.5 text-slate-600">{x.h.tip}</div></div>
               <Link to={x.to} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-slate-900 px-3 text-12.5 font-semibold text-white hover:bg-slate-700">Open<ArrowRight size={13} /></Link>
             </li>))}</ul>
         </Card>)}
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-15 font-semibold text-slate-900">{cfg.name} growth plan: targets and tasks</h3><Link to={`/plan/${area}`} className="inline-flex items-center gap-1 text-12.5 font-semibold text-indigo-700 hover:underline">Open the full plan<ArrowRight size={12} /></Link></div>
+        <SectorGrowth b={b} area={area} name={cfg.name} />
+      </div>
 
       <div>
         <h3 className="mb-2 text-15 font-semibold text-slate-900">The flow, step by step</h3>
@@ -74,10 +82,10 @@ export function AreaHub({ b, area }) {
             const tones = rows.map(x => x.h?.tone).filter(Boolean);
             const state = !tones.length ? 'none' : tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : tones.length === rows.length ? 'done' : 'ok';
             return (
-              <section key={st.title} className="flex flex-col rounded-xl bg-white ring-1 ring-slate-200">
+              <section key={st.title} className={`flex flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 border-t-4 ${state === 'bad' ? 'border-red-400' : state === 'warn' ? 'border-orange-300' : state === 'done' ? 'border-emerald-500' : 'border-slate-200'}`}>
                 <div className="flex items-start gap-3 border-b border-slate-100 px-4 py-3">
                   <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-13 font-bold text-white ${state === 'bad' ? 'bg-red-500' : state === 'warn' ? 'bg-orange-400' : state === 'done' ? 'bg-emerald-500' : 'bg-slate-400'}`}>{state === 'done' ? <CheckCircle2 size={15} /> : i + 1}</span>
-                  <div><div className="text-14 font-semibold text-slate-900">{st.title}</div><div className="text-12.5 text-slate-500">{st.why}</div></div>
+                  <div className="min-w-0 flex-1"><div className="text-14 font-semibold text-slate-900">{st.title}</div><div className="text-12.5 text-slate-500">{st.why}</div></div><span className="shrink-0 text-11.5 font-semibold text-slate-400">{tones.filter(z => z === 'good').length}/{rows.length}</span>
                 </div>
                 <ul className="flex-1 divide-y divide-slate-50 px-2 py-1">{st.pages.map(([to, label, hint]) => {
                   const others = sharedAreas(to, area);

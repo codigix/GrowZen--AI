@@ -13,7 +13,7 @@ export const AREAS = {
       { title: 'Website audit', why: 'Fix what stops Google from reading the site.', pages: [['/website-audit', 'Website audit', 'Technical and on-page problems'], ['/page-indexing', 'Page Indexing', 'Which pages Google knows']] },
       { title: 'Competitor research', why: 'See who wins the searches you want.', pages: [['/competitor-finder', 'Competitors', 'The sites you compete with'], ['/competitor-finder?tab=keywords', 'Competitor Keywords', 'What they rank for'], ['/organic-rankings/page', 'Organic Rankings', 'Where you stand']] },
       { title: 'Keywords', why: 'Choose the searches worth winning.', pages: [['/keyword-management/workspace', 'Find Keywords', 'Candidates from every source'], ['/keyword-management/prepare', 'Prepare Keywords', 'The ones you picked'], ['/keyword-management/tracked', 'My Keywords', 'Tracked on Google'], ['/keyword-management/mapping', 'Keyword Mapping', 'A page for each keyword']] },
-      { title: 'Write & update', why: 'Publish and fix pages for those keywords.', pages: [['/ai-content-generation/blog', 'Write content', 'Blog articles'], ['/fix-plan', 'Fix Plan', 'Every change to make']] },
+      { title: 'Write & update', why: 'Publish and fix pages for those keywords.', pages: [['/ai-content-generation/blog', 'Write content', 'Blog articles'], ['/growth', 'Growth Plan', 'Targets, tasks and every change to make']] },
       { title: 'Track results', why: 'Check that it works.', pages: [['/rank-tracking/landscape', 'Position Tracking', 'Where the keywords rank'], ['/keyword-management/status', 'Keyword Status', 'Moves since the last check'], ['/search-insights', 'Search & Visitor Insights', 'Clicks and impressions']] },
       { title: 'Backlinks', why: 'Earn links that vouch for the site.', pages: [['/backlinks/overview', 'Backlinks', 'Every link we found'], ['/backlink-audit', 'Backlink Audit', 'Toxic links to remove'], ['/backlinks/opportunities', 'Link Opportunities', 'Where to ask'], ['/off-page-seo/outreach', 'Outreach', 'Emails and replies'], ['/backlink-checker', 'Backlink Checker', 'Do the links work?']] },
     ],
@@ -25,7 +25,7 @@ export const AREAS = {
     steps: [
       { title: 'Page experience', why: 'Fast, readable, crawlable pages.', pages: [['/website-audit', 'Website audit', 'Speed and technical checks'], ['/page-xray', 'Page X-Ray', 'One page, in full'], ['/page-indexing', 'Page Indexing', 'Can it be found?']] },
       { title: 'Search intent', why: 'Match what people want when they search.', pages: [['/serp-xray', 'SERP X-Ray', 'What Google shows for a search'], ['/keyword-management/mapping', 'Keyword Mapping', 'The right page for each search'], ['/seo-brief', 'SEO Brief', 'What a page must cover']] },
-      { title: 'Content & usability', why: 'Make the page do its job.', pages: [['/on-page-seo', 'On-page SEO', 'Titles, headings, content'], ['/ai-content-generation/blog', 'Content Creation', 'Write and improve'], ['/fix-plan', 'Fix Plan', 'Changes to make']] },
+      { title: 'Content & usability', why: 'Make the page do its job.', pages: [['/on-page-seo', 'On-page SEO', 'Titles, headings, content'], ['/ai-content-generation/blog', 'Content Creation', 'Write and improve'], ['/growth', 'Growth Plan', 'Targets, tasks and changes to make']] },
       { title: 'Measure the experience', why: 'Visits that turn into customers.', pages: [['/search-insights', 'Search & Visitor Insights', 'Clicks and behaviour'], ['/rank-tracking/landscape', 'Position Tracking', 'Rankings'], ['/traffic', 'Traffic', 'Visits and sources'], ['/leads', 'Leads & Conversions', 'Enquiries won']] },
     ],
   },
@@ -68,7 +68,7 @@ export const AREAS = {
     purpose: 'Win the local map pack: a complete Business Profile, fresh reviews and posts, consistent listings everywhere, and rankings checked where your customers stand.',
     question: 'Does the business show up and look trustworthy when someone searches nearby?',
     steps: [
-      { title: 'Profile', why: 'A complete, correct listing.', pages: [['/gmb-profile/overview', 'Dashboard', 'The profile at a glance'], ['/gmb-profile/gmb-audit', 'GMB Audit', 'What is missing'], ['/gmb-profile/profile', 'GBP Optimization', 'Edit the profile']] },
+      { title: 'Profile', why: 'A complete, correct listing.', pages: [['/gmb-profile/project', 'Project Overview', 'The selected project at a glance'], ['/gmb-profile/gmb-audit', 'GMB Audit', 'What is missing'], ['/gmb-profile/profile', 'GBP Optimization', 'Edit the profile']] },
       { title: 'Reputation', why: 'Reviews, posts and photos that earn trust.', pages: [['/reviews', 'Reviews & Reputation', 'Reply to customers'], ['/google-posts', 'Posts', 'Fresh updates'], ['/media-management', 'Photos', 'Images of the business']] },
       { title: 'Listings & rankings', why: 'Consistent name, address, phone, and map rank.', pages: [['/off-page-seo/citations', 'Listing Management', 'Citations and NAP'], ['/rank-tracking/geo', 'Map Rank Tracker', 'Rank on the map grid'], ['/gmb-profile/competitors', 'Maps Competitors', 'Who outranks you nearby']] },
       { title: 'Optimization', why: 'Improve what the audit found.', pages: [['/gmb-profile/local-seo', 'Local SEO', 'Local actions'], ['/gmb-profile/ai', 'AI Recommendations', 'What to do next']] },
@@ -116,3 +116,6 @@ export function areaHealth(area, items) {
 export function sharedAreas(to, except) {
   return AREA_ORDER.filter(k => k !== except && AREAS[k].steps.some(st => st.pages.some(p => p[0] === to)));
 }
+
+/** Which growth-plan areas (services/growth_plan.py) belong to each search area, so each area shows only its own targets and tasks and never another's. */
+export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], aio: ['aeo', 'geo'], gmb: ['gmb'] };

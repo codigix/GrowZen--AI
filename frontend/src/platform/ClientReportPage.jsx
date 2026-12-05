@@ -4,6 +4,7 @@ import { Phone, Navigation, MousePointerClick, Eye, Star, FileText, Printer, Tre
 import { Spark, Delta } from './StatBits';
 import DataTable from './DataTable';
 import Select from '../components/Select';
+import { Segmented } from './SeoUi';
 
 const monthName = (m) => { const [y, mo] = String(m).split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); };
 const short = (m) => { const [y, mo] = String(m).split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'short' }) + (mo === 1 ? ` ${String(y).slice(2)}` : ''); };
@@ -25,12 +26,17 @@ export function Tile({ icon: Icon, label, color, rows, k }) {
 }
 
 /** The growth, month by month: the chart of how customers found and contacted the profile, and the table with each change against the month before. */
-export function Growth({ rows, current }) {
+const PERIODS = [['3', 'Last 3 months'], ['6', 'Last 6 months'], ['12', 'Last 12 months'], ['24', 'Last 24 months'], ['all', 'All time']];
+export function Growth({ rows: all, current }) {
+  const [period, setPeriod] = useState('all');
+  const rows = period === 'all' ? all : all.slice(-Number(period));
   const data = rows.map(r => ({ ...r, name: short(r.month) }));
   return (
     <div className="space-y-3">
       <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4">
-        <div className="flex items-center gap-2 mb-1"><TrendingUp size={16} className="text-indigo-500" /><h3 className="text-14 font-semibold text-slate-900">Growth, month by month</h3></div>
+        <div className="mb-1 flex flex-wrap items-center gap-2"><TrendingUp size={16} className="text-indigo-500" /><h3 className="text-14 font-semibold text-slate-900">Growth, month by month</h3>
+          <span className="text-12 text-slate-500">{rows.length ? `${monthName(rows[0].month)} to ${monthName(rows[rows.length - 1].month)} · ${rows.length} month${rows.length === 1 ? '' : 's'}` : ''}</span>
+          <Segmented size="sm" className="ml-auto" label="Period" value={period} onChange={setPeriod} options={PERIODS.filter(([k]) => k === 'all' || Number(k) < all.length || k === '3').map(([id, label]) => ({ id, label }))} /></div>
         <p className="text-12 text-slate-500 mb-2">Profile views (area) and the actions customers took: calls, directions and website clicks (bars).</p>
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
@@ -52,7 +58,7 @@ export function Growth({ rows, current }) {
       </div>
       <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
         <div className="px-4 pt-3 pb-1"><h3 className="text-14 font-semibold text-slate-900">Month by month</h3><p className="text-12 text-slate-500">The change is against the month before.</p></div>
-        <DataTable bare rows={[...rows].reverse()} rowKey={r => r.month} pageSize={12} sizes={[12]} search={false} columnsMenu={false} exportName="monthly-growth" label="months" headClass="bg-slate-100 text-slate-700" serial={false}
+        <DataTable bare rows={[...rows].reverse()} rowKey={r => r.month} pageSize={12} sizes={[12, 24, 60]} search={false} columnsMenu={false} exportName="monthly-growth" label="months" headClass="bg-slate-100 text-slate-700" serial={false}
           rowClass={r => (r.month === current ? 'bg-indigo-50/60' : '')}
           columns={[
             { id: 'month', header: 'Month', value: r => r.month, className: 'px-3 py-2 whitespace-nowrap font-medium text-slate-900', cell: r => monthName(r.month) },

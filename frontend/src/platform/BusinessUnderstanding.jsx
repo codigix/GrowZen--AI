@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, ChevronUp, Sparkles, Pencil, Loader2, RefreshCw, CheckCircle2, AlertTriangle, Users, MapPin, Search, Swords, ArrowRight, Target, ListChecks, Globe } from 'lucide-react';
-import { Card, Button, Badge } from './SeoUi';
+import { Card, Button, Badge, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 
 const tone = (s) => (s == null ? 'gray' : s >= 75 ? 'green' : s >= 45 ? 'amber' : 'red');
@@ -171,13 +171,7 @@ export default function BusinessUnderstanding({ b }) {
         {Object.entries(sc).map(([k, v]) => <Badge key={k} tone={tone(v)}>{k === 'onpage' ? 'On-page' : k === 'gbp' ? 'Google profile' : k.charAt(0).toUpperCase() + k.slice(1)} {v}/100</Badge>)}
       </div>
 
-      <nav role="tablist" aria-label="Business understanding" className="flex gap-1 border-b border-slate-200 overflow-x-auto">
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`px-3.5 py-2 text-13 font-semibold whitespace-nowrap border-b-2 -mb-px cursor-pointer ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
-            {label}{counts[id] ? <span className="ml-1.5 text-11 text-slate-400 font-medium">{counts[id]}</span> : null}
-          </button>
-        ))}
-      </nav>
+      <Tabs label="Business understanding" className="!mb-0" value={tab} onChange={setTab} tabs={TABS.map(([id, label]) => ({ id, label, count: counts[id] || undefined }))} />
 
       <div className="pt-4 min-h-[150px]">
         {tab === 'overview' && (

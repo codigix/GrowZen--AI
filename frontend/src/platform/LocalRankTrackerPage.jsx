@@ -4,12 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Link, useParams, useSearchParams } from 'react-router-dom';
 import KeywordPosition from './KeywordPosition';
 import L from 'leaflet';
-import ProcessTasks from './ProcessTasks';
 import 'leaflet/dist/leaflet.css';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { Play, MapPin, Clock, ArrowUp, ArrowDown, ArrowLeft, Crosshair, Layers, Target, Trophy, Search, RotateCw } from 'lucide-react';
 import PagePositions from './PagePositions';
-import { SeoShell, Card, Button, SourceTag, ErrorNote, STATUS, Tabs, useUrlTab, useToast, useAction, useModulePath, SkPage } from './SeoUi';
+import { SeoShell, Card, Button, SourceTag, ErrorNote, STATUS, Tabs, useUrlTab, useToast, useAction, useModulePath, SkPage, Segmented } from './SeoUi';
 import PositionLandscape from './PositionLandscape';
 import { TABS as LANDSCAPE_TABS, CsvButton } from './PositionExtras';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -324,10 +323,7 @@ export function MapsRanking({ b }) {
   const [view, setView] = useState('areas');
   return (
     <div className="space-y-3">
-      <div className="flex gap-1" role="tablist" aria-label="Maps ranking view">
-        {[['areas', 'By area and keyword'], ['grid', 'Street grid around the pin']].map(([id, l]) => (
-          <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={`h-9 px-4 rounded-full text-13 font-semibold cursor-pointer ${view === id ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}
-      </div>
+      <Segmented label="Maps ranking view" value={view} onChange={setView} options={[['areas', 'By area and keyword'], ['grid', 'Street grid around the pin']]} />
       {view === 'areas' ? <AreaRanks b={b} /> : <Tracker b={b} />}
     </div>
   );
@@ -336,7 +332,7 @@ export function MapsRanking({ b }) {
 function Page({ b }) {
   // One row of views: the page positions, every Landscape view (Overview, Rankings Distribution, Tags, Pages...), the Maps grid and the tasks
   const views = LANDSCAPE_TABS.map(([id, label]) => ({ id, label }));
-  const all = [{ id: 'positions', label: 'Page positions' }, ...views, { id: 'geo', label: 'Maps ranking' }, { id: 'tasks', label: 'Tasks' }];
+  const all = [{ id: 'positions', label: 'Page positions' }, ...views, { id: 'geo', label: 'Maps ranking' }];
   const [tab, setTab] = useUrlTab('positions', all.map(t => t.id));
   useCrumb(all.find(t => t.id === tab)?.label);
   const [stuck, setStuck] = useState(false);
@@ -362,19 +358,11 @@ function Page({ b }) {
       </div>
       <div ref={sentinel} aria-hidden="true" className="h-px !mt-3 -mb-6" />
       <div className={`sticky top-2 z-20 bg-white rounded-xl border border-slate-200 transition-shadow ${stuck ? 'shadow-md' : 'shadow-sm'}`}>
-        <div role="tablist" aria-label="Position tracking views" onKeyDown={onKey} className="flex flex-nowrap overflow-x-auto px-2" style={{ scrollbarWidth: 'none' }}>
-          {all.map(t => {
-            const on = tab === t.id; return (
-              <button key={t.id} id={`pos-tab-${t.id}`} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => setTab(t.id)}
-                className={`shrink-0 h-12 px-4 text-14 whitespace-nowrap border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${on ? 'border-indigo-600 text-indigo-700 font-semibold' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>{t.label}</button>
-            );
-          })}
-        </div>
+        <Tabs label="Position tracking views" className="!mb-0 !border-b-0 px-4" value={tab} onChange={setTab} tabs={all} />
       </div>
       <div role="tabpanel" aria-labelledby={`pos-tab-${tab}`} className="min-w-0">
         {tab === 'positions' ? <PagePositions key={b.id} b={b} />
           : tab === 'geo' ? <MapsRanking key={b.id} b={b} />
-            : tab === 'tasks' ? <ProcessTasks b={b} areas={['rankings']} />
               : <PositionLandscape key={b.id} b={b} tab={tab} onTab={setTab} />}
       </div>
     </div>

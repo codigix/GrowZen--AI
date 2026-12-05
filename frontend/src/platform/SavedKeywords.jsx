@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, BarChart3, Crosshair, Download, Loader2, MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { SeoShell, Button, ErrorNote, Modal, useAction, useToast } from './SeoUi';
+import { SeoShell, Button, ErrorNote, Modal, useAction, useToast, Tabs } from './SeoUi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
@@ -93,11 +93,7 @@ function Body({ b }) {
         <div className="flex gap-2"><Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Save keywords</Button><Button icon={Download} disabled={!rows.length} onClick={() => exportRows(sel.size ? rows.filter(x => sel.has(x.id)) : rows)}>Export</Button></div>
       </div>
 
-      <div className="flex gap-6 border-b border-slate-200" role="tablist">
-        {[['All', all.length], ['My List', lists['My List']], ['Blog Ideas', lists['Blog Ideas']], ['Competitors', lists.Competitors]].map(([k, n]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px pb-2.5 text-14 font-medium border-b-2 cursor-pointer ${tab === k ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{k} <span className={tab === k ? 'text-indigo-600' : 'text-slate-400'}>({n || 0})</span></button>
-        ))}
-      </div>
+      <Tabs label="Saved keywords" className="!mb-0" value={tab} onChange={setTab} tabs={[['All', all.length], ['My List', lists['My List']], ['Blog Ideas', lists['Blog Ideas']], ['Competitors', lists.Competitors]].map(([k, n]) => ({ id: k, label: k, count: n || 0 }))} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[220px] max-w-sm"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search for keywords…" aria-label="Search saved keywords" className="h-10 w-full rounded-lg ring-1 ring-inset ring-slate-300 bg-white pl-9 pr-3 text-13" /></div>

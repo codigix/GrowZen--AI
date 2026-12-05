@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import FixLink from './FixLink';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Circle, ExternalLink, RefreshCw, Lock } from 'lucide-react';
+import { ArrowRight, Copy, CheckCircle2, ChevronDown, ChevronRight, Circle, ExternalLink, RefreshCw, Lock } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, useAction, useToast } from './SeoUi';
 import { api, useApi } from './seoApi';
 
@@ -44,6 +45,45 @@ function PageRow({ pg }) {
   );
 }
 
+/** The same change on many pages is one row: what to change, how, and the pages it applies to (open one, or copy the list). */
+function IssueGroups({ pages }) {
+  const [open, setOpen] = useState({});
+  const [copied, setCopied] = useState('');
+  const map = new Map();
+  pages.forEach(pg => pg.changes.forEach(c => {
+    const k = `${c.level}|${c.title}`;
+    if (!map.has(k)) map.set(k, { level: c.level, title: c.title, fix: c.fix, items: [] });
+    map.get(k).items.push({ pg, detail: c.detail });
+  }));
+  const rank = { critical: 0, serious: 1, warning: 2, info: 3 };
+  const groups = [...map.entries()].sort((a, b) => (rank[a[1].level] ?? 9) - (rank[b[1].level] ?? 9) || b[1].items.length - a[1].items.length);
+  const copy = (k, g) => { navigator.clipboard?.writeText(g.items.map(i => i.pg.url).join('\n')); setCopied(k); setTimeout(() => setCopied(''), 1500); };
+  return (
+    <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-inset ring-slate-200">
+      {groups.map(([k, g]) => {
+        const [l, t] = LEVEL[g.level] || LEVEL.warning; const on = !!open[k];
+        return (
+          <li key={k} className="px-3 py-2.5">
+            <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+              <span className="mt-0.5 shrink-0"><Badge tone={t}>{l}</Badge></span>
+              <div className="min-w-[240px] flex-1">
+                <div className="text-13.5 font-semibold text-slate-900">{g.title} <span className="ml-1 text-12 font-medium text-slate-500">· {g.items.length} page{g.items.length === 1 ? '' : 's'}</span></div>
+                <div className="mt-0.5 text-12.5 leading-snug text-slate-600"><b className="text-slate-700">What to do:</b> {g.fix}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button size="sm" onClick={() => setOpen(o => ({ ...o, [k]: !o[k] }))}>{on ? 'Hide pages' : `Show ${g.items.length === 1 ? 'page' : 'pages'}`}</Button>
+                {g.items.length > 1 && <Button size="sm" icon={Copy} onClick={() => copy(k, g)}>{copied === k ? 'Copied' : 'Copy list'}</Button>}
+                <a href={g.items[0].pg.url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-12.5 font-semibold text-white hover:bg-slate-700">Open{g.items.length > 1 ? ' first' : ''}<ExternalLink size={12} /></a>
+              </div>
+            </div>
+            {on && <ul className="mt-2 ml-1 grid gap-1 border-l-2 border-slate-100 pl-3 sm:grid-cols-2">{g.items.map(({ pg, detail }) => (
+              <li key={pg.url} className="min-w-0 text-12.5"><a href={pg.url} target="_blank" rel="noreferrer" className="break-all font-medium text-indigo-700 hover:underline">{pg.path}</a>{detail && <span className="block truncate text-11.5 text-slate-500" title={detail}>{detail}</span>}</li>))}</ul>}
+          </li>);
+      })}
+    </ul>
+  );
+}
+
 /** One step: the pages to change, the site-wide changes, and the tasks, or a tick when nothing is left. */
 function StepCard({ n, s, open, onToggle }) {
   const done = s.open === 0;
@@ -60,8 +100,8 @@ function StepCard({ n, s, open, onToggle }) {
           {done && <p className="text-13 text-emerald-700 flex items-center gap-1.5"><CheckCircle2 size={15} />Nothing left in this step. {s.done > 0 ? `${s.done} change${s.done === 1 ? '' : 's'} confirmed.` : ''}</p>}
           {s.pages.length > 0 && (
             <div>
-              <div className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-2">Page by page ({s.pages.length} page{s.pages.length === 1 ? '' : 's'}, {s.page_total} change{s.page_total === 1 ? '' : 's'})</div>
-              <div className="grid gap-2">{s.pages.map(pg => <PageRow key={pg.url} pg={pg} />)}</div>
+              <div className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-2">What to change on the pages ({s.pages.length} page{s.pages.length === 1 ? '' : 's'}, {s.page_total} change{s.page_total === 1 ? '' : 's'}), grouped by problem</div>
+              <IssueGroups pages={s.pages} />
             </div>
           )}
           {s.site.length > 0 && (
@@ -79,7 +119,7 @@ function StepCard({ n, s, open, onToggle }) {
                     <Badge tone={tone}>{l}</Badge>
                     <span className="min-w-0 flex-1 text-13 font-semibold text-slate-900">{t.title}{t.points != null && <span className="ml-2 text-12 font-semibold text-emerald-700">+{t.points} score</span>}</span>
                     <span className="text-12 text-slate-500">{t.est_minutes ? `${t.est_minutes} min` : ''}</span>
-                    <Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${t.id}`}><Button size="sm" variant="primary" icon={ArrowRight}>How to fix</Button></Link>
+                    <FixLink id={t.id}><Button size="sm" variant="primary" icon={ArrowRight}>How to fix</Button></FixLink>
                   </li>); })}
               </ul>
             </div>

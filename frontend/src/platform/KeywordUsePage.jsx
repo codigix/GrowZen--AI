@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Copy, ExternalLink } from 'lucide-react';
-import { SeoShell, Card, Badge, Button, ErrorNote, SkList } from './SeoUi';
+import { SeoShell, Card, Badge, Button, ErrorNote, SkList, Segmented } from './SeoUi';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
 
@@ -79,16 +79,7 @@ function Body({ b }) {
         <Link to="/keyword-management/mapping?view=keywords" className="ml-auto text-12.5 font-semibold text-indigo-700 hover:underline">Back to the Use grid</Link>
       </div>
 
-      <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-white ring-1 ring-slate-200" role="tablist" aria-label="What to use it for">
-        {TABS.map(([id, label, k2]) => {
-          const p = item?.purposes?.find(x => x.key === k2);
-          return (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => go(id)} className={`h-8 px-3 rounded-lg text-13 font-medium cursor-pointer inline-flex items-center gap-1.5 ${tab === id ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}>
-              {label}{p?.used && <Check size={13} className={tab === id ? 'text-white' : 'text-emerald-600'} />}{!p?.used && p?.planned && <span className={`w-1.5 h-1.5 rounded-full ${tab === id ? 'bg-white' : 'bg-indigo-500'}`} />}
-            </button>
-          );
-        })}
-      </div>
+      <Segmented label="What to use it for" value={tab} onChange={go} options={TABS.map(([id, label, k2]) => { const p = item?.purposes?.find(x => x.key === k2); return { id, label: <>{label}{p?.used && <Check size={13} className="text-emerald-600" />}{!p?.used && p?.planned && <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />}</> }; })} />
 
       {!keyword && <Card><p className="text-13 text-slate-600">Pick a keyword in the <Link className="text-indigo-700 font-semibold hover:underline" to="/keyword-management/mapping?view=keywords">Use grid</Link> to prepare it.</p></Card>}
       {err && <ErrorNote>{err}</ErrorNote>}

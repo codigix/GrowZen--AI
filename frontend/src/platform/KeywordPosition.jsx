@@ -3,7 +3,7 @@ import { Country } from './CountryFlag';
 import { Link, useNavigate } from 'react-router-dom';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowDown, ArrowRight, ArrowUp, Check, CheckCircle2, XCircle, ChevronDown, ExternalLink, Loader2, RefreshCw, Search, X } from 'lucide-react';
-import { Button, ErrorNote, useAction, useToast } from './SeoUi';
+import { Button, ErrorNote, useAction, useToast, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import PlacePicker from './PlacePicker';
 import SerpFeaturesTab from './SerpFeaturesTab';
@@ -193,7 +193,7 @@ export default function KeywordPosition({ b, keyword }) {
       <p className="text-12 text-slate-500">Your own position comes from Search Console (your whole country, split by device). The location and language change the competitors and SERP features read from Google.</p>
       {rep.error && <ErrorNote>{rep.error.message}</ErrorNote>}
 
-      <div className="flex gap-6 border-b border-slate-200" role="tablist">{TABS.map(t => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`-mb-px pb-2.5 text-14 font-medium border-b-2 cursor-pointer ${tab === t ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{t}{counts[t] != null && <span className={`ml-1.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-11 font-semibold ${tab === t ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'}`}>{counts[t]}</span>}</button>)}</div>
+      <Tabs label="Keyword position" className="!mb-0" value={tab} onChange={setTab} tabs={TABS.map(t => ({ id: t, label: t, count: counts[t] != null ? counts[t] : undefined }))} />
 
       {!d ? <div className="flex items-center justify-center gap-2 py-14 text-13 text-slate-500"><Loader2 size={16} className="animate-spin" />Reading the position history…</div> : !d.tracked ? (
         <Card>

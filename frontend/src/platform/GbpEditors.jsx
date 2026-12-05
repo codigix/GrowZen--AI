@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, X, Upload, Trash2, Save, Loader2, Pencil, MapPin, Play } from 'lucide-react';
-import { Card, Button, Field, ErrorNote, inputCls, areaCls, Modal, Badge, useAction, refreshBusinesses, useDoubleConfirm, Sk, SkList } from './SeoUi';
+import { Card, Button, Field, ErrorNote, inputCls, areaCls, Modal, Badge, useAction, refreshBusinesses, useDoubleConfirm, Sk, SkList, Segmented } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { BusinessAvatar } from './GbpWorkspace';
 import Select from '../components/Select';
@@ -238,10 +238,7 @@ export function MediaManager({ b, toast, onQueued }) {
   const del = (m) => ask({ what: m.type === 'VIDEO' ? 'this video' : `this ${String(m.category || 'photo').replace(/_/g, ' ').toLowerCase()} photo`, effect: 'It is removed from your Google Business Profile and can no longer be shown on Google Search or Maps.', onConfirm: () => run(`d${m.id}`, async () => { await api(`/businesses/${b.id}/gbp/media?name=${encodeURIComponent(m.id)}`, { method: 'DELETE' }); toast('Photo deleted from your Google Business Profile'); live.reload(true); await refreshBusinesses(); }) });
   return (
     <Card pad={false} title={`Photos and videos (${allMedia.length})`} subtitle="Uploads go straight to your Google profile. Google may review new ones before showing them."
-      action={<div className="flex gap-1" role="tablist" aria-label="Show">
-        {[['all', `All ${allMedia.length}`], ['photos', `Photos ${allMedia.length - videos.length}`], ['videos', `Videos ${videos.length}`]].map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => setKind(k)} className={`h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ${kind === k ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}
-      </div>}>
+      action={<Segmented size="sm" label="Show" value={kind} onChange={setKind} options={[['all', `All ${allMedia.length}`], ['photos', `Photos ${allMedia.length - videos.length}`], ['videos', `Videos ${videos.length}`]]} />}>
       <Linked b={b}>
         {confirmNode}
         <div className="px-5 pb-3 flex flex-wrap gap-2 items-center">

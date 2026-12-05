@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, History, Loader2, RefreshCw, Search, Send, Wand2, X } from 'lucide-react';
-import { SeoShell, Card, Button, ErrorNote, useAction, useToast } from './SeoUi';
+import { SeoShell, Card, Button, ErrorNote, useAction, useToast, Segmented } from './SeoUi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi, fmt } from './seoApi';
 import PlacePicker from './PlacePicker';
@@ -37,9 +37,7 @@ function Pill({ label, value, onChange, options }) {
 
 function Seg({ value, onChange, options }) {
   return (
-    <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden bg-white" role="tablist">
-      {options.map(([k, l], n) => <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={`px-3.5 h-8 text-12.5 font-medium cursor-pointer transition-colors ${n ? 'border-l border-slate-200' : ''} ${value === k ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-50'}`}>{l}</button>)}
-    </div>
+    <Segmented value={value} onChange={onChange} options={options} />
   );
 }
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { MapPin, Monitor, Smartphone, Tablet, Copy, Download, Printer, Plus, Trophy, Check, Globe } from 'lucide-react';
-import { Card, Badge, Button, useAction } from './SeoUi';
+import { Card, Badge, Button, useAction, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import DataTable, { downloadCsv, downloadFile } from './DataTable';
 
@@ -32,12 +32,7 @@ export const TABS = [['landscape', 'Landscape'], ['overview', 'Overview'], ['dis
 
 export function TabBar({ value, onChange }) {
   return (
-    <div role="tablist" className="flex gap-1 overflow-x-auto no-scrollbar border-b border-slate-200">
-      {TABS.map(([id, label]) => (
-        <button key={id} role="tab" aria-selected={value === id} type="button" onClick={() => onChange(id)}
-          className={`px-3.5 py-2.5 text-13 font-semibold whitespace-nowrap border-b-2 -mb-px cursor-pointer ${value === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>{label}</button>
-      ))}
-    </div>
+    <Tabs label="Position tracking" className="!mb-0" value={value} onChange={onChange} tabs={TABS} />
   );
 }
 
@@ -153,7 +148,7 @@ export function DevicesLocations({ d, b }) {
       </Card>
       {rows.length > 0 && (
         <Card pad={false} title="Keywords by device" subtitle="Average position on desktop and on mobile for every tracked keyword that was shown">
-          <DataTable bare minWidth={720} rows={rows} rowKey={r => r.keyword} exportName={`keywords-by-device-${d?.domain || 'site'}`} label="keywords" searchPlaceholder="Search keywords" columnsMenu={false}
+          <DataTable bare minWidth={720} pageSize={10} sizes={[10, 25, 50]} rows={rows} rowKey={r => r.keyword} exportName={`keywords-by-device-${d?.domain || 'site'}`} label="keywords" searchPlaceholder="Search keywords" columnsMenu={false}
             rowClass={() => 'hover:bg-slate-50'}
             columns={[
               { id: 'keyword', header: 'Keyword', value: r => r.keyword, className: 'px-4 py-2.5 font-semibold text-slate-900', thClass: 'px-4 py-2.5' },

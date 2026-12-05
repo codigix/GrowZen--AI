@@ -41,23 +41,43 @@ export function hoursTo(rows) {
   };
 }
 
-/** One row per weekday: open or closed, open 24 hours, or from-to times. */
+const mins = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const span = (h) => (h.all ? 1440 : Math.max(0, mins(h.close) - mins(h.open)));
+const fmtSpan = (m) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ''}`;
+const TIME_W = { width: '8.5rem' };
+
+/** One row per weekday: a switch for open or closed, a chip for 24 hours, and from and to times side by side. */
 export function WeekEditor({ rows, setRows }) {
   const patch = (i, v) => setRows(rs => rs.map((x, j) => (j === i ? { ...x, ...v } : x)));
+  const total = rows.filter(h => h.on).reduce((n, h) => n + span(h), 0);
+  const first = rows.findIndex(h => h.on);
   return (
-    <div className="divide-y divide-gray-100">
-      {rows.map((h, i) => (
-        <div key={h.day} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-          <span className="w-24 text-13 text-gray-800 capitalize">{h.day.toLowerCase()}</span>
-          <label className="flex items-center gap-1.5 text-12 text-gray-600 w-20"><input type="checkbox" checked={h.on} onChange={e => patch(i, { on: e.target.checked })} /> {h.on ? 'Open' : 'Closed'}</label>
-          {h.on && (
-            <>
-              <label className="flex items-center gap-1.5 text-12 text-gray-600"><input type="checkbox" checked={h.all} onChange={e => patch(i, { all: e.target.checked })} />24 hours</label>
-              {!h.all && <><input type="time" aria-label={`${h.day.toLowerCase()} opens`} className={`${inputCls} w-28`} value={h.open} onChange={e => patch(i, { open: e.target.value })} /><span className="text-gray-400">–</span><input type="time" aria-label={`${h.day.toLowerCase()} closes`} className={`${inputCls} w-28`} value={h.close} onChange={e => patch(i, { close: e.target.value })} /></>}
-            </>
-          )}
-        </div>
-      ))}
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-12 text-slate-500">
+        <span>{rows.filter(h => h.on).length} days open · <b className="text-slate-700">{fmtSpan(total)}</b> a week</span>
+        {first >= 0 && !rows[first].all && <button type="button" onClick={() => setRows(rs => rs.map(r => (r.on ? { ...r, all: false, open: rs[first].open, close: rs[first].close } : r)))} className="cursor-pointer font-semibold text-indigo-600 hover:underline">Copy {rows[first].day.toLowerCase()}'s times to every open day</button>}
+      </div>
+      <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
+        {rows.map((h, i) => (
+          <li key={h.day} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 ${h.on ? '' : 'bg-slate-50/70'}`}>
+            <span className={`w-24 text-13 font-semibold capitalize ${h.on ? 'text-slate-900' : 'text-slate-400'}`}>{h.day.toLowerCase()}</span>
+            <button type="button" role="switch" aria-checked={h.on} aria-label={`${h.day.toLowerCase()} open`} onClick={() => patch(i, { on: !h.on })} className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${h.on ? 'bg-emerald-500' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${h.on ? 'left-[18px]' : 'left-0.5'}`} /></button>
+            <span className={`w-14 text-12.5 font-semibold ${h.on ? 'text-emerald-700' : 'text-slate-400'}`}>{h.on ? 'Open' : 'Closed'}</span>
+            {h.on ? (
+              <>
+                <button type="button" aria-pressed={h.all} onClick={() => patch(i, { all: !h.all })} className={`h-8 cursor-pointer rounded-full px-3 text-12 font-semibold ring-1 ring-inset ${h.all ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-600 ring-slate-300 hover:bg-slate-50'}`}>24 hours</button>
+                {h.all ? <span className="text-12.5 text-slate-500">Open all day</span> : (
+                  <span className="flex items-center gap-2">
+                    <input type="time" aria-label={`${h.day.toLowerCase()} opens`} className={inputCls} style={TIME_W} value={h.open} onChange={e => patch(i, { open: e.target.value })} />
+                    <span className="text-slate-400">to</span>
+                    <input type="time" aria-label={`${h.day.toLowerCase()} closes`} className={inputCls} style={TIME_W} value={h.close} onChange={e => patch(i, { close: e.target.value })} />
+                    <span className={`ml-1 text-12 tabular-nums ${span(h) ? 'text-slate-400' : 'text-rose-600'}`}>{span(h) ? fmtSpan(span(h)) : 'closes before it opens'}</span>
+                  </span>)}
+              </>
+            ) : <span className="text-12.5 text-slate-400">Not open this day</span>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -67,7 +87,7 @@ export function StatusCard({ value, onChange }) {
   const set = (patch) => onChange({ ...value, ...patch });
   return (
     <Card title="Business status" subtitle="Tell Google if the business is open, closed for a while, or has closed for good.">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,260px)_minmax(0,220px)] gap-4">
         <label className="block"><span className="text-12 text-gray-600 block mb-1">Status</span>
           <Select className={inputCls} value={value.open_status} onChange={e => set({ open_status: e.target.value })} aria-label="Business status">{OPEN_STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
         </label>

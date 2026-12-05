@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Sparkles, CheckCircle2, AlertTriangle, Copy, RefreshCw, Plus, Layout, Megaphone, ArrowRight, FileText, Globe, Users, ListChecks, Link2, Send, ShieldCheck, Download } from 'lucide-react';
+import { ExternalLink, Sparkles, CheckCircle2, AlertTriangle, Copy, RefreshCw, Plus, Layout, Megaphone, ArrowRight, FileText, Globe, Users, ListChecks, Link2, Send, ShieldCheck, Download, ChevronDown } from 'lucide-react';
 import { Card, Button, Badge, Stat, ErrorNote, useAction, useToast, SkList, inputCls } from './SeoUi';
 import { api, useApi, usePoll } from './seoApi';
 import Tip from './Tip';
@@ -506,6 +506,7 @@ function TopPlatforms({ b, article }) {
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
   const [f, setF] = useState({ q: '', kind: '', free: false, suggested: false, all: false });
+  const [openGroup, setOpenGroup] = useState(0); // the first group (the main list) is open
   const auto = React.useRef(false);
   const d = r.data;
   const go = () => run('check', async () => { await api(`${base}/check`, { method: 'POST' }); r.reload(true); });
@@ -527,15 +528,47 @@ function TopPlatforms({ b, article }) {
   const q = f.q.trim().toLowerCase();
   const shown = items.filter(i => (!q || `${i.name} ${i.domain}`.toLowerCase().includes(q)) && (!f.kind || i.kind === f.kind)
     && (!f.free || i.price === 'free' || i.price === 'free plan') && (!f.suggested || i.suggested));
-  const TOP = 20;  // only the best 20 are listed (Claude's picks first); search or a filter reaches the others
-  const list = shown.slice(0, TOP);
-  const picked = items.filter(i => i.suggested).length;
+    const picked = items.filter(i => i.suggested).length;
   const chk = 'inline-flex items-center gap-1.5 text-12.5 text-slate-700 cursor-pointer';
+  const card = (i) => (
+          <div key={i.domain} className="rounded-xl bg-white ring-1 ring-inset ring-slate-200 hover:ring-indigo-200 transition-shadow hover:shadow-sm p-3.5 grid gap-1.5 text-13 content-start">
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-slate-900 truncate">{i.name}</div>
+        <div className="text-12 text-slate-400 truncate">{i.domain}</div>
+      </div>
+      {i.saved ? <Badge tone="green"><CheckCircle2 size={11} className="inline mr-0.5" />Saved</Badge>
+        : <Button size="sm" icon={Plus} busy={busy === `p${i.domain}`} onClick={() => save(i)}>Save</Button>}
+    </div>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge tone="violet">{i.kind}</Badge>
+      {i.price && <Badge tone={i.price === 'paid' ? 'amber' : 'green'}>{i.price === 'free' ? 'Free' : i.price === 'free plan' ? 'Free plan' : 'Paid'}</Badge>}
+      {i.suggested && <Badge tone="blue">Picked for you</Badge>}
+      {i.suits && <Tip wide text={`${i.name} is a fashion platform where anyone can publish an article, so it suits clothing rental articles. This comes from the kind of platform, not from reading its pages.`}><span><Badge tone="green">Suits clothing rental articles</Badge></span></Tip>}
+    </div>
+    {i.why && <p className="text-12.5 text-slate-600">{i.why}</p>}
+    {i.related?.length > 0 && (
+      <div className="mt-0.5 rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-100 p-2.5 grid gap-1.5">
+        <div className="text-12 font-semibold text-slate-700">Related Clothing Rental Websites</div>
+        {i.related.map(s => (
+          <div key={s.domain} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12.5">
+            {s.why || s.found_by ? <Tip text={[s.why, s.found_by && `Found by ${s.found_by === 'earlier' ? 'an earlier search' : s.found_by}, then opened and checked`].filter(Boolean).join(' · ')}><span className="font-medium text-slate-800 cursor-help">{s.name}</span></Tip> : <span className="font-medium text-slate-800">{s.name}</span>}
+            {s.verified === true && <Tip text="The website was opened and its page is about renting clothes."><span className="inline-flex items-center gap-0.5 text-12 text-emerald-600"><CheckCircle2 size={11} />Verified</span></Tip>}
+            {s.verified === false && <Tip text={s.error || 'The website could not be opened.'}><span className="text-12 text-rose-600">Could not be opened</span></Tip>}
+            <a href={s.url} target="_blank" rel="noreferrer" className="ml-auto text-indigo-700 hover:underline inline-flex items-center gap-1">Visit Website<ExternalLink size={11} className="shrink-0" /></a>
+          </div>
+        ))}
+        <p className="text-11.5 text-slate-500">Reference websites for clothing rental content. You publish your blog on {i.name}, not on these sites.</p>
+      </div>
+    )}
+    <a href={i.url} target="_blank" rel="noreferrer" className="text-12.5 text-indigo-700 hover:underline inline-flex items-center gap-1">Start publishing<ExternalLink size={11} className="shrink-0" /></a>
+  </div>
+  );
   return (
     <Panel>
       <SectionHead icon={Layout} title="Top blogging platforms"
         hint={busyNow ? <span className="inline-flex items-center gap-1 text-indigo-600"><RefreshCw size={12} className="animate-spin" />{d.running ? 'Asking Claude for the platforms that suit your business and checking each one is online…' : 'Looking up clothing rental websites and opening each one…'}</span>
-          : `The best 20 of ${items.length} platforms where you can publish this blog from your own account${picked ? ' · Claude picked the best fits for your business first' : ''}${d.checked_at ? ` · checked ${new Date(d.checked_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}` : ''}${offline ? ` · ${offline} offline, hidden` : ''}`}
+          : `${items.length} platforms where you can publish this blog from your own account${picked ? ' · Claude picked the best fits for your business first' : ''}${d.checked_at ? ` · checked ${new Date(d.checked_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}` : ''}${offline ? ` · ${offline} offline, hidden` : ''}`}
         right={<Button size="sm" icon={RefreshCw} busy={busy === 'check'} disabled={d.running} onClick={go}>Refresh</Button>} />
       <ErrorNote>{error}</ErrorNote>
       {d.source === 'built-in' && d.message && !d.running && (
@@ -548,46 +581,27 @@ function TopPlatforms({ b, article }) {
         <Select aria-label="Type" className={selCls} value={f.kind} onChange={e => setF(s => ({ ...s, kind: e.target.value }))}><option value="">All types</option>{(d.kinds || []).map(k => <option key={k}>{k}</option>)}</Select>
         <label className={chk}><input type="checkbox" checked={f.free} onChange={e => setF(s => ({ ...s, free: e.target.checked }))} />Free to publish</label>
         {picked > 0 && <label className={chk}><input type="checkbox" checked={f.suggested} onChange={e => setF(s => ({ ...s, suggested: e.target.checked }))} />Picked for my business</label>}
-        <span className="ml-auto text-12 text-slate-400">{list.length} shown</span>
+        <span className="ml-auto text-12 text-slate-400">{shown.length} shown</span>
       </div>
-      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-        {list.map(i => (
-          <div key={i.domain} className="rounded-xl bg-white ring-1 ring-inset ring-slate-200 hover:ring-indigo-200 transition-shadow hover:shadow-sm p-3.5 grid gap-1.5 text-13 content-start">
-            <div className="flex items-start gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-slate-900 truncate">{i.name}</div>
-                <div className="text-12 text-slate-400 truncate">{i.domain}</div>
-              </div>
-              {i.saved ? <Badge tone="green"><CheckCircle2 size={11} className="inline mr-0.5" />Saved</Badge>
-                : <Button size="sm" icon={Plus} busy={busy === `p${i.domain}`} onClick={() => save(i)}>Save</Button>}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone="violet">{i.kind}</Badge>
-              {i.price && <Badge tone={i.price === 'paid' ? 'amber' : 'green'}>{i.price === 'free' ? 'Free' : i.price === 'free plan' ? 'Free plan' : 'Paid'}</Badge>}
-              {i.suggested && <Badge tone="blue">Picked for you</Badge>}
-              {i.suits && <Tip wide text={`${i.name} is a fashion platform where anyone can publish an article, so it suits clothing rental articles. This comes from the kind of platform, not from reading its pages.`}><span><Badge tone="green">Suits clothing rental articles</Badge></span></Tip>}
-            </div>
-            {i.why && <p className="text-12.5 text-slate-600">{i.why}</p>}
-            {i.related?.length > 0 && (
-              <div className="mt-0.5 rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-100 p-2.5 grid gap-1.5">
-                <div className="text-12 font-semibold text-slate-700">Related Clothing Rental Websites</div>
-                {i.related.map(s => (
-                  <div key={s.domain} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12.5">
-                    {s.why || s.found_by ? <Tip text={[s.why, s.found_by && `Found by ${s.found_by === 'earlier' ? 'an earlier search' : s.found_by}, then opened and checked`].filter(Boolean).join(' · ')}><span className="font-medium text-slate-800 cursor-help">{s.name}</span></Tip> : <span className="font-medium text-slate-800">{s.name}</span>}
-                    {s.verified === true && <Tip text="The website was opened and its page is about renting clothes."><span className="inline-flex items-center gap-0.5 text-12 text-emerald-600"><CheckCircle2 size={11} />Verified</span></Tip>}
-                    {s.verified === false && <Tip text={s.error || 'The website could not be opened.'}><span className="text-12 text-rose-600">Could not be opened</span></Tip>}
-                    <a href={s.url} target="_blank" rel="noreferrer" className="ml-auto text-indigo-700 hover:underline inline-flex items-center gap-1">Visit Website<ExternalLink size={11} className="shrink-0" /></a>
-                  </div>
-                ))}
-                <p className="text-11.5 text-slate-500">Reference websites for clothing rental content. You publish your blog on {i.name}, not on these sites.</p>
-              </div>
-            )}
-            <a href={i.url} target="_blank" rel="noreferrer" className="text-12.5 text-indigo-700 hover:underline inline-flex items-center gap-1">Start publishing<ExternalLink size={11} className="shrink-0" /></a>
-          </div>
-        ))}
+      <div className="space-y-2">
+        {(d.groups || []).map((g, gi) => {
+          const rows = shown.filter(i => i.group === gi);
+          if (!rows.length) return null;
+          const on = openGroup === gi || Boolean(q || f.free || f.suggested);
+          return (
+            <section key={g.title} className="rounded-xl bg-white ring-1 ring-inset ring-slate-200">
+              <button type="button" onClick={() => setOpenGroup(openGroup === gi ? -1 : gi)} aria-expanded={on} className="flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left">
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 text-14 font-semibold text-slate-900">{gi + 1}. {g.title}{gi === 0 && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-11.5 font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">Your main list</span>}<span className="text-12 font-normal text-slate-400">{rows.length} platform{rows.length === 1 ? '' : 's'}</span></span>
+                  <span className="mt-0.5 block text-12.5 text-slate-500">{rows.slice(0, 6).map(i => i.name).join(', ')}{rows.length > 6 ? ', etc.' : ''}</span>
+                </span>
+                <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-400 transition-transform ${on ? 'rotate-180' : ''}`} />
+              </button>
+              {on && <div className="grid gap-2.5 border-t border-slate-100 p-3 md:grid-cols-2 xl:grid-cols-3">{rows.map(card)}</div>}
+            </section>);
+        })}
       </div>
-      {!list.length && <p className="rounded-xl border border-dashed border-slate-300 p-4 text-13 text-slate-600 text-center">No platform matches these filters.</p>}
-      {shown.length > TOP && <p className="text-12.5 text-slate-500">Showing the best {TOP} of {shown.length} platforms. Search or use a filter to find the others.</p>}
+      {!shown.length && <p className="rounded-xl border border-dashed border-slate-300 p-4 text-13 text-slate-600 text-center">No platform matches these filters.</p>}
       {toastNode}
     </Panel>
   );

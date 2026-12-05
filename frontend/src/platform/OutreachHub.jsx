@@ -24,6 +24,7 @@ const stageOf = (x) => (x.status === 'skipped' ? 'skipped' : x.status === 'live'
 /** The outreach pipeline: every place in the link plan, how far the email conversation has got, and the real send, reply and link-check tools. */
 export default function OutreachHub({ b, tasks }) {
   const plan = useApi(`/businesses/${b.id}/backlink-hub/plan`);
+  const plat = useApi(`/businesses/${b.id}/backlink-hub/publish-platforms`); // which platforms need a person to say yes (editors, directories) and which you publish on yourself
   const [stage, setStage] = useState('');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
@@ -31,7 +32,9 @@ export default function OutreachHub({ b, tasks }) {
   const [newSite, setNewSite] = useState('');
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
-  const items = plan.data?.items;
+  const selfPublish = useMemo(() => new Set((plat.data?.items || []).filter(p => !p.outreach).map(p => p.domain)), [plat.data]);
+  // a self-publish platform (Medium, WordPress...) has nobody to email, so it stays out of the pipeline unless an email was already sent
+  const items = useMemo(() => plan.data?.items?.filter(x => !selfPublish.has(x.domain) || x.emailed_at), [plan.data, selfPublish]);
   const rows = useMemo(() => (items || []).map(x => ({ ...x, stage: stageOf(x) })), [items]);
   const shown = useMemo(() => rows.filter(x => (!stage || x.stage === stage) && (!q.trim() || `${x.domain} ${x.name || ''} ${x.contact_email || ''}`.toLowerCase().includes(q.trim().toLowerCase()))), [rows, stage, q]);
   const pg = usePager(shown, { size: 10, resetKey: `${stage}|${q}` });
@@ -57,6 +60,7 @@ export default function OutreachHub({ b, tasks }) {
 
   return (
     <div className="space-y-3">
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-12.5 text-slate-600 ring-1 ring-inset ring-slate-200">Outreach is for <b>people you write to</b>: sites you chose to ask for a link, and editors or directories you pitch. Platforms where you post yourself (Medium, WordPress, DEV and so on) are not here: find them in <Link to="/backlinks/opportunities" className="font-semibold text-indigo-700 hover:underline">Link opportunities</Link>, under 2 · Publish on platforms.</p>
       <FlowSteps steps={[
         { title: 'Find sites', detail: rows.length ? `${rows.length} site${rows.length === 1 ? '' : 's'} in your plan.` : 'Find sites that link to competitors but not to you.', done: rows.length > 0 },
         { title: 'Email them', detail: emailed ? `${emailed} emailed, ${n('todo')} still to contact.` : 'Open a site, find its contact and send a short email.', done: emailed > 0 && n('todo') === 0 },

@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { Segmented } from './SeoUi';
+import ToxicityGauge from './ToxicityGauge';
 import { Link } from 'react-router-dom';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import { ResponsiveContainer, ComposedChart, BarChart, Bar, LineChart, Line, AreaChart, Area, LabelList, ReferenceLine, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, PieChart, Pie, Cell } from 'recharts';
@@ -116,8 +118,8 @@ export default function AuditOverview({ b, rep, go }) {
 
   return (
     <div className="space-y-4">
-      <div className={`${widget} grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]`}>
-        <div className="border-b border-slate-200 p-5 lg:border-b-0 lg:border-r" style={{ background: `linear-gradient(135deg, ${riskColor}14, transparent 55%)`, boxShadow: `inset 4px 0 0 ${riskColor}` }}>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className={`${widget} overflow-hidden p-5`} style={{ background: `linear-gradient(135deg, ${riskColor}14, transparent 55%)`, boxShadow: `inset 4px 0 0 ${riskColor}` }}>
           <div className="text-16 font-semibold text-slate-900">Overall Toxicity Score <span className="font-normal text-slate-500">({day(new Date().toISOString())})</span><Hint text="High when more than 10% of your backlinks come from toxic sites, Medium from 3% to 10%, Low below 3%." /></div>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="inline-flex items-center gap-2 rounded-lg px-3 py-1 text-28 font-bold leading-tight text-white" style={{ backgroundColor: riskColor }}>{t.risk === 'Low' ? <ShieldCheck size={22} /> : <ShieldAlert size={22} />}{t.risk || '—'}</span>
@@ -140,7 +142,11 @@ export default function AuditOverview({ b, rep, go }) {
           <div className="mt-3 flex h-7 overflow-hidden rounded-md" role="img" aria-label="Referring domains by toxicity">{bandSeg.map(([k, n]) => n > 0 && <button key={k} type="button" onClick={() => go('audit', k)} title={`${n} domain${n === 1 ? '' : 's'} (${pct(n, total)})`} className="grid place-items-center text-12 font-semibold text-white cursor-pointer hover:brightness-95" style={{ width: `${100 * n / Math.max(1, total)}%`, backgroundColor: BAND_COLOR[k] }}>{100 * n / Math.max(1, total) >= 12 ? n : ''}</button>)}</div>
           {waiting > 0 && <button type="button" onClick={() => go('audit', 'toxic')} className="mt-3 text-13 font-semibold hover:underline cursor-pointer" style={{ color: riskColor }}>{waiting} toxic {waiting === 1 ? 'site needs' : 'sites need'} a decision: review {waiting === 1 ? 'it' : 'them'}</button>}
         </div>
-        <div className="grid divide-slate-200 sm:grid-cols-3 sm:divide-x">
+        <div className="[&>div]:h-full">
+<ToxicityGauge share={t.toxic_share} risk={t.risk} color={riskColor} toxic={t.toxic_links} total={totalLinks} domains={t.domains_toxic} />
+        </div>
+      </div>
+        <div className={`${widget} grid divide-slate-200 sm:grid-cols-3 sm:divide-x`}>
           {[['Referring Domains', d.totals.domains, `${t.domains_follow_share ?? 0}% follow`, [['New', t.domains_new, () => go('audit', 'new')], ['Broken', t.domains_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.domains_lost, () => go('lost', { sub: 'lost' })]], 'Different websites that link to you. New: first found in the last 30 days.'],
             ['Analyzed Backlinks', d.totals.links, `${t.links_follow_share ?? 0}% follow`, [['New', t.links_new, () => go('lost', { sub: 'new' })], ['Broken', t.links_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.links_lost, () => go('lost', { sub: 'lost' })]], 'Live links our crawler has found and checked. Broken: the page they point to does not load.']].map(([label, n, f, items, hint]) => (
             <div key={label} className="p-5"><div className="text-14 text-slate-700">{label}<Hint text={hint} /></div><div className="mt-1 flex items-baseline gap-2"><span className="text-28 font-bold tabular-nums text-sky-600">{fmt(n)}</span><span className="text-12 text-slate-500">{f}</span></div>
@@ -151,12 +157,11 @@ export default function AuditOverview({ b, rep, go }) {
             <div className="mt-2 h-20">{hist.data?.points?.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={hist.data.points.length > 1 ? hist.data.points : [...hist.data.points, ...hist.data.points]} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}><YAxis hide domain={['dataMin - 3', 'dataMax + 3']} /><RTooltip formatter={(v) => [v, 'Authority Score']} labelFormatter={(_, p) => day(p?.[0]?.payload?.date)} /><Area type="monotone" dataKey="score" stroke="#38bdf8" fill="#e0f2fe" strokeWidth={2} dot={hist.data.points.length < 8} isAnimationActive={false} /></AreaChart></ResponsiveContainer> : <div className="mt-8 border-t border-slate-200" />}</div>
             <Link to="/backlinks/authority" className="mt-1 inline-block text-12.5 font-semibold text-sky-600 hover:underline">View trend</Link></div>
         </div>
-      </div>
 
       <div className={`${widget} p-5`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1" role="tablist">{[['dynamic', 'Profile Dynamic'], ['newlost', 'New & Lost Domains'], ['toxicity', 'Domains by Toxicity Score']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={`rounded-lg px-4 py-1.5 text-14 cursor-pointer transition-colors ${view === k ? 'bg-white text-sky-700 font-semibold shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{l}</button>)}</div>
-          <div className="flex items-center gap-2 text-13 text-slate-500"><span>Weekly</span><span className="inline-flex rounded-lg bg-slate-100 p-0.5">{[[3, 'Last 3M'], [12, 'Last 12M']].map(([n, l]) => <button key={n} type="button" onClick={() => setRange(n)} aria-pressed={range === n} className={`rounded-md px-3 py-1 cursor-pointer ${range === n ? 'bg-white font-semibold text-slate-900 shadow-sm' : 'hover:text-slate-900'}`}>{l}</button>)}</span></div>
+          <Segmented label="Backlink profile view" value={view} onChange={setView} options={[['dynamic', 'Profile Dynamic'], ['newlost', 'New & Lost Domains'], ['toxicity', 'Domains by Toxicity Score']]} />
+          <div className="flex items-center gap-2 text-13 text-slate-500"><span>Weekly</span><Segmented size="sm" label="Range" value={range} onChange={setRange} options={[[3, 'Last 3M'], [12, 'Last 12M']]} /></div>
         </div>
 
         {/* the legend is the key figures too: this week, the change on last week, and a click shows or hides the band */}

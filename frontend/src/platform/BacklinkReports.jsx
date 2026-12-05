@@ -3,7 +3,7 @@ import Flag from './CountryFlag';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ExternalLink, Download } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
-import { Card, Badge, ErrorNote, SkList } from './SeoUi';
+import { Card, Badge, ErrorNote, SkList, Segmented } from './SeoUi';
 import { useApi, fmt } from './seoApi';
 import { downloadCsv, usePager, Pager } from './DataTable';
 
@@ -153,8 +153,7 @@ function LinkReport({ b, mode }) {
         </Card>
         <Card pad={false} title="The links" subtitle={r.data && r.data.total > links.length ? `The ${links.length} newest of ${fmt(r.data.total)} live links.` : undefined}>
           <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100" role="tablist">
-            {[['all', 'All links', total], ...groups.map(g => [isType ? g[0] : g[3], g[0], g[1]])].map(([k, l, n]) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`h-8 px-3 rounded-lg text-13 cursor-pointer ring-1 ring-inset ${tab === k ? 'bg-indigo-50 text-indigo-700 font-semibold ring-indigo-200' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className="tabular-nums text-slate-500">{fmt(n)}</span></button>))}
+            <Segmented size="sm" label="Kind of link" value={tab} onChange={setTab} options={[['all', 'All links', fmt(total)], ...groups.map(g => [isType ? g[0] : g[3], g[0], fmt(g[1])])]} />
             <button type="button" onClick={() => downloadCsv(`backlinks-${mode}-${tab}`, ['Source URL', 'Target URL', 'Type', 'Attribute', 'Authority', 'First seen'], shown.map(x => [x.source_url, x.target_url, TYPE_OF(x), FOLLOW_L[x.follow] || x.follow, x.authority ?? '', x.first_seen || '']))} className="ml-auto text-12.5 font-semibold text-indigo-700 hover:underline cursor-pointer inline-flex items-center gap-1"><Download size={13} />Export CSV</button>
           </div>
           {r.error ? <div className="p-5"><ErrorNote>{r.error.message}</ErrorNote></div> : !r.data ? <SkList rows={4} /> : shown.length === 0 ? <p className="py-10 text-center text-13 text-slate-500">No links of this kind among those loaded.</p> : (<>

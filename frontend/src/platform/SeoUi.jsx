@@ -3,13 +3,13 @@ import Tip from './Tip';
 import ReportFilterBar from './ReportFilterBar';
 import { StepBar } from './JourneyBar';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import KeywordSteps from './KeywordSteps';
 import { TAB_BASES, HIDE_STRIP, LIST_BASES } from './tabPages';
 import {
   ChevronDown, Check, X, Loader2, AlertTriangle, AlertCircle, CheckCircle2, Info, MapPin,
   Plug, ServerCrash, Plus, Mail, Store, RefreshCw, Sparkles, Building2, ExternalLink, Cpu,
-  Bell, Calendar, ShieldAlert
+  Bell, Calendar, ShieldAlert, LayoutDashboard, Hash, FileText, Users, Link2, BarChart3, Gauge, LineChart, Star, Image as ImageIcon, Settings, ListChecks, Globe, Layers, Search, Zap, FolderOpen
 } from 'lucide-react';
 import { api, toUi, SEO_API, useApi } from './seoApi';
 import NotificationBell from '../components/NotificationBell';
@@ -299,9 +299,9 @@ const NoBusinesses = ({ onCreated }) => {
  * Top Page Shell: High-tech obsidian glass header with breadcrumbs and business switcher.
  */
 const HEALTH_LOOK = {
-  bad: ['bg-red-600 text-white', ShieldAlert],
-  warn: ['bg-amber-500 text-white', AlertTriangle],
-  good: ['bg-emerald-600 text-white', CheckCircle2],
+  bad: ['text-red-600', ShieldAlert],
+  warn: ['text-amber-600', AlertTriangle],
+  good: ['text-emerald-600', CheckCircle2],
 };
 const hostOf = (u) => { try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const stamp = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
@@ -322,7 +322,7 @@ const PageHeading = ({ title, business, here }) => {
           </a>
         </>
       )}
-      {here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-13 font-semibold ${cls}`}><Icon size={14} />{here.label}</span>}
+      {here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 text-13 font-semibold ${cls}`}><Icon size={14} />{here.label}</span>}
       {at && <span className="text-12.5 font-normal text-slate-500" title="When the data of this page was last read">Updated {at}</span>}
     </h1>
   );
@@ -496,7 +496,7 @@ export const ScoreRing = ({ score, size = 112, label = 'Score', level }) => {
   return (
     <div className="relative shrink-0 flex items-center justify-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eef2f7" strokeWidth="8" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eef2f7" strokeWidth="4" />
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -510,7 +510,7 @@ export const ScoreRing = ({ score, size = 112, label = 'Score', level }) => {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-        <span className="text-xl font-extrabold text-slate-900 leading-none font-display">{score}</span>
+        <span className="text-md font-extrabold text-slate-900 leading-none font-display">{score}</span>
         <span className="text-10  font-bold text-slate-500  mt-1 ">{label}</span>
       </div>
     </div>
@@ -561,33 +561,65 @@ export const useUrlTab = (fallback, valid) => {
   return [tab, setTab];
 };
 
-export const Tabs = ({ tabs, value, onChange, wrap = false, compact = false }) => (onChange && onChange.locked ? null : (
-  <div className={`flex gap-1 p-1 bg-white shadow-card rounded ${compact ? 'mb-2' : 'mb-5'} max-w-full ${wrap ? 'flex-wrap' : 'overflow-x-auto no-scrollbar w-fit'}`}>
-    {tabs.map(t => {
-      const id = typeof t === 'string' ? t : t.id;
-      const label = typeof t === 'string' ? t : t.label;
-      const active = value === id;
-      return (
-        <button
-          key={id}
-          onClick={() => onChange(id)}
-          className={`${compact ? 'px-3' : 'px-4'} py-1.5 text-13 font-semibold whitespace-nowrap rounded-lg transition-all duration-150 cursor-pointer flex items-center gap-1.5 ${active
-            ? 'bg-indigo-500 text-white font-semibold'
-            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-50'
-            }`}
-        >
-          <span>{label}</span>
-          {typeof t !== 'string' && t.count != null && (
-            <span className={`text-11 px-1.5 py-0.2 rounded-full font-bold ${active ? 'bg-slate-200 text-slate-900' : 'bg-slate-100 text-slate-500'
-              }`}>
-              {t.count}
-            </span>
-          )}
-        </button>
-      );
-    })}
-  </div>
-));
+/** The one tab design of the software.
+ *  Tabs:      the page's own tabs. An underline bar: quiet, with the active tab in indigo and a count chip. Give `tabs` as ids or {id, label, count, icon, title}.
+ *  Segmented: a switch between views of the same data (All / Mine, 7 / 30 days). A pill group with the active one raised.
+ *  LinkTabs:  the same underline bar where each tab is a route: {to, label, count}, `active` is the id of the current one.
+ *  All three: role tablist, arrow keys move between tabs, the active tab has aria-selected. */
+const TAB_ICONS = [[/overview|summary|dashboard|home|snapshot/i, LayoutDashboard], [/keyword|topic|idea|search term|query|queries/i, Hash], [/competitor|compare|rival/i, Users], [/backlink|link|citation|outreach/i, Link2], [/review|rating/i, Star], [/photo|media|image|video/i, ImageIcon],
+  [/speed|performance|lighthouse|vital/i, Gauge], [/analytic|traffic|visit|audience|acquisition|behaviou?r|source/i, LineChart], [/report|stat|rank|position|distribution|progress|result/i, BarChart3], [/issue|problem|error|warning|fix|risk|not available|missing|crawl/i, AlertCircle],
+  [/task|plan|week|month|todo|checklist|step/i, ListChecks], [/map|local|location|area|gbp|business/i, MapPin], [/ai|chat|assistant|magic|auto/i, Sparkles], [/setting|config|connect|account|source|integration/i, Settings], [/site|domain|web|country|region|global/i, Globe], [/file|page|content|blog|post|doc/i, FileText],
+  [/tag|group|categor|cluster|list/i, Layers], [/find|research|discover|explore|bulk/i, Search], [/live|pipeline|queue|inbox|activity/i, Zap], [/all|saved|folder|library/i, FolderOpen]];
+const iconOf = (t) => t.icon === false ? null : t.icon || (TAB_ICONS.find(([re]) => re.test(String(t.label || t.id)))?.[1] ?? Layers);
+const asTab = (t) => (typeof t === 'string' ? { id: t, label: t } : Array.isArray(t) ? { id: t[0], label: t[1], count: t[2] } : t);
+function useArrowKeys(ids, value, pick) {
+  return (e) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const i = Math.max(0, ids.indexOf(value));
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length;
+    pick(ids[n]);
+    requestAnimationFrame(() => e.currentTarget.querySelector('[aria-selected="true"]')?.focus());
+  };
+}
+const TONE_CHIP = { red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-800', green: 'bg-emerald-100 text-emerald-700', indigo: 'bg-indigo-100 text-indigo-700' };
+const CountChip = ({ n, active, tone }) => (n == null || n === '' ? null : <span className={`rounded-full px-1.5 text-11 font-bold leading-4 tabular-nums ${TONE_CHIP[tone] || (active ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500')}`}>{n}</span>);
+const LINE_BTN = (on) => `group relative -mb-px inline-flex cursor-pointer items-center gap-2 whitespace-nowrap border-b-[3px] px-1 pb-3 pt-2 text-14 transition-colors ${on ? 'border-indigo-600 font-bold text-indigo-700' : 'border-transparent font-semibold text-slate-500 hover:border-slate-300 hover:text-slate-900'}`;
+const LineIcon = ({ t, on }) => { const I = iconOf(t); return I ? <I size={16} strokeWidth={on ? 2.4 : 2} className={on ? 'text-indigo-600' : 'text-slate-400 group-hover:text-slate-600'} aria-hidden="true" /> : null; };
+
+export const Tabs = ({ tabs, value, onChange, wrap = false, compact = false, label, className = '' }) => {
+  const list = tabs.map(asTab);
+  const onKey = useArrowKeys(list.map(t => t.id), value, (id) => onChange && onChange(id));
+  if (onChange && onChange.locked) return null;
+  return (
+    <div role="tablist" aria-label={label} onKeyDown={onKey} className={`flex gap-x-7 gap-y-1 border-b border-slate-200 ${compact ? 'mb-2' : 'mb-5'} max-w-full ${wrap ? 'flex-wrap' : 'no-scrollbar overflow-x-auto'} ${className}`}>
+      {list.map(t => { const on = value === t.id; return (
+        <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)} className={LINE_BTN(on)}>
+          {t.dot && <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden="true" />}<LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} tone={t.tone} />
+        </button>); })}
+    </div>
+  );
+};
+
+export const LinkTabs = ({ tabs, active, label, compact = false, className = '' }) => (
+  <nav aria-label={label} className={`no-scrollbar flex max-w-full gap-x-6 gap-y-1 overflow-x-auto border-b border-slate-200 ${compact ? 'mb-2' : 'mb-5'} ${className}`}>
+    {tabs.map(asTab).map(t => { const on = active === t.id; return <Link key={t.id} to={t.to} replace={t.replace} title={t.title} aria-current={on ? 'page' : undefined} className={LINE_BTN(on)}><LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} /></Link>; })}
+  </nav>
+);
+
+export const Segmented = ({ options, value, onChange, size = 'md', label, full = false, className = '' }) => {
+  const list = options.map(asTab);
+  const onKey = useArrowKeys(list.map(t => t.id), value, (id) => onChange(id));
+  return (
+    <div role="tablist" aria-label={label} onKeyDown={onKey} className={`${full ? 'flex w-full' : 'inline-flex'} max-w-full gap-0.5 overflow-x-auto rounded-lg bg-slate-100 p-0.5 no-scrollbar ${className}`}>
+      {list.map(t => { const on = value === t.id; const Icon = t.icon; return (
+        <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)}
+          className={`${size === 'sm' ? 'h-7 px-2.5 text-12' : 'h-8 px-3 text-12.5'} ${full ? 'flex-1 justify-center' : ''} inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+          {Icon && <Icon size={13} aria-hidden="true" />}{t.label}<CountChip n={t.count} active={on} tone={t.tone} />
+        </button>); })}
+    </div>
+  );
+};
 
 export const Button = ({ variant = 'secondary', size = 'md', icon: Icon, busy, children, className = '', title, ...rest }) => {
   const v = {

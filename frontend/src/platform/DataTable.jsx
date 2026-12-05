@@ -330,7 +330,7 @@ export default function DataTable({
       {collapseFilters && showF && (filters.length > 0 || filtersExtra) && <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/60 flex flex-wrap items-center gap-x-4 gap-y-2">{filterEls}{filtersExtra}</div>}
       <div className="overflow-auto max-h-[75vh]">
         <table className={`w-full text-13 ${dense ? '[&_td]:!px-2 [&_th]:!px-2' : ''}`} style={{ minWidth }}>
-          <thead className={`${headClass} text-12 sticky top-0 z-10 shadow-[0_1px_0_0_rgb(226_232_240)]`}>
+          <thead className={`${headClass} text-12 shadow-[0_1px_0_0_rgb(226_232_240)]`}>
             <tr>{serial && <th scope="col" className="pl-4 pr-1 py-2 w-10 text-left font-semibold" title="Row number">#</th>}{cols.map(c => (c.value
               ? <SortTh key={c.id} id={c.id} sort={sort} onSort={onSort} right={c.right} first={c.first} tip={c.tip} className={c.thClass || 'px-3 py-2'} filterNode={null}>{c.header}</SortTh>
               : <th key={c.id} scope="col" className={`${c.thClass || 'px-3 py-2'} font-semibold ${c.right ? 'text-right' : 'text-left'}`}><Head right={c.right} {...(c.tip || {})}>{c.header}</Head></th>))}</tr>

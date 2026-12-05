@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { RefreshCw, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, Info, Mail, Search, ShieldBan, ShieldCheck, Upload, Undo2, X, Copy } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, Legend } from 'recharts';
-import { Card, Button, ErrorNote, Modal, SkList, useAction, useToast } from './SeoUi';
+import { Card, Button, ErrorNote, Modal, SkList, useAction, useToast, Tabs } from './SeoUi';
 import Select from './../components/Select';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi } from './seoApi';
@@ -372,9 +372,7 @@ export default function BacklinkAudit({ b }) {
           <Button size="sm" icon={Upload} onClick={() => window.print()}>Export to PDF</Button>
         </div>
       </div>
-      <div className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => go(k)} className={`-mb-px border-b-2 px-1 py-2.5 text-14 cursor-pointer ${tab === k ? 'border-sky-500 font-semibold text-slate-900' : 'border-transparent text-slate-700 hover:text-slate-900'}`}>{l}{badge[k] != null && <span className="ml-1.5 font-normal tabular-nums text-slate-400">({fmt(badge[k])})</span>}</button>)}
-      </div>
+      <Tabs label="Backlink audit" className="!mb-0" wrap value={tab} onChange={go} tabs={TABS.map(([k, l]) => ({ id: k, label: l, count: badge[k] != null ? fmt(badge[k]) : undefined }))} />
       {!rep.data ? <SkList rows={6} /> : (
         <>
           <div className={['overview', 'audit'].includes(tab) ? '' : 'hidden'}><InsightStrip b={b} rep={rep} au={au} sm={sm} go={go} toast={toast} onChanged={onChanged} /></div>

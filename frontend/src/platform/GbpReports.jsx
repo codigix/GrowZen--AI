@@ -78,7 +78,7 @@ function ShareCard({ b, toast }) {
 export default function GbpReportsSection({ b, toast }) {
   const [month, setMonth] = useState(thisMonth());
   const data = useApi(`/businesses/${b.id}/gbp/reports/overview?month=${month}`);
-  const grow = useApi(`/businesses/${b.id}/gbp/reports/growth?month=${month}`);
+  const grow = useApi(`/businesses/${b.id}/gbp/reports/growth?month=${month}&months=60`);
   const [busy, error, run] = useAction();
   const [mail, setMail] = useState(false);
   const [words, setWords] = useState(null); // the AI-written summary, once asked for

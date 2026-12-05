@@ -1,14 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   AlertTriangle, Ban, Bot, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, ExternalLink, Globe, History as HistoryIcon, Layers, ListChecks, Loader2, Lock, MapPinned,
   MessageSquare, RefreshCw, ShieldCheck, Sparkles, Store, Sun, Target, TrendingDown, TrendingUp, Users, Wrench, X, XCircle, FileText, SkipForward
 } from 'lucide-react';
-import { SeoShell, Button, Drawer, useSeoBusiness } from './SeoUi';
+import { SeoShell, Button, Drawer, useSeoBusiness, Tabs } from './SeoUi';
 import { api } from './seoApi';
 import Tip from './Tip';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
+import { Views as FixPlanViews } from './FixPlanPage';
 import { ContentPlanView, IssuesView, ReportsView, StartCard } from './GrowthIssuesReports';
 
 // ---------------------------------------------------------------------------------------------------------------- helpers
@@ -51,7 +52,7 @@ const TARGET_STATUS = {
 };
 const MODES = { manual: ['Manual', 'bg-slate-100 text-slate-700'], assisted: ['AI-assisted · needs your approval', 'bg-violet-50 text-violet-700'], auto: ['Automatic', 'bg-emerald-50 text-emerald-700'] };
 const PERIODS = [['today', 'daily', 'Today'], ['week', 'weekly', 'This week'], ['month', 'monthly', 'This month']];
-const TABS = [['today', 'Today', Sun], ['week', 'This week', CalendarDays], ['month', 'This month', CalendarDays], ['issues', 'Issues', Wrench], ['content', 'Content plan', Layers], ['reports', 'Reports', FileText], ['reality', 'Reality checks', ShieldCheck], ['history', 'History', HistoryIcon]];
+const TABS = [['today', 'Today', Sun], ['week', 'This week', CalendarDays], ['month', 'This month', CalendarDays], ['fixes', 'Fixes & upgrades', Wrench], ['issues', 'Issues', ListChecks], ['content', 'Content plan', Layers], ['reports', 'Reports', FileText], ['reality', 'Reality checks', ShieldCheck], ['history', 'History', HistoryIcon]];
 
 function targetProgress(t) {
   if (isNum(t.baseline) && isNum(t.current) && isNum(t.target) && t.target !== t.baseline) {
@@ -344,7 +345,60 @@ function TasksTable({ list, bid, onChanged }) {
   );
 }
 
-function PeriodView({ g, periodKey, bid, onChanged }) {
+/** Targets and tasks in one table: each target is a banded row (baseline, now, goal, progress, status) with its own tasks underneath; tasks without a target follow. */
+// These tasks only repeat a fix already listed in 'Fixes & upgrades', so they are not shown twice.
+const DUP_TASKS = /^(seo\.fix_issue_|aeo\.faq_schema)/;
+
+function PlanTable({ targets, list, bid, onChanged }) {
+  const [filter, setFilter] = useState('all');
+  const pred = TASK_FILTERS.find(f => f[0] === filter)[2];
+  const order = { todo: 0, failed: 1, unverified: 2, done: 3, blocked: 4, verified: 5, skipped: 6 };
+  const mine = list.filter(a => !DUP_TASKS.test(a.key || '')).filter(pred).sort((x, y) => (order[x.status] ?? 9) - (order[y.status] ?? 9) || String(x.due_on || '').localeCompare(String(y.due_on || '')));
+  const ids = new Set(targets.map(t => t.id));
+  const loose = mine.filter(a => !ids.has(a.target_id));
+  const pill = (on) => `h-7 px-2.5 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-slate-100">
+        {TASK_FILTERS.map(([id, label, f]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={pill(filter === id)}>{label} <span className="opacity-70">{list.filter(f).length}</span></button>)}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-13 min-w-[940px]">
+          <thead className="bg-slate-50 border-b border-slate-200"><tr>
+            <th className={TH}>Target / task</th><th className={TH}>Area</th><th className={TH}>Who does it</th><th className={TH}>Due · time</th><th className={TH}>Status</th><th className={TH}>Live check</th><th className={`${TH} text-right`}>Actions</th></tr></thead>
+          <tbody>
+            {targets.map(t => {
+              const [label, cls] = TARGET_STATUS[t.status] || TARGET_STATUS.open;
+              const pr = t.status === 'met' ? 100 : targetProgress(t);
+              const kids = mine.filter(a => a.target_id === t.id);
+              const act = (kids.find(a => a.link) || list.find(a => a.link && a.area === t.area) || {}).link;
+              return (
+                <React.Fragment key={t.id}>
+                  <tr className="align-top bg-indigo-50/40 border-y border-slate-200">
+                    <td className="px-3 py-2.5 min-w-[240px] max-w-[340px]"><div className="flex items-center gap-1.5"><Target size={13} className="text-indigo-500 shrink-0" aria-hidden="true" /><span className="font-semibold text-slate-900 leading-snug">{t.label}</span></div>
+                      <div className="text-11.5 text-slate-400 mt-0.5">{fmtDay(t.window_start)} – {fmtDay(t.window_end)}</div>
+                      {t.why && <div className="text-12 text-slate-600 mt-1 leading-snug line-clamp-2" title={t.why}>{t.why}</div>}</td>
+                    <td className="px-3 py-2.5"><AreaPill k={t.area || 'other'} /></td>
+                    <td colSpan={2} className="px-3 py-2.5 text-12.5 tabular-nums whitespace-nowrap"><span className="text-slate-500">{fmtVal(t.baseline, t.unit)}</span> → <b className="text-slate-900">{fmtVal(t.current, t.unit)}</b> → <b className="text-indigo-700">{fmtVal(t.target, t.unit)}</b>{t.direction === 'down' && <span className="block text-11 text-slate-400">lower is better</span>}</td>
+                    <td className="px-3 py-2.5"><Tip text={TARGET_TIP[t.status] || TARGET_TIP.open}><span className={`inline-block text-11.5 font-semibold rounded-full px-2.5 py-1 leading-none ring-1 ring-inset whitespace-nowrap ${cls}`}>{label}</span></Tip></td>
+                    <td className="px-3 py-2.5 min-w-[160px]"><div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={pr} aria-valuemin={0} aria-valuemax={100} aria-label={`${t.label}: ${pr}%`}><div className={`h-full rounded-full ${t.status === 'met' ? 'bg-emerald-500' : t.status === 'at_risk' ? 'bg-amber-400' : t.status === 'missed' ? 'bg-red-400' : t.status === 'blocked' ? 'bg-slate-300' : 'bg-indigo-500'}`} style={{ width: `${pr}%` }} /></div><div className="text-11.5 text-slate-500 mt-1 tabular-nums">{pr}% of the way · {kids.length} task{kids.length === 1 ? '' : 's'}</div></td>
+                    <td className="px-3 py-2.5"><div className="flex items-center justify-end">{act && <IconAction icon={ExternalLink} label="Open where it is done" tip="Open the page where this target is worked on." {...(/^https?:\/\//i.test(act) ? { href: act } : { to: act })} />}</div></td>
+                  </tr>
+                  {kids.map(a => <TaskRow key={a.id} a={a} bid={bid} onChanged={onChanged} />)}
+                </React.Fragment>
+              );
+            })}
+            {loose.length > 0 && <tr className="bg-slate-50/70 border-y border-slate-200"><td colSpan={7} className="px-3 py-2 text-12.5 font-semibold text-slate-600">Other tasks <span className="font-normal text-slate-500">· not tied to one target</span></td></tr>}
+            {loose.map(a => <TaskRow key={a.id} a={a} bid={bid} onChanged={onChanged} />)}
+            {targets.length === 0 && mine.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-13 text-slate-500">Nothing matches this filter.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function PeriodView({ g, periodKey, bid, onChanged, compact = false }) {
   const [, period, label] = PERIODS.find(p => p[0] === periodKey);
   const targets = arr(g.targets?.[period]);
   const list = arr(g.actions?.[periodKey]);
@@ -353,22 +407,15 @@ function PeriodView({ g, periodKey, bid, onChanged }) {
   const nextRun = g.next?.[period];
   const met = targets.filter(t => t.status === 'met').length;
   return (
-    <div className="space-y-8">
-      <section className="space-y-3" aria-label={`${label}: targets`}>
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h2 className="text-18 font-semibold text-slate-900">{label}: targets</h2>
-          <span className="text-13 text-slate-500">{targets.length} target{targets.length === 1 ? '' : 's'}{targets.length ? ` · ${met} met` : ''}{nextRun ? ` · next ${period === 'daily' ? 'day' : period === 'weekly' ? 'week' : 'month'} starts ${fmtDay(nextRun)}` : ''}</span>
-        </div>
-        {targets.length === 0 ? <EmptyBox icon={Target} title="No targets for this period yet" text="Targets are set from real measurements. Press Refresh plan after connecting your Google account and running an audit." /> : <TargetsTable items={targets} />}
-      </section>
-      <section className="space-y-3" aria-label={`${label}: tasks`}>
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h2 className="text-18 font-semibold text-slate-900">{label}: tasks</h2>
-          <span className="text-13 text-slate-500">{open} to do · {verified} verified · {list.length} in total</span>
-        </div>
-        {list.length === 0 ? <EmptyBox icon={ListChecks} title="No tasks for this period" text="When a target needs work, its tasks appear here with the steps and how they will be checked." /> : <TasksTable list={list} bid={bid} onChanged={onChanged} />}
-      </section>
-    </div>
+    <section className="space-y-2" aria-label={`${label}: targets and tasks`}>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h2 className={compact ? 'text-15 font-semibold text-slate-900' : 'text-18 font-semibold text-slate-900'}>{label}: targets and tasks</h2>
+        <span className="text-13 text-slate-500">{targets.length} target{targets.length === 1 ? '' : 's'}{targets.length ? ` · ${met} met` : ''} · {open} to do · {verified} verified{nextRun ? ` · next ${period === 'daily' ? 'day' : period === 'weekly' ? 'week' : 'month'} starts ${fmtDay(nextRun)}` : ''}</span>
+      </div>
+      {targets.length === 0 && list.length === 0
+        ? <EmptyBox icon={Target} title="Nothing planned for this period yet" text="Targets come from real measurements. Connect Google, run an audit, then press Refresh plan." />
+        : <PlanTable targets={targets} list={list} bid={bid} onChanged={onChanged} />}
+    </section>
   );
 }
 
@@ -624,22 +671,12 @@ function Growth({ b }) {
       <StartCard bid={b.id} onDone={load} />
 
       <div className="sticky top-2 z-20 bg-white rounded-xl border border-slate-200 shadow-sm">
-        <div role="tablist" aria-label="Growth plan views" onKeyDown={onKey} className="flex flex-nowrap overflow-x-auto px-2" style={{ scrollbarWidth: 'none' }}>
-          {TABS.map(([id, label, Icon]) => {
-            const on = tab === id, n = counts[id];
-            return (
-              <button key={id} id={`gp-tab-${id}`} type="button" role="tab" aria-selected={on} aria-controls="gp-panel" tabIndex={on ? 0 : -1} onClick={() => pick(id)}
-                className={`shrink-0 h-12 px-4 inline-flex items-center gap-2 text-14 whitespace-nowrap border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${on ? 'border-indigo-600 text-indigo-700 font-semibold' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
-                <Icon size={15} className="opacity-70" aria-hidden="true" />{label}
-                {n > 0 && <span className={`text-12 font-semibold tabular-nums rounded-full px-1.5 py-0.5 leading-none ${on ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600'}`} title={id === 'reality' ? 'Blocked items' : id === 'issues' ? 'Open issues' : 'Tasks to do'}>{n}</span>}
-              </button>
-            );
-          })}
-        </div>
+        <Tabs label="Growth plan views" className="!mb-0 !border-b-0 px-4" value={tab} onChange={pick} tabs={TABS.map(([id, label, Icon]) => ({ id, label, icon: Icon, count: counts[id] > 0 ? counts[id] : undefined, tone: id === 'reality' || id === 'issues' ? 'red' : undefined }))} />
       </div>
 
       <div id="gp-panel" role="tabpanel" aria-labelledby={`gp-tab-${tab}`} key={tab} className="min-w-0">
         {['today', 'week', 'month'].includes(tab) && <PeriodView g={g} periodKey={tab} bid={b.id} onChanged={load} />}
+        {tab === 'fixes' && <FixPlanViews b={b} defaultView="all" />}
         {tab === 'issues' && <IssuesView bid={b.id} />}
         {tab === 'content' && <ContentPlanView bid={b.id} />}
         {tab === 'reports' && <ReportsView bid={b.id} />}

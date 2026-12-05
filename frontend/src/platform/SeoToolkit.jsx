@@ -4,7 +4,7 @@ import {
   Search, Star, ArrowUp, ArrowDown, Plus, RefreshCw, KeyRound, ScanSearch, Swords, Sparkles, Link2, MapPin, Gauge, Layers, FileText, ExternalLink,
   AlertTriangle, CheckCircle2, ChevronRight, Minus, TrendingUp, Trophy, Globe, HelpCircle, Lightbulb, Bot, Download, Loader2, X
 } from 'lucide-react';
-import { SeoShell, Card, Badge, Button, Modal, ErrorNote, ScoreRing, scoreLevel, useAction, useToast, useModulePath, Sk, SkStats, SkTable, SkCard } from './SeoUi';
+import { SeoShell, Card, Badge, Button, Modal, ErrorNote, ScoreRing, scoreLevel, useAction, useToast, useModulePath, Sk, SkStats, SkTable, SkCard, Tabs } from './SeoUi';
 import PlacePicker from './PlacePicker';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
 import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -397,10 +397,7 @@ function IdeasTabs({ groups, clusters, kdMap, go, openIdeas, onClusters }) {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 mb-2">
-        <div role="tablist" className="flex gap-1">
-          {[...tabs.map(([k, l]) => [k, l, groups(k).total]), ['topics', 'Topics', (clusters || []).length]].map(([k, l, n]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setMore(false); }} className={`-mb-px h-9 px-3 text-13 font-semibold cursor-pointer inline-flex items-center gap-1.5 border-b-2 ${tab === k ? 'border-indigo-600 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{l}<span className={`rounded-full px-1.5 text-11.5 tabular-nums ${tab === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}>{kfmt(n)}</span></button>))}
-        </div>
+        <Tabs label="Keyword ideas" className="!mb-0 min-w-0" value={tab} onChange={(k) => { setTab(k); setMore(false); }} tabs={[...tabs.map(([k, l]) => [k, l, groups(k).total]), ['topics', 'Topics', (clusters || []).length]]} />
         {tab !== 'topics' && <span className="ml-auto text-12.5 text-slate-500">Total volume <b className="text-slate-900 tabular-nums">{kfmt(g.volume)}</b> a month</span>}
       </div>
       {tab === 'topics' ? <ClusterPanel clusters={clusters || []} go={go} onAll={onClusters} /> : rows.length === 0 ? <p className="py-6 text-center text-12.5 text-slate-500">None from Google.</p> : (
