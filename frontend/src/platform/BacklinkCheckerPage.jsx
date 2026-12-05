@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Tip from './Tip';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ClipboardPaste, Download, ExternalLink, HelpCircle, Link2, Loader2, RefreshCw, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ClipboardPaste, Download, ExternalLink, HelpCircle, Link2, Loader2, RefreshCw, Repeat, Search, ShieldCheck, Timer, Trash2, XCircle } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { SeoShell, Button, Modal } from './SeoUi';
 import Select from '../components/Select';
 import { api, useApi } from './seoApi';
@@ -22,7 +22,7 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 const numOf = (v) => (v == null || v === '' ? null : Number(v));
 const SPAM_RANK = { clean: 0, check: 1, risky: 2 };
 const checkValue = (r, k) => ({
-  page: host(r.source_url), status: r.lost ? 'Link lost' : r.state, follow: r.follow, anchor: r.link?.anchor, category: r.category?.label,
+  page: host(r.source_url), status: r.expired ? 'Expired' : r.lost ? 'Link lost' : r.state, follow: r.follow, anchor: r.link?.anchor, category: r.category?.label,
   indexable: r.page_noindex == null ? null : r.page_noindex ? 0 : 1, google: r.google == null ? null : r.google.indexed ? 1 : 0, rank: numOf(r.domain_rank),
   sitelinks: numOf(r.site?.links), linkedby: numOf(r.site?.linked_by), spamreport: r.spam_report ? (SPAM_RANK[r.spam_report.level] ?? null) : null,
   da: numOf(r.moz?.da ?? r.scores?.da), pa: numOf(r.moz?.pa ?? r.scores?.pa), spam: numOf(r.moz?.spam ?? r.scores?.spam), refdomains: numOf(r.moz?.ref_domains),
@@ -39,7 +39,9 @@ function State({ r }) {
 
 function StateChip({ r }) {
   if ((r.state === 'working' || r.state === 'link_missing') && !r.lost && r.target_status >= 400) return <Chip cls="bg-orange-100 text-red-700" title={`The linking page opens, but your page it points to answers ${r.target_status} (not found or broken): the link brings nobody and passes no value`}><AlertTriangle size={12} />Destination broken</Chip>;
+  if (r.expired) return <Chip cls="bg-amber-100 text-amber-900" title={`The link lived ${r.lifespan_days != null ? `${r.lifespan_days} days` : 'for a while'} and is gone. This site deletes posts after about ${r.expires_days || 30} days: it ran out, it was not removed against you. Post it again.`}><Timer size={12} />Expired{r.lifespan_days != null ? ` · ${r.lifespan_days}d` : ''}</Chip>;
   if (r.lost) return <Chip cls="bg-red-50 text-red-700" title="It worked at the check before and is gone now"><XCircle size={12} />Link lost</Chip>;
+  if (r.state === 'working' && r.days_left != null && r.days_left <= 7) return <Chip cls="bg-amber-50 text-amber-800" title={`This site deletes posts after ${r.expires_days} days. It ends on ${r.expires_on}. Post the link again before then.`}><Timer size={12} />{r.days_left <= 0 ? 'Expires today' : `Expires in ${r.days_left}d`}</Chip>;
   if (r.state === 'working') return <Chip cls="bg-emerald-50 text-emerald-700" title={r.note || 'The page loads and has your link'}><CheckCircle2 size={12} />Working{r.evidence === 'mention' ? ' (domain mentioned)' : r.evidence === 'brand' ? ' (brand named)' : ''}</Chip>;
   if (r.state === 'link_missing') return <Chip cls="bg-amber-50 text-amber-800" title={r.mention ? 'Your domain is on the page as text, but not as a link' : 'The page opens but has no link to your site'}><XCircle size={12} />Link missing{r.mention ? ' (text only)' : ''}</Chip>;
   if (r.state === 'unconfirmed') return <Chip cls="bg-violet-50 text-violet-700" title={r.error}><HelpCircle size={12} />{r.block === 'js' ? 'JavaScript page' : 'Blocked by the site'}</Chip>;
@@ -52,6 +54,7 @@ const Moz = ({ v, on }) => (v == null ? <span className="text-slate-300" title={
 /** Why a figure is missing for a page, in a few words and in full: shown instead of a bare dash. */
 const reasonOf = (r, what) => {
   if (!r.state) return ['Not checked yet', 'Press Check to open this page and read it.'];
+  if (r.expired) return ['Expired', `This site deletes posts after about ${r.expires_days || 30} days. Post the link again.`];
   if (r.lost) return ['Link gone', 'The link worked at the check before and is gone now.'];
   if (r.state === 'unconfirmed') return [r.block === 'js' ? 'Needs JavaScript' : 'Site blocked the check', r.error || 'The site refuses automated checks. Use “From source” to paste the page source and read it from there.'];
   if (r.state === 'page_error') return [`Page error${r.http_status ? ` ${r.http_status}` : ''}`, r.error || 'The page could not be opened.'];
@@ -77,10 +80,14 @@ const RESULTS = [
   ['bad', 'Broken or lost', p => p.lost || p.state === 'link_missing' || p.state === 'page_error'],
   ['unc', 'Blocked by the site', p => p.state === 'unconfirmed'],
 ];
-const MODES = [['period', 'Recent or problem links', 'Check the links added lately, or the ones that failed last time'], ['paste', 'Paste links', 'Check one link or a list you paste'], ['domain', 'Referring domains', 'Check all the links of the domains you tick'], ['all', 'Check all backlinks', 'Open every page that links to you']];
+const MODES = [['period', 'Recent or problem links', 'Check the links added lately, or the ones that failed last time'], ['paste', 'Paste links', 'Check one link or a list you paste'], ['domain', 'Referring domains', 'Check all the links of the domains you tick'], ['all', 'Check all backlinks', 'Open every page that links to you'], ['seed', 'Find more backlinks', 'Give the crawler pages or domains to explore: it looks for links to your site on them']];
 
 /** What to check: one link, a list, the links of some referring domains, the links of a period or of a last result, or everything. Each choice says how many pages it will open before it is pressed. */
-function CheckPanel({ d, scope, mode, setMode, text, setText, target, setTarget, note, busy, job, checking, checkRows, checkAll }) {
+function CheckPanel({ d, scope, mode, setMode, text, setText, target, setTarget, note, busy, job, checking, checkRows, checkAll, onSeed }) {
+  const [seeds, setSeeds] = useState('');
+  const [seedBusy, setSeedBusy] = useState(false);
+  const [seedRes, setSeedRes] = useState(null);
+  const seedList = seeds.split(/[\s,]+/).filter(Boolean);
   const [one, setOne] = useState('');
   const [open, setOpen] = useState(false); // the window of the chosen way to check
   const [added, setAdded] = useState('d30');
@@ -110,7 +117,7 @@ function CheckPanel({ d, scope, mode, setMode, text, setText, target, setTarget,
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="What to check">
-        {MODES.map(([k, l, hint]) => <Button key={k} size="sm" variant={k === 'all' ? 'primary' : 'secondary'} icon={k === 'all' ? ShieldCheck : k === 'paste' ? Link2 : k === 'domain' ? Search : RefreshCw} title={hint} onClick={() => { setMode(k); setOpen(true); }}>{l}</Button>)}
+        {MODES.map(([k, l, hint]) => <Button key={k} size="sm" variant={k === 'all' ? 'primary' : 'secondary'} icon={k === 'all' ? ShieldCheck : k === 'paste' ? Link2 : k === 'domain' || k === 'seed' ? Search : RefreshCw} title={hint} onClick={() => { setMode(k); setOpen(true); }}>{l}</Button>)}
         <label className="ml-auto flex items-center gap-2 text-12 text-slate-500">Links must point to<input id="bc-target" value={target} onChange={e => setTarget(e.target.value)} placeholder="yoursite.com" className="h-8 w-48 rounded-md border border-slate-300 px-2 text-12.5 text-slate-800 outline-none focus:border-indigo-500" /></label>
       </div>
       {!open && note && <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-13 text-slate-700" role="status">{note}</p>}
@@ -119,7 +126,39 @@ function CheckPanel({ d, scope, mode, setMode, text, setText, target, setTarget,
         {mode === 'period' && <p className="mb-3 text-13 text-slate-600">Choose which links to open. The button shows how many pages and backlinks it will check.</p>}
         {mode === 'domain' && <p className="mb-3 text-13 text-slate-600">Tick the referring domains whose links you want to open.</p>}
         {mode === 'all' && <p className="mb-3 text-13 text-slate-600">Opens every page that links to you, one after another, in the background.</p>}
+        {mode === 'seed' && <p className="mb-3 text-13 text-slate-600">Give pages or whole sites (one per line). Our crawler explores them first and finds the links they hold to your website. What it finds appears in Backlinks, ready to check here.</p>}
         <div>
+          {mode === 'seed' && (
+            <div>
+              <div className="mb-1 flex items-baseline justify-between"><label className="text-12 font-semibold text-slate-700" htmlFor="bc-seeds">Pages or domains to explore <span className="font-normal text-slate-500">(up to 100)</span></label><span className="text-12 tabular-nums text-slate-500">{seedList.length} listed</span></div>
+              <textarea id="bc-seeds" rows={4} value={seeds} onChange={e => setSeeds(e.target.value)} placeholder={'https://blog.example.com/best-clinics, example-directory.com'} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-13 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button variant="primary" icon={seedBusy ? Loader2 : Search} disabled={seedBusy || !seedList.length} onClick={async () => { setSeedBusy(true); setSeedRes(null); try { setSeedRes(await onSeed(seedList)); } catch (e) { setSeedRes({ error: e.message || 'The crawler did not take the list.' }); } finally { setSeedBusy(false); } }}>{seedBusy ? 'Sending…' : `Send ${seedList.length || ''} to the crawler`.replace('Send  ', 'Send ')}</Button>
+                {seeds.trim() && <button type="button" onClick={() => { setSeeds(''); setSeedRes(null); }} className="cursor-pointer text-13 font-semibold text-slate-500 hover:text-slate-800">Clear the list</button>}
+              </div>
+              {seedRes && (seedRes.error
+                ? <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-13 text-rose-800" role="alert">{seedRes.error}</p>
+                : <div className="mt-3 space-y-2" role="status">
+                    <p className="text-13 text-slate-700">
+                      {seedRes.queued > 0 && <><b className="text-emerald-700">{seedRes.queued}</b> sent to the crawler. </>}
+                      {seedRes.already_added + seedRes.already_queued > 0 && <><b className="text-sky-700">{seedRes.already_added + seedRes.already_queued}</b> already added. </>}
+                      {seedRes.rejected > 0 && <><b className="text-rose-700">{seedRes.rejected}</b> not accepted. </>}
+                      The crawler explores them in the background: links to {seedRes.target_domain} it finds show up in Backlinks (press Find backlinks now there).
+                    </p>
+                    <ul className="divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+                      {(seedRes.results || []).map(x => {
+                        const T = { queued: ['Sent to the crawler', 'bg-emerald-50 text-emerald-700'], already_queued: ['Already added: waiting at the crawler', 'bg-sky-50 text-sky-700'], already_added: ['Already added', 'bg-sky-50 text-sky-700'], duplicate: ['Duplicate', 'bg-slate-100 text-slate-600'], rejected: ['Not accepted', 'bg-rose-50 text-rose-700'] }[x.status] || ['', 'bg-slate-100 text-slate-600'];
+                        return (
+                          <li key={x.seed} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-13">
+                            <span className="min-w-0 flex-1 truncate font-mono text-12.5 text-slate-800" title={x.seed}>{x.seed}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-11.5 font-semibold ${T[1]}`} title={x.reason || ''}>{T[0]}{x.status === 'already_added' && x.at ? ` · ${new Date(x.at).toLocaleDateString()}` : ''}</span>
+                            {x.status === 'rejected' && x.reason && <span className="w-full text-12 text-rose-700">{x.reason}</span>}
+                          </li>);
+                      })}
+                    </ul>
+                    {(seedRes.skipped || []).length > 0 && <p className="text-12.5 text-amber-800">Not an address, skipped: {seedRes.skipped.join(', ')}</p>}
+                  </div>)}
+            </div>)}
           {mode === 'paste' && (
             <div>
               <div className="mb-1 flex items-baseline justify-between"><label className="text-12 font-semibold text-slate-700" htmlFor="bc-urls">Paste one link or many <span className="font-normal text-slate-500">(one per line)</span></label><span className="text-12 tabular-nums text-slate-500">{listed} page{listed === 1 ? '' : 's'}{listed > d.limit ? ' · checked in the background' : ''}</span></div>
@@ -264,7 +303,7 @@ export function BacklinkChecker({ b }) {
     try { const r = await api(`${base}/run-all`, { method: 'POST' }); setJob(r); setNote(r.started ? `Checking ${r.total} pages in the background. The list fills as each batch finishes.` : 'A full check is already running.'); } catch (e) { setNote(e.message || 'The check could not start.'); }
   };
   const stopAll = async () => { try { setJob(await api(`${base}/run-all/cancel`, { method: 'POST' })); } catch (e) { setNote(e.message); } };
-  const verdict = (r) => (r.lost ? 'link lost' : r.state === 'working' ? (r.target_status >= 400 ? `the link is there but your page answers ${r.target_status} (broken)` : r.evidence === 'mention' || r.evidence === 'brand' ? `working: the page loads and ${r.evidence === 'mention' ? 'carries your domain' : 'names your brand'}, but has no link to your site` : `working${r.follow ? `, ${r.follow === 'dofollow' ? 'follow' : r.follow}` : ''}`) : r.state === 'link_missing' ? 'the page opens but your link is not on it' : r.state === 'unconfirmed' ? 'blocked: the site refuses automated checks, use “From source” on the row' : `page error${r.http_status ? ` ${r.http_status}` : ''}`);
+  const verdict = (r) => (r.expired ? 'expired: the site deleted the post, post the link again' : r.lost ? 'link lost' : r.state === 'working' ? (r.target_status >= 400 ? `the link is there but your page answers ${r.target_status} (broken)` : r.evidence === 'mention' || r.evidence === 'brand' ? `working: the page loads and ${r.evidence === 'mention' ? 'carries your domain' : 'names your brand'}, but has no link to your site` : `working${r.follow ? `, ${r.follow === 'dofollow' ? 'follow' : r.follow}` : ''}`) : r.state === 'link_missing' ? 'the page opens but your link is not on it' : r.state === 'unconfirmed' ? 'blocked: the site refuses automated checks, use “From source” on the row' : `page error${r.http_status ? ` ${r.http_status}` : ''}`);
   // Open the pages now: is the link there, follow or nofollow, does the page of yours load. The result is saved, shown on the row, and the Backlink Audit is updated.
   const checkRows = async (list, key) => {  // `key` names the button that was pressed (a panel button or the bulk one); a row or a domain is known by its own pages
     const urls = [...new Set(list.map(r => r.source_url))];
@@ -283,6 +322,38 @@ export function BacklinkChecker({ b }) {
       if (key === 'bulk') setPicked(prev => (prev.size ? new Set() : prev));
     } catch (e) { setNote(e.message || 'The check did not finish.'); } finally { setChecking(prev => { const n = new Set(prev); tag.forEach(t => n.delete(t)); return n; }); }
   };
+  // Links picked in the Backlinks list arrive here: the whole selection is checked at once, in the background, and the Backlinks list is updated as each batch is saved
+  const [qs] = useSearchParams();
+  const fromLinks = qs.get('from') === 'links';
+  const started = React.useRef(false);
+  useEffect(() => {
+    if (!d || started.current || !fromLinks) return;
+    started.current = true;
+    let urls = [];
+    try { urls = JSON.parse(sessionStorage.getItem('bc.queue') || '[]'); sessionStorage.removeItem('bc.queue'); } catch { urls = []; }
+    if (urls.length) checkRows(urls.map(u => ({ source_url: u })), 'bulk');
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Posts on listing sites are deleted after about 30 days: such a link is Expired (not Lost), and the fix is to post it again.
+  const [rp, setRp] = useState(null); // the links being re-posted
+  const [rpUrl, setRpUrl] = useState('');
+  const [rpBusy, setRpBusy] = useState(false);
+  const setExpiry = async (list, days) => {
+    const doms = new Set(list.map(r => r.dom));
+    const ids = all.filter(r => doms.has(r.dom)).map(r => r.id);  // the whole site: they all expire alike
+    try { await api(`${base}/expiry`, { method: 'PUT', body: { ids, days } }); await load(); setNote(days ? `${[...doms].join(', ')} marked as deleting posts after ${days} days (${ids.length} link${ids.length === 1 ? '' : 's'}). When one of its links goes it shows as Expired, and a countdown shows while it lives.` : 'That site no longer expires its links.'); }
+    catch (e) { setNote(e.message || 'Could not save.'); }
+  };
+  const doRepost = async () => {
+    setRpBusy(true);
+    try {
+      const r = await api(`${base}/repost`, { method: 'POST', timeout: 170000, body: { ids: rp.map(x => x.id), new_url: rp.length === 1 && rpUrl.trim() ? rpUrl.trim() : null } });
+      const w = (r.rows || []).filter(x => x.state === 'working').length;
+      setNote(`Re-posted ${r.rows.length} link${r.rows.length === 1 ? '' : 's'}: ${w} confirmed live now${r.rows.length - w ? `, ${r.rows.length - w} not seen yet (the site may need time to publish it: check again later)` : ''}. The 30-day clock starts again.`);
+      setRp(null); setRpUrl(''); setPicked(new Set()); await load();
+    } catch (e) { setNote(e.message || 'The re-post check did not finish.'); } finally { setRpBusy(false); }
+  };
+  // Pages or domains given to the crawler as seeds: it explores them for links to this site.
+  const seedUrls = async (list) => api(`${base}/seed`, { method: 'POST', body: { seeds: list }, timeout: 60000 });
   // A site that refuses automated reads is checked from its source, copied from the browser: the link is looked for exactly as in a live check, the row is updated and so is the audit.
   const checkSource = async () => {
     setSrcBusy(true); setSrcErr('');
@@ -321,7 +392,7 @@ export function BacklinkChecker({ b }) {
   const csv = () => {
     const withMoz = d.moz || d.dfs || d.apify;
     const head = ['Source page', 'Page title', 'Status', 'HTTP status', 'Link type', 'Anchor text', 'Kind of site', 'Placement', 'Page indexable', 'Domain rank (0-10)', 'Links from this site', 'Linked by (sites)', ...(withMoz ? ['DA', 'PA', 'Spam score'] : []), ...(d.moz ? ['Referring domains'] : []), 'Target', 'Last checked', 'Times checked', 'Referring domain', 'Toxicity', 'Toxicity score', 'New in the last 30 days'];
-    const body = sorted.map(r => [r.source_url, r.title || '', r.lost ? 'Link lost' : { working: 'Working', link_missing: 'Link missing', unconfirmed: 'Blocked', page_error: 'Page error' }[r.state] || r.state, numOf(r.http_status), r.follow ? (FOLLOW[r.follow] || FOLLOW.nofollow)[0] : '', r.link?.anchor || '', r.category?.label || '', r.link?.placement || '', r.page_noindex == null ? '' : r.page_noindex ? 'No (noindex)' : 'Yes',
+    const body = sorted.map(r => [r.source_url, r.title || '', r.expired ? 'Expired' : r.lost ? 'Link lost' : { working: 'Working', link_missing: 'Link missing', unconfirmed: 'Blocked', page_error: 'Page error' }[r.state] || r.state, numOf(r.http_status), r.follow ? (FOLLOW[r.follow] || FOLLOW.nofollow)[0] : '', r.link?.anchor || '', r.category?.label || '', r.link?.placement || '', r.page_noindex == null ? '' : r.page_noindex ? 'No (noindex)' : 'Yes',
     numOf(r.domain_rank), numOf(r.site?.links), numOf(r.site?.linked_by), ...(withMoz ? [numOf(r.moz?.da ?? r.scores?.da), numOf(r.moz?.pa ?? r.scores?.pa), numOf(r.moz?.spam ?? r.scores?.spam)] : []), ...(d.moz ? [numOf(r.moz?.ref_domains)] : []), r.target || '', r.checked_at || '', numOf(r.checks), r.dom || '', BAND[r.tox?.band || 'unknown'][0], r.tox?.score ?? '', r.isNew ? 'Yes' : 'No']);
     downloadCsv(`backlink-check-${String(d.default_target || b.website || b.name || 'site').replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/[^a-z0-9.-]+/gi, '-')}`, head, body);
   };
@@ -333,7 +404,8 @@ export function BacklinkChecker({ b }) {
   const tiles = [['Working', s.working, 'text-emerald-700'], ['Link missing', s.missing, 'text-amber-700'], ['Blocked', s.unconfirmed, 'text-violet-700'], ['Page errors', s.errors, 'text-red-700'], ['Follow', s.dofollow, 'text-slate-900'], ['Nofollow', s.nofollow, 'text-slate-900'], ['Noindex pages', s.noindex, 'text-slate-900']];
   return (
     <div className="space-y-5 min-w-0">
-      <CheckPanel d={d} scope={scope} mode={mode} setMode={setMode} text={text} setText={setText} target={target} setTarget={setTarget} note={note} busy={busy} job={job} checking={checking} checkRows={checkRows} checkAll={checkAll} />
+      {fromLinks && <div className="flex flex-wrap items-center gap-3 rounded-xl bg-indigo-50 px-4 py-3 text-13 text-indigo-900 ring-1 ring-indigo-100"><span className="flex-1">Checking the links you picked in <b>Backlinks</b>. Each page is opened live; the Active, Lost and Broken status there is updated as the results are saved. Pages that block the checker can be checked from their source on their row.</span><Link to="/backlinks/links?tab=lost" className="inline-flex h-8 items-center rounded-md bg-indigo-600 px-3 text-12.5 font-semibold text-white hover:bg-indigo-700">Back to Backlinks</Link></div>}
+      <CheckPanel d={d} scope={scope} mode={mode} setMode={setMode} text={text} setText={setText} target={target} setTarget={setTarget} note={note} busy={busy} job={job} checking={checking} checkRows={checkRows} checkAll={checkAll} onSeed={seedUrls} />
 
       {bx.run && (
         <Card className="p-3">
@@ -347,6 +419,15 @@ export function BacklinkChecker({ b }) {
           {bx.run.waiting && <p className="mt-2 rounded-md bg-amber-50 px-3 py-1.5 text-12.5 text-amber-900">A site is asking you to prove you are human. Its tab is open in your browser: solve it once and the check goes on.</p>}
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={bx.run.total} aria-valuenow={bx.run.done}><div className="h-full rounded-full bg-violet-500" style={{ width: `${Math.round((100 * bx.run.done) / bx.run.total)}%` }} /></div>
         </Card>)}
+      <Modal open={Boolean(rp)} onClose={() => !rpBusy && setRp(null)} width="max-w-lg" title="Post the link again" footer={<><Button onClick={() => setRp(null)} disabled={rpBusy}>Cancel</Button><Button variant="primary" busy={rpBusy} onClick={doRepost}>Check the new post{rp?.length > 1 ? 's' : ''}</Button></>}>
+        {rp && <div className="space-y-3 text-13.5 text-slate-700">
+          <p>{rp.length === 1 ? <>This link on <b>{rp[0].dom}</b> {rp[0].expired ? `ran out after ${rp[0].lifespan_days ?? '~30'} days` : 'is gone'}.</> : <><b>{rp.length}</b> links are gone.</>} Sites like this delete posts after about 30 days, so the fix is to post your link there again.</p>
+          <ol className="list-decimal space-y-1 pl-5"><li>Open the site and post your link again.</li><li>Come back and press <b>Check the new post{rp.length > 1 ? 's' : ''}</b>. It is opened and checked now, and its 30-day clock starts again.</li></ol>
+          {rp.length === 1 && <label className="block text-12.5 font-semibold text-slate-700">Address of the new post <span className="font-normal text-slate-500">(only if the site gave it a new address; otherwise leave empty)</span>
+            <input value={rpUrl} onChange={e => setRpUrl(e.target.value)} placeholder="https://" className="mt-1 h-9 w-full rounded-md border border-slate-300 px-3 text-13.5 font-normal outline-none focus:border-indigo-400" /></label>}
+          <p className="text-12 text-slate-500">The old post stays in the history of the new one.</p>
+        </div>}
+      </Modal>
       <Modal open={showInstall} onClose={() => setShowInstall(false)} width="max-w-xl" title="Install the browser extension (once)" footer={<Button onClick={() => setShowInstall(false)}>Close</Button>}>
         <ol className="list-decimal space-y-2 pl-5 text-13.5 text-slate-700">
           <li>In Chrome open <b>chrome://extensions</b> and switch on <b>Developer mode</b> (top right).</li>
@@ -426,6 +507,8 @@ export function BacklinkChecker({ b }) {
                     {ids.length > 0 && <>
                       <span className="text-12.5 font-semibold text-indigo-800">{ids.length} selected</span>
                       <Tip text="Open the selected pages now. The statuses and the Backlink Audit are updated" wide><button type="button" disabled={checking.has('bulk')} onClick={() => checkRows(rows.filter(r => picked.has(r.id)), 'bulk')} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 text-12.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{checking.has('bulk') ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}Check {ids.length} selected</button></Tip>
+                      <Tip text="These sites delete posts after about 30 days: a gone link then shows as Expired, with a countdown while it lives" wide><button type="button" onClick={() => setExpiry(rows.filter(r => picked.has(r.id)), 30)} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 text-12.5 font-semibold text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50"><Timer size={13} />30-day sites</button></Tip>
+                      <Tip text="You posted the expired links again: check the new posts now and restart their 30-day clocks" wide><button type="button" onClick={() => { setRp(rows.filter(r => picked.has(r.id))); setRpUrl(''); }} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-amber-600 px-2.5 text-12.5 font-semibold text-white hover:bg-amber-700"><Repeat size={13} />Re-posted</button></Tip>
                       <button type="button" onClick={() => setPicked(new Set())} className="cursor-pointer text-12.5 text-slate-500 hover:text-slate-800">Clear</button></>}
                   </div>
                   {(() => {
@@ -493,6 +576,8 @@ export function BacklinkChecker({ b }) {
                       <td className="px-2 py-2 whitespace-nowrap text-right" onClick={e => e.stopPropagation()}><span className="inline-flex items-center gap-0.5">
                         <IconBtn icon={RefreshCw} tip="Check now: open this page, see if the link is there, follow or nofollow, and whether your page loads. Updates the Backlink Audit." busy={checking.has(r.id)} disabled={checking.has(r.id)} onClick={() => checkRows([r])} tone="text-white bg-indigo-600 hover:bg-indigo-700" />
                         {r.state !== 'working' && <IconBtn icon={ClipboardPaste} tip="From source: open the page in your browser, paste its source here, and the link is looked for in it. Use it when the site refuses automated checks." onClick={() => { setSrcRow(r); setSrcHtml(''); setSrcErr(''); }} tone="text-violet-700 hover:bg-violet-50" />}
+                        {(r.expired || r.lost) && <IconBtn icon={Repeat} tip="Post again: this link is gone. After you post it again on the site, press this to check the new post and restart its 30-day clock." onClick={() => { setRp([r]); setRpUrl(''); }} tone="text-amber-700 hover:bg-amber-50" />}
+                        <IconBtn icon={Timer} tip={r.expires_days ? `This site deletes posts after ${r.expires_days} days. Press to say it does not.` : 'This site deletes posts after about 30 days: mark it, so a gone link shows as Expired and a countdown shows while it lives.'} onClick={() => setExpiry([r], r.expires_days ? null : 30)} tone={r.expires_days ? 'text-amber-700 bg-amber-50' : undefined} />
                         <Tip text="Open the linking page in a new tab" align="right"><a href={r.source_url} target="_blank" rel="noreferrer noopener" aria-label="Open the linking page in a new tab" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"><ExternalLink size={15} /></a></Tip>
                         <IconBtn icon={openId === r.id ? ChevronDown : ChevronRight} tip={openId === r.id ? 'Hide the details' : 'Show the details of this link'} onClick={() => setOpenId(openId === r.id ? null : r.id)} />
                         <IconBtn icon={Trash2} tip="Remove: take this link off your list." onClick={() => remove(r.id)} tone="text-slate-400 hover:text-rose-600 hover:bg-rose-50" />

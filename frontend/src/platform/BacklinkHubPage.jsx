@@ -269,12 +269,12 @@ function DomainsTable({ b, d, resetKey, site }) {
               const cc = TLD_CC[x.country];
               return (
                 <React.Fragment key={x.domain}>
-                  <tr className={`align-middle cursor-pointer ${isOpen ? 'bg-slate-50' : 'hover:bg-slate-50'}`} onClick={() => toggle(x.domain)} aria-expanded={isOpen}>
-                    <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1 text-indigo-700 tabular-nums">{x.metrics?.da ?? '—'}{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span></td>
+                  <tr className={`align-middle cursor-pointer ${isOpen ? 'bg-slate-50' : x.is_new ? 'bg-emerald-50/40 hover:bg-slate-50' : 'hover:bg-slate-50'}`} onClick={() => toggle(x.domain)} aria-expanded={isOpen}>
+                    <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1 text-indigo-700 tabular-nums">{x.metrics?.da ?? x.crawler_rd?.domain_rating ?? '—'}{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span></td>
                     <td className="px-3 py-3 min-w-[240px]">
-                      <a href={x.sample_url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="text-indigo-600 hover:underline font-medium inline-flex items-center gap-1">{x.domain}<ExternalLink size={12} /></a>
+                      <a href={x.sample_url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="text-indigo-600 hover:underline font-medium inline-flex items-center gap-1">{x.domain}<ExternalLink size={12} /></a>{x.is_new ? <span title="First found in the last 7 days" className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-11 font-bold uppercase tracking-wide text-emerald-700">New site</span> : x.new_links > 0 ? <span title="Links from this site found in the last 7 days" className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-11 font-semibold text-emerald-700">+{x.new_links} new</span> : null}
                       <div className="flex items-center gap-2 text-12 text-slate-500">{x.category?.label}{x.referral_only && <span title="A directory, bookmarking site or submission platform: a place your site is listed, not a page that links to it. It counts as a referring domain only." className="rounded-full bg-slate-100 px-2 py-0.5 text-11 font-semibold text-slate-600">Referral only</span>}<Verdict u={x.useful} why={x.useful_why} />{x.lost > 0 && <span className="text-rose-600">{x.lost} lost</span>}</div></td>
-                    <td className="px-3 py-3 text-right tabular-nums"><span className="font-semibold text-slate-900">{x.links ?? x.live}</span><span className="block text-11.5 text-slate-500">{x.live} live · {x.dofollow} follow</span>{x.live > 0 && <span className="ml-auto mt-1 block h-1 w-14 rounded-full bg-slate-100" title={`${Math.round(100 * x.dofollow / x.live)}% follow`}><span className="block h-full rounded-full bg-emerald-400" style={{ width: `${100 * Math.min(x.dofollow, x.live) / x.live}%` }} /></span>}</td>
+                    <td className="px-3 py-3 text-right tabular-nums"><span className="font-semibold text-slate-900">{x.links ?? x.live}</span><span className="block text-11.5 text-slate-500">{x.live} live · {x.dofollow} follow</span>{x.crawler_rd && <span className="block text-11.5 text-sky-700" title={`Our crawler counts ${x.crawler_rd.backlinks} backlinks from this site (${x.crawler_rd.dofollow} follow), first seen ${day(x.crawler_rd.first_seen)}, last seen ${ago(x.crawler_rd.last_seen)}.`}>crawler: {x.crawler_rd.backlinks} · {x.crawler_rd.dofollow} follow</span>}{x.live > 0 && <span className="ml-auto mt-1 block h-1 w-14 rounded-full bg-slate-100" title={`${Math.round(100 * x.dofollow / x.live)}% follow`}><span className="block h-full rounded-full bg-emerald-400" style={{ width: `${100 * Math.min(x.dofollow, x.live) / x.live}%` }} /></span>}</td>
                     <td className="px-3 py-3"><LinkStatus x={x} /></td>
                     <td className="px-3 py-3 whitespace-nowrap text-slate-700">{x.country ? <span className="block">{cc ? `${flagOf(cc)} ` : ''}{x.country}</span> : <span className="block text-slate-400">—</span>}<span className="block text-12 text-slate-500 tabular-nums">{x.ip || 'not resolved'}</span></td>
                     <td className="px-3 py-3 whitespace-nowrap text-slate-700">{day(x.first_seen)}</td>
@@ -623,6 +623,7 @@ function PublishPlatforms({ b, r, onChanged, onOpen, type = 'self' }) {
               {(() => { const m = planMap[i.domain]; return (
                 <>
                   <span className="inline-flex items-center gap-1.5">
+                    <a href={i.url} target="_blank" rel="noreferrer" title={editor ? 'Open the page where you submit or pitch' : 'Open the page where you create your post or account'} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-2.5 text-12.5 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-300 hover:bg-indigo-50"><ExternalLink size={13} />{editor ? 'Submit page' : 'Post here'}</a>
                     <Button size="sm" icon={BookOpen} onClick={() => onOpen && onOpen({ domain: i.domain, name: i.name, source: 'manual', note: m?.note })}>Guide</Button>
                     {!m && <Button size="sm" icon={Plus} busy={busy === i.domain} onClick={() => save(i)}>{editor ? 'Add to Outreach' : 'Add to plan'}</Button>}
                   </span>
@@ -844,7 +845,24 @@ const oppValue = (planMap) => (x, k) => ({
   priority: PRI[x.priority] || 1, domain: x.domain, competitors: (x.competitors || []).length, category: x.category?.label, follow: x.follow,
   da: num(x.metrics?.da), useful: x.useful, status: x.status, email: stamp(planMap[x.domain]?.emailed_at)
 })[k];
-function OppTable({ csvSlot, rows, all, stage, planMap, busy, setStatus, setOpen, resetKey, site }) {
+const METHODS = { post: ['Post it yourself', 'bg-emerald-50 text-emerald-700 ring-emerald-200', 'Publish from your own account: nothing to send to anyone.', 'Open the page to post'], submit: ['Submit a listing', 'bg-sky-50 text-sky-700 ring-sky-200', 'Fill in the submit or add-listing form of the site.', 'Open the submit page'], email: ['Email them', 'bg-violet-50 text-violet-700 ring-violet-200', 'A person decides: write to them (their contact or write-for-us page).', 'Open the contact page'] };
+/** Open the page where this link is earned: the known one, or the one found on the site's home page. */
+function useOpenAction(b) {
+  const [busyD, setBusyD] = useState(null);
+  const open = async (x) => {
+    const a = x.action || {};
+    if (a.url) { window.open(a.url, '_blank', 'noopener'); return; }
+    const w = window.open('about:blank', '_blank');
+    setBusyD(x.domain);
+    try {
+      const r = await api(`/businesses/${b.id}/backlink-hub/action-page?${new URLSearchParams({ domain: x.domain, kind: a.method === 'email' ? 'contact' : 'submit' })}`);
+      if (w) { w.opener = null; w.location.href = r.url || `https://${x.domain}/`; } else window.open(r.url || `https://${x.domain}/`, '_blank');
+    } catch { if (w) w.location.href = `https://${x.domain}/`; } finally { setBusyD(null); }
+  };
+  return [busyD, open];
+}
+function OppTable({ b, csvSlot, rows, all, stage, planMap, busy, setStatus, setOpen, resetKey, site }) {
+  const [openingD, openAction] = useOpenAction(b);
   const valueOf = useMemo(() => oppValue(planMap), [planMap]);
   const { sorted, sort, onSort } = useSorted(rows, valueOf);
   const pg = usePager(sorted, { size: 25, resetKey });
@@ -874,7 +892,7 @@ function OppTable({ csvSlot, rows, all, stage, planMap, busy, setStatus, setOpen
                   <td className="px-3 py-3 min-w-[240px] max-w-[320px]">
                     <a href={x.sample?.url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1">{x.domain}<ExternalLink size={11} /></a>
                     {x.sample?.url && <span className="block truncate text-11.5 text-slate-400" title={x.sample.url}>{path(x.sample.url)}</span>}
-                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-11.5 text-slate-600">{x.category?.label && <span className="rounded bg-slate-100 px-1.5 py-0.5">{x.category.label}</span>}<FollowBadge f={x.follow} />{moz && x.metrics?.da != null && <span className="rounded bg-slate-100 px-1.5 py-0.5 tabular-nums" title="Domain authority">DA {x.metrics.da}</span>}</span>
+                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-11.5 text-slate-600">{x.category?.label && <span className="rounded bg-slate-100 px-1.5 py-0.5">{x.category.label}</span>}<FollowBadge f={x.follow} />{x.action && <span title={METHODS[x.action.method]?.[2]} className={`rounded-full px-2 py-0.5 text-11.5 font-semibold ring-1 ring-inset ${METHODS[x.action.method]?.[1]}`}>{METHODS[x.action.method]?.[0]}</span>}{moz && x.metrics?.da != null && <span className="rounded bg-slate-100 px-1.5 py-0.5 tabular-nums" title="Domain authority">DA {x.metrics.da}</span>}</span>
                     {x.note && <span className="mt-1 block truncate text-11.5 text-amber-700" title={x.note}>Note: {x.note}</span>}</td>
                   <td className="px-3 py-3 min-w-[260px]">
                     <div className="text-12.5 text-slate-800"><b className="tabular-nums">{comps.length}</b> competitor{comps.length === 1 ? '' : 's'} link{comps.length === 1 ? 's' : ''} here{comps.length >= 2 && <span className="ml-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-11.5 font-semibold text-emerald-700">strong signal</span>}</div>
@@ -883,7 +901,7 @@ function OppTable({ csvSlot, rows, all, stage, planMap, busy, setStatus, setOpen
                   <td className="px-3 py-3 min-w-[160px]">
                     <Select value={x.status} onChange={e => setStatus(x, e.target.value)} className="h-8 text-13 min-w-[130px]" aria-label={`Status of ${x.domain}`} disabled={busy === x.domain}><option value="new">To do</option><option value="planned">Planned</option><option value="contacted">Contacted</option><option value="live">Got the link</option><option value="skipped">Skipped</option></Select>
                     <div className="mt-1.5 text-11.5">{mail ? <Tip text={mail.tip}><span className={`font-semibold ${mail.cls}`}>{mail.txt} · {mail.on}</span></Tip> : <span className="text-slate-400">No email sent yet</span>}</div></td>
-                  <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><button type="button" onClick={() => setOpen(x)} title="Guide: how to ask this site for a link, with a draft message and the email to send." className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-violet-600 px-2.5 text-12.5 font-semibold text-white hover:bg-violet-700"><BookOpen size={13} />Ask for a link</button><OpenAct url={x.sample?.url} tip="Open the site: the page that links to your competitor." /></span></td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><button type="button" onClick={() => setOpen(x)} title="Guide: how to ask this site for a link, with a draft message and the email to send." className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-violet-600 px-2.5 text-12.5 font-semibold text-white hover:bg-violet-700"><BookOpen size={13} />Ask for a link</button>{x.action && <button type="button" disabled={openingD === x.domain} onClick={() => openAction(x)} title={METHODS[x.action.method]?.[3]} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 text-12.5 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-300 hover:bg-indigo-50 disabled:opacity-60"><ExternalLink size={13} />{openingD === x.domain ? 'Finding…' : x.action.method === 'email' ? 'Contact page' : x.action.method === 'post' ? 'Post here' : 'Submit page'}</button>}<OpenAct url={x.sample?.url} tip="Open the site: the page that links to your competitor." /></span></td>
                 </tr>);
             })}
             {!rows.length && <Empty>{stage === 'todo' ? (all.length ? 'Nothing left to do here.' : 'No opportunities yet: your crawler has not found sites that link to your competitors and not to you.') : stage === 'progress' ? 'Nothing in progress. Open a site and press “I contacted them”.' : 'Nothing skipped.'}</Empty>}
@@ -902,6 +920,7 @@ function Opportunities({ b }) {
   const [cat, setCat] = useState('');
   const [q, setQ] = useState('');
   const [pri, setPri] = useState('');
+  const [meth, setMeth] = useState('');
   const [open, setOpen] = useState(null);
   const [csvSlot, setCsvSlot] = useState(null);
   const dq = useDebounced(q);
@@ -918,7 +937,8 @@ function Opportunities({ b }) {
   const done = (pl.data?.items || []).filter(x => x.status === 'live');
   const planMap = Object.fromEntries((pl.data?.items || []).map(x => [x.domain, x]));
   const lists = { todo: all.filter(x => stageOf(x.status) === 'todo'), progress: all.filter(x => stageOf(x.status) === 'progress'), skipped: sk.data?.opportunities || [] };
-  const shown = (lists[stage] || []).filter(x => !pri || x.priority === pri);
+  const shown = (lists[stage] || []).filter(x => (!pri || x.priority === pri) && (!meth || x.action?.method === meth));
+  const methN = (k) => (lists[stage] || []).filter(x => x.action?.method === k).length;
   const pill = (on) => `h-7 px-2.5 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
   const count = (id) => (id === 'done' ? done.length : (lists[id] || []).length);
   return (
@@ -982,6 +1002,8 @@ function Opportunities({ b }) {
             {STAGES.map(([id, label]) => <button key={id} type="button" aria-pressed={stage === id} onClick={() => setStage(id)} className={pill(stage === id)}>{label} <span className="opacity-70">{count(id)}</span></button>)}
             {(stage === 'todo' || stage === 'progress') && <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />}
             {(stage === 'todo' || stage === 'progress') && ['high', 'medium', 'low'].map(k => <button key={k} type="button" aria-pressed={pri === k} onClick={() => setPri(pri === k ? '' : k)} className={`h-7 rounded-full px-2.5 text-12 font-semibold cursor-pointer ring-1 ring-inset ${pri === k ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{(PRIORITY[k] || [k])[0]}</button>)}
+            {stage !== 'done' && <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />}
+            {stage !== 'done' && Object.entries(METHODS).map(([k, [lbl, , tip]]) => <button key={k} type="button" title={tip} aria-pressed={meth === k} onClick={() => setMeth(meth === k ? '' : k)} className={`h-7 rounded-full px-2.5 text-12 font-semibold cursor-pointer ring-1 ring-inset ${meth === k ? 'bg-slate-800 text-white ring-slate-800' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{lbl} <span className="opacity-70">{methN(k)}</span></button>)}
             {stage !== 'done' && <Select value={cat} onChange={e => setCat(e.target.value)} className="h-7 text-12.5 min-w-[130px]" aria-label="Category"><option value="">Any category</option>{[...new Set(all.map(x => x.category.key))].map(k => <option key={k} value={k}>{k}</option>)}</Select>}
             <label className="relative ml-auto"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" aria-label="Search" className="h-7 w-44 pl-8 pr-3 text-12.5 rounded-lg ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none" /></label>
             <span ref={setCsvSlot} className="flex items-center" />
@@ -991,7 +1013,7 @@ function Opportunities({ b }) {
             {stage === 'done' ? (
               <DoneTable rows={done} site={siteName(b)} />
             ) : (
-              <OppTable csvSlot={csvSlot} rows={shown} all={all} stage={stage} planMap={planMap} busy={busy} setStatus={setStatus} setOpen={setOpen} resetKey={`${stage}|${cat}|${dq}|${pri}`} site={siteName(b)} />
+              <OppTable b={b} csvSlot={csvSlot} rows={shown} all={all} stage={stage} planMap={planMap} busy={busy} setStatus={setStatus} setOpen={setOpen} resetKey={`${stage}|${cat}|${dq}|${pri}|${meth}`} site={siteName(b)} />
             )}
           </div>
           <p className="px-5 py-3 border-t border-slate-100 text-11.5 text-slate-400">Listed because a competitor has a link there and you do not: a place to ask, not a promise. “Got the link” is confirmed automatically once the crawler finds your link on that site. The best ones also become tasks in your <Link to="/growth#issues" className="text-indigo-600 hover:underline">Growth Plan</Link>.</p>
@@ -1040,6 +1062,56 @@ function GapOppsTable({ rows, busy, addToPlan, resetKey, site }) {
 }
 
 const gapPageValue = (p, k) => { const l = p.links?.[0] || {}; return ({ page: p.source_url, targets: (p.competitor_targets || []).join(', '), anchor: l.anchor_text, follow: l.nofollow ? 'Nofollow' : l.sponsored ? 'Sponsored' : 'Follow', seen: stamp(l.last_seen) })[k]; };
+/** A competitor's referring domains and the pages that link to it, page by page, from GET /competitors/{domain}/backlinks. */
+function CompetitorLinks({ b, comp, onClose }) {
+  const [page, setPage] = useState(1);
+  const [q, setQ] = useState('');
+  const [grouped, setGrouped] = useState(false);
+  const [view, setView] = useState('domains'); // domains: its referring domains | links: the pages that link to it
+  const r = useApi(comp ? `/businesses/${b.id}/backlink-intel/crawler/${view === 'domains' ? 'competitor-referring-domains' : 'competitor-backlinks'}?${new URLSearchParams({ competitor: comp, page: String(page), page_size: view === 'domains' ? '25' : '50' })}` : null);
+  useEffect(() => { setPage(1); setQ(''); }, [comp, view]);
+  useEffect(() => { setView('domains'); }, [comp]);
+  const d = r.data, pg = d?.pagination, c = d?.competitor;
+  const doms = (d?.domains || []).filter(x => !q.trim() || x.domain.toLowerCase().includes(q.trim().toLowerCase()));
+  const needle = q.trim().toLowerCase();
+  const links = (d?.links || []).filter(x => !needle || `${x.source_url} ${x.anchor || ''} ${x.target_url}`.toLowerCase().includes(needle));
+  const groups = useMemo(() => { const m = new Map(); links.forEach(x => { const g = m.get(x.source_domain) || { domain: x.source_domain, n: 0, follow: 0, dr: x.domain_rating, first: x.first_seen, last: x.last_seen, sample: x.source_url }; g.n += 1; g.follow += x.follow === 'follow' ? 1 : 0; if (x.first_seen && (!g.first || x.first_seen < g.first)) g.first = x.first_seen; if (x.last_seen && (!g.last || x.last_seen > g.last)) g.last = x.last_seen; m.set(x.source_domain, g); }); return [...m.values()].sort((p, q2) => q2.n - p.n); }, [links]);
+  const fd = (v) => (v ? new Date(v).toLocaleDateString() : '—');
+  return (
+    <Modal open={Boolean(comp)} onClose={onClose} width="max-w-5xl" title={`Who links to ${comp || ''}`} footer={<Button onClick={onClose}>Close</Button>}>
+      {r.error && <ErrorNote>{r.error.message}</ErrorNote>}
+      {!d && !r.error && <SkList rows={5} />}
+      {d && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-12.5 text-slate-600">
+            <span><b className="tabular-nums text-slate-900">{pg?.total ?? '—'}</b> backlinks</span>
+            {c?.referring_domain_count != null && <span><b className="tabular-nums text-slate-900">{c.referring_domain_count}</b> referring domains</span>}
+            {c?.last_synced_at && <span>read {fd(c.last_synced_at)}</span>}
+            <span className="ml-auto inline-flex rounded-full bg-slate-100 p-0.5" role="group" aria-label="What to show">{[['domains', 'Referring domains'], ['links', 'Backlinks']].map(([k, l]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`h-7 rounded-full px-3 text-12 font-semibold cursor-pointer ${view === k ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}>{l}</button>)}</span>
+            {view === 'links' && <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)} />Group this page by domain</label>}
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search this page" aria-label="Search" className="h-8 w-48 rounded-lg px-3 text-12.5 ring-1 ring-inset ring-slate-300 outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div className="max-h-[55vh] overflow-auto rounded-lg ring-1 ring-slate-200"><table className="w-full min-w-[760px] text-13">
+            {view === 'domains' ? (<>
+              <thead className="sticky top-0 bg-slate-50 text-12 text-slate-500"><tr className="text-left"><th className="px-3 py-2 font-semibold">Referring domain</th><th className="px-3 font-semibold text-right">Backlinks</th><th className="px-3 font-semibold text-right">Follow</th><th className="px-3 font-semibold text-right">Nofollow</th><th className="px-3 font-semibold text-right">Pages</th><th className="px-3 font-semibold text-right">Rating</th><th className="px-3 font-semibold">First seen</th><th className="px-3 font-semibold">Last seen</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">{doms.map(x => <tr key={x.domain}><td className="px-3 py-2"><a href={`https://${x.domain}`} target="_blank" rel="noreferrer" className="font-medium text-indigo-600 hover:underline">{x.domain}</a></td><td className="px-3 text-right tabular-nums font-semibold text-slate-900">{x.backlinks}</td><td className="px-3 text-right tabular-nums">{x.follow}</td><td className="px-3 text-right tabular-nums">{(x.nofollow || 0) + (x.sponsored || 0) + (x.ugc || 0)}</td><td className="px-3 text-right tabular-nums">{x.pages ?? '—'}</td><td className="px-3 text-right tabular-nums">{x.domain_rating ?? '—'}</td><td className="px-3 whitespace-nowrap">{fd(x.first_seen)}</td><td className="px-3 whitespace-nowrap">{fd(x.last_seen)}</td></tr>)}</tbody>
+            </>) : grouped ? (<>
+              <thead className="sticky top-0 bg-slate-50 text-12 text-slate-500"><tr className="text-left"><th className="px-3 py-2 font-semibold">Referring domain</th><th className="px-3 font-semibold text-right">Links here</th><th className="px-3 font-semibold text-right">Follow</th><th className="px-3 font-semibold text-right">Rating</th><th className="px-3 font-semibold">First seen</th><th className="px-3 font-semibold">Last seen</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">{groups.map(g => <tr key={g.domain}><td className="px-3 py-2"><a href={g.sample} target="_blank" rel="noreferrer" className="font-medium text-indigo-600 hover:underline">{g.domain}</a></td><td className="px-3 text-right tabular-nums">{g.n}</td><td className="px-3 text-right tabular-nums">{g.follow}</td><td className="px-3 text-right tabular-nums">{g.dr ?? '—'}</td><td className="px-3 whitespace-nowrap">{fd(g.first)}</td><td className="px-3 whitespace-nowrap">{fd(g.last)}</td></tr>)}</tbody>
+            </>) : (<>
+              <thead className="sticky top-0 bg-slate-50 text-12 text-slate-500"><tr className="text-left"><th className="px-3 py-2 font-semibold">Linking page</th><th className="px-3 font-semibold">Anchor</th><th className="px-3 font-semibold">Type</th><th className="px-3 font-semibold text-right">Rating</th><th className="px-3 font-semibold">First seen</th><th className="px-3 font-semibold">Last seen</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">{links.map(x => <tr key={x.id || x.source_url + x.target_url} className="align-top"><td className="max-w-[300px] px-3 py-2"><a href={x.source_url} target="_blank" rel="noreferrer" className="block truncate text-indigo-600 hover:underline" title={x.source_url}>{x.source_url.replace(/^https?:\/\/(www\.)?/, '')}</a><span className="text-11.5 text-slate-500">{x.source_domain}</span></td><td className="max-w-[180px] px-3 py-2"><span className="block truncate" title={x.anchor || ''}>{x.anchor || <span className="text-slate-400">no text</span>}</span></td><td className="px-3 py-2"><Badge tone={x.follow === 'follow' ? 'green' : 'gray'}>{x.follow}</Badge></td><td className="px-3 py-2 text-right tabular-nums">{x.domain_rating ?? '—'}</td><td className="px-3 py-2 whitespace-nowrap">{fd(x.first_seen)}</td><td className="px-3 py-2 whitespace-nowrap">{fd(x.last_seen)}</td></tr>)}</tbody>
+            </>)}
+          </table>{!(view === 'domains' ? doms : links).length && <div className="p-6 text-center text-13 text-slate-500">Nothing on this page matches.</div>}</div>
+          <div className="flex items-center justify-between text-12.5 text-slate-600">
+            <span>Page <b className="tabular-nums">{pg?.page}</b> of <b className="tabular-nums">{pg?.total_pages}</b></span>
+            <span className="inline-flex gap-2"><Button size="sm" disabled={page <= 1 || r.loading} onClick={() => setPage(p => p - 1)}>Previous</Button><Button size="sm" disabled={!pg || page >= pg.total_pages || r.loading} onClick={() => setPage(p => p + 1)}>Next</Button></span>
+          </div>
+        </div>)}
+    </Modal>
+  );
+}
+
 function GapPagesTable({ rows, resetKey, site }) {
   const [q, setQ] = useState('');
   const needle = norm(q.trim());
@@ -1081,10 +1153,22 @@ function CompetitorGap({ b }) {
   const g = d?.gap;
   const choices = d?.competitors_available || [];
   const warnings = g?.coverage?.warnings || [];
-  const pages = g?.source_page_gap || [];
+  // Further pages of the answer: the crawler gives a cursor, and the next page is asked with it (fast at any depth).
+  const [viewComp, setViewComp] = useState(null);
+  const [more, setMore] = useState({ opps: [], pages: [], cursor: undefined, busy: false });
+  useEffect(() => { setMore({ opps: [], pages: [], cursor: undefined, busy: false }); }, [comp, fresh, b.id]);
+  const nextCursor = more.cursor === undefined ? g?.pagination?.next_cursor : more.cursor;
+  const loadMore = async () => {
+    setMore(m => ({ ...m, busy: true }));
+    try {
+      const x = await api(`/businesses/${b.id}/backlink-intel/crawler/gap?${new URLSearchParams({ ...(comp ? { competitor: comp } : {}), limit: '500', cursor: nextCursor })}`);
+      setMore(m => ({ opps: [...m.opps, ...(x.gap?.opportunities || [])], pages: [...m.pages, ...(x.gap?.source_page_gap || [])], cursor: x.gap?.pagination?.next_cursor || null, busy: false }));
+    } catch { setMore(m => ({ ...m, busy: false })); }
+  };
+  const pages = useMemo(() => { const seen = new Set(); return [...(g?.source_page_gap || []), ...more.pages].filter(p => !seen.has(p.source_url) && seen.add(p.source_url)); }, [g, more.pages]);
   const [tab, setTab] = useState('sites');
   const [strong, setStrong] = useState(false);
-  const opps = useMemo(() => (g?.opportunities || []).slice().sort((x, y) => (y.competitor_targets?.length || 0) - (x.competitor_targets?.length || 0) || String(x.referring_domain).localeCompare(String(y.referring_domain))), [g]);
+  const opps = useMemo(() => [...(g?.opportunities || []), ...more.opps].slice().sort((x, y) => (y.competitor_targets?.length || 0) - (x.competitor_targets?.length || 0) || String(x.referring_domain).localeCompare(String(y.referring_domain))), [g]);
   const strongN = opps.filter(o => (o.competitor_targets?.length || 0) >= 2).length;
   const rowsSites = strong ? opps.filter(o => (o.competitor_targets?.length || 0) >= 2) : opps;
   const pill = (on) => `h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
@@ -1108,6 +1192,25 @@ function CompetitorGap({ b }) {
         </div>}
         <Button icon={RefreshCw} busy={r.loading} className="ml-auto" onClick={() => { if (fresh) r.reload(true); else setFresh(true); }}>Refresh</Button>
       </div>
+      {choices.length > 0 && (
+        <Card title="Competitors targeted on the crawler" subtitle="The competitors sent to the crawler for this project, and what it has collected for each.">
+          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-13">
+            <thead className="text-12 text-slate-500"><tr className="border-b border-slate-200 text-left"><th className="py-2 pr-3 font-semibold">Competitor</th><th className="px-3 font-semibold text-right">Backlinks</th><th className="px-3 font-semibold text-right">Referring domains</th><th className="px-3 font-semibold text-right">Follow</th><th className="px-3 font-semibold">Crawl status</th><th className="px-3 font-semibold">Added</th><th className="px-3 font-semibold">Last read</th><th className="px-3 font-semibold">Next refresh</th><th className="pl-3 font-semibold text-right">Links</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{choices.map(c => (
+              <tr key={c.domain} className="cursor-pointer hover:bg-slate-50" onClick={() => { setComp(c.domain); setFresh(false); }} title="Compare with this competitor">
+                <td className="py-2 pr-3 font-medium text-indigo-700">{c.domain}</td>
+                <td className="px-3 text-right tabular-nums font-semibold text-slate-900">{c.known_backlinks ?? '—'}</td>
+                <td className="px-3 text-right tabular-nums">{c.referring_domains ?? '—'}</td>
+                <td className="px-3 text-right tabular-nums">{c.follow ?? '—'}</td>
+                <td className="px-3"><Badge tone={c.status === 'completed' ? 'green' : c.error || c.status === 'failed' ? 'red' : 'amber'}>{c.status || 'queued'}</Badge>{c.quality && c.quality !== 'complete' && <span className="ml-1 text-11.5 text-slate-500" title="The crawler read most of its links; the next refresh fills any gap">{String(c.quality).replace(/_/g, ' ')}</span>}</td>
+                <td className="px-3 whitespace-nowrap text-slate-600">{c.added_at ? new Date(c.added_at).toLocaleDateString() : '—'}</td>
+                <td className="px-3 whitespace-nowrap text-slate-600">{c.last_synced_at ? new Date(c.last_synced_at).toLocaleDateString() : '—'}</td>
+                <td className="px-3 whitespace-nowrap text-slate-600">{c.next_refresh_at ? new Date(c.next_refresh_at).toLocaleDateString() : '—'}</td>
+                <td className="pl-3 text-right" onClick={e => e.stopPropagation()}><Button size="sm" onClick={() => setViewComp(c.domain)}>View links</Button></td>
+              </tr>))}</tbody>
+          </table></div>
+        </Card>)}
+      <CompetitorLinks b={b} comp={viewComp} onClose={() => setViewComp(null)} />
       <ErrorNote>{r.error && /not found/i.test(r.error.message) && comp ? `The backlink crawler has no data for ${comp} yet. A competitor is sent to it when it is chosen, and the crawler needs time to find its links. Try again later, or pick All competitors.` : r.error?.message}</ErrorNote>
 
       {r.loading ? <SkList rows={4} /> : d && !choices.length ? (
@@ -1133,6 +1236,11 @@ function CompetitorGap({ b }) {
                 <GapOppsTable rows={rowsSites} busy={busy} addToPlan={addToPlan} resetKey={`${comp}|${strong}`} site={siteName(b)} />
               )) : (!pages.length ? <GapNote>None yet.</GapNote> : <GapPagesTable rows={pages} resetKey={comp} site={siteName(b)} />)}
             </div>
+            {g?.pagination && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-2.5 text-12.5 text-slate-600">
+                <span>Showing <b className="tabular-nums text-slate-900">{opps.length}</b> of <b className="tabular-nums text-slate-900">{g.pagination.total}</b> sites{g.data_complete === false && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-11.5 font-semibold text-amber-800" title="A competitor is still being read by the crawler, so more sites will appear">still reading a competitor</span>}</span>
+                {nextCursor && <Button size="sm" busy={more.busy} onClick={loadMore}>Show next {Math.min(500, g.pagination.total - opps.length)}</Button>}
+              </div>)}
           </Card>
         </>
       )}

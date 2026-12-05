@@ -81,11 +81,16 @@ def save_link(db: Session, item: dict, now: datetime, instance: int = 0) -> tupl
 def register_domains(domains: list[str]) -> dict:
     """Tell the crawler about these domains (it then starts finding backlinks for them). Never raises: onboarding must not fail because the crawler
     is busy or down; the next sync registers them again, and registering a known domain changes nothing."""
-    out = {"registered": [], "already_known": [], "failed": {}}
+    out = {"registered": [], "already_known": [], "failed": {}, "pipeline": {}}
     for d in domains:
         try:
             r = cc.onboard_business(d)
             (out["registered"] if r.get("created") else out["already_known"]).append(d)
+            try:  # once it is onboarded, the crawl for its backlinks is started (or resumed)
+                p = cc.start_pipeline(d)
+                out["pipeline"][d] = {"status": p.get("status"), "job_id": p.get("job_id")}
+            except cc.CrawlerError as exc:
+                out["pipeline"][d] = {"status": "failed", "error": str(exc)}
         except (cc.CrawlerError, ValueError) as exc:
             out["failed"][d] = str(exc)
             if isinstance(exc, cc.CrawlerError):
@@ -115,21 +120,21 @@ def sync_domain(db: Session, domain: str, now: datetime | None = None) -> dict:
     now = now or utcnow()
     read = created = 0
     seeded = False
-    offset = 0
+    pg = 1
     items: list[dict] = []
-    while offset < MAX_PER_DOMAIN:
-        page = cc.backlinks(domain, include_removed=True, limit=PAGE, offset=offset)
-        if offset == 0 and page.get("status") == "not_found_in_current_index":
+    while (pg - 1) * PAGE < MAX_PER_DOMAIN:
+        page = cc.backlinks(domain, include_removed=True, page=pg, page_size=PAGE)
+        if pg == 1 and page.get("status") == "not_found_in_current_index":
             try:
-                cc.seed([f"https://{domain}/"])
+                cc.seed_urls(domain, [f"https://{domain}/"])
                 seeded = True
             except cc.CrawlerError:
                 log.warning("Could not hand %s to the crawler as a seed", domain)
         got = page.get("backlinks") or []
         items.extend(x for x in got if x.get("source_url") and x.get("destination_url") and not is_noise_page(x["source_url"]))  # likes / follow / tag pages are not backlinks
-        if len(got) < PAGE:
+        if pg >= page.get("total_pages", 1) or not got:
             break
-        offset += PAGE
+        pg += 1
     release_connection(db)  # everything is read from the crawler: saving takes the connection only for each batch
     for n, item in enumerate(items, 1):
         try:

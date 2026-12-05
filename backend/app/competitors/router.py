@@ -1,6 +1,7 @@
 """Find competitors near a location (Google Maps). When `business_id` is set, competitors that
 have a website are also saved against that business (deduped by website) so they can be audited
 and compared later; without `business_id` this is read-only, same as before."""
+import logging
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -101,7 +102,19 @@ def find(body: CompetitorRegisterIn, db: Session = Depends(get_db), user: User =
     if body.business_id is not None:
         saved = _upsert(db, body.business_id, results)
         out["registered"] = rows(saved)
+        out["crawler"] = _send_to_crawler(owner, results)
     return out
+
+
+def _send_to_crawler(b: Business | None, results: list[dict]) -> dict | None:
+    """The competitors that were found (those with a website) are handed to our backlink crawler (POST /businesses/{domain}/competitors), which finds their backlinks in the background."""
+    if b is None or not get_settings().crawler_enabled:
+        return None
+    from ..backlinks import crawler_sync  # noqa: PLC0415
+    from ..backlinks.sync import _domain_of  # noqa: PLC0415
+    doms = list(dict.fromkeys(h for h in (_host(r.get("website")) for r in results) if h))
+    own = _domain_of(b.website)
+    return {**crawler_sync.register_competitors(own, doms), "sent": len(doms)}
 
 
 def discover(b: Business | None, body: CompetitorRegisterIn) -> tuple[list[dict], int]:
@@ -338,8 +351,19 @@ def remove(competitor_id: int, db: Session = Depends(get_db), user: User = Depen
     c = db.get(Competitor, competitor_id)
     if c is None:
         raise HTTPException(404, "Competitor not found")
-    owned_business(db, user, c.business_id)  # 404 for another account's project
-    host = _host(c.website or "")
+    biz = owned_business(db, user, c.business_id)  # 404 for another account's project
+    host = _host(c.website or "") or (c.domain or "")
+    release_connection(db)
+    if host:
+        from ..backlinks import sync as _bsync  # noqa: PLC0415
+        try:
+            _bsync.remove_competitor(db, biz, host)  # off the crawler, off the tracked list, and its stored links deleted
+        except Exception:  # noqa: BLE001 - the competitor is still taken off the list below
+            db.rollback()
+            logging.getLogger("seo.competitors").exception("Could not remove %s from the crawler and the stored links", host)
+        c = db.get(Competitor, competitor_id)
+        if c is None:
+            return
     if host:  # the same competitor kept in Backlink Intelligence would be brought back into this list, so it stops being one there too
         from ..backlinks.models import BiTrackedTarget  # noqa: PLC0415
         for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id == c.business_id, BiTrackedTarget.is_competitor.is_(True))):

@@ -6,7 +6,7 @@ POST   /businesses/{id}/backlink-check              {target?, sources:[page urls
 DELETE /businesses/{id}/backlink-check/{check_id}
 """
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Any
 
@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import User, current_user
+from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
 from ..models import BacklinkCheck, Business
@@ -154,10 +155,45 @@ def _with_site(db: Session, rows: list[dict[str, Any]], b: Business | None = Non
     return rows
 
 
+def _when(v: str | None) -> datetime | None:
+    try:
+        x = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return x if x.tzinfo else x.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+EXPIRY_DEFAULT = 30  # listing sites (classifieds, directories, paste sites) delete a post after about a month
+
+
+def _life(d: dict[str, Any], lost: bool) -> dict[str, Any]:
+    """How long the link lived, from the checks on file: first seen working, then first seen gone. A link that vanishes after about a month on a site that deletes old posts has EXPIRED:
+    it was not removed against you, it ran out, and the fix is to post it again. The person can also say a site expires its links (data.expires_days)."""
+    hist = d.get("history") or []
+    start = _when(d.get("reposted_at")) or next((_when(h.get("at")) for h in hist if h.get("state") == "working"), None)
+    gone = None
+    seen = False
+    for h in hist:
+        if h.get("state") == "working":
+            seen, gone = True, None
+        elif seen and gone is None:
+            gone = _when(h.get("at"))
+    days = (gone - start).days if (start and gone and gone >= start) else None
+    limit = d.get("expires_days")
+    expired = bool(lost and (limit or (days is not None and 20 <= days <= 45)))
+    out: dict[str, Any] = {"lifespan_days": days, "expired": expired}
+    if limit and start and not lost and d.get("state") == "working":
+        out["expires_on"] = (start + timedelta(days=int(limit))).date().isoformat()
+        out["days_left"] = (start + timedelta(days=int(limit)) - datetime.now(timezone.utc)).days
+    return out
+
+
 def _out(r: BacklinkCheck) -> dict[str, Any]:
     d = dict(r.data or {})
-    d.update(id=r.id, target=r.target, state=r.state, checks=r.checks, was_working=r.was_working, lost=bool(r.was_working and r.state != "working"),
+    lost = bool(r.was_working and r.state != "working")
+    d.update(id=r.id, target=r.target, state=r.state, checks=r.checks, was_working=r.was_working, lost=lost,
              checked_at=d.get("checked_at") or (r.updated_at.isoformat() if r.updated_at else None))
+    d.update(_life({**d, "state": r.state}, lost))
     return d
 
 
@@ -441,6 +477,10 @@ def _persist(db: Session, b: Business, rows: list[dict[str, Any]], tgt: dict[str
     for r in rows:
         row = db.scalar(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.source_url == r["source_url"], BacklinkCheck.target == tgt["label"]))
         old = list(((row.data or {}).get("history") if row is not None else None) or [])
+        if row is not None:
+            for k in ("expires_days", "reposted_at", "repost_count", "reposted_from"):
+                if (row.data or {}).get(k) is not None and r.get(k) is None:
+                    r[k] = row.data[k]
         sc = r.get("scores") or {}
         r["history"] = (old + [{"at": r.get("checked_at") or datetime.now(timezone.utc).isoformat(), "state": r["state"], "follow": r.get("follow"), "links": len(r.get("links") or []), "http": r.get("http_status"),
                                 "da": sc.get("da"), "pa": sc.get("pa"), "spam": sc.get("spam")}])[-30:]  # the link's life, one point per check
@@ -589,6 +629,154 @@ def manual_check_retry(body: ManualIn, b: Business, db: Session, user: User):
         row.was_working, row.state, row.data = (row.state == "working"), body.state, d
     db.commit()
     return {"updated": len(rows), "state": body.state, "audit": None, "rows": _with_site(db, [_out(r) for r in rows], b)}
+
+
+class ExpiryIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    days: int | None = Field(default=EXPIRY_DEFAULT, ge=1, le=365)  # None = this site does not expire its links
+
+
+@router.put("/expiry")
+def set_expiry(body: ExpiryIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Say that a site deletes its posts after N days (or that it does not): such a link is then shown as Expired, not Lost, when it goes, and a countdown is shown while it lives."""
+    rows = list(db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.id.in_(body.ids))))
+    if not rows:
+        raise HTTPException(404, "None of those pages is in the list.")
+    for row in rows:
+        d = dict(row.data or {})
+        if body.days:
+            d["expires_days"] = body.days
+        else:
+            d.pop("expires_days", None)
+        row.data = d
+    db.commit()
+    return {"updated": len(rows), "days": body.days, "rows": [_out(r) for r in rows]}
+
+
+class RepostIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=60)
+    new_url: str | None = Field(default=None, max_length=1000)  # the address of the new post, when the site gave it a new one
+
+
+@router.post("/repost")
+def repost(body: RepostIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The link expired and the person posted it again: the new post is opened and checked now, its 30-day clock restarts, and the old row is kept as the history of the earlier post."""
+    if not _limit.hit(user.id):
+        raise HTTPException(429, "Too many checks: each one opens live pages. Try again in a while.")
+    old_rows = list(db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id, BacklinkCheck.id.in_(body.ids))))
+    if not old_rows:
+        raise HTTPException(404, "None of those pages is in the list.")
+    new = (body.new_url or "").strip()
+    if new and len(old_rows) != 1:
+        raise HTTPException(422, "A new address can only be given for one link at a time.")
+    target = _own_target(b).strip()
+    if not target:
+        raise HTTPException(422, "The project has no website saved.")
+    urls = [new] if new else [r.source_url for r in old_rows]
+    try:
+        tgt = bc.target_of(target)
+        rows, note = bc.check_many(urls, target)
+    except bc.CheckError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    saved = _persist(db, b, rows, tgt)
+    now = datetime.now(timezone.utc).isoformat()
+    by_old = {r.source_url: r for r in old_rows}
+    out = []
+    for s_ in saved:
+        row = db.get(BacklinkCheck, s_["id"])
+        prev = by_old.get(row.source_url) or (old_rows[0] if new else None)
+        d = dict(row.data or {})
+        d.update(reposted_at=now, repost_count=int((prev.data or {}).get("repost_count") or 0) + 1 if prev else 1,
+                 expires_days=(prev.data or {}).get("expires_days") if prev and (prev.data or {}).get("expires_days") else EXPIRY_DEFAULT)
+        if new and prev is not None:
+            d["reposted_from"] = prev.source_url
+            pd = dict(prev.data or {})
+            pd["superseded_by"] = row.source_url
+            prev.data = pd
+        row.data = d
+        out.append(_out(row))
+    _safe_apply(db, b, rows)
+    log(db, user.name, "backlinks_reposted", b.id, count=len(out))
+    db.commit()
+    return {"rows": out, "note": note}
+
+
+class SeedIn(BaseModel):
+    seeds: list[str] = Field(min_length=1, max_length=100)  # pages or whole domains to start exploring from
+
+
+def _seed_url(v: str) -> str | None:
+    v = v.strip()
+    if not v or " " in v:
+        return None
+    return v if re.match(r"^https?://\S+\.\S+", v, re.I) else (f"https://{v}" if re.match(r"^[a-z0-9.-]+\.[a-z]{2,}(/\S*)?$", v, re.I) else None)
+
+
+_SEEDS = "crawler_seeds"
+
+
+def _sent_seeds(business_id: int) -> dict[str, Any]:
+    from ..services import provider_cache  # noqa: PLC0415
+    return (provider_cache.get(_SEEDS, str(business_id), 3650) or {}).get("seeds", {})
+
+
+@router.get("/seed")
+def seeds_sent(b: Business = Depends(get_business)):
+    """What was already given to the crawler as seeds for this project: address, when, and what the crawler answered."""
+    got = _sent_seeds(b.id)
+    return {"seeds": sorted(({"seed": k, **v} for k, v in got.items()), key=lambda x: x.get("at") or "", reverse=True)}
+
+
+@router.post("/seed")
+def seed_crawler(body: SeedIn, b: Business = Depends(get_business), user: User = Depends(current_user)):
+    """Pages or domains the person gives are handed to our crawler as seeds: it explores them (top priority) and finds the links they hold to this business. Links it finds
+    appear in Backlinks and can be checked here. A bare domain becomes its home page. Each one is answered on its own: queued now, already added before (by this project or
+    already waiting at the crawler), duplicate, or rejected."""
+    if not get_settings().crawler_enabled:
+        raise HTTPException(409, "Our backlink crawler is not connected: set CRAWLER_URL and CRAWLER_API_KEY in the backend settings.")
+    target = _own_target(b).strip()
+    if not target:
+        raise HTTPException(422, "The project has no website saved.")
+    urls = list(dict.fromkeys(u for u in (_seed_url(x) for x in body.seeds) if u))
+    skipped = [x for x in body.seeds if not _seed_url(x)]
+    if not urls:
+        raise HTTPException(422, "None of these is a page or domain. Use addresses like https://blog.example.com/post or example.com.")
+    from ..services import crawler_client as cc  # noqa: PLC0415
+    from ..services import provider_cache  # noqa: PLC0415
+    kept = _sent_seeds(b.id)
+    now = datetime.now(timezone.utc).isoformat()
+    results: list[dict[str, Any]] = []
+    fresh = []
+    for u in urls:
+        if u in kept:
+            results.append({"seed": u, "status": "already_added", "at": kept[u].get("at"), "reason": "Already given to the crawler"})
+        else:
+            fresh.append(u)
+    raw: dict[str, Any] = {}
+    try:
+        if fresh and len(fresh) <= 20:  # one call each: the crawler then says exactly which of them it already had
+            for u in fresh:
+                r = cc.seed_urls(target, [u])
+                raw = r
+                st = ("rejected" if r.get("seeds_rejected") else "already_queued" if r.get("seeds_already_queued") else "duplicate" if r.get("seeds_duplicate") else "queued")
+                results.append({"seed": u, "status": st, "reason": (r.get("seeds_rejected") or [{}])[0].get("reason") if st == "rejected" else None})
+        elif fresh:
+            r = cc.seed_urls(target, fresh)
+            raw = r
+            rej = {x.get("seed"): x.get("reason") for x in r.get("seeds_rejected") or []}
+            for u in fresh:
+                results.append({"seed": u, "status": "rejected" if u in rej else "queued", "reason": rej.get(u)})
+    except cc.CrawlerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, "The project's website is not a valid domain.") from exc
+    for x in results:
+        if x["status"] in ("queued", "already_queued", "duplicate") and x["seed"] not in kept:
+            kept[x["seed"]] = {"at": now, "status": x["status"]}
+    provider_cache.put(_SEEDS, str(b.id), {"seeds": kept})
+    count = lambda k: sum(1 for x in results if x["status"] == k)  # noqa: E731
+    return {"target_domain": raw.get("target_domain") or target, "results": results, "skipped": skipped, "pipeline_status": raw.get("pipeline_status"),
+            "queued": count("queued"), "already_queued": count("already_queued"), "already_added": count("already_added"), "duplicate": count("duplicate"), "rejected": count("rejected")}
 
 
 @router.delete("/{check_id}", status_code=204)

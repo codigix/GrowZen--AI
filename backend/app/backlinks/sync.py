@@ -82,3 +82,33 @@ def after_competitors_saved(db: Session, b: Business) -> None:
     except Exception:  # noqa: BLE001
         db.rollback()
         logging.getLogger("seo.backlinks").exception("Could not track the new competitors of business %s", b.id)
+
+
+def remove_competitor(db: Session, b: Business, competitor: str) -> dict:
+    """A competitor is taken off the project: it is removed from the crawler (this business's link to it), it stops being tracked, and the links stored for it are
+    deleted unless another project still tracks the same domain (the data is shared). Never raises for the crawler: the local removal always happens."""
+    from sqlalchemy import delete as sa_delete  # noqa: PLC0415
+    from .models import Backlink, BiDomain  # noqa: PLC0415
+    host = _domain_of(competitor)
+    out: dict = {"domain": host, "crawler": None, "tracked_removed": 0, "backlinks_removed": 0}
+    if not host:
+        return out
+    own = _domain_of(b.website)
+    if get_settings().crawler_enabled and own:
+        from ..services import crawler_client as cc  # noqa: PLC0415
+        try:
+            out["crawler"] = cc.remove_competitor(own, host)
+        except cc.CrawlerError as exc:
+            out["crawler"] = {"error": str(exc)}
+    targets = [t for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id == b.id)) if _domain_of(t.domain) == host]
+    for t in targets:
+        db.delete(t)
+    out["tracked_removed"] = len(targets)
+    db.flush()
+    others = [t for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id != b.id)) if _domain_of(t.domain) == host]
+    own_tracked = own == host
+    dom = db.scalar(select(BiDomain).where(BiDomain.registrable_domain == host))
+    if dom is not None and not others and not own_tracked:
+        res = db.execute(sa_delete(Backlink).where(Backlink.target_domain_id == dom.id))
+        out["backlinks_removed"] = res.rowcount or 0
+    return out

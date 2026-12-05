@@ -2,7 +2,7 @@
  * The six areas of search visibility, each its own hub page: what it is, the steps to work through, the pages that do the work, and how it touches the others.
  * A page may appear in more than one area (the Page X-Ray serves SEO, AEO, GEO and SXO alike): it is one page, with one health reading.
  */
-export const AREA_ORDER = ['seo', 'sxo', 'aeo', 'geo', 'aio', 'gmb'];
+export const AREA_ORDER = ['seo', 'sxo', 'aeo', 'geo', 'gmb'];
 
 export const AREAS = {
   seo: {
@@ -22,6 +22,14 @@ export const AREAS = {
     name: 'SXO', long: 'Search Experience Optimization', ring: '#f59e0b', soft: 'bg-amber-50 text-amber-800 ring-amber-200',
     purpose: 'Turn a ranking into a result: the visitor who clicks should find what they searched for, fast, and know what to do next. SXO joins SEO with usability and conversion.',
     question: 'Does the visitor who arrives get what they came for?',
+    practice: [
+      ['Satisfy the search intent', 'Give the visitor what the search was really for, on the first screen, before anything else.', '/keyword-management/mapping', 'Keyword Mapping'],
+      ['Readable, logical flow', 'Short sections in the order a reader needs them: problem, answer, detail, next step.', '/seo-brief', 'SEO Brief'],
+      ['Mobile-friendly paragraphs', 'Two to four lines a paragraph, clear subheadings, nothing that needs zooming.', '/page-xray', 'Page X-Ray'],
+      ['Practical information', 'Prices, steps, hours, examples and answers a person can use right away.', '/ai-content-generation/blog', 'Content Creation'],
+      ['Clear navigation', 'The next page is always obvious, and no page is a dead end.', '/page-indexing', 'Page Indexing'],
+      ['Relevant conversion points', 'A call, form or booking button placed where the reader is ready to act.', '/leads', 'Leads & Conversions'],
+    ],
     steps: [
       { title: 'Page experience', why: 'Fast, readable, crawlable pages.', pages: [['/website-audit', 'Website audit', 'Speed and technical checks'], ['/page-xray', 'Page X-Ray', 'One page, in full'], ['/page-indexing', 'Page Indexing', 'Can it be found?']] },
       { title: 'Search intent', why: 'Match what people want when they search.', pages: [['/serp-xray', 'SERP X-Ray', 'What Google shows for a search'], ['/keyword-management/mapping', 'Keyword Mapping', 'The right page for each search'], ['/seo-brief', 'SEO Brief', 'What a page must cover']] },
@@ -33,6 +41,14 @@ export const AREAS = {
     name: 'AEO', long: 'Answer Engine Optimization', ring: '#0ea5e9', soft: 'bg-sky-50 text-sky-700 ring-sky-200',
     purpose: 'Be the direct answer: featured snippets, "People also ask", voice assistants and AI answers pick the page that states a clear answer to a clear question.',
     question: 'Is there a short, correct answer on the site for each question customers ask?',
+    practice: [
+      ['Answer directly', 'State the answer in the first one or two sentences, then explain.', '/ai-questions', 'Prompt Research'],
+      ['Question-based headings', 'Use the customer’s own question as a heading (“How much does…?”, “What is…?”).', '/seo-brief', 'SEO Brief'],
+      ['Concise definitions', 'One clear sentence that defines each term, before the detail.', '/ai-content-generation/blog', 'Content Creation'],
+      ['Practical explanations', 'Show how it works with steps, examples and numbers a person can follow.', '/ai-content-generation/blog', 'Content Creation'],
+      ['Structured FAQs', 'A short question-and-answer block with FAQ markup, written the way people speak.', '/page-xray', 'Page X-Ray'],
+      ['Match conversational queries', 'Write for full spoken questions, not just keywords.', '/serp-xray', 'SERP X-Ray'],
+    ],
     steps: [
       { title: 'Answer readiness', why: 'Structure that answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AEO checks per page'], ['/gmb-profile/aeo', 'AEO', 'Your answer-readiness score']] },
       { title: 'Question research', why: 'Find the questions people really ask.', pages: [['/ai-questions', 'Prompt Research', 'Questions and prompts'], ['/serp-xray', 'SERP X-Ray', 'Answer boxes on Google']] },
@@ -44,23 +60,19 @@ export const AREAS = {
     name: 'GEO', long: 'Generative Engine Optimization', ring: '#8b5cf6', soft: 'bg-violet-50 text-violet-700 ring-violet-200',
     purpose: 'Be named and cited by generative engines (ChatGPT, Gemini, Perplexity, Google AI Overviews) when someone asks about your services in your area.',
     question: 'Do AI engines mention the business, and do they cite its pages?',
+    practice: [
+      ['Factual and self-contained', 'Each section makes sense on its own, so a summary can quote it without losing meaning.', '/seo-brief', 'SEO Brief'],
+      ['Context-rich explanations', 'Say who, what, where and why, so nothing depends on the rest of the page.', '/ai-content-generation/blog', 'Content Creation'],
+      ['Name the entities', 'Business, people, places, services and products, named the same way everywhere.', '/page-xray', 'Page X-Ray'],
+      ['Credible references', 'Link to the sources behind a claim, and keep them current.', '/geo-optimization/sources', 'Cited Sources'],
+      ['Verified statistics', 'Use figures you can prove, with the source and the date beside them.', '/geo-optimization', 'Visibility Overview'],
+      ['Clear relationships', 'Say how concepts connect (service to problem, problem to outcome) so summaries stay accurate.', '/geo-optimization/files', 'llms.txt'],
+    ],
     steps: [
       { title: 'Machine readiness', why: 'Let AI crawlers read and trust the site.', pages: [['/page-xray', 'Page X-Ray', 'GEO checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers'], ['/gmb-profile/geo', 'GEO', 'Your generative-readiness score']] },
       { title: 'Visibility research', why: 'See how AI answers talk about you.', pages: [['/geo-optimization', 'Visibility Overview', 'How often you are named'], ['/ai-questions', 'Prompt Research', 'What customers ask AI']] },
       { title: 'Create citable content', why: 'Facts, sources and clear structure.', pages: [['/seo-brief', 'SEO Brief', 'What to cover'], ['/ai-content-generation/blog', 'Content Creation', 'Articles AI can cite']] },
       { title: 'Monitor citations', why: 'Track mentions and the pages cited.', pages: [['/geo-optimization/prompts', 'Prompt Tracking', 'Mentions over time'], ['/geo-optimization/sources', 'Cited Sources', 'Which pages are cited']] },
-    ],
-  },
-  aio: {
-    name: 'AIO', long: 'AI Optimization', ring: '#d946ef', soft: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200',
-    purpose: 'The whole of being found by AI assistants: a verified business identity, clean data feeds, an agent that answers for you, and automation that keeps it all current.',
-    question: 'Can an AI assistant find, verify and recommend the business?',
-    steps: [
-      { title: 'Claim & verify', why: 'Be a known, verified business.', pages: [['/chatgpt-business/claim', 'Claim & Verification', 'Your business identity'], ['/chatgpt-business/profile', 'Profile & Policies', 'Facts AI can quote']] },
-      { title: 'Data feeds', why: 'Give AI structured facts.', pages: [['/chatgpt-business/feed', 'Product / Service Feed', 'Services as data'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers']] },
-      { title: 'Agent & insights', why: 'Answer customers through AI.', pages: [['/chatgpt-business/agent', 'Business Agent & Insights', 'What AI sends you']] },
-      { title: 'Visibility', why: 'Measure how AI sees you.', pages: [['/geo-optimization', 'Visibility Overview', 'Mentions in AI answers'], ['/geo-optimization/prompts', 'Prompt Tracking', 'Prompts you track']] },
-      { title: 'Automate', why: 'Keep it current without effort.', pages: [['/automation', 'AI Tasks & Approvals', 'Work waiting for you'], ['/automation-pipeline', 'Automation Pipeline', 'What runs by itself']] },
     ],
   },
   gmb: {
@@ -82,18 +94,13 @@ const LINKS = {
   'seo|sxo': 'Rankings bring the visit; the page experience decides whether it turns into a customer. A page that ranks but disappoints loses its position.',
   'seo|aeo': 'Pages that answer a question clearly win featured snippets above the organic results, and the same structure helps every other area.',
   'seo|geo': 'AI engines mostly cite pages that already rank well and are easy to read: strong SEO is the base of being cited.',
-  'seo|aio': 'The site and links that search engines trust are the same facts AI assistants use to verify the business.',
   'seo|gmb': 'Local ranking leans on the website, its links and the listings that mention the business: a strong site lifts the map pack.',
   'sxo|aeo': 'A direct answer at the top of the page satisfies the visitor faster, which is exactly what SXO measures.',
   'sxo|geo': 'Clear structure and honest content serve the visitor and the AI crawler at once.',
-  'sxo|aio': 'Fast, clean pages are easier for AI agents to read and quote.',
   'sxo|gmb': 'The profile sends visitors to the website: it must match what the profile promised.',
   'aeo|geo': 'AEO writes the short answer; GEO makes sure AI engines can find, trust and cite it.',
-  'aeo|aio': 'Answers are the content AI assistants repeat: the claimed business profile is how they know it is yours.',
   'aeo|gmb': 'Questions and answers on the profile, and voice search for "near me", are answered from the same facts.',
-  'geo|aio': 'GEO measures the mentions; AIO builds the identity, feeds and agent that earn them.',
   'geo|gmb': 'Generative engines draw local answers from the Business Profile, reviews and listings.',
-  'aio|gmb': 'A verified profile and consistent listings are the facts an AI assistant checks before recommending a local business.',
 };
 export const relation = (a, b) => LINKS[`${a}|${b}`] || LINKS[`${b}|${a}`] || '';
 
@@ -118,4 +125,4 @@ export function sharedAreas(to, except) {
 }
 
 /** Which growth-plan areas (services/growth_plan.py) belong to each search area, so each area shows only its own targets and tasks and never another's. */
-export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], aio: ['aeo', 'geo'], gmb: ['gmb'] };
+export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], gmb: ['gmb'] };

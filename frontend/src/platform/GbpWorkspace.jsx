@@ -201,6 +201,8 @@ export function OverviewSection({ b, go, onOpen }) {
         <>
           {!linked && <div className="rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-4 py-3 text-13 text-amber-900">This client has no Google account connected, so the numbers below are empty. Use <b>Connect Google account</b> above.</div>}
 
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="min-w-0 space-y-4">
           <div className="rounded-2xl bg-sky-50/70 ring-1 ring-sky-100 p-4 space-y-3">
             <div className="flex flex-wrap items-center gap-3">
               <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || siteIcon(b.website)} size="w-10 h-10" />
@@ -210,22 +212,27 @@ export function OverviewSection({ b, go, onOpen }) {
               </div>
               {score.data && <ProfileStrength score={score.data.score} />}
             </div>
-            <div className="rounded-xl bg-white ring-1 ring-sky-100 grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-100 overflow-hidden">
-              {[[Star, 'text-amber-500', 'Average rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews`], [Search, 'text-violet-500', 'Search views', fmt(m.views_search_30), '30 days'],
-              [Phone, 'text-emerald-500', 'Calls', fmt(m.calls_30), '30 days'], [MousePointerClick, 'text-indigo-500', 'Website clicks', fmt(m.website_clicks_30), '30 days']].map(([Ic, tone, label, value, sub]) => (
-                <div key={label} className="px-3.5 py-2.5 min-w-0">
-                  <div className="flex items-center gap-1.5 text-11.5 font-semibold text-slate-500 truncate"><Ic size={13} className={tone} />{label}</div>
-                  <div className="text-18 leading-tight font-bold text-slate-900 tabular-nums">{value ?? '—'}</div>
-                  <div className="text-11 text-slate-400 truncate">{sub}</div>
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 2xl:grid-cols-6">
+              {[[Star, 'bg-amber-50 text-amber-600', 'Average rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews`],
+                [Search, 'bg-violet-50 text-violet-600', 'Search views', fmt(m.views_search_30), 'last 30 days'],
+                [MapPinned, 'bg-sky-50 text-sky-600', 'Maps views', fmt(m.views_maps_30), 'last 30 days'],
+                [Phone, 'bg-emerald-50 text-emerald-600', 'Calls', fmt(m.calls_30), 'last 30 days'],
+                [Navigation, 'bg-orange-50 text-orange-600', 'Directions', fmt(m.directions_30), 'last 30 days'],
+                [MousePointerClick, 'bg-indigo-50 text-indigo-600', 'Website clicks', fmt(m.website_clicks_30), 'last 30 days']].map(([Ic, tone, label, value, sub]) => (
+                <div key={label} className="flex min-w-0 items-center gap-3 rounded-xl bg-white p-3 ring-1 ring-sky-100">
+                  <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tone}`}><Ic size={18} /></span>
+                  <div className="min-w-0"><div className="truncate text-12 font-semibold text-slate-500">{label}</div><div className="text-22 font-bold leading-tight tabular-nums text-slate-900">{value ?? '—'}</div><div className="truncate text-11 text-slate-400">{sub}</div></div>
                 </div>))}
             </div>
             <QuickTiles b={b} unreplied={m.unreplied_reviews || 0} />
             <NewReviewBanner b={b} />
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
+          {linked && <ProgressByMonth b={b} go={go} />}
+          </div>
+          <div className="min-w-0 space-y-4">
+            <ShareProfileCard b={b} compact />
             <MissingInfoCard b={b} d={d} />
-            <ShareProfileCard b={b} />
             <Card title="Fix next" subtitle="Highest-impact gaps from the profile check">
               {!score.data ? <SkList rows={4} avatar={false} /> : missing.length === 0 ? <p className="text-13 text-slate-500 py-3">Nothing missing. The profile checklist is complete.</p> : (
                 <ul className="divide-y divide-slate-100">{missing.map(i => <li key={i.key} className="py-2 flex items-start gap-3"><div className="flex-1 min-w-0"><div className="text-13 text-slate-900">{i.label}</div><div className="text-12 text-slate-500">{i.fix}</div></div><Badge tone="gray">{i.factor}</Badge></li>)}</ul>
@@ -233,9 +240,10 @@ export function OverviewSection({ b, go, onOpen }) {
               {score.data && <button type="button" onClick={() => go('ai')} className="mt-2 text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">See all recommendations</button>}
             </Card>
           </div>
+          </div>
         </>
       )}
-      <ProgressByMonth b={b} go={go} />
+      {d && !linked && <ProgressByMonth b={b} go={go} />}
     </div>
   );
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload } from 'lucide-react';
-import { SeoShell, Drawer, Card, Tabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
+import { CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck } from 'lucide-react';
+import { SeoShell, Drawer, Card, Tabs, LinkTabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
 import GbpLive from './GbpLive';
 import GbpAudit from './GbpAudit';
 import { AutopilotPanel, ItemCard, waitingFor } from './AutopilotPanels';
@@ -1118,6 +1118,7 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => { if (tab === 'traffic') navigate('/traffic', { replace: true }); }, [tab]); // website traffic lives under SEO
   const section = (tab === 'performance' && params.get('view')) ? 'traffic' : (TAB_ALIAS[tab] || tab); // old ?tab=performance&view=… links
   const sub = params.get('sub') || (tab === 'hours' || tab === 'faq' ? tab : 'live');
   const setSub = (v) => { const n = new URLSearchParams(params); n.delete('tab'); n.set('sub', v); navigate(`${viewPath(location.pathname, 'profile')}?${n.toString()}`, { replace: true }); };
@@ -1142,6 +1143,9 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
       {!(b.gbp_location && b.connection_id) && <ListingStatus b={b} toast={toast} onFind={() => { onConnect('email'); setTimeout(() => document.querySelector('input[aria-label="Business email"]')?.focus(), 400); }} />}
       <div className="grid grid-cols-1 gap-5 items-start">
         <div className="min-w-0" key={version}>
+          {['overview', 'gmb-audit', 'profile'].includes(section) && (
+            <LinkTabs label="Project overview" compact tabs={[{ id: 'overview', label: 'Overview', to: `/gmb-profile/project${location.search}`, icon: LayoutDashboard }, { id: 'gmb-audit', label: 'GMB Audit', to: `/gmb-profile/gmb-audit${location.search}`, icon: ShieldCheck }, { id: 'profile', label: 'Profile & optimization', to: `/gmb-profile/profile${location.search}`, icon: Pencil }]} active={section} />
+          )}
           {section === 'overview' && <AccessGate b={b} kind="gmb"><OverviewSection b={b} go={go} onOpen={setPanel} /></AccessGate>}
           {section === 'profile' && (
             <>

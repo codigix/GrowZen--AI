@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import { Copy, Check, Plus, Sparkles, ArrowRight, PlugZap, Download } from 'lucide-react';
 import { SeoShell, Card, Badge, Button, ErrorNote, Field, inputCls, areaCls, useAction, useToast, Empty } from './SeoUi';
-import { api } from './seoApi';
+import { api, useApi } from './seoApi';
 import { FEATURES } from '../components/featureCatalog';
 import Select from '../components/Select';
 import { downloadFile } from './DataTable';
@@ -176,27 +176,34 @@ function Ads({ b }) {
 // ---------------------------------------------------------------- Questions / prompt research
 function Questions({ b }) {
   const [busy, error, run] = useAction();
-  const [res, setRes] = useState(null);
+  const saved = useApi(`/businesses/${b.id}/tools/questions/saved`);
+  const geo = useApi(`/businesses/${b.id}/geo`);
+  const [fresh, setFresh] = useState(null);
   const [added, setAdded] = useState(() => new Set());
   const [toast, toastNode] = useToast();
-  const go = () => run('q', async () => setRes(await api(`/businesses/${b.id}/tools/questions`, { method: 'POST', body: {} })));
+  const res = fresh || saved.data;
+  const tracked = useMemo(() => new Set([...(geo.data?.prompts || []).map(p => String(p.prompt).toLowerCase()), ...[...added].map(x => x.toLowerCase())]), [geo.data, added]);
+  const has = Boolean(res?.items?.length);
+  const go = () => run('q', async () => setFresh(await api(`/businesses/${b.id}/tools/questions`, { method: 'POST', body: {} })));
   const track = (q) => run(`t${q}`, async () => { await api(`/businesses/${b.id}/geo/prompts`, { method: 'POST', body: { prompt: q } }); setAdded(s => new Set(s).add(q)); toast('Added to AI Search Visibility prompts'); });
+  const when = res?.fetched_at ? new Date(res.fetched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
   return (
     <div className="space-y-4">
       <Card title="What people ask about your business" subtitle="Questions and related searches Google shows for your tracked keywords. Answer them on your site, and track them as prompts in AI answers"
-        action={<Button variant="primary" icon={Sparkles} busy={busy === 'q'} onClick={go}>{res ? 'Search again' : 'Find questions'}</Button>}>
-        <p className="text-12.5 text-slate-500">Uses one Google search credit per keyword (up to five keywords).</p>
+        action={<Button variant="primary" icon={Sparkles} busy={busy === 'q'} onClick={go}>{has ? 'Find new questions' : 'Find questions'}</Button>}>
+        <p className="text-12.5 text-slate-500">{has ? `Saved ${when ? `on ${when}` : ''}: this list opens every time without searching. A new search adds only the questions you do not have yet.` : 'Uses one Google search credit per keyword (up to five keywords). Results are saved, so you only search once.'}</p>
         <ErrorNote>{error}</ErrorNote>
       </Card>
-      {res && (
-        <Card title={`${res.items.length} questions and searches`} subtitle={`From: ${res.keywords.join(', ')}`} pad={false}>
+      {!saved.data && !fresh && !saved.error && <div className="h-32 animate-pulse rounded-xl bg-slate-100" />}
+      {res && (saved.data || fresh) && (
+        <Card title={`${res.items.length} questions and searches`} subtitle={res.keywords?.length ? `From: ${res.keywords.join(', ')}` : ''} pad={false}>
           {res.items.length ? (
             <ul className="divide-y divide-slate-100">{res.items.map(i => (
               <li key={i.question} className="px-5 py-3 flex flex-wrap items-center gap-3 text-13">
                 <span className="flex-1 min-w-[240px] text-slate-900">{i.question}<span className="block text-11.5 text-slate-400">{i.kind} · for “{i.keyword}”</span></span>
-                {added.has(i.question) ? <Badge tone="green"><Check size={11} /> Tracking</Badge> : <Button size="sm" icon={Plus} busy={busy === `t${i.question}`} onClick={() => track(i.question)}>Track in AI answers</Button>}
+                {tracked.has(i.question.toLowerCase()) ? <Badge tone="green"><Check size={11} /> Tracking</Badge> : <Button size="sm" icon={Plus} busy={busy === `t${i.question}`} onClick={() => track(i.question)}>Track in AI answers</Button>}
               </li>))}</ul>
-          ) : <Empty>Google showed no questions for these keywords.</Empty>}
+          ) : <Empty>{fresh ? 'Google showed no questions for these keywords.' : 'No questions saved yet. Press “Find questions”.'}</Empty>}
         </Card>
       )}
       {toastNode}

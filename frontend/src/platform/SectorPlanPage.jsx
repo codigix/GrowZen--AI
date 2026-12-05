@@ -12,8 +12,8 @@ import SectorHero from './SectorHero';
  * Where the sector has fixes or the website audit behind it, they are tabs of the same plan: [name, kind, the fix-plan area it owns or null, whether the website audit belongs to it].
  */
 const SECTORS = {
-  seo: ['SEO', 'area', 'seo', false], gmb: ['GMB', 'area', 'gmb', false], aio: ['AI Visibility (AIO)', 'area', null, false],
-  sxo: ['Search Experience (SXO)', 'measure', null, false], blogs: ['Blogs', 'measure', null, false], traffic: ['Traffic & Market', 'measure', null, false], aipr: ['AI PR', 'measure', null, false],
+  seo: ['SEO', 'area', 'seo', false], gmb: ['GMB', 'area', 'gmb', false],
+  sxo: ['Search Experience (SXO)', 'measure', null, false], aeo: ['Answer Engine (AEO)', 'area', null, false], geo: ['Generative Engine (GEO)', 'area', null, false], blogs: ['Blogs', 'measure', null, false], traffic: ['Traffic & Market', 'measure', null, false], aipr: ['AI PR', 'measure', null, false],
   chatgpt: ['ChatGPT', 'measure', 'chatgpt', false], ads: ['Advertising', 'measure', null, false], social: ['Social', 'measure', null, false],
 };
 

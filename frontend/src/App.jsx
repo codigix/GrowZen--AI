@@ -70,6 +70,7 @@ const SectorPlanPage = lazy(() => import('./platform/SectorPlanPage'));
 const BacklinkHubPage = lazy(() => import('./platform/BacklinkHubPage'));
 const BacklinkAuditPage = lazy(() => import('./platform/BacklinkAuditPage'));
 const CompetitorWatchPage = lazy(() => import('./platform/CompetitorWatchPage'));
+const SxoDashboardPage = lazy(() => import('./platform/SxoDashboardPage'));
 const GeoTrackerPage = lazy(() => import('./platform/GeoTrackerPage'));
 const ChatGPTBusinessPage = lazy(() => import('./platform/ChatGPTBusinessPage'));
 const ReportsLeadsPage = lazy(() => import('./platform/ReportsLeadsPage'));
@@ -247,6 +248,8 @@ export default function App() {
         <Route path="backlinks/:view" element={<BacklinkHubPage />} />
         <Route path="backlink-intelligence" element={<BacklinkIntelRedirect />} />
         <Route path="backlink-intelligence/:tab" element={<BacklinkIntelRedirect />} />
+        <Route path="sxo" element={<SxoDashboardPage />} />
+        <Route path="sxo/:tab" element={<SxoDashboardPage />} />
         <Route path="geo-optimization" element={<GeoTrackerPage />} />
         <Route path="geo-optimization/:tab" element={<GeoTrackerPage />} />
         <Route path="chatgpt-business" element={<ChatGPTBusinessPage />} />

@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, aliased
 
 from ..db import utcnow
 from ..models import Business
-from . import analytics, quality
+from . import analytics, methods, quality
 from .lifecycle import LIVE_STATES
 from .models import Backlink, BacklinkObservation, BiBotConfig, BiDomain, BiDomainMetric, BiPage, BiTrackedTarget
 from .urls import is_noise_page, is_referral_only, normalize_url
@@ -233,7 +233,7 @@ def _link_out(bl: Backlink, page: BiPage, dom: str, score: dict | None, metric: 
     return {"id": bl.id, "source_url": page.normalized_url, "source_domain": dom, "source_title": page.title, "target_url": bl.target_url, "anchor": " ".join((bl.anchor_text or "").split()) or None,
             "anchor_type": analytics.classify_anchor(bl.anchor_text, brand), "link_type": "Image" if not (bl.anchor_text or "").strip() else "Text", "follow": follow, "rel": list(bl.rel_attributes or []), "placement": bl.placement,
             "status": bl.current_status, "status_label": STATUS_LABEL.get(bl.current_status, bl.current_status.title()), "is_live": bl.current_status in LIVE_STATES,
-            "verified": bl.verification_status == "CRAWLER_VERIFIED", "first_seen": _aware(bl.first_seen_at).isoformat() if bl.first_seen_at else None,
+            "verified": bl.verification_status == "CRAWLER_VERIFIED", "first_seen": _aware(bl.first_seen_at).isoformat() if bl.first_seen_at else None, "is_new": bool(bl.first_seen_at and _aware(bl.first_seen_at) >= utcnow() - timedelta(days=NEW_DAYS)),
             "last_seen": _aware(bl.last_seen_at).isoformat() if bl.last_seen_at else None, "last_verified": _aware(bl.last_verified_at).isoformat() if bl.last_verified_at else None,
             "category": {"key": cat["key"], "label": cat["label"]}, "referral_only": is_referral_only(page.normalized_url, cat["key"]), "quality": ({"relevance": score["relevance"], "risk": score["risk"], "verdict": score["verdict"], "reason": score["reason"], "method": score["method"]} if score else None),
             "metrics": metric, "useful": j["label"], "useful_why": j["why"],
@@ -270,6 +270,18 @@ def _is_best(x: dict[str, Any]) -> bool:
     return x["is_live"] and x["follow"] == "dofollow" and (x["useful"] == "useful" or ((x["metrics"] or {}).get("da") or 0) >= 30)
 
 
+def _in_period(first_seen: str | None) -> bool:
+    """The period chosen in the page header (Report filter): only what was first found within it. With no period chosen everything passes."""
+    from ..services import report_filter as rf  # noqa: PLC0415
+    f = rf.current()
+    if not f.has_period:
+        return True
+    return bool(first_seen) and f.start.isoformat() <= first_seen[:10] <= f.end.isoformat()
+
+
+NEW_DAYS = 7  # a link or site first found in the last week is marked New
+
+
 def _is_new(x: dict[str, Any], days: int = 30) -> bool:
     return bool(x["is_live"] and x["first_seen"] and x["first_seen"] >= (utcnow() - timedelta(days=days)).isoformat())
 
@@ -302,6 +314,23 @@ def _attach_lost_reason(db: Session, rows: list[dict[str, Any]]) -> None:
             x["lost_reason"] = "Not found on the last check"
         else:
             x["lost_reason"] = "Link removed"
+    for x in lost:
+        if x.get("expired"):
+            x["lost_reason"] = "Expired: post it again"
+
+
+def _mark_expired(db: Session, lost: list[dict[str, Any]]) -> None:
+    """A link that is gone from a site that deletes posts after about a month has expired: it ran out, and the fix is to post it again (set from the Backlink Checker)."""
+    from ..models import BacklinkCheck  # noqa: PLC0415
+    from ..routers.backlink_check import _life  # noqa: PLC0415
+    urls = {x["source_url"] for x in lost}
+    if not urls:
+        return
+    got = {c.source_url: c for c in db.scalars(select(BacklinkCheck).where(BacklinkCheck.source_url.in_(urls)))}
+    for x in lost:
+        c = got.get(x["source_url"])
+        if c is not None and _life({**(c.data or {}), "state": c.state}, True)["expired"]:
+            x["expired"] = True
 
 
 def links(db: Session, b: Business, *, status: str = "live", follow: str = "", category: str = "", useful: str = "", q: str = "", sort: str = "recent", limit: int = 50, offset: int = 0, preset: str = "", group: bool = False,
@@ -327,7 +356,8 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
             pages_of.setdefault(x["source_domain"], set()).add(x["source_url"])
     for x in out:
         x["scope"] = "domain" if len(pages_of.get(x["source_domain"], ())) >= SITEWIDE_PAGES else "page"
-    facets = {"status": Counter("live" if x["is_live"] else "lost" for x in out), "follow": Counter(x["follow"] for x in out if x["is_live"]), "category": Counter(x["category"]["key"] for x in out if x["is_live"]),
+    _mark_expired(db, [x for x in out if not x["is_live"]])  # links that ran out on sites that delete posts: Expired, not Lost
+    facets = {"status": Counter("live" if x["is_live"] else "expired" if x.get("expired") else "lost" for x in out), "follow": Counter(x["follow"] for x in out if x["is_live"]), "category": Counter(x["category"]["key"] for x in out if x["is_live"]),
               "useful": Counter(x["useful"] for x in out if x["is_live"])}
     live = [x for x in out if x["is_live"]]
     since_cut = (utcnow() - timedelta(days=since_days)).isoformat() if since_days else ""
@@ -335,7 +365,7 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     def keep(x: dict[str, Any]) -> bool:
         if preset in PRESETS and not PRESETS[preset](x):
             return False
-        if status == "live" and not x["is_live"] or status == "lost" and x["is_live"] or status == "broken" and x["status"] != "BROKEN_TARGET":
+        if status == "live" and not x["is_live"] or status == "lost" and (x["is_live"] or x.get("expired")) or status == "expired" and not x.get("expired") or status == "broken" and x["status"] != "BROKEN_TARGET":
             return False
         if kind and x["link_type"].lower() != kind.lower():
             return False
@@ -348,6 +378,8 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
         if (min_authority is not None or max_authority is not None) and (x["authority"] is None or (min_authority is not None and x["authority"] < min_authority) or (max_authority is not None and x["authority"] > max_authority)):
             return False
         if since_days and not (x["first_seen"] and x["first_seen"] >= since_cut):
+            return False
+        if not since_days and not _in_period(x["first_seen"]):
             return False
         if follow and x["follow"] != follow or category and x["category"]["key"] != category or useful and x["useful"] != useful:
             return False
@@ -375,7 +407,7 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     _attach_lost_reason(db, page)
     return {"state": "ok", "domain": domain, "referral_only": referral, "referral_domains": len({x["source_domain"] for x in referral}), "links": page, "total": len(shown), "sites_total": sites_total, "live_total": len(live), "duplicates_hidden": dup_hidden, "offset": offset, "limit": limit,
             "facets": {k: dict(v) for k, v in facets.items()}, "metrics_ready": bool(metrics), "scores": _scores_info(live),
-            "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": len(out) - len(live), "broken": sum(1 for x in out if x["status"] == "BROKEN_TARGET"), "domain_wide": sum(1 for x in live if x["scope"] == "domain"), "page_level": sum(1 for x in live if x["scope"] == "page"), "sitewide_pages": SITEWIDE_PAGES}}
+            "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": sum(1 for x in out if not x["is_live"] and not x.get("expired")), "expired": sum(1 for x in out if x.get("expired")), "broken": sum(1 for x in out if x["status"] == "BROKEN_TARGET"), "domain_wide": sum(1 for x in live if x["scope"] == "domain"), "page_level": sum(1 for x in live if x["scope"] == "page"), "sitewide_pages": SITEWIDE_PAGES}}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ referring domains
@@ -393,6 +425,7 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
         g = groups.setdefault(dom, {"domain": dom, "links": 0, "live": 0, "lost": 0, "dofollow": 0, "nofollow": 0, "anchors": Counter(), "categories": Counter(), "pages": set(), "first_seen": None, "last_seen": None,
                                     "sample": page.normalized_url, "title": page.title})
         g["links"] += 1
+        g["new"] = g.get("new", 0) + (1 if bl.first_seen_at and _aware(bl.first_seen_at) >= utcnow() - timedelta(days=NEW_DAYS) else 0)
         live = bl.current_status in LIVE_STATES
         g["live" if live else "lost"] += 1
         g.setdefault("statuses", Counter())[bl.current_status or "UNKNOWN"] += 1
@@ -416,11 +449,24 @@ def domains(db: Session, b: Business, *, sort: str = "links", q: str = "", verdi
         j = judge(follow, sc, mt, cat)
         out.append({"domain": dom, "referral_only": g["links"] > 0 and g.get("referral", 0) == g["links"], "links": g["links"], "live": g["live"], "lost": g["lost"], "statuses": dict(g.get("statuses", {})), "dofollow": g["dofollow"], "nofollow": g["nofollow"], "pages": len(g["pages"]), "category": {"key": cat, "label": bc.categorize(f"https://{dom}/", None, None)["label"] if cat == "website" else bc.categorize(g["sample"], None, g["title"])["label"]},
                     "anchors": [a for a, _ in g["anchors"].most_common(3)], "first_seen": g["first_seen"].isoformat() if g["first_seen"] else None, "last_seen": g["last_seen"].isoformat() if g["last_seen"] else None,
+                    "is_new": bool(g["first_seen"] and g["first_seen"] >= utcnow() - timedelta(days=NEW_DAYS)), "new_links": g.get("new", 0),
                     "quality": ({"relevance": sc["relevance"], "risk": sc["risk"], "verdict": sc["verdict"], "reason": sc["reason"], "method": sc["method"]} if sc else None), "metrics": mt, "useful": j["label"], "useful_why": j["why"], "sample_url": g["sample"]})
     needle = q.strip().lower()
-    out = [x for x in out if (not needle or needle in x["domain"]) and (not verdict or x["useful"] == verdict)]
+    out = [x for x in out if (not needle or needle in x["domain"]) and (not verdict or x["useful"] == verdict) and _in_period(x["first_seen"])]
     key = {"links": lambda x: -x["live"], "da": lambda x: -((x["metrics"] or {}).get("da") or -1), "domain": lambda x: x["domain"], "risk": lambda x: -((x["quality"] or {}).get("risk") or 0), "recent": lambda x: x["last_seen"] or ""}.get(sort, lambda x: -x["live"])
     out.sort(key=key, reverse=sort == "recent")
+    crawler_rd: dict[str, dict] = {}
+    try:
+        from ..config import get_settings  # noqa: PLC0415
+        from ..services import crawler_client as _cc  # noqa: PLC0415
+        if get_settings().crawler_enabled:
+            crawler_rd = _cc.all_referring_domains(domain)
+    except Exception:  # the crawler being down never breaks the list: the local figures are still shown
+        crawler_rd = {}
+    for x in out:  # what the crawler itself counts for this site: its backlinks, how many pass value, when it saw them, and its own scores
+        c = crawler_rd.get(x["domain"])
+        x["crawler_rd"] = ({"backlinks": c.get("backlinks_count"), "dofollow": c.get("dofollow_count"), "first_seen": c.get("first_seen"), "last_seen": c.get("last_seen"),
+                            "domain_rating": c.get("domain_rating"), "openpage_score": c.get("openpage_score")} if c else None)
     page = out[offset:offset + limit]
     from . import overview as _ov  # noqa: PLC0415
     ips = _ov._ips([x["domain"] for x in page[:150]])  # where each site is hosted, read from DNS (kept for hours); only for the first 150 so a long list stays fast
@@ -517,7 +563,7 @@ def opportunities(db: Session, b: Business, *, q: str = "", category: str = "", 
         out.append({"domain": dom, "competitors": g["competitors"], "competitor_count": g["competitor_count"], "links": g["backlinks"], "category": {"key": cat["key"], "label": cat["label"]}, "follow": follow,
                     "sample": {"url": s["url"], "title": s["title"], "anchor": " ".join((s["anchor"] or "").split()) or None, "competitor_page": s["target"]},
                     "quality": {"relevance": sc["relevance"], "risk": sc["risk"], "verdict": sc["verdict"], "reason": sc["reason"], "method": method}, "metrics": mt, "useful": j["label"], "useful_why": j["why"],
-                    "how": HOW.get(cat["key"], HOW["website"]), "priority_score": round(priority, 1)})
+                    "how": HOW.get(cat["key"], HOW["website"]), "priority_score": round(priority, 1), "action": methods.method_of(dom, cat["key"])})
     needle = q.strip().lower()
     out = [x for x in out if (not needle or needle in x["domain"]) and (not category or x["category"]["key"] == category)]
     from .models import BiOpportunity

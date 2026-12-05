@@ -159,7 +159,7 @@ def _crawler_fallback(term: str) -> dict | None:
     except ValueError:
         return None
     try:
-        r = crawler_client.backlinks(domain, limit=25)
+        r = crawler_client.backlinks(domain, page_size=25)
     except crawler_client.CrawlerError as exc:
         return {"state": "failed", "domain": domain, "error": str(exc)}
     return {"state": "done", "domain": domain, "status": r.get("status"), "message": r.get("message"), "total_backlinks": r.get("total_backlinks", 0),

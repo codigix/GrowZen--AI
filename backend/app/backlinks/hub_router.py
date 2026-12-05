@@ -475,6 +475,13 @@ def advice(body: AdviceIn, b: Business = Depends(get_business), db: Session = De
     return playbook.advice(db, b, body.domain, body.refresh)
 
 
+@router.get("/action-page")
+def action_page(domain: str = Query(min_length=3, max_length=200), kind: str = Query("submit", pattern="^(submit|contact|post|email)$"), b: Business = Depends(get_business)) -> dict:
+    """The page of a site where its link is earned: its submit / add-listing page, or its contact / write-for-us page, found on its home page."""
+    from . import methods
+    return methods.find_page(domain, kind)
+
+
 @router.get("/publish-platforms")
 def publish_platforms(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """The blogging, article, portfolio, community and newsletter platforms where the business can publish and earn a link, SEO priorities first."""

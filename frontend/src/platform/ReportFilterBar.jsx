@@ -10,7 +10,7 @@ const MODES = [['presets', 'Period'], ['month', 'Month'], ['year', 'Year'], ['cu
 const Lbl = ({ children }) => <div className="text-12 font-semibold text-slate-700 mb-1">{children}</div>;
 const fieldCls = 'h-9 w-full rounded-lg ring-1 ring-inset ring-slate-300 bg-white px-2.5 text-13 text-slate-800';
 
-/** The header filter every SEO, GEO, AEO and GMB page shares: period (preset, month, year, custom), country and location. */
+/** The filter every SEO, GEO, AEO and GMB page shares: period (preset, month, year, custom), country and location. */
 export default function ReportFilterBar({ business }) {
   const f = useReportFilter();
   const [open, setOpen] = useState(false);
@@ -38,7 +38,7 @@ export default function ReportFilterBar({ business }) {
   return (
     <div className="relative" ref={box}>
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(o => !o)} title="Period, country and location for every page"
-        className={`h-9 max-w-[420px] px-3 rounded bg-topbar-field border border-dashed ${active ? 'border-sky-400/60 text-white' : 'border-white/10 text-topbar-item'} flex items-center gap-2 text-12 font-medium hover:text-white cursor-pointer transition-colors`}>
+        className={`h-9 max-w-[420px] px-3 rounded-lg bg-white ring-1 ring-inset ${active ? 'ring-indigo-300 text-indigo-700' : 'ring-slate-200 text-slate-600'} flex items-center gap-2 text-12.5 font-semibold hover:ring-slate-300 hover:text-slate-900 cursor-pointer transition-colors`}>
         <Calendar size={13} className="shrink-0" /><span className="truncate">{summary}</span>{places.length > 0 && <MapPin size={12} className="shrink-0 opacity-70" />}<ChevronDown size={13} className="shrink-0" />
       </button>
       {open && (

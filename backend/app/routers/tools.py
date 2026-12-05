@@ -16,7 +16,9 @@ from ..auth import User, current_user
 from ..competitors import intel
 from ..db import get_db, release_connection
 from ..deps import get_business
-from ..models import Business, Keyword
+from datetime import datetime, timezone
+
+from ..models import Business, Keyword, SearchSnapshot
 from ..services import ai, market
 from ..services.activity import log
 
@@ -184,5 +186,23 @@ def questions(body: QuestionsIn, b: Business = Depends(get_business), db: Sessio
                 seen[text.lower()] = {"question": text, "keyword": kw, "kind": "related search", "answered_by": ""}
     out = list(seen.values())
     log(db, user.name, "questions_researched", b.id, keywords=len(seeds))
+    snap = db.scalar(select(SearchSnapshot).where(SearchSnapshot.business_id == b.id, SearchSnapshot.kind == "questions"))
+    old = (snap.payload or {}) if snap else {}
+    have = {i["question"].lower() for i in out}
+    out += [i for i in old.get("items", []) if i["question"].lower() not in have]  # earlier finds are kept: a new search only adds
+    payload = {"keywords": list(dict.fromkeys([*seeds, *old.get("keywords", [])]))[:20], "items": out, "source": "Google Ads Keyword Planner"}
+    if snap:
+        snap.payload, snap.fetched_at, snap.error = payload, datetime.now(timezone.utc), None
+    else:
+        db.add(SearchSnapshot(business_id=b.id, kind="questions", payload=payload, fetched_at=datetime.now(timezone.utc)))
     db.commit()
-    return {"keywords": seeds, "items": out, "source": "Google Ads Keyword Planner"}
+    return {**payload, "fetched_at": datetime.now(timezone.utc).isoformat()}
+
+
+@router.get("/questions/saved")
+def saved_questions(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The questions found earlier, stored so this page opens with them and no search is needed."""
+    snap = db.scalar(select(SearchSnapshot).where(SearchSnapshot.business_id == b.id, SearchSnapshot.kind == "questions"))
+    if not snap or not snap.payload:
+        return {"items": [], "keywords": [], "fetched_at": None}
+    return {**snap.payload, "fetched_at": snap.fetched_at.isoformat() if snap.fetched_at else None}

@@ -126,6 +126,11 @@ SUBMISSION_PATHS = ("/submit", "/add-url", "/addurl", "/add-site", "/addsite", "
 SUBMISSION_HOST_WORDS = ("directory", "submission", "bookmark", "addurl", "linklist", "webdir", "freewebsubmit", "listurls")
 
 
+# Social and publishing platforms: what is posted there (a LinkedIn company page or post, a Medium article, a Quora answer) is a backlink from that page, listed page by page.
+CONTENT_PLATFORMS = ("linkedin.com", "medium.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "pinterest.com", "quora.com", "reddit.com",
+                     "slideshare.net", "threads.net", "tiktok.com", "tumblr.com", "substack.com", "wordpress.com", "blogspot.com")
+
+
 def is_referral_only(url: str | None, category_key: str | None = None) -> bool:
     """True when the linking page is on a known directory / listing site, a bookmarking site or a submission form: a referring domain, not a backlink. Decided from the address only:
     a blog post that mentions a "listing" in its title is still a backlink."""
@@ -133,4 +138,6 @@ def is_referral_only(url: str | None, category_key: str | None = None) -> bool:
     parts = urlsplit(url or "")
     host = (parts.hostname or "").lower().removeprefix("www.")
     path = (parts.path or "").lower()
+    if any(host == d or host.endswith(f".{d}") for d in CONTENT_PLATFORMS) and "submit" not in path:
+        return False  # a post, article or company page you published there is a real page that links to you
     return intel.is_directory(host) or any(w in host for w in SUBMISSION_HOST_WORDS) or any(p in path for p in SUBMISSION_PATHS) or "submit" in path

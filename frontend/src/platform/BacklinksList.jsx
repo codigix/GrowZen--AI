@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ExternalLink, Search, Download, FileText, Link2, Layers, Globe, FileStack, CheckCircle2, Ban, ArrowUp, ArrowDown, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Flame, MoreVertical, Plus, Minus, Calendar, X, Info, List, Rows3, Image as ImageIcon } from 'lucide-react';
+import { RefreshCw as RefreshIcon, Loader2 as SpinIcon } from 'lucide-react';
 import { Card, ErrorNote, Button, Tabs } from './SeoUi';
 import Select from '../components/Select';
 import Tip from './Tip';
@@ -18,6 +19,7 @@ const TABS = {
   all: { label: 'All Backlinks', mode: 'flat', status: 'all' },
   new: { label: 'New', mode: 'flat', status: 'live', preset: 'new' },
   lost: { label: 'Lost', mode: 'flat', status: 'lost' },
+  expired: { label: 'Expired', mode: 'flat', status: 'expired' },
   broken: { label: 'Broken', mode: 'flat', status: 'broken' }
 };
 const ASC = ['source', 'anchor', 'target', 'type', 'follow', 'status', 'domain'];
@@ -59,7 +61,7 @@ function Stat({ label, hint, value, change, sub, onClick, to }) {
 
 function StatusBadge({ x, live }) {
   const isLive = x ? x.is_live : live;
-  const [tone, label] = isLive ? (x?.status === 'BROKEN_TARGET' ? ['bg-amber-50 text-amber-700', 'Broken page'] : ['bg-emerald-50 text-emerald-700', 'Active'])
+  const [tone, label] = x?.expired && !isLive ? ['bg-amber-50 text-amber-800', 'Expired'] : isLive ? (x?.status === 'BROKEN_TARGET' ? ['bg-amber-50 text-amber-700', 'Broken page'] : ['bg-emerald-50 text-emerald-700', 'Active'])
     : x?.status === 'LOST_PENDING' ? ['bg-amber-50 text-amber-700', 'Maybe lost'] : x && x.status !== 'LOST_CONFIRMED' ? ['bg-slate-100 text-slate-600', x.status_label] : ['bg-rose-50 text-rose-700', 'Lost'];
   const dot = tone.includes('emerald') ? 'bg-emerald-500' : tone.includes('rose') ? 'bg-rose-500' : tone.includes('amber') ? 'bg-amber-500' : 'bg-slate-400';
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-12 font-semibold ${tone}`}><span className={`h-1.5 w-1.5 rounded-full ${dot}`} />{label}</span>;
@@ -147,6 +149,7 @@ function GroupDetail({ g, onViewAll }) {
 
 export default function BacklinksList({ b }) {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const first = TABS[params.get('tab')] ? params.get('tab') : params.get('status') === 'lost' ? 'lost' : params.get('status') === 'broken' ? 'broken' : params.get('preset') === 'new' ? 'new' : 'page';
   const [tab, setTab] = useState(first);
   const [mode, setMode] = useState(null); // null = the tab's own way of showing the list
@@ -181,7 +184,7 @@ export default function BacklinksList({ b }) {
   const live = tiles.domain_wide != null ? tiles.domain_wide + tiles.page_level : null;
   const pct = (n, of) => (of ? `(${(100 * n / of).toFixed(1)}%)` : null);
   const nofollow = fol ? (fol.nofollow || 0) + (fol.sponsored || 0) + (fol.ugc || 0) : null;
-  const counts = { all: tiles.all, domain: t?.referring_domains, page: tiles.page_level, wide: tiles.domain_wide, new: tiles.new, lost: tiles.lost, broken: tiles.broken };
+  const counts = { all: tiles.all, domain: t?.referring_domains, page: tiles.page_level, wide: tiles.domain_wide, new: tiles.new, lost: tiles.lost, expired: tiles.expired, broken: tiles.broken };
 
   const rows = d?.links || [];
   // what each linking page says about itself (language, mobile setup, link counts, where our link sits): read from the pages five at a time, so the list is there at once and the cells fill in
@@ -243,6 +246,39 @@ export default function BacklinksList({ b }) {
   const getScores = async () => { setBusyScores(true); try { await api(`/businesses/${b.id}/backlink-hub/metrics/refresh`, { method: 'POST' }); r.reload(true); } finally { setBusyScores(false); } };
   const exportCsv = async () => { setBusyCsv(true); try { downloadCsv(`backlinks-${d?.domain || 'site'}`, head, csvRows(await everyRow())); } finally { setBusyCsv(false); } };
   const pickedLinks = view === 'group' ? groups.filter(g => picked.has(g.domain)).flatMap(g => g.links) : rows.filter(x => picked.has(x.id));
+  const [checking, setChecking] = useState(() => new Set()); // linking pages being read right now
+  const [checkNote, setCheckNote] = useState(null);
+  /** Read each linking page live with the Backlink Checker: it finds the link (or not), and the status here is updated from what it saw. */
+  const checkLinks = async (links) => {
+    const urls = [...new Set(links.map(x => x.source_url).filter(Boolean))];
+    if (!urls.length) return;
+    setChecking(prev => new Set([...prev, ...urls])); setCheckNote({ tone: 'info', text: `Checking ${urls.length} page${urls.length === 1 ? '' : 's'}…` });
+    const got = { working: 0, link_missing: 0, page_error: 0, unconfirmed: 0 };
+    const un = [];
+    try {
+      for (let i = 0; i < urls.length; i += 60) {
+        const res = await api(`/businesses/${b.id}/backlink-check`, { method: 'POST', body: { sources: urls.slice(i, i + 60) }, timeout: 180000 });
+        (res.rows || []).forEach(x => { got[x.state] = (got[x.state] || 0) + 1; if (x.state === 'unconfirmed') un.push({ id: x.id, why: x.error || x.data?.error }); });
+      }
+      const parts = [`${got.working} link${got.working === 1 ? '' : 's'} still there`, `${got.link_missing} missing`, `${got.page_error} page${got.page_error === 1 ? '' : 's'} not loading`, got.unconfirmed ? `${got.unconfirmed} could not be confirmed` : null].filter(Boolean);
+      setCheckNote({ tone: got.unconfirmed ? 'warn' : 'ok', un, text: `Checked ${urls.length} page${urls.length === 1 ? '' : 's'}: ${parts.join(', ')}. The status below is updated; a link is marked lost after two checks agree.${got.unconfirmed ? ` ${un[0]?.why || 'The site blocks automated checks or builds its page with JavaScript, so the link cannot be seen from here.'}` : ''}` });
+      r.reload(true);
+    } catch (e) { setCheckNote({ tone: 'bad', text: `Could not check: ${e.message}` }); }
+    finally { setChecking(prev => { const n = new Set(prev); urls.forEach(u => n.delete(u)); return n; }); }
+  };
+  /** For pages the checker could not read (a site that blocks it, or a JavaScript page): the person opens the page, sees the link, and says so. It is saved like any check. */
+  const markUn = async (state) => {
+    const ids = (checkNote?.un || []).map(x => x.id).filter(Boolean);
+    if (!ids.length) return;
+    try { await api(`/businesses/${b.id}/backlink-check/manual`, { method: 'PUT', body: { ids, state } }); setCheckNote({ tone: 'ok', text: `${ids.length} link${ids.length === 1 ? '' : 's'} marked ${state === 'working' ? 'as working' : 'as gone'}. The status below is updated.` }); r.reload(true); }
+    catch (e) { setCheckNote({ tone: 'bad', text: `Could not save: ${e.message}` }); }
+  };
+  const goCheck = (links) => {
+    const urls = [...new Set(links.map(x => x.source_url).filter(Boolean))];
+    if (!urls.length) return;
+    try { sessionStorage.setItem('bc.queue', JSON.stringify(urls)); } catch { /* too large: the checker opens empty */ }
+    navigate('/backlink-checker?from=links');
+  };
   const exportPicked = () => downloadCsv(`backlinks-selected-${d?.domain || 'site'}`, head, csvRows(pickedLinks));
 
   const keys = view === 'group' ? groups.map(g => g.domain) : rows.map(x => x.id);
@@ -254,7 +290,7 @@ export default function BacklinksList({ b }) {
   const viewAll = (domain) => { setQ(domain); pickMode('flat'); };
 
   if (r.error && !d) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
-  const cols = view === 'group' ? 9 : 8;
+  const cols = 9;
   const checkbox = 'h-4 w-4 rounded border-slate-300 cursor-pointer';
 
   return (
@@ -294,12 +330,6 @@ export default function BacklinksList({ b }) {
           <span><b className="text-slate-900">{fmt(d.referral_domains)}</b> directory, bookmarking and submission platform{d.referral_domains === 1 ? ' is' : 's are'} not listed here: they are places your site is listed, so they count as <b>referring domains only</b>. <Link to="/backlinks/domains?ref=1" className="font-semibold text-indigo-700 hover:underline">See them in Referring Domains</Link></span>
         </div>)}
 
-      {live > 0 && tiles.domain_wide > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 ring-1 ring-indigo-100 px-3 py-1.5 text-12.5 text-slate-700">
-          <Info size={15} className="shrink-0 text-indigo-600" />
-          <span><b className="text-indigo-700">{(100 * tiles.domain_wide / live).toFixed(1)}% ({fmt(tiles.domain_wide)})</b> of your backlinks are domain-wide (a site links to you from {tiles.sitewide_pages}+ of its pages). These links add up to a few strong sites, so they are grouped by referring domain below.</span>
-          <Link to="/backlinks/attributes" className="ml-auto font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1">See link attributes <ExternalLink size={12} /></Link>
-        </div>)}
 
       <Tabs label="Backlinks" className="!mb-0" wrap value={tab} onChange={pickTab} tabs={Object.entries(TABS).map(([k, { label }]) => ({ id: k, label, count: counts[k] != null ? fmt(counts[k]) : undefined }))} />
 
@@ -334,11 +364,12 @@ export default function BacklinksList({ b }) {
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-100">
           <h3 className="text-16 font-semibold text-slate-900">{view === 'group' ? `Referring Domains (${d ? fmt(total) : '…'})` : `Backlinks (${d ? fmt(total) : '…'})`}</h3>
           {picked.size > 0
-            ? <span className="inline-flex items-center gap-3 text-13 text-slate-600"><b className="text-slate-900">{picked.size}</b> selected<button type="button" onClick={exportPicked} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Export selected</button><button type="button" onClick={() => setPicked(new Set())} className="text-slate-500 hover:underline cursor-pointer">Clear</button></span>
+            ? <span className="inline-flex items-center gap-3 text-13 text-slate-600"><b className="text-slate-900">{picked.size}</b> selected<button type="button" title="Open the Backlink Checker with the selected links: it reads each page and updates their status" onClick={() => goCheck(pickedLinks)} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"><RefreshIcon size={13} />Check status</button><button type="button" onClick={exportPicked} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Export selected</button><button type="button" onClick={() => setPicked(new Set())} className="text-slate-500 hover:underline cursor-pointer">Clear</button></span>
             : <label className="inline-flex items-center gap-2 text-13 text-slate-500">Show:<Select value={size} onChange={e => pager.setSize(Number(e.target.value))} className="h-8 text-13 min-w-[110px]" aria-label="Rows per page">{[10, 25, 50, 100].map(n => <option key={n} value={n}>{n} per page</option>)}</Select></label>}
         </div>
+        {checkNote && <div className={`flex items-start gap-2 border-b px-5 py-2.5 text-13 ${checkNote.tone === 'ok' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : checkNote.tone === 'warn' ? 'border-amber-100 bg-amber-50 text-amber-900' : checkNote.tone === 'bad' ? 'border-rose-100 bg-rose-50 text-rose-800' : 'border-indigo-100 bg-indigo-50 text-indigo-800'}`}>{checkNote.tone === 'info' && <SpinIcon size={15} className="mt-0.5 shrink-0 animate-spin" />}<span className="flex-1">{checkNote.text}{checkNote.un?.length > 0 && <span className="mt-1.5 flex flex-wrap items-center gap-2"><span className="font-semibold">I opened {checkNote.un.length === 1 ? 'it' : 'them'} myself:</span><button type="button" onClick={() => markUn('working')} className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-1 text-12.5 font-semibold text-white hover:bg-emerald-700">The link is there</button><button type="button" onClick={() => markUn('link_missing')} className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-12.5 font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">The link is gone</button></span>}</span>{checkNote.tone !== 'info' && <button type="button" aria-label="Dismiss" onClick={() => setCheckNote(null)} className="cursor-pointer"><X size={14} /></button>}</div>}
         <div className={`overflow-x-auto transition-opacity ${r.loading && d ? 'opacity-60' : ''}`}>
-          <table className={`w-full text-13 ${view === 'group' ? 'min-w-[1050px]' : 'min-w-[1100px]'}`}>
+          <table className={`w-full text-13 ${view === 'group' ? 'min-w-[1050px]' : 'min-w-[1200px]'}`}>
             <thead className="bg-slate-50 text-12 text-slate-600">
               {view === 'group' ? (
                 <tr>
@@ -363,6 +394,7 @@ export default function BacklinksList({ b }) {
                   <SortHead id="anchor" sort={sort} onSort={sortBy}>Anchor and Target URL</SortHead>
                   <SortHead id="first" sort={sort} onSort={sortBy} firstDesc>First Seen</SortHead>
                   <SortHead id="last" sort={sort} onSort={sortBy} firstDesc>Last Seen</SortHead>
+                  <th className="p-2 text-left font-semibold">Status</th>
                   <th className="p-2 text-right font-semibold pr-5">Actions</th>
                 </tr>
               )}
@@ -381,7 +413,7 @@ export default function BacklinksList({ b }) {
                       <td className="p-2 max-w-[280px]">
                         <span className="flex items-start gap-2 min-w-0">
                           <button type="button" onClick={() => toggleOpen(g.domain)} aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} the links from ${g.domain}`} className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded text-slate-500 hover:bg-slate-200 cursor-pointer">{isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
-                          <span className="min-w-0"><a href={`https://${g.domain}`} target="_blank" rel="noreferrer" title={g.domain} className="flex items-center gap-1 font-semibold text-indigo-700 hover:underline"><span className="truncate">{g.domain}</span><ExternalLink size={11} className="shrink-0 text-slate-400" /></a><span className="block truncate text-12 text-slate-500" title={g.category}>{g.category}</span></span>
+                          <span className="min-w-0"><a href={`https://${g.domain}`} target="_blank" rel="noreferrer" title={g.domain} className="flex items-center gap-1 font-semibold text-indigo-700 hover:underline"><span className="truncate">{g.domain}</span><ExternalLink size={11} className="shrink-0 text-slate-400" /></a>{g.links.some(l => l.is_new) && <span title="Links first found in the last 7 days" className="mt-0.5 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-11 font-bold uppercase tracking-wide text-emerald-700">{g.links.every(l => l.is_new) ? 'New' : `${g.links.filter(l => l.is_new).length} new`}</span>}<span className="block truncate text-12 text-slate-500" title={g.category}>{g.category}</span></span>
                         </span>
                       </td>
                       <td className="p-2 whitespace-nowrap"><ScopeBadge scope={g.scope} /></td>
@@ -393,6 +425,7 @@ export default function BacklinksList({ b }) {
                       <td className="p-2 whitespace-nowrap"><StatusBadge live={g.live} /></td>
                       <td className="p-2 pr-5">
                         <span className="relative inline-flex items-center gap-2 justify-end w-full">
+                          <button type="button" aria-label={`Check the links from ${g.domain} now`} title="Check these links now: reads the pages and updates the status" disabled={g.links.some(l => checking.has(l.source_url))} onClick={() => checkLinks(g.links)} className="text-slate-500 hover:text-indigo-700 disabled:opacity-60 cursor-pointer">{g.links.some(l => checking.has(l.source_url)) ? <SpinIcon size={16} className="animate-spin" /> : <RefreshIcon size={16} />}</button>
                           <a href={`https://${g.domain}`} target="_blank" rel="noreferrer" aria-label={`Open ${g.domain}`} title={`Open ${g.domain}`} className="text-slate-500 hover:text-indigo-700"><ExternalLink size={16} /></a>
                           <button type="button" aria-label="More actions" aria-haspopup="menu" aria-expanded={menu === g.domain} onClick={() => setMenu(menu === g.domain ? null : g.domain)} className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"><MoreVertical size={16} /></button>
                           {menu === g.domain && <RowMenu url={g.links[0].source_url} target={g.links[0].target_url} domain={g.domain} onClose={() => setMenu(null)} />}
@@ -408,11 +441,11 @@ export default function BacklinksList({ b }) {
                 const read = fx && fx !== 'loading' ? fx : null;
                 const attr = x.follow !== 'dofollow' ? (FOLLOW[x.follow] || FOLLOW.nofollow)[0] : null;
                 return (
-                  <tr key={x.id} className={`align-top hover:bg-slate-50 ${picked.has(x.id) ? 'bg-indigo-50/60' : ''}`}>
+                  <tr key={x.id} className={`align-top hover:bg-slate-50 ${picked.has(x.id) ? 'bg-indigo-50/60' : x.is_new ? 'bg-emerald-50/40' : ''}`}>
                     <td className="pl-5 pt-4"><input type="checkbox" checked={picked.has(x.id)} onChange={() => toggleOne(x.id)} aria-label={`Select the link from ${x.source_domain}`} className={checkbox} /></td>
                     <td className="p-2 pt-3.5 text-right font-semibold tabular-nums text-slate-900">{x.authority ?? <span className="font-normal text-slate-300">—</span>}</td>
                     <td className="p-2 max-w-[320px]">
-                      <div className="truncate font-semibold text-slate-900" title={x.source_title || x.source_domain}>{x.source_title || x.source_domain}</div>
+                      <div className="flex items-center gap-2"><span className="truncate font-semibold text-slate-900" title={x.source_title || x.source_domain}>{x.source_title || x.source_domain}</span>{x.is_new && <span title="First found in the last 7 days" className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-11 font-bold uppercase tracking-wide text-emerald-700">New</span>}</div>
                       <a href={x.source_url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-indigo-600 hover:underline" title={x.source_url}><span className="truncate">{short(x.source_url)}</span><ExternalLink size={12} className="shrink-0 text-slate-400" /></a>
                       <div className="mt-1 flex flex-wrap gap-1.5">
                         {x.category?.label && <Tag title="The kind of site this is">{x.category.label}</Tag>}
@@ -430,14 +463,18 @@ export default function BacklinksList({ b }) {
                         {read?.placement && read.placement !== 'Page' && <Tag title="Where on the page the link sits">{read.placement}</Tag>}
                         {x.scope === 'domain' && <Tag title="This site links to you from many of its pages">Sitewide</Tag>}
                         {attr && <Tag tone="amber">{attr}</Tag>}
-                        {!x.is_live && <Tag tone="red" title="What our last check of the page saw">Lost: {x.lost_reason || 'Link removed'}</Tag>}
-                        {x.is_live && x.status === 'BROKEN_TARGET' && <Tag tone="amber" title="The page of yours this link points to does not load">Broken page</Tag>}
                       </div>
                     </td>
                     <td className="p-2 pt-3.5 whitespace-nowrap text-slate-700">{date(x.first_seen)}</td>
                     <td className={`p-2 pt-3.5 whitespace-nowrap ${x.is_live ? 'text-slate-700' : 'font-medium text-red-600'}`}>{date(x.last_seen)}</td>
+                    <td className="p-2 pt-3">
+                      <StatusBadge x={x} />
+                      {!x.is_live && <div className="mt-1 max-w-[150px] text-12 leading-snug text-slate-500">{x.expired ? 'Post it again' : x.lost_reason || 'Link removed'}</div>}
+                      {x.is_live && x.status === 'BROKEN_TARGET' && <div className="mt-1 text-12 text-slate-500">Your page does not load</div>}
+                    </td>
                     <td className="p-2 pr-5 pt-3.5">
                       <span className="relative inline-flex items-center gap-2 justify-end w-full">
+                        <button type="button" aria-label="Check the status of this link now" title="Check this link now: reads the page and updates the status" disabled={checking.has(x.source_url)} onClick={() => checkLinks([x])} className="text-slate-500 hover:text-indigo-700 disabled:opacity-60 cursor-pointer">{checking.has(x.source_url) ? <SpinIcon size={16} className="animate-spin" /> : <RefreshIcon size={16} />}</button>
                         <a href={x.source_url} target="_blank" rel="noreferrer" aria-label="Open the linking page" title="Open the linking page" className="text-slate-500 hover:text-indigo-700"><ExternalLink size={16} /></a>
                         <button type="button" aria-label="More actions" aria-haspopup="menu" aria-expanded={menu === x.id} onClick={() => setMenu(menu === x.id ? null : x.id)} className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"><MoreVertical size={16} /></button>
                         {menu === x.id && <RowMenu url={x.source_url} target={x.target_url} domain={x.source_domain} onClose={() => setMenu(null)} />}

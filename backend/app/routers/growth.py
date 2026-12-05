@@ -1,4 +1,6 @@
 """Keywords, rank grids, GEO / AEO, backlinks and citations for a business."""
+import re
+from datetime import timedelta
 from statistics import mean
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
@@ -245,7 +247,23 @@ def geo_overview(b: Business = Depends(get_business), db: Session = Depends(get_
     latest = {}
     for g in db.scalars(select(GeoResult).where(GeoResult.business_id == b.id).order_by(GeoResult.created_at.desc()).limit(2000)):
         latest.setdefault((g.prompt_id, g.engine), row(g))
-    return {"share_of_voice": geo.share_of_voice(db, b), "prompts": prompts, "results": list(latest.values()), "engines": geo.engine_status()}
+    own = re.sub(r"^https?://(www\.)?", "", b.website or "").split("/")[0].lower()
+    weeks: dict = {}
+    for g in db.scalars(select(GeoResult).where(GeoResult.business_id == b.id).order_by(GeoResult.created_at).limit(5000)):
+        day = g.created_at.date()
+        w = weeks.setdefault(day - timedelta(days=day.weekday()), {"m": 0, "n": 0, "eng": {}, "cites": 0})
+        w["m"] += 1 if g.mentioned else 0
+        w["n"] += 1
+        pe = w["eng"].setdefault(g.engine, [0, 0])
+        pe[0] += 1 if g.mentioned else 0
+        pe[1] += 1
+        for u in g.cited_urls or []:
+            h = re.sub(r"^https?://(www\.)?", "", u).split("/")[0].lower()
+            if own and (h == own or h.endswith("." + own)):
+                w["cites"] += 1
+    history = [{"week": k.isoformat(), "share": round(v["m"] / v["n"] * 100), "checks": v["n"], "mentions": v["m"], "citations": v["cites"],
+                "per_engine": {e: round(x[0] / x[1] * 100) for e, x in v["eng"].items()}} for k, v in sorted(weeks.items())]
+    return {"share_of_voice": geo.share_of_voice(db, b), "prompts": prompts, "results": list(latest.values()), "engines": geo.engine_status(), "history": history}
 
 
 @router.post("/geo/prompts", status_code=201)

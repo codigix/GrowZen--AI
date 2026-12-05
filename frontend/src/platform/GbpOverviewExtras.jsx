@@ -127,7 +127,7 @@ export function MissingInfoCard({ b, d }) {
 
 // ---------- 4. share the profile
 
-export function ShareProfileCard({ b }) {
+export function ShareProfileCard({ b, compact = false }) {
   const link = useApi(`/businesses/${b.id}/review-link`);
   const url = link.data?.profile_url;
   const [qr, setQr] = useState('');
@@ -144,15 +144,15 @@ export function ShareProfileCard({ b }) {
     <div id="share-profile">
       <Card title="Share your profile" subtitle="One link and QR code that open this business on Google Maps and Search">
         {!url ? <p className="text-13 text-slate-500">{link.error ? link.error.message : 'Loading the link…'}</p> : (
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px] gap-5">
+          <div className={compact ? 'flex flex-col-reverse gap-4' : 'grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px] gap-5'}>
             <div className="space-y-3 min-w-0">
               <div className="flex items-stretch gap-2">
                 <input readOnly value={url} onFocus={e => e.target.select()} aria-label="Profile link" className="flex-1 min-w-0 h-9 px-3 text-12.5 font-mono rounded border border-slate-200 bg-slate-50" />
                 <Button icon={copied ? Check : Copy} onClick={() => copy(url)}>{copied ? 'Copied' : 'Copy'}</Button>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className="h-9 px-3.5 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><I size={15} />{l}</a>)}
-                <a href={url} target="_blank" rel="noreferrer" className="h-9 px-3.5 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><ExternalLink size={15} />Open on Google</a>
+              <div className={compact ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap gap-2'}>
+                {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><I size={15} />{l}</a>)}
+                <a href={url} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><ExternalLink size={15} />Open on Google</a>
               </div>
             </div>
             <div className="flex flex-col items-center gap-2">

@@ -3,6 +3,9 @@ import { Play, Plus, Check, Minus, Trash2, Info, Copy } from 'lucide-react';
 import { SeoShell, Card, Tabs, Stat, Badge, Button, inputCls, Meter, SourceTag, ErrorNote, SERIES, useToast, useAction, useDoubleConfirm, SkStats, SkTable, SkCard, useUrlTab } from './SeoUi';
 import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
+import GeoGuide from './GeoGuide';
+import { GeoDashboard, RecommendationsTab, useGeoFacts, useGeoFixes } from './GeoViews';
+import { VisibilityPage, PromptsPage, MentionsPage, CitationsPage, CompetitorsPage, ContentPage, EntityPage, AuditPage } from './GeoPages';
 
 /** The prompts and, for each AI engine, whether the business was named: sortable by prompt or by how it ranked in an engine, searchable and paged. */
 function PromptsTable({ prompts, engines, byPrompt, onDelete }) {
@@ -38,13 +41,15 @@ function PromptsTable({ prompts, engines, byPrompt, onDelete }) {
   );
 }
 
-function Geo({ b, tab }) {
+function Geo({ b, tab, setTab }) {
   const geo = useApi(`/businesses/${b.id}/geo`);
+  const fix = useGeoFixes(b);
   const [prompt, setPrompt] = useState('');
   const [waiting, setWaiting] = useState(null); // results count when a run started
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
   const d = geo.data;
+  const f = useGeoFacts(b, d || { results: [], prompts: [], history: [], engines: [], share_of_voice: { per_engine: {}, overall: 0, top_sources: [] } });
   const results = useMemo(() => d?.results || [], [d]);
   usePoll(() => geo.reload(true), waiting !== null, 4000);
   useEffect(() => { if (waiting !== null && results.length && results.some(r => r.created_at > waiting)) { setWaiting(null); toast('AI engines checked'); } }, [waiting, results, toast]);
@@ -78,43 +83,18 @@ function Geo({ b, tab }) {
         <Button variant="primary" icon={Play} busy={busy === 'run' || waiting !== null} onClick={runNow}>{waiting !== null ? 'Checking…' : 'Run now'}</Button>
       </div>
       <ErrorNote>{error}</ErrorNote>
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-4">
-        <Stat label="AI share of voice" value={sov.data_source ? `${sov.overall}%` : '—'} hint="of prompts name you" />
-        {engines.map(e => <Stat key={e} label={e} value={`${sov.per_engine[e] ?? 0}%`} hint="of prompts" />)}
-      </div>
+      {tab === 'overview' && <GeoDashboard b={b} d={d} f={f} fix={fix} go={setTab} />}
+      {tab === 'visibility' && <VisibilityPage d={d} f={f} />}
+      {tab === 'prompts' && <PromptsPage b={b} d={d} f={f} add={add} del={del} busy={busy} prompt={prompt} setPrompt={setPrompt} />}
+      {tab === 'mentions' && <MentionsPage d={d} f={f} />}
+      {tab === 'sources' && <CitationsPage b={b} d={d} f={f} />}
+      {tab === 'competitors' && <CompetitorsPage b={b} f={f} />}
+      {tab === 'content' && <ContentPage b={b} />}
+      {tab === 'entity' && <EntityPage b={b} f={f} />}
+      {tab === 'audit' && <AuditPage b={b} d={d} f={f} fix={fix} />}
+      {tab === 'recommendations' && <RecommendationsTab fix={fix} />}
 
-      {tab === 'overview' && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <Card title="Share of voice by engine" className="xl:col-span-2">
-            {engines.length === 0 ? <div className="py-8 text-center text-13 text-gray-500">Not run yet. Click “Run now”.</div> : (
-              <div className="space-y-3">{engines.map((e, i) => <div key={e}><div className="flex justify-between text-12 mb-1"><span className="text-gray-700">{e}</span><span className="tabular-nums text-gray-600">{sov.per_engine[e] ?? 0}%</span></div><Meter value={sov.per_engine[e] ?? 0} color={SERIES[i % 5]} height={8} /></div>)}</div>
-            )}
-          </Card>
-          <Card title="Competitors named in answers" subtitle="How many answers mention each">
-            {competitors.length === 0 ? <div className="text-13 text-gray-500">None detected yet.</div> : <div className="space-y-1.5">{competitors.map(([n, c]) => <div key={n} className="flex justify-between text-13"><span className="text-gray-800 truncate">{n}</span><span className="tabular-nums text-gray-500">{c}</span></div>)}</div>}
-          </Card>
-        </div>
-      )}
-
-      {tab === 'prompts' && (
-        <Card title={`Prompts (${d.prompts.length})`} subtitle="Questions real customers ask. Aim for 30–100. Defaults are created on the first run.">
-          <div className="flex gap-2 mb-3">
-            <input className={inputCls} placeholder={`e.g. best ${(b.primaryCategory || 'business').toLowerCase()} near ${b.area || 'me'}`} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => e.key === 'Enter' && prompt.trim().length > 2 && add()} />
-            <Button icon={Plus} busy={busy === 'add'} disabled={prompt.trim().length < 3} onClick={add}>Add</Button>
-          </div>
-          <PromptsTable prompts={d.prompts} engines={engines} byPrompt={byPrompt} onDelete={del} />
-          <p className="text-11 text-gray-500 mt-2">✓ #n = named at position n in that engine's answer; — = not named. Hover a cell to read the answer.</p>
-        </Card>
-      )}
-
-      {tab === 'sources' && (
-        <Card title="Sources the engines cite" subtitle="Get listed or mentioned on these: they become outreach targets">
-          {sov.top_sources.length === 0 ? <div className="py-8 text-center text-13 text-gray-500">No cited sources yet (engines with web search, like Perplexity, cite most).</div> : (
-            <div className="divide-y divide-gray-100">{sov.top_sources.map(s => <div key={s.host} className="flex justify-between py-2 text-13"><span className=" text-12 text-gray-800">{s.host}</span><Badge tone="gray">{s.citations} citation{s.citations === 1 ? '' : 's'}</Badge></div>)}</div>
-          )}
-          {results[0] && <p className="text-11 text-gray-500 mt-3">Latest run {fmtDateTime(results.map(r => r.created_at).sort().pop())}</p>}
-        </Card>
-      )}
+      {!['files', 'recommendations'].includes(tab) && <div className="mt-4"><GeoGuide tab={tab} b={b} d={d} f={f} /></div>}
 
       {tab === 'files' && (
         <Card title="llms.txt" subtitle="Optional summary file for AI crawlers, built from the profile (cheap; adoption unproven)" action={<Button size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(llms).then(() => toast('Copied'))}>Copy</Button>}>
@@ -128,13 +108,13 @@ function Geo({ b, tab }) {
 }
 
 export default function GeoTrackerPage() {
-  const [tab, setTab] = useUrlTab('overview', ['overview', 'prompts', 'sources', 'files']);
+  const [tab, setTab] = useUrlTab('overview', ['overview', 'visibility', 'prompts', 'mentions', 'sources', 'competitors', 'content', 'entity', 'audit', 'recommendations', 'files']);
   return (
-    <SeoShell title="GEO / AEO tracker" subtitle="How often AI engines name the business when customers ask">
+    <SeoShell title="GEO Dashboard" subtitle="Generative Engine Optimization: track your brand visibility, mentions and citations across AI platforms">
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'prompts', label: 'Prompts' }, { id: 'sources', label: 'Cited sources' }, { id: 'files', label: 'llms.txt' }]} />
-          <Geo key={b.id} b={b} tab={tab} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'visibility', label: 'AI visibility' }, { id: 'prompts', label: 'Prompt tracking' }, { id: 'mentions', label: 'Brand mentions' }, { id: 'sources', label: 'AI citations' }, { id: 'competitors', label: 'Competitors' }, { id: 'content', label: 'AI content' }, { id: 'entity', label: 'Entities' }, { id: 'audit', label: 'GEO audit' }, { id: 'recommendations', label: 'Recommendations' }, { id: 'files', label: 'llms.txt' }]} />
+          <Geo key={b.id} b={b} tab={tab} setTab={setTab} />
         </>
       )}
     </SeoShell>

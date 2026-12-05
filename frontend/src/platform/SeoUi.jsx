@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import Tip from './Tip';
 import ReportFilterBar from './ReportFilterBar';
+import GlobalSearch from './GlobalSearch';
 import { StepBar } from './JourneyBar';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -344,11 +345,10 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
   return (
     <div className="min-h-screen text-slate-700 bg-body">
       {/* Topbar (Ubold: dark bar, light icons) */}
-      <header className="bg-topbar sticky top-0 z-30 h-[70px]">
+      <header className="bg-topbar sticky top-0 z-30 h-[70px] border-b border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
         <div className="h-full px-6 flex items-center justify-between gap-4">
-          <div className="min-w-0" />
+          <GlobalSearch />
           <div className="flex items-center gap-2.5">
-            <ReportFilterBar business={business} />
             <NotificationBell />
             {actions}
             {!hideSwitcher && business && list?.length > 0 && (
@@ -366,7 +366,10 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
             {!hideTitle && <PageHeading title={title} business={business} here={here} />}
             {subtitle && !hideTitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
           </div>
-          {step && business && !error && <StepBar bid={business.id} step={step} />}
+          <div className="flex flex-wrap items-center gap-2">
+            {step && business && !error && <StepBar bid={business.id} step={step} />}
+            {business && !error && <ReportFilterBar business={business} />}
+          </div>
         </div>
         {/* the keyword process, on the Keywords pages only */}
         {business && !error && pathname.startsWith('/keyword-management') && <KeywordSteps b={business} />}
