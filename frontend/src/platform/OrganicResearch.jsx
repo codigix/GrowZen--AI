@@ -1,9 +1,9 @@
 import { useCrumb } from './crumbs';
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import {
-  ArrowUp, ArrowDown, ExternalLink, Search, Inbox, Info, Bot, FileText, BookOpen, HelpCircle, MapPin, Video, Image as ImageIcon, Newspaper, ShoppingCart, Sparkles, AlertTriangle, Quote, MessageSquare, PlayCircle, ShoppingBag, List as ListIcon, Link2, Star, PanelTop
+  ArrowUp, ArrowDown, ExternalLink, Search, Inbox, Info, Bot, FileText, BookOpen, HelpCircle, MapPin, Video, Image as ImageIcon, Newspaper, ShoppingCart, Sparkles, Quote, MessageSquare, PlayCircle, ShoppingBag, List as ListIcon, Link2, Star, PanelTop
 } from 'lucide-react';
 import SearchPerfNav from './SearchPerfNav';
 import { SeoShell, Card, Badge, Button, ErrorNote, Tabs, useUrlTab, useModulePath, SkTable, SkCard } from './SeoUi';
@@ -553,17 +553,15 @@ function Page({ b }) {
     api(`/businesses/${b.id}/seo/domain-intel?refresh=true${market ? `&country=${market}` : ''}`).then(() => intel.reload(true)).catch(e => setErr(e.message)).finally(() => setRefreshing(false));
   };
   const d = intel.data;
-  const mockNote = research.data?.mock && !d?.mock;
   return (
     <div className="space-y-4">
       <div className="ai-glass-card rounded px-5 py-3.5 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-16 font-semibold text-slate-900 truncate flex items-center gap-2 flex-wrap">{d?.domain || b.name}{d && <Badge tone={d.internal ? 'violet' : 'gray'}>{d.internal ? 'Internal' : 'Client'}</Badge>}{research.data?.mock && <Badge tone="amber"><AlertTriangle size={11} />Sample rank checks</Badge>}</div>
+          <div className="text-16 font-semibold text-slate-900 truncate flex items-center gap-2 flex-wrap">{d?.domain || b.name}{d && <Badge tone={d.internal ? 'violet' : 'gray'}>{d.internal ? 'Internal' : 'Client'}</Badge>}</div>
           <div className="text-12 text-slate-500">{b.name}{d ? ` · ${d.country_name}` : ''}</div>
         </div>
       </div>
       <IntelBar intel={d} loading={intel.loading} market={market} setMarket={setMarket} onRefresh={refresh} refreshing={refreshing} />
-      {mockNote && <p className="text-12 text-amber-700">Position changes and SERP features are sample rank checks (RANK_LANDSCAPE_MOCK); the domain figures above are not.</p>}
       <ErrorNote>{err || (intel.error && intel.error.message)}</ErrorNote>
       <Tabs value={tab} onChange={setTab} tabs={TABS.map(([id, label]) => ({ id, label }))} />
       {tab === 'overview' && <Overview intel={d} research={research.data} ai={domain.data?.ai} days={days} setDays={setDays} go={setTab} />}

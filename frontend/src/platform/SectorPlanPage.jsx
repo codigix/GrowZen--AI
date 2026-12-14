@@ -13,7 +13,7 @@ import SectorHero from './SectorHero';
  */
 const SECTORS = {
   seo: ['SEO', 'area', 'seo', false], gmb: ['GMB', 'area', 'gmb', false],
-  sxo: ['Search Experience (SXO)', 'measure', null, false], aeo: ['Answer Engine (AEO)', 'area', null, false], geo: ['Generative Engine (GEO)', 'area', null, false], blogs: ['Blogs', 'measure', null, false], traffic: ['Traffic & Market', 'measure', null, false], aipr: ['AI PR', 'measure', null, false],
+  sxo: ['Search Experience (SXO)', 'measure', null, false], ai: ['AI Search', 'area', null, false], blogs: ['Blogs', 'measure', null, false], traffic: ['Traffic & Market', 'measure', null, false], aipr: ['AI PR', 'measure', null, false],
   chatgpt: ['ChatGPT', 'measure', 'chatgpt', false], ads: ['Advertising', 'measure', null, false], social: ['Social', 'measure', null, false],
 };
 
@@ -36,6 +36,7 @@ function Plan({ b, sector, name, kind, fixArea, audit }) {
 
 export default function SectorPlanPage() {
   const { sector } = useParams();
+  if (sector === 'aeo' || sector === 'geo') return <Navigate to="/plan/ai" replace />; // AEO and GEO share one AI Search plan
   const cfg = SECTORS[sector];
   if (!cfg) return <Navigate to="/growth" replace />;
   const [name, kind, fixArea, audit] = cfg;

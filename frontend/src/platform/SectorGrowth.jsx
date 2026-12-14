@@ -39,7 +39,7 @@ export default function SectorGrowth({ b, area, name }) {
         <span className="inline-flex items-center gap-1 text-12.5 text-slate-500"><Target size={13} aria-hidden="true" />{open} task{open === 1 ? '' : 's'} to do{total ? ` · ${met} of ${total} targets met` : ' · no targets set yet'}</span>
         <span className="ml-auto flex items-center gap-3">
           <button type="button" onClick={refresh} disabled={busy} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 text-12.5 font-semibold text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:opacity-60"><RefreshCw size={12} className={busy ? 'animate-spin' : ''} aria-hidden="true" />{busy ? 'Measuring…' : 'Refresh plan'}</button>
-          <Link to="/growth" className="text-12.5 font-semibold text-indigo-700 hover:underline">Whole project plan</Link>
+          <Link to={`/growth?project=${b.id}`} className="text-12.5 font-semibold text-indigo-700 hover:underline">Whole project plan</Link>
         </span>
       </div>
       <ErrorNote>{error}</ErrorNote>

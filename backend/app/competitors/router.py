@@ -48,13 +48,17 @@ def _upsert(db: Session, business_id: int, found: list[dict]) -> list[Competitor
             c = Competitor(business_id=business_id, website=website, source="google_places", selected=False)  # found, not yet chosen
             db.add(c)
             existing[_host(website)] = c
-        c.name = item.get("name") or c.name or website
+        c.name = hygiene.clean_name(item.get("name")) or c.name or website
         c.address = item.get("address") or c.address
         c.phone = item.get("phone") or c.phone
         c.rating = item.get("rating") if isinstance(item.get("rating"), (int, float)) else c.rating
         c.reviews = item.get("reviews") or c.reviews
         c.maps_link = item.get("maps_link") or c.maps_link
+        if item.get("best_rank"):  # where Google listed it in the last find: replaced each find, since the ranking moves
+            c.maps_rank, c.found_for, c.found_by = item["best_rank"], item.get("appearances") or 1, item.get("found_by_all") or None
         _add_source(c, "google_places")
+        if item.get("lat") is not None and item.get("lng") is not None:
+            c.lat, c.lng = float(item["lat"]), float(item["lng"])  # the point Google gave: exact, so the distance is not guessed from the address
         if item.get("place_id") and not c.place_id:
             c.place_id = item["place_id"]
         saved.append(c)
@@ -100,9 +104,12 @@ def find(body: CompetitorRegisterIn, db: Session = Depends(get_db), user: User =
     out = {"business_type": body.business_type, "location": body.location, "count": len(results), "competitors": results, "requests": requests,
            "queries": [body.business_type.strip(), *[x.strip() for x in body.services if x.strip()][:3]]}
     if body.business_id is not None:
-        saved = _upsert(db, body.business_id, results)
-        out["registered"] = rows(saved)
-        out["crawler"] = _send_to_crawler(owner, results)
+        # Nothing found is saved. Only the competitors the person chooses are saved (POST /competitors/manual or /maps when one is ticked), so the list holds
+        # what they follow, not everything Google showed. The summary says how many of the found ones are already in the list.
+        saved = {c.place_id: c for c in db.scalars(select(Competitor).where(Competitor.business_id == body.business_id)) if c.place_id}
+        hosts = {_host(c.website) for c in db.scalars(select(Competitor).where(Competitor.business_id == body.business_id)) if c.website}
+        known = [r for r in results if (r.get("place_id") in saved) or (_host(r.get("website")) in hosts and _host(r.get("website")))]
+        out["summary"] = {"found": len(results), "added": [], "added_count": 0, "already": len(known), "new": len(results) - len(known), "saved": False}
     return out
 
 
@@ -129,26 +136,59 @@ def discover(b: Business | None, body: CompetitorRegisterIn) -> tuple[list[dict]
     if body.radius_km and b is not None:
         from . import intel_router  # noqa: PLC0415
         centre = intel_router._centre(b, place) or ((b.lat, b.lng) if getattr(b, "lat", None) is not None and getattr(b, "lng", None) is not None else None)
-    results: list[dict] = []
-    seen: set[str] = set()
     own = body.own_firm_name.strip().lower()
-    n = 0
+    own_host = _host(b.website) if b is not None else ""
+    own_place = (getattr(b, "place_id", None) or "") if b is not None else ""
+    merged: dict[str, dict] = {}
+    stats: dict[str, int] = {}  # Google requests made, pages included: each is billed
     for q in queries:
-        n += 1
         if centre:
+            text = q if not place or place.lower() in q.lower() else f"{q} in {place}"  # the same words a person types into Google Maps: "service in place"
             items = [{"name": x["title"], "rating": x.get("rating") or "", "reviews": x.get("ratingCount") or 0, "address": x.get("address", ""), "phone": x.get("phoneNumber", ""),
-                      "website": x.get("website", ""), "maps_link": x.get("maps_link", ""), "place_id": x.get("cid", ""), "category": x.get("category", ""), "distance_m": x.get("distance_m")}
-                     for x in service.places_search(q, region=region, lat=centre[0], lng=centre[1], radius_m=body.radius_km * 1000, language=lang, restrict=True)]
+                      "website": x.get("website", ""), "maps_link": x.get("maps_link", ""), "place_id": x.get("cid", ""), "category": x.get("category", ""), "distance_m": x.get("distance_m"), "lat": x.get("lat"), "lng": x.get("lng"),
+                      "rank": x.get("rank") or x.get("position")}
+                     for x in service.maps_search(text, region=region, lat=centre[0], lng=centre[1], radius_m=body.radius_km * 1000, language=lang, restrict=True, want=body.top_n + 2, stats=stats)]
         else:
-            items = service.find_competitors(q, place, body.own_firm_name.strip(), body.top_n, region=region, language=lang)
-        for it in items:
+            items = service.find_competitors(q, place, body.own_firm_name.strip(), body.top_n, region=region, language=lang, stats=stats)
+        for pos, it in enumerate(items, start=1):
+            if (own and own in it["name"].lower()) or (own_host and _host(it.get("website")) == own_host) or (own_place and it.get("place_id") == own_place):
+                continue  # the business itself is never its own competitor (by name, website or Google place)
             key = it.get("place_id") or f"{it['name']}|{it.get('address', '')}".lower()
-            if key in seen or (own and own in it["name"].lower()):
-                continue
-            seen.add(key)
-            it["found_by"] = q
-            results.append(it)
-    return results[: body.top_n], n
+            rank = it.get("rank") or pos
+            m = merged.get(key)
+            if m is None:
+                m = merged[key] = {**it, "found_by": q, "found_by_all": [], "ranks": {}}
+            m["found_by_all"].append(q)
+            m["ranks"][q] = rank
+    # The businesses Google shows for the most of your searches come first (they are present for the business type and for its services), then the best Google position.
+    # Each search used to be cut at top_n before the next one was read, so a long first search pushed every service out: now all are merged before the cut.
+    for m in merged.values():
+        m["appearances"] = len(m["found_by_all"])
+        m["best_rank"] = min(m["ranks"].values())
+    results = sorted(merged.values(), key=lambda m: (-m["appearances"], m["best_rank"], -(m.get("reviews") or 0)))
+    return results[: body.top_n], stats.get("requests", 0)
+
+
+def _apply_found(c: Competitor, f: dict | None) -> None:
+    """Keep, on a competitor that was just chosen, what the Google Maps search showed about it (nothing is saved until it is chosen)."""
+    if not f:
+        return
+    c.address = c.address or (str(f.get("address"))[:500] if f.get("address") else None)
+    c.phone = c.phone or (str(f.get("phone"))[:40] if f.get("phone") else None)
+    if c.rating is None and isinstance(f.get("rating"), (int, float)):
+        c.rating = float(f["rating"])
+    if c.reviews is None and isinstance(f.get("reviews"), int):
+        c.reviews = f["reviews"]
+    c.maps_link = c.maps_link or (str(f.get("maps_link"))[:500] if f.get("maps_link") else None)
+    c.place_id = c.place_id or (str(f.get("place_id"))[:200] if f.get("place_id") else None)
+    if isinstance(f.get("lat"), (int, float)) and isinstance(f.get("lng"), (int, float)):
+        c.lat, c.lng = float(f["lat"]), float(f["lng"])
+    if isinstance(f.get("maps_rank"), int):
+        c.maps_rank = f["maps_rank"]
+        c.found_for = f.get("found_for") if isinstance(f.get("found_for"), int) else 1
+        c.found_by = [str(x)[:160] for x in (f.get("found_by") or [])][:6] or None
+    if "google_places" not in (c.discovery or []):
+        c.discovery = [*(c.discovery or []), "google_places"]
 
 
 def _host(url: str | None) -> str:
@@ -178,9 +218,11 @@ def add_manual(body: CompetitorManualIn, db: Session = Depends(get_db), user: Us
             if c.selected is False:  # typed in by hand: that is a choice
                 c.selected = True
             _add_source(c, "manual")
+            _apply_found(c, body.found)
             db.commit()
             return row(c)
     c = Competitor(business_id=b.id, website=website, name=body.name.strip() or host, source="manual", selected=True, domain=host, discovery=["manual"])
+    _apply_found(c, body.found)
     db.add(c)
     db.commit()
     db.refresh(c)
@@ -199,6 +241,7 @@ class MapsCompetitorIn(BaseModel):
     reviews: int | None = None
     maps_link: str | None = None
     website: str | None = None
+    found: dict | None = None
 
 
 @router.post("/maps", status_code=201)
@@ -209,11 +252,13 @@ def add_from_maps(body: MapsCompetitorIn, db: Session = Depends(get_db), user: U
         if (body.cid and c.place_id == body.cid) or (body.website and c.website and _host(c.website) == _host(body.website)) or (not c.website and not c.place_id and c.name == body.name):
             c.place_id = c.place_id or body.cid
             _add_source(c, "google_places")
+            _apply_found(c, body.found)
             db.commit()
             return row(c, {"listing"})
     c = Competitor(business_id=b.id, website=(body.website or None), place_id=body.cid, name=body.name.strip()[:255] or "Competitor", address=body.address, phone=body.phone, rating=body.rating,
                    reviews=body.reviews, maps_link=body.maps_link, source="google_places", selected=True,
                    domain=_host(body.website) or None, discovery=["google_places"])
+    _apply_found(c, body.found)
     db.add(c)
     db.commit()
     db.refresh(c)
@@ -403,6 +448,7 @@ def list_for_business(business_id: int, db: Session = Depends(get_db), user: Use
     out = []
     for c in db.scalars(q):
         r = row(c, {"listing"})
+        r["name"] = hygiene.clean_name(c.name) or c.name  # saved names that carry a business's keywords are shown as the business name only
         r["listing_done"] = bool(c.listing)
         r["listing_score"] = (c.listing or {}).get("score")
         out.append(r)

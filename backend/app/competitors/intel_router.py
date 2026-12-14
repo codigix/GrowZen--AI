@@ -53,6 +53,7 @@ MAX_SAVED_PER_RUN = 25  # most new competitors one research run may add to the b
 def save_found(db: Session, b: Any, result: dict) -> int:
     """Save every competitor a finished research run found (Maps and Google results) as one of the business's competitors. They are then tracked for
     backlinks and sent to our backlink crawler, so the saved list, this page and the crawler are the same list. Never raises. Returns how many were new."""
+    return 0  # a research run no longer saves what it found: the results are shown on the page, and only a competitor the person chooses is saved
     from ..models import Competitor
     from . import hygiene
     try:
@@ -81,6 +82,20 @@ def save_found(db: Session, b: Any, result: dict) -> int:
         return 0
 
 
+def _is_own_place(b: Business, low: str, code: str) -> bool:
+    """Whether the chosen place is the business's own area or city (and nothing more specific). "Wakad, Pimpri-Chinchwad" is a different place from a business whose city is
+    Pimpri-Chinchwad: it is looked up on the map, so the search and the distances are around Wakad, not around the business's pin."""
+    from ..services import countries  # noqa: PLC0415
+    skip = {countries.name(code).lower(), code.lower(), "india" if code.upper() == "IN" else ""}
+    toks = [x.strip() for x in low.split(",") if x.strip() and x.strip() not in skip]
+    city, area = (b.city or "").lower().strip(), ((b.area or "").split(",")[0]).lower().strip()
+    if not toks:
+        return True
+    if len(toks) == 1:
+        return toks[0] in {x for x in (city, area) if x}
+    return bool(area) and toks[0] == area and (not city or toks[1] == city)
+
+
 def _centre(b: Business, location: str | None) -> tuple[float, float] | None:
     """The map point of the chosen place, so competitors are found around it. The business's own area keeps the business's own pin; any other place is looked up on the map."""
     if not location:
@@ -90,9 +105,8 @@ def _centre(b: Business, location: str | None) -> tuple[float, float] | None:
     code = market.serp_country(b)
     if low in {countries.name(code).lower(), code.lower(), "india" if code.upper() == "IN" else ""}:
         return None  # a whole country has no centre that means anything: the business's own pin is used
-    own = [x.lower() for x in (b.city, (b.area or "").split(",")[0]) if x]
-    if any(x and x in low for x in own) and getattr(b, "lat", None) is not None:
-        return None
+    if _is_own_place(b, low, code) and getattr(b, "lat", None) is not None:
+        return None  # the business's own area: its own pin
     try:
         from ..services import keyword_locations, market  # noqa: PLC0415
         pin = keyword_locations.place_pin(location, market.serp_country(b))

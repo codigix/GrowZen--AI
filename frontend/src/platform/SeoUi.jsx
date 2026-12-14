@@ -7,11 +7,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import KeywordSteps from './KeywordSteps';
 import { TAB_BASES, HIDE_STRIP, LIST_BASES } from './tabPages';
-import {
-  ChevronDown, Check, X, Loader2, AlertTriangle, AlertCircle, CheckCircle2, Info, MapPin,
-  Plug, ServerCrash, Plus, Mail, Store, RefreshCw, Sparkles, Building2, ExternalLink, Cpu,
-  Bell, Calendar, ShieldAlert, LayoutDashboard, Hash, FileText, Users, Link2, BarChart3, Gauge, LineChart, Star, Image as ImageIcon, Settings, ListChecks, Globe, Layers, Search, Zap, FolderOpen
-} from 'lucide-react';
+import { Check, X, Loader2, AlertTriangle, AlertCircle, CheckCircle2, Info, MapPin, ServerCrash, Plus, Mail, Store, RefreshCw, Sparkles, Building2, ExternalLink, ShieldAlert, LayoutDashboard, Hash, FileText, Users, Link2, BarChart3, Gauge, LineChart, Star, Image as ImageIcon, Settings, ListChecks, Globe, Layers, Search, Zap, FolderOpen } from 'lucide-react';
 import { api, toUi, SEO_API, useApi } from './seoApi';
 import NotificationBell from '../components/NotificationBell';
 import Breadcrumbs from './Breadcrumbs';
@@ -304,7 +300,7 @@ const HEALTH_LOOK = {
   warn: ['text-amber-600', AlertTriangle],
   good: ['text-emerald-600', CheckCircle2],
 };
-const hostOf = (u) => { try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const hostOf = (u) => { if (!u) return ''; try { return new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const stamp = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
 
 /** The heading every page shares: the page name, then the active project's site (a link to open it), the health of this page's data, and when that data was last updated. */
@@ -329,11 +325,11 @@ const PageHeading = ({ title, business, here }) => {
   );
 };
 
-export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null, hideTitle = false }) => {
+export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null, hideTitle = false, portfolio = false }) => {
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
   const { pathname, search } = useLocation();
-  const sideHealth = useApi(business ? `/businesses/${business.id}/sidebar-health` : null).data?.items;
+  const sideHealth = useApi(business && !portfolio ? `/businesses/${business.id}/sidebar-health` : null).data?.items;
   const here = sideHealth?.[pathname + search] || sideHealth?.[pathname];
 
   let body;
@@ -351,7 +347,7 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
           <div className="flex items-center gap-2.5">
             <NotificationBell />
             {actions}
-            {!hideSwitcher && business && list?.length > 0 && (
+            {!hideSwitcher && !portfolio && business && list?.length > 0 && (
               <BusinessSwitcher business={business} onChange={setBusiness} list={list} />
             )}
           </div>
@@ -363,12 +359,12 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
         <div className="pt-3 pb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <Breadcrumbs title={title} />
-            {!hideTitle && <PageHeading title={title} business={business} here={here} />}
+            {!hideTitle && <PageHeading title={title} business={portfolio ? null : business} here={portfolio ? null : here} />}
             {subtitle && !hideTitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {step && business && !error && <StepBar bid={business.id} step={step} />}
-            {business && !error && <ReportFilterBar business={business} />}
+            {step && !portfolio && business && !error && <StepBar bid={business.id} step={step} />}
+            {business && !portfolio && !error && <ReportFilterBar business={business} />}
           </div>
         </div>
         {/* the keyword process, on the Keywords pages only */}
@@ -513,7 +509,7 @@ export const ScoreRing = ({ score, size = 112, label = 'Score', level }) => {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-        <span className="text-md font-extrabold text-slate-900 leading-none font-display">{score}</span>
+        <span className="text-md font-extrabold text-white text-slate-900 leading-none font-display">{score}</span>
         <span className="text-10  font-bold text-slate-500  mt-1 ">{label}</span>
       </div>
     </div>
@@ -570,9 +566,9 @@ export const useUrlTab = (fallback, valid) => {
  *  LinkTabs:  the same underline bar where each tab is a route: {to, label, count}, `active` is the id of the current one.
  *  All three: role tablist, arrow keys move between tabs, the active tab has aria-selected. */
 const TAB_ICONS = [[/overview|summary|dashboard|home|snapshot/i, LayoutDashboard], [/keyword|topic|idea|search term|query|queries/i, Hash], [/competitor|compare|rival/i, Users], [/backlink|link|citation|outreach/i, Link2], [/review|rating/i, Star], [/photo|media|image|video/i, ImageIcon],
-  [/speed|performance|lighthouse|vital/i, Gauge], [/analytic|traffic|visit|audience|acquisition|behaviou?r|source/i, LineChart], [/report|stat|rank|position|distribution|progress|result/i, BarChart3], [/issue|problem|error|warning|fix|risk|not available|missing|crawl/i, AlertCircle],
-  [/task|plan|week|month|todo|checklist|step/i, ListChecks], [/map|local|location|area|gbp|business/i, MapPin], [/ai|chat|assistant|magic|auto/i, Sparkles], [/setting|config|connect|account|source|integration/i, Settings], [/site|domain|web|country|region|global/i, Globe], [/file|page|content|blog|post|doc/i, FileText],
-  [/tag|group|categor|cluster|list/i, Layers], [/find|research|discover|explore|bulk/i, Search], [/live|pipeline|queue|inbox|activity/i, Zap], [/all|saved|folder|library/i, FolderOpen]];
+[/speed|performance|lighthouse|vital/i, Gauge], [/analytic|traffic|visit|audience|acquisition|behaviou?r|source/i, LineChart], [/report|stat|rank|position|distribution|progress|result/i, BarChart3], [/issue|problem|error|warning|fix|risk|not available|missing|crawl/i, AlertCircle],
+[/task|plan|week|month|todo|checklist|step/i, ListChecks], [/map|local|location|area|gbp|business/i, MapPin], [/ai|chat|assistant|magic|auto/i, Sparkles], [/setting|config|connect|account|source|integration/i, Settings], [/site|domain|web|country|region|global/i, Globe], [/file|page|content|blog|post|doc/i, FileText],
+[/tag|group|categor|cluster|list/i, Layers], [/find|research|discover|explore|bulk/i, Search], [/live|pipeline|queue|inbox|activity/i, Zap], [/all|saved|folder|library/i, FolderOpen]];
 const iconOf = (t) => t.icon === false ? null : t.icon || (TAB_ICONS.find(([re]) => re.test(String(t.label || t.id)))?.[1] ?? Layers);
 const asTab = (t) => (typeof t === 'string' ? { id: t, label: t } : Array.isArray(t) ? { id: t[0], label: t[1], count: t[2] } : t);
 function useArrowKeys(ids, value, pick) {
@@ -585,29 +581,46 @@ function useArrowKeys(ids, value, pick) {
     requestAnimationFrame(() => e.currentTarget.querySelector('[aria-selected="true"]')?.focus());
   };
 }
-const TONE_CHIP = { red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-800', green: 'bg-emerald-100 text-emerald-700', indigo: 'bg-indigo-100 text-indigo-700' };
+const TONE_CHIP = { red: 'bg-red-500 text-white', amber: 'bg-amber-100 text-amber-800', green: 'bg-emerald-100 text-emerald-700', indigo: 'bg-indigo-100 text-indigo-700' };
 const CountChip = ({ n, active, tone }) => (n == null || n === '' ? null : <span className={`rounded-full px-1.5 text-11 font-bold leading-4 tabular-nums ${TONE_CHIP[tone] || (active ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500')}`}>{n}</span>);
-const LINE_BTN = (on) => `group relative -mb-px inline-flex cursor-pointer items-center gap-2 whitespace-nowrap border-b-[3px] px-1 pb-3 pt-2 text-14 transition-colors ${on ? 'border-indigo-600 font-bold text-indigo-700' : 'border-transparent font-semibold text-slate-500 hover:border-slate-300 hover:text-slate-900'}`;
+// Folder tabs: the active tab is a white sheet that joins the content below, with a short accent bar under its label; the others sit on a grey strip.
+// A tab with something waiting carries a badge: `dot` (true = red, or a colour class like 'bg-emerald-500'), or a count with tone "red".
+const TAB_STRIP = 'rounded-t-xl border-b border-slate-200 bg-slate-100/80';
+const LINE_BTN = (on) => `group relative -mb-px inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-xl px-4 pb-2.5 pt-2.5 text-14 transition-colors after:absolute after:bottom-1 after:left-1/2 after:h-[3px] after:-translate-x-1/2 after:rounded-full after:transition-all ${on ? 'border border-b-white border-slate-200 bg-white font-bold text-slate-900 after:w-8 after:bg-indigo-600' : 'border border-transparent font-semibold text-slate-500 after:w-0 hover:bg-white/60 hover:text-slate-900'}`;
+const TabAlert = ({ t }) => (t.dot ? <span className={`absolute right-1 top-1 h-2.5 w-2.5 rounded-full ring-2 ring-slate-100 ${t.dot === true ? 'bg-red-500' : t.dot}`} aria-hidden="true" /> : null);
 const LineIcon = ({ t, on }) => { const I = iconOf(t); return I ? <I size={16} strokeWidth={on ? 2.4 : 2} className={on ? 'text-indigo-600' : 'text-slate-400 group-hover:text-slate-600'} aria-hidden="true" /> : null; };
 
-export const Tabs = ({ tabs, value, onChange, wrap = false, compact = false, label, className = '' }) => {
+// The white of the active tab continues into the content: give the tab's content as `children` and it sits in a panel attached to the tabs; without children a short white band
+// under the strip joins the tab to whatever follows (skipped when the caller puts the tabs inside its own box with `!mb-0`).
+export const Tabs = ({ tabs, value, onChange, wrap = false, compact = false, label, className = '', children }) => {
   const list = tabs.map(asTab);
   const onKey = useArrowKeys(list.map(t => t.id), value, (id) => onChange && onChange(id));
   if (onChange && onChange.locked) return null;
+  const own = /!mb-0|!border-b-0/.test(className);
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKey} className={`flex gap-x-7 gap-y-1 border-b border-slate-200 ${compact ? 'mb-2' : 'mb-5'} max-w-full ${wrap ? 'flex-wrap' : 'no-scrollbar overflow-x-auto'} ${className}`}>
-      {list.map(t => { const on = value === t.id; return (
-        <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)} className={LINE_BTN(on)}>
-          {t.dot && <span className={`h-2 w-2 shrink-0 rounded-full ${t.dot}`} aria-hidden="true" />}<LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} tone={t.tone} />
-        </button>); })}
-    </div>
+    <>
+      <div role="tablist" aria-label={label} onKeyDown={onKey} className={`flex gap-x-1 ${TAB_STRIP} max-w-full ${wrap ? 'flex-wrap' : 'no-scrollbar overflow-x-auto'} ${className}`}>
+        {list.map(t => {
+          const on = value === t.id; return (
+            <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)} className={LINE_BTN(on)}>
+              <TabAlert t={t} /><LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} tone={t.tone} />
+            </button>);
+        })}
+      </div>
+      {children != null
+        ? <div role="tabpanel" className={`rounded-b-xl border border-t-0 border-slate-200 bg-white p-4 ${compact ? 'mb-2' : 'mb-5'}`}>{children}</div>
+        : !own && <div aria-hidden="true" className={` bg-white ${compact ? '' : ''}`} />}
+    </>
   );
 };
 
 export const LinkTabs = ({ tabs, active, label, compact = false, className = '' }) => (
-  <nav aria-label={label} className={`no-scrollbar flex max-w-full gap-x-6 gap-y-1 overflow-x-auto border-b border-slate-200 ${compact ? 'mb-2' : 'mb-5'} ${className}`}>
-    {tabs.map(asTab).map(t => { const on = active === t.id; return <Link key={t.id} to={t.to} replace={t.replace} title={t.title} aria-current={on ? 'page' : undefined} className={LINE_BTN(on)}><LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} /></Link>; })}
-  </nav>
+  <>
+    <nav aria-label={label} className={`no-scrollbar flex max-w-full gap-x-1 overflow-x-auto ${TAB_STRIP} ${className}`}>
+      {tabs.map(asTab).map(t => { const on = active === t.id; return <Link key={t.id} to={t.to} replace={t.replace} title={t.title} aria-current={on ? 'page' : undefined} className={LINE_BTN(on)}><TabAlert t={t} /><LineIcon t={t} on={on} /><span>{t.label}</span><CountChip n={t.count} active={on} tone={t.tone} /></Link>; })}
+    </nav>
+    {/* <div aria-hidden="true" className={`h-3 rounded-b-xl border border-t-0 border-slate-200 bg-white ${compact ? 'mb-2' : 'mb-4'}`} /> */}
+  </>
 );
 
 export const Segmented = ({ options, value, onChange, size = 'md', label, full = false, className = '' }) => {
@@ -615,11 +628,13 @@ export const Segmented = ({ options, value, onChange, size = 'md', label, full =
   const onKey = useArrowKeys(list.map(t => t.id), value, (id) => onChange(id));
   return (
     <div role="tablist" aria-label={label} onKeyDown={onKey} className={`${full ? 'flex w-full' : 'inline-flex'} max-w-full gap-0.5 overflow-x-auto rounded-lg bg-slate-100 p-0.5 no-scrollbar ${className}`}>
-      {list.map(t => { const on = value === t.id; const Icon = t.icon; return (
-        <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)}
-          className={`${size === 'sm' ? 'h-7 px-2.5 text-12' : 'h-8 px-3 text-12.5'} ${full ? 'flex-1 justify-center' : ''} inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
-          {Icon && <Icon size={13} aria-hidden="true" />}{t.label}<CountChip n={t.count} active={on} tone={t.tone} />
-        </button>); })}
+      {list.map(t => {
+        const on = value === t.id; const Icon = t.icon; return (
+          <button key={t.id} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.title} disabled={t.disabled} onClick={() => onChange(t.id)}
+            className={`${size === 'sm' ? 'h-7 px-2.5 text-12' : 'h-8 px-3 text-12.5'} ${full ? 'flex-1 justify-center' : ''} inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+            {Icon && <Icon size={13} aria-hidden="true" />}{t.label}<CountChip n={t.count} active={on} tone={t.tone} />
+          </button>);
+      })}
     </div>
   );
 };
@@ -753,7 +768,7 @@ export const Legend = ({ items }) => (
 );
 
 /** Placeholder shown while data is being fetched. variant "page" = stat tiles + chart + rows; "rows" = a few table-like lines; "line" = one short line. */
-export function Skeleton({ variant = 'rows', rows = 4, className = '' }) {
+export function Skeleton({ variant = 'rows', rows = 4, className = 'bg-white' }) {
   const bar = 'rounded bg-slate-100 animate-pulse';
   return (
     <div className={className} role="status" aria-busy="true" aria-label="Loading">
@@ -781,112 +796,6 @@ export function Skeleton({ variant = 'rows', rows = 4, className = '' }) {
     </div>
   );
 }
-
-/* Layout-matched skeleton pieces: compose them to mirror the real stat tiles, cards, tables and lists they stand in for. */
-const SK = 'rounded bg-slate-100 animate-pulse';
-export const Sk = ({ w = 'w-full', h = 'h-3', className = '', delay = 0, style }) => <div className={`${SK} ${w} ${h} ${className}`} style={{ animationDelay: `${delay}ms`, ...style }} />;
-const pctW = (n, base = 85, step = 11) => `${Math.max(30, base - ((n * step) % 45))}%`;
-
-/** Row of stat tiles (icon circle + label + number), like Stat / Kpi. `labels` shows the real tile names; only the number is a skeleton. */
-export const SkStats = ({ n = 4, cols = 'grid-cols-2 lg:grid-cols-4', labels }) => (
-  <div className={`grid ${cols} gap-3`} role="status" aria-busy="true" aria-label="Loading">
-    {Array.from({ length: labels ? labels.length : n }, (_, i) => (
-      <div key={i} className="ai-glass-card rounded p-3.5 flex items-center gap-3 min-w-0">
-        <Sk w="w-10" h="h-10" className="!rounded-full shrink-0" delay={i * 80} />
-        <div className="flex-1 min-w-0 space-y-2">
-          {labels ? <div className="text-11.5 font-semibold text-slate-400 truncate">{labels[i]}</div> : <Sk w="w-2/3" h="h-2.5" delay={i * 80} />}
-          <Sk w="w-1/2" h="h-5" delay={i * 80} />
-        </div>
-      </div>
-    ))}
-  </div>
-);
-
-/** A table: header strip plus rows; `cols` can be widths like ['w-1/3','w-16'] to mirror a left text column and right-aligned numbers. */
-export const SkTable = ({ cols = 4, rows = 6, bare = false, headers }) => {
-  const widths = Array.isArray(cols) ? cols : ['w-3/4', ...Array.from({ length: (headers ? headers.length : cols) - 1 }, () => 'w-12')];
-  return (
-    <div className={bare ? '' : 'overflow-hidden'} role="status" aria-busy="true" aria-label="Loading">
-      <div className="flex items-center gap-4 px-5 py-2.5 bg-slate-50">{widths.map((w, i) => <div key={i} className={`flex-1 flex ${i ? 'justify-end' : ''}`}>{headers ? <span className="text-11.5 font-semibold text-slate-500 truncate">{headers[i]}</span> : <Sk w={w.startsWith('w-1/') || w.startsWith('w-3/') ? 'w-1/2' : w} h="h-2.5" />}</div>)}</div>
-      <div className="divide-y divide-slate-100">
-        {Array.from({ length: rows }, (_, r) => (
-          <div key={r} className="flex items-center gap-4 px-5 py-3" style={{ opacity: 1 - r * 0.07 }}>
-            {widths.map((w, i) => <div key={i} className={`flex-1 flex ${i ? 'justify-end' : ''}`}><Sk w={i ? w : ''} h="h-3" delay={r * 70} style={i ? undefined : { width: pctW(r + i) }} /></div>)}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-/** Chart area: bars (default) or an area/line sweep. */
-export const SkChart = ({ h = 'h-40', bars = 28 }) => (
-  <div className={`${h} flex items-end gap-1 px-1`} role="status" aria-busy="true" aria-label="Loading">
-    {Array.from({ length: bars }, (_, i) => <Sk key={i} w="flex-1" h="" className="!w-auto" style={{ height: `${25 + ((i * 37) % 65)}%` }} delay={i * 35} />)}
-  </div>
-);
-
-/** List rows with an optional avatar/thumbnail, two text lines and a trailing pill, like reviews, posts, accounts. */
-export const SkList = ({ rows = 4, avatar = true, trail = true, thumb = false, boxed = false }) => (
-  <div className={boxed ? 'space-y-2' : 'divide-y divide-slate-100'} role="status" aria-busy="true" aria-label="Loading">
-    {Array.from({ length: rows }, (_, i) => (
-      <div key={i} className={`flex items-center gap-3 ${boxed ? 'rounded ring-1 ring-inset ring-slate-200 px-3.5 py-2.5' : 'py-3'}`}>
-        {avatar && <Sk w={thumb ? 'w-14' : 'w-9'} h={thumb ? 'h-14' : 'h-9'} className={thumb ? '' : '!rounded-full'} delay={i * 80} />}
-        <div className="flex-1 space-y-2"><Sk h="h-3" delay={i * 80} style={{ width: pctW(i, 80) }} /><Sk h="h-2.5" delay={i * 80} style={{ width: pctW(i, 50, 7) }} /></div>
-        {trail && <Sk w="w-16" h="h-6" delay={i * 80} />}
-      </div>
-    ))}
-  </div>
-);
-
-/** Paragraph-like lines. */
-export const SkLines = ({ n = 3 }) => (
-  <div className="space-y-2" role="status" aria-busy="true" aria-label="Loading">
-    {Array.from({ length: n }, (_, i) => <Sk key={i} h="h-3" delay={i * 80} style={{ width: i === n - 1 ? '60%' : '100%' }} />)}
-  </div>
-);
-
-/** Score ring beside a few lines, like the health score and audit score cards. */
-export const SkScore = () => (
-  <div className="flex items-center gap-5" role="status" aria-busy="true" aria-label="Loading">
-    <Sk w="w-24" h="h-24" className="!rounded-full shrink-0" />
-    <div className="flex-1 space-y-2"><Sk w="w-1/2" h="h-4" /><Sk w="w-3/4" /><Sk w="w-2/3" /></div>
-  </div>
-);
-
-/** A card shell with its real heading (`title`, `subtitle` are static text, never fetched) and a skeleton body. */
-export const SkCard = ({ title, subtitle, action, className = '', pad = true, children }) => (
-  <section className={`ai-glass-card rounded ${className}`}>
-    {(title || action) && (
-      <header className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-slate-100">
-        <div className="min-w-0">
-          {title && <h2 className="text-15 font-semibold text-slate-900 tracking-tight">{title}</h2>}
-          {subtitle && <p className="text-12 text-slate-400 mt-0.5 font-normal">{subtitle}</p>}
-        </div>
-        {action}
-      </header>
-    )}
-    <div className={pad ? 'p-5' : ''}>{children}</div>
-  </section>
-);
-
-/** A page section heading (icon, title, subtitle), rendered for real while the section's data loads. */
-export const SkHead = ({ icon: Icon, title, subtitle }) => (
-  <div className="flex items-center gap-2.5 mb-3">
-    {Icon && <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-inset ring-slate-200 shadow-sm flex items-center justify-center text-indigo-600"><Icon size={16} /></span>}
-    <div><h2 className="text-15 font-semibold text-slate-900 leading-tight">{title}</h2>{subtitle && <p className="text-12 text-slate-500">{subtitle}</p>}</div>
-  </div>
-);
-
-/** A whole dashboard-style page: header bar, stat tiles, chart card and table card. Turn parts off to match the real page. */
-export const SkPage = ({ header = true, stats = 4, statLabels, statCols, chart = true, chartTitle, tableTitle, tableHeaders, table = 5, tableCols = 5 }) => (
-  <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading">
-    {header && <SkCard title={false}><div className="flex items-center gap-3"><Sk w="w-10" h="h-10" className="!rounded-full shrink-0" /><div className="flex-1 space-y-2"><Sk w="w-48" h="h-4" /><Sk w="w-32" h="h-2.5" /></div><Sk w="w-28" h="h-9" /></div></SkCard>}
-    {(statLabels || stats > 0) && <SkStats n={stats} labels={statLabels} cols={(statLabels?.length ?? stats) === 3 ? 'grid-cols-1 sm:grid-cols-3' : (statLabels?.length ?? stats) === 5 ? 'grid-cols-2 lg:grid-cols-5' : 'grid-cols-2 lg:grid-cols-4'} />}
-    {chart && <SkCard title={chartTitle}><SkChart /></SkCard>}
-    {table > 0 && <SkCard title={tableTitle}><SkTable cols={tableHeaders ? tableHeaders.length : tableCols} rows={table} headers={tableHeaders} bare /></SkCard>}
-  </div>
-);
 
 export const Empty = ({ children }) => (
   <div className="py-16 text-center text-13 text-slate-500 font-medium flex flex-col items-center justify-center gap-2">
@@ -955,3 +864,14 @@ export const useToast = () => {
   ) : null;
   return [show, node];
 };
+
+// Skeleton placeholders are retired: the screen loader (pageLoader.js) covers the page while its data loads.
+export const Sk = () => null;
+export const SkStats = () => null;
+export const SkTable = () => null;
+export const SkChart = () => null;
+export const SkList = () => null;
+export const SkLines = () => null;
+export const SkScore = () => null;
+export const SkCard = () => null;
+export const SkPage = () => null;

@@ -2,14 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Flag, { Country } from './CountryFlag';
 import Tiles from './BacklinkTiles';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Download, Printer, ArrowDown, ArrowRight, ArrowUp, BarChart3, ChevronDown, ExternalLink, Globe, Link2, ShieldCheck, TrendingUp, Info, Loader2, Maximize2, Minus, Plus, Search, X } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, Legend, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, RadarChart, PolarGrid, PolarAngleAxis, Radar, PieChart, Pie, Cell } from 'recharts';
+import { AlertTriangle, Download, Printer, ArrowDown, ArrowRight, ArrowUp, ChevronDown, ExternalLink, ShieldCheck, Info, Loader2, Maximize2, Minus, Plus, Search } from 'lucide-react';
+import { ResponsiveContainer, LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, RadarChart, PolarGrid, PolarAngleAxis, Radar, PieChart, Pie, Cell } from 'recharts';
 import { Card, Badge, Button, ErrorNote, Modal, SkList, Segmented } from './SeoUi';
 import StatTip from './StatTip';
 import Tip from './Tip';
 import { api, useApi, fmt } from './seoApi';
 import { downloadCsv, usePager, Pager, useSorted, SortTh } from './DataTable';
 import Select from '../components/Select';
+import { useBacklinkOverview } from './projectData';
 
 const kfmt = (n) => (n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : Number(n).toLocaleString('en-US'));
 const MONTH = (m) => { const [y, mo] = m.split('-'); return new Date(Number(y), Number(mo) - 1, 1).toLocaleString('en', { month: 'short', year: 'numeric' }); };
@@ -176,23 +177,6 @@ function Ranged({ rng, children }) {
 
 const countryName = (cc) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch { return cc; } };
 
-/** Organic traffic: the Google clicks of the last 28 days, with the country split behind a dropdown (Search Console). */
-function OrganicKpi({ t, traffic, tip }) {
-  const [open, setOpen] = useState(false);
-  const o = traffic?.organic;
-  const clicks = o?.clicks ?? t.organic_clicks_28d;
-  const list = o?.countries || [];
-  return (
-    <KpiShell icon={TrendingUp} tint="emerald" label="Organic traffic" to="/organic-rankings" hint="Clicks from Google Search to the website in the last 28 days (Search Console)" tip={tip}>
-      <button type="button" disabled={!list.length} onClick={() => setOpen(v => !v)} aria-expanded={open} className={`flex items-baseline gap-1 text-24 font-bold tabular-nums leading-tight ${clicks != null ? 'text-slate-900' : 'text-slate-400'} ${list.length ? 'cursor-pointer' : 'cursor-default'}`}>
-        {clicks != null ? fmt(clicks) : 'n/a'}{list.length > 0 && <ChevronDown size={16} className="text-slate-500" />}{clicks != null && <span className="ml-1"><Change v={o?.change ?? null} none="Needs 28 earlier days of Search Console data" /></span>}</button>
-      <div className="text-11.5 text-slate-500 truncate">{clicks != null ? 'Google clicks, 28 days' : 'connect Search Console'}</div>
-      {open && list.length > 0 && <div className="absolute z-20 left-3 top-full mt-1 w-60 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 py-1">
-        {list.map(c => <div key={c.country} className="flex items-center justify-between px-3 py-1.5 text-13"><span className="text-slate-800"><Country code={c.country} name={countryName(c.country)} /></span><span className="tabular-nums text-slate-600">{fmt(c.clicks)}</span></div>)}</div>}
-    </KpiShell>
-  );
-}
-
 function ScoreRing({ score }) {
   const r = 26, c = 2 * Math.PI * r, v = Math.max(0, Math.min(100, score ?? 0));
   return (
@@ -336,7 +320,7 @@ function CompareView({ b, domains }) {
     return <div className="flex h-7 rounded overflow-hidden bg-slate-100" title={parts.map(([l, v]) => `${l}: ${fmt(v || 0)}`).join(' · ')}>{parts.map(([l, v, c]) => (v ? <div key={l} style={{ width: `${(v * 100) / Math.max(1, tot)}%`, backgroundColor: c }} /> : null))}</div>;
   };
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 bg-white">
       <Card pad={false}>
         <div className="overflow-x-auto"><table className="w-full text-13 min-w-[760px]">
           <thead className="text-12 text-slate-500 border-b border-slate-200"><tr><th className="px-5 py-2.5 text-left font-medium">Domain/URL</th>{['Authority Score', 'Referring Domains', 'Backlinks', 'Referring IPs', 'Monthly Visits', 'Organic Traffic'].map(h => <th key={h} className="px-4 py-2.5 text-right font-medium">{h}</th>)}</tr></thead>
@@ -395,10 +379,10 @@ function CompareView({ b, domains }) {
 export default function BacklinkOverview({ b }) {
   const [params, setParams] = useSearchParams();
   const compare = (params.get('compare') || '').split(',').map(x => x.trim()).filter(Boolean);
-  const r = useApi(`/businesses/${b.id}/backlink-hub/overview?months=0`); // all the time; each card can ask for the last year only
+  const r = useBacklinkOverview(b); // all the time; each card can ask for the last year only
   const [range, setRange] = useState('all'); // one time filter for the whole page: all the history, or the last year
   const [askedYear, setAskedYear] = useState(false);
-  const yearReq = useApi(askedYear ? `/businesses/${b.id}/backlink-hub/overview?months=365` : null);
+  const yearReq = useBacklinkOverview(b, 365, !askedYear);
   useEffect(() => { if (range === 'year') setAskedYear(true); }, [range]);
   const rng = { all: r, year: yearReq, value: range };
   const traffic = useApi(`/businesses/${b.id}/backlink-hub/traffic`); // visits and clicks by country come from outside sources, so they fill in after the page is up
@@ -435,7 +419,7 @@ export default function BacklinkOverview({ b }) {
   const bar = <CompareBar key={compare.join(',')} b={b} you={d.domain} chosen={compare} onCompare={c => setParams({ compare: c.join(',') })} onCancel={() => setParams({})} />;
   if (compare.length) return <div className="space-y-4">{bar}<CompareView b={b} domains={compare} /></div>;
   return (
-    <div className="space-y-4">
+    <div className="p-4 space-y-4 bg-white">
       {/* one slim toolbar under the tabs: the time filter on the left, the actions on the right */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <RangeSelect value={range} onChange={setRange} loading={range === 'year' && !yearReq.data && !yearReq.error} />
@@ -452,13 +436,13 @@ export default function BacklinkOverview({ b }) {
           <StripStat label="Referring Domains" to="/backlinks/domains" tip={tips.domains} hint="Different websites that link to you, among the links our crawler has found">
             <StripValue to="/backlinks/domains" value={kfmt(t.referring_domains)} change={t.domains_change ?? (t.referring_domains || null)} unit={t.domains_change == null ? '' : undefined} none="No links were found in this period" />
             <Link to="/backlinks/domains?status=new" className="text-11.5 text-slate-500 hover:underline">{t.new_domains_30d} new in 30 days</Link>
-            </StripStat>
+          </StripStat>
         )}</Ranged>
         <Ranged rng={rng}>{({ d, t, rs }) => (
           <StripStat label="Backlinks" to="/backlinks/links" tip={tips.backlinks} hint="Live links to your website that our crawler has found">
             <StripValue to="/backlinks/links" value={kfmt(t.backlinks)} change={t.links_change ?? (t.backlinks || null)} unit={t.links_change == null ? '' : undefined} none="No links were found in this period" />
             <Link to="/backlinks/links?status=lost" className="text-11.5 text-slate-500 hover:underline">{t.lost_backlinks} lost</Link>
-            </StripStat>
+          </StripStat>
         )}</Ranged>
         {ga.data?.state === 'ok' ? (
           <StripStat label="Visits from backlinks" to="/traffic" tip={{ desc: 'Visits to your website that came from other websites (source / medium “referral” in Google Analytics, without search engines) in the last 28 days.', rows: [['From other websites', fmt(ga.data.sessions)], ['Before (28 days)', fmt(ga.data.previous)], ['All visits', fmt(ga.data.total_sessions)], ...ga.data.sources.slice(0, 5).map(x => [x.source, fmt(x.sessions)])], note: 'Read from Google Analytics. The list shows the sites the visits came from.' }} hint="Visits that came to your website from other websites, last 28 days (Google Analytics)">
@@ -650,7 +634,7 @@ export default function BacklinkOverview({ b }) {
 
 /** The one overview data set every tab of the Backlinks page reads (kept in the page's cache, so moving between tabs does not ask again). */
 function useOverview(b) {
-  const r = useApi(`/businesses/${b.id}/backlink-hub/overview`);
+  const r = useBacklinkOverview(b);
   return { r, d: r.data };
 }
 
@@ -795,7 +779,7 @@ export function AnchorsTab({ b }) {
         const maxCount = Math.max(1, ...d.anchors.map(x => x.count));
         const stat = (label, value, sub, extra = '', to) => { const inner = <><div className="text-12.5 text-slate-600">{label}</div><div className={`text-24 font-bold tabular-nums leading-tight ${extra || 'text-slate-900'}`}>{value}</div><div className="truncate text-12 text-slate-500">{sub}</div></>; return to ? <Link to={to} className="block rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-indigo-300">{inner}</Link> : <div className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">{inner}</div>; };
         return (
-          <div className="space-y-3">
+          <div className="space-y-3 bg-white p-4">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {stat('Different anchor texts', fmt(d.anchors.length), `${fmt(d.totals.backlinks)} backlinks use them`)}
               {stat('Natural anchors', `${Math.round(natural)}%`, 'Brand, web address, plain and generic words', natural >= 70 ? 'text-emerald-600' : 'text-orange-600')}
@@ -822,10 +806,10 @@ export function AnchorsTab({ b }) {
                   {[['', 'All kinds', d.anchors.length], ...types.map(([k]) => [k, A_TYPE[k] || k, d.anchors.filter(x => x.type === k).length])].map(([k, l, n]) => <button key={k || 'all'} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-12.5 cursor-pointer ring-1 ring-inset ${kind === k ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{k && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: A_COLOR[k] || '#94a3b8' }} />}{l}<span className="tabular-nums text-slate-400">{n}</span></button>)}
                   <label className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-12.5 cursor-pointer ring-1 ring-inset ${fresh ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}><input type="checkbox" className="h-3.5 w-3.5" checked={fresh} onChange={e => setFresh(e.target.checked)} />New this month <span className="tabular-nums text-slate-400">{newCount}</span></label></div>}
                 columns={[{ h: 'Anchor text', cell: x => <Link to={anchorHref(x)} className="flex items-center gap-2 text-slate-900 hover:text-indigo-700 hover:underline" title="See the links with this anchor text"><span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: A_COLOR[x.type] || '#94a3b8' }} /><span className="truncate">{x.text || <span className="italic text-slate-500">No text</span>}</span></Link>, csv: x => x.text, cls: 'max-w-[420px]' },
-                  { h: 'Kind', cell: x => <Link to={kindHref(x.type)} className="hover:text-indigo-700 hover:underline" title={`See the links with this kind of anchor. ${A_HINT[x.type] || ''}`}>{A_TYPE[x.type] || x.type}</Link>, csv: x => x.type, cls: 'text-slate-600' },
-                  { h: 'Backlinks', right: true, cell: x => <div className="ml-auto w-28"><div className="flex items-baseline justify-end gap-2"><span className="text-12 text-slate-400">{Math.round((x.count * 1000) / tot) / 10}%</span><Link to={anchorHref(x)} className="font-semibold text-indigo-700 hover:underline" title="See these backlinks">{fmt(x.count)}</Link></div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${Math.max(4, (100 * x.count) / maxCount)}%`, backgroundColor: A_COLOR[x.type] || '#94a3b8' }} /></div></div>, csv: x => x.count },
-                  { h: 'Domains', right: true, cell: x => <Link to={anchorHref(x, 'domain')} className="text-indigo-700 hover:underline" title="See the sites that use this anchor">{fmt(x.domains)}</Link>, csv: x => x.domains },
-                  { h: 'First seen', cell: x => (x.first_seen ? new Date(x.first_seen).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'), csv: x => x.first_seen || '' }, { h: 'Last seen', cell: x => ago(x.last_seen), csv: x => x.last_seen || '' }]} />
+                { h: 'Kind', cell: x => <Link to={kindHref(x.type)} className="hover:text-indigo-700 hover:underline" title={`See the links with this kind of anchor. ${A_HINT[x.type] || ''}`}>{A_TYPE[x.type] || x.type}</Link>, csv: x => x.type, cls: 'text-slate-600' },
+                { h: 'Backlinks', right: true, cell: x => <div className="ml-auto w-28"><div className="flex items-baseline justify-end gap-2"><span className="text-12 text-slate-400">{Math.round((x.count * 1000) / tot) / 10}%</span><Link to={anchorHref(x)} className="font-semibold text-indigo-700 hover:underline" title="See these backlinks">{fmt(x.count)}</Link></div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${Math.max(4, (100 * x.count) / maxCount)}%`, backgroundColor: A_COLOR[x.type] || '#94a3b8' }} /></div></div>, csv: x => x.count },
+                { h: 'Domains', right: true, cell: x => <Link to={anchorHref(x, 'domain')} className="text-indigo-700 hover:underline" title="See the sites that use this anchor">{fmt(x.domains)}</Link>, csv: x => x.domains },
+                { h: 'First seen', cell: x => (x.first_seen ? new Date(x.first_seen).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'), csv: x => x.first_seen || '' }, { h: 'Last seen', cell: x => ago(x.last_seen), csv: x => x.last_seen || '' }]} />
             </Card>
           </div>
         );
@@ -862,9 +846,9 @@ export function PagesTab({ b }) {
               <SimpleTable name="backlink-pages" empty="No pages found yet. Run the Website Audit, or wait for the crawler to find links." rows={rows} searchOf={x => `${x.url} ${x.title || ''}`}
                 bar={<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Pages">{[['all', 'All', all.length], ['linked', 'With backlinks', linked], ['orphan', 'No backlinks', orphan], ['broken', 'Broken', d.broken]].map(([k, l, n]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`rounded-full px-2.5 py-1 text-12.5 cursor-pointer ring-1 ring-inset ${view === k ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className="tabular-nums text-slate-400">{n}</span></button>)}</div>}
                 columns={[{ h: 'Title and URL', cell: x => <div className="max-w-[460px]">{x.title && <div className="truncate font-medium text-slate-900" title={x.title}>{x.title}</div>}<a href={x.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-indigo-700 hover:underline" title={x.url}><span className="truncate">{x.url}</span><ExternalLink size={11} className="shrink-0 text-slate-400" /></a></div>, csv: x => x.url },
-                  { h: 'Status', cell: x => (x.broken ? <Badge tone="red">{x.status ? `Broken (${x.status})` : 'Not reachable'}</Badge> : <Badge tone="green">Loads</Badge>), csv: x => x.status ?? '' },
-                  { h: 'Backlinks', right: true, cell: x => <div className="ml-auto w-24"><div className={`text-right font-semibold ${x.backlinks ? 'text-indigo-700' : 'text-slate-300'}`}>{fmt(x.backlinks)}</div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-400" style={{ width: `${x.backlinks ? Math.max(5, (100 * x.backlinks) / maxB) : 0}%` }} /></div></div>, csv: x => x.backlinks }, { h: 'Domains', right: true, cell: x => <span className={x.domains ? '' : 'text-slate-300'}>{fmt(x.domains)}</span>, csv: x => x.domains },
-                  { h: 'External links', right: true, cell: x => fmt(x.external), csv: x => x.external }, { h: 'Internal links', right: true, cell: x => fmt(x.internal), csv: x => x.internal }, { h: 'Last seen', cell: x => ago(x.last_seen), csv: x => x.last_seen || '' }]} />
+                { h: 'Status', cell: x => (x.broken ? <Badge tone="red">{x.status ? `Broken (${x.status})` : 'Not reachable'}</Badge> : <Badge tone="green">Loads</Badge>), csv: x => x.status ?? '' },
+                { h: 'Backlinks', right: true, cell: x => <div className="ml-auto w-24"><div className={`text-right font-semibold ${x.backlinks ? 'text-indigo-700' : 'text-slate-300'}`}>{fmt(x.backlinks)}</div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-400" style={{ width: `${x.backlinks ? Math.max(5, (100 * x.backlinks) / maxB) : 0}%` }} /></div></div>, csv: x => x.backlinks }, { h: 'Domains', right: true, cell: x => <span className={x.domains ? '' : 'text-slate-300'}>{fmt(x.domains)}</span>, csv: x => x.domains },
+                { h: 'External links', right: true, cell: x => fmt(x.external), csv: x => x.external }, { h: 'Internal links', right: true, cell: x => fmt(x.internal), csv: x => x.internal }, { h: 'Last seen', cell: x => ago(x.last_seen), csv: x => x.last_seen || '' }]} />
             </Card>
           </div>
         );
@@ -900,11 +884,11 @@ export function OutboundTab({ b }) {
               <SimpleTable name="outbound-domains" empty="Your pages link to no other website." rows={rows} searchOf={x => `${x.domain} ${x.anchor || ''}`}
                 bar={<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Link type">{[['all', 'All', all.length], ['follow', 'Gets a follow link', onlyFollow], ['nofollow', 'Nofollow only', all.length - onlyFollow]].map(([k, l, n]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`rounded-full px-2.5 py-1 text-12.5 cursor-pointer ring-1 ring-inset ${view === k ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className="tabular-nums text-slate-400">{n}</span></button>)}</div>}
                 columns={[{ h: 'Website', cell: x => <a href={`https://${x.domain}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline">{x.domain}<ExternalLink size={11} className="text-slate-400" /></a>, csv: x => x.domain },
-                  { h: 'Pages linking', right: true, cell: x => fmt(x.pages), csv: x => x.pages },
-                  { h: 'Links', right: true, cell: x => <div className="ml-auto w-24"><div className="text-right font-semibold text-slate-900">{fmt(x.links)}</div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-400" style={{ width: `${Math.max(5, (100 * x.links) / maxL)}%` }} /></div></div>, csv: x => x.links },
-                  { h: 'Follow', right: true, cell: x => { const f = Math.max(0, x.links - x.nofollow); return <span className={f ? 'font-medium text-sky-700' : 'text-slate-300'} title={`${f} follow, ${x.nofollow} nofollow`}>{f}</span>; }, csv: x => Math.max(0, x.links - x.nofollow) },
-                  { h: 'Nofollow', right: true, cell: x => <span className={x.nofollow ? 'text-slate-700' : 'text-slate-300'}>{fmt(x.nofollow)}</span>, csv: x => x.nofollow },
-                  { h: 'Example anchor', cell: x => x.anchor || '—', cls: 'text-slate-500 max-w-[260px] truncate' }]} />
+                { h: 'Pages linking', right: true, cell: x => fmt(x.pages), csv: x => x.pages },
+                { h: 'Links', right: true, cell: x => <div className="ml-auto w-24"><div className="text-right font-semibold text-slate-900">{fmt(x.links)}</div><div className="mt-1 h-1 rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-400" style={{ width: `${Math.max(5, (100 * x.links) / maxL)}%` }} /></div></div>, csv: x => x.links },
+                { h: 'Follow', right: true, cell: x => { const f = Math.max(0, x.links - x.nofollow); return <span className={f ? 'font-medium text-sky-700' : 'text-slate-300'} title={`${f} follow, ${x.nofollow} nofollow`}>{f}</span>; }, csv: x => Math.max(0, x.links - x.nofollow) },
+                { h: 'Nofollow', right: true, cell: x => <span className={x.nofollow ? 'text-slate-700' : 'text-slate-300'}>{fmt(x.nofollow)}</span>, csv: x => x.nofollow },
+                { h: 'Example anchor', cell: x => x.anchor || '—', cls: 'text-slate-500 max-w-[260px] truncate' }]} />
             </Card>
           </div>
         );

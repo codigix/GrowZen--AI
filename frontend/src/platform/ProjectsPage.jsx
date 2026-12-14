@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Briefcase, Search, Plus, X, Trash2, ArrowRight, Globe, MapPin, RotateCcw } from 'lucide-react';
+import { Briefcase, Search, Plus, X, Trash2, ArrowRight, Globe, MapPin, RotateCcw, FileDown, Loader2 } from 'lucide-react';
 import { SeoShell, Card, Badge, Button, ErrorNote, SkTable, useDoubleConfirm, useSeoBusiness, useAction, useToast, refreshBusinesses } from './SeoUi';
 import { encodeProjectId } from './projectUrl';
 import { api, useApi, fmtDate, clearApiCache } from './seoApi';
@@ -13,7 +13,7 @@ import { usePager, Pager, useSorted, SortTh } from './DataTable';
 const MODULES = ['seo', 'geo', 'aeo', 'gmb'];
 const META = {
   seo: { label: 'SEO', long: 'Search engine optimisation', tone: 'blue' },
-  geo: { label: 'GEO', long: 'Generative engine optimisation (ChatGPT, Gemini, Claude, DeepSeek answers)', tone: 'violet' },
+  geo: { label: 'GEO', long: 'Generative engine optimisation (Gemini, Groq, NVIDIA, Claude answers)', tone: 'violet' },
   aeo: { label: 'AEO', long: 'Answer engine optimisation (Perplexity-style cited answers)', tone: 'green' },
   gmb: { label: 'GMB', long: 'Google Business Profile', tone: 'amber' }
 };
@@ -47,21 +47,21 @@ function Chip({ mod, on, canManage, busy, onRemove, onAdd }) {
 
 const projectValue = (p, k) => (k === 'name' ? p.name : k === 'plan' ? p.plan : k === 'services' ? (p.modules || []).length : k === 'health' ? (p.health == null ? null : Number(p.health)) : k === 'added' ? (p.created_at ? new Date(p.created_at).getTime() : null) : null);
 
-function ProjectsTable({ rows: allRows, busy, onOpen, onRemove, onAdd, onDelete }) {
+function ProjectsTable({ rows: allRows, busy, stage, onOpen, onRemove, onAdd, onDelete, onAudit }) {
   const { sorted, sort, onSort } = useSorted(allRows, projectValue);
   const pager = usePager(sorted, { size: 10, resetKey: allRows.length });
   const rows = pager.rows;
   return (
     <>
       <div className="overflow-x-auto">
-        <table className="w-full text-13 min-w-[860px]">
+        <table className="w-full text-13 min-w-[960px]">
           <thead>
             <tr className="text-left text-11 uppercase tracking-wide text-slate-500 border-b border-slate-200">
               <SortTh id="name" sort={sort} onSort={onSort} className="py-2.5 px-3">Project</SortTh>
               <SortTh id="plan" sort={sort} onSort={onSort} className="py-2.5 px-3">Plan</SortTh>
               <SortTh id="services" sort={sort} onSort={onSort} first="desc" className="py-2.5 px-3">Services</SortTh>
+              <th className="py-2.5 px-3 font-semibold">Market</th>
               <SortTh id="health" sort={sort} onSort={onSort} right first="desc" className="py-2.5 px-3">Health</SortTh>
-              <SortTh id="added" sort={sort} onSort={onSort} first="desc" className="py-2.5 px-3">Added</SortTh>
               <th className="py-2.5 px-3 font-semibold ">Actions</th>
             </tr>
           </thead>
@@ -77,6 +77,7 @@ function ProjectsTable({ rows: allRows, busy, onOpen, onRemove, onAdd, onDelete 
                         {p.website && <span className="inline-flex items-center gap-1 truncate"><Globe size={11} />{String(p.website).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</span>}
                         {p.city && <span className="inline-flex items-center gap-1 shrink-0"><MapPin size={11} />{p.city}</span>}
                       </div>
+                      <div className="text-11.5 text-slate-400">Added {fmtDate(p.created_at)}</div>
                       {targetText(p) && <div className="text-11.5 text-indigo-700 truncate max-w-[260px]" title={targetText(p)}>Target: {targetText(p)}</div>}
                     </div>
                   </div>
@@ -88,13 +89,20 @@ function ProjectsTable({ rows: allRows, busy, onOpen, onRemove, onAdd, onDelete 
                   </div>
                   {!p.modules.length && <div className="text-12 text-amber-700 mt-1">No service is set up for this project.</div>}
                 </td>
-                <td className="py-3 px-3  tabular-nums">{p.health == null ? <span className="text-slate-400">—</span> : <b className={p.health >= 80 ? 'text-emerald-600' : p.health >= 60 ? 'text-amber-600' : 'text-rose-600'}>{p.health}</b>}</td>
-                <td className="py-3 px-3 text-slate-500 whitespace-nowrap">{fmtDate(p.created_at)}</td>
+                <td className="py-3 px-3 text-12.5 text-slate-700 min-w-[130px]">
+                  <div className="font-medium">{marketOf(p).country}</div>
+                  <div className="text-11.5 text-slate-500">{marketOf(p).languages}</div>
+                </td>
+                <td className="py-3 px-3  tabular-nums">{p.health == null ? <span className="text-slate-400">—</span> : <span className={`inline-flex items-center gap-1.5 font-bold ${p.health >= 80 ? 'text-emerald-600' : p.health >= 60 ? 'text-amber-600' : 'text-rose-600'}`}><span className={`w-1.5 h-1.5 rounded-full ${p.health >= 80 ? 'bg-emerald-500' : p.health >= 60 ? 'bg-amber-500' : 'bg-rose-500'}`} />{p.health}</span>}</td>
                 <td className="py-3 px-3">
                   <div className="flex items-center justify-end gap-1.5">
+                    <Button size="sm" variant="primary" busy={busy === `rnd-${p.id}`} onClick={() => onAudit(p)} title="Audit the website, research the market and build the full report with a 90-day plan, as a PDF">
+                      {busy === `rnd-${p.id}` ? <Loader2 size={12} className="animate-spin" /> : <FileDown size={12} />} Download audit
+                    </Button>
                     <Button size="sm" onClick={() => onOpen(p)}>Open <ArrowRight size={12} /></Button>
-                    {p.can_manage && <Button size="sm" variant="danger" onClick={() => onDelete(p)} title="Delete this project permanently"><Trash2 size={12} /> Delete</Button>}
+                    {p.can_manage && <Button size="sm" variant="danger" onClick={() => onDelete(p)} title="Delete this project permanently" aria-label={`Delete ${p.name}`}><Trash2 size={12} /></Button>}
                   </div>
+                  {stage[p.id] && <div className={`mt-1 text-11.5 text-right ${stage[p.id].startsWith('!') ? 'text-rose-600' : 'text-slate-500'}`} role="status">{stage[p.id].replace(/^!/, '')}</div>}
                 </td>
               </tr>
             ))}
@@ -106,6 +114,9 @@ function ProjectsTable({ rows: allRows, busy, onOpen, onRemove, onAdd, onDelete 
   );
 }
 
+/** Where the project sells, from what was saved at onboarding: the country and the languages. */
+const marketOf = (p) => ({ country: p.country_name || p.country || '—', languages: p.languages || p.language || 'English' });
+
 function Projects() {
   const list = useApi('/businesses/services');
   const [selected, choose] = useSeoBusiness();
@@ -114,11 +125,46 @@ function Projects() {
   const [toast, toastNode] = useToast();
   const [busy, error, run] = useAction();
   const [query, setQuery] = useState('');
+  const [mod, setMod] = useState('all');
+  const [stage, setStage] = useState({});
+  const say = (id, msg) => setStage(s => ({ ...s, [id]: msg }));
   const rows = list.data || [];
 
-  const shown = useMemo(() => rows.filter(p => !query || `${p.name} ${p.website || ''} ${p.city || ''}`.toLowerCase().includes(query.toLowerCase())), [rows, query]);
+  const shown = useMemo(() => rows.filter(p => (mod === 'all' || p.modules.includes(mod)) && (!query || `${p.name} ${p.website || ''} ${p.city || ''} ${p.country_name || ''}`.toLowerCase().includes(query.toLowerCase()))), [rows, query, mod]);
   const count = (m) => rows.filter(p => p.modules.includes(m)).length;
   const refresh = async () => { await refreshBusinesses(); list.reload(true); };
+
+  /** Builds the project's full R&D document: its saved data and latest audit; if no website audit exists yet, one is run first. Then the PDF is saved. */
+  const audit = (p) => run(`rnd-${p.id}`, async () => {
+    try {
+      say(p.id, 'Collecting the project data and reviewing competitor websites…');
+      let rnd = await api(`/businesses/${p.id}/rnd-report?review=true`, { timeout: 240000 });
+      if (!rnd.website) {
+        if (!p.website) throw new Error('Add the project website first: the audit needs it.');
+        say(p.id, 'Auditing the website (about a minute)…');
+        const a = await api('/website-audits', { method: 'POST', body: { url: p.website, business_id: p.id, crawl_pages: 25 } });
+        const t0 = Date.now();
+        let st = 'queued';
+        while (st === 'queued' || st === 'running') {
+          if (Date.now() - t0 > 6 * 60 * 1000) throw new Error('The website audit is taking too long. Try again in a few minutes.');
+          await new Promise(res => setTimeout(res, 3000));
+          const cur = await api(`/website-audits/${a.id}`);
+          st = cur.status;
+          if (st === 'failed') throw new Error(cur.error || 'The website audit could not finish: check the address and try again.');
+        }
+        say(p.id, 'Collecting the project data…');
+        rnd = await api(`/businesses/${p.id}/rnd-report?review=true`, { timeout: 240000 });
+      }
+      say(p.id, 'Building the PDF…');
+      const m = await import('./quickAuditPdf');
+      await m.downloadRndPdf(rnd);
+      say(p.id, 'Downloaded.');
+      toast(`Audit downloaded for ${p.name}`);
+    } catch (e) {
+      say(p.id, `!${e.message || 'The audit could not be built.'}`);
+      throw e;
+    }
+  });
 
   const open = (p) => { choose(p.id).then(ok => ok && navigate(`/projects/${encodeProjectId(p.id)}`)); };
   const remove = (p, mod) => ask({
@@ -157,14 +203,19 @@ function Projects() {
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-slate-100">
           <label className="relative flex-1 min-w-[200px] max-w-sm">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search by name, website or city" className="w-full h-9 pl-8 pr-3 text-13 rounded bg-white ring-1 ring-inset ring-slate-200 focus:ring-indigo-400 outline-none text-slate-900 placeholder-slate-400" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search by name, website, city or country" className="w-full h-9 pl-8 pr-3 text-13 rounded bg-white ring-1 ring-inset ring-slate-200 focus:ring-indigo-400 outline-none text-slate-900 placeholder-slate-400" />
           </label>
+          <div className="flex items-center gap-1" role="group" aria-label="Filter by service">
+            {['all', ...MODULES].map(m => (
+              <button key={m} type="button" onClick={() => setMod(m)} aria-pressed={mod === m} className={`h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ${mod === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{m === 'all' ? 'All' : META[m].label}</button>
+            ))}
+          </div>
           <Button size="sm" onClick={() => list.reload(true)} title="Reload"><RotateCcw size={12} /> Refresh</Button>
           <Link to="/onboarding" className="ml-auto h-9 px-3.5 inline-flex items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm"><Plus size={14} /> New project</Link>
         </div>
         {error && <div className="p-4"><ErrorNote>{error}</ErrorNote></div>}
         {list.error ? <div className="p-4"><ErrorNote>{list.error.message}</ErrorNote></div>
-          : !list.data ? <div className="p-4"><SkTable headers={['Project', 'Plan', 'Services', 'Health', 'Added', 'Actions']} rows={5} /></div>
+          : !list.data ? <div className="p-4"><SkTable headers={['Project', 'Plan', 'Services', 'Market', 'Health', 'Actions']} rows={5} /></div>
             : !rows.length ? (
               <div className="py-14 text-center text-13 text-slate-500">
                 <Briefcase size={28} className="mx-auto text-slate-300 mb-2" />
@@ -172,8 +223,8 @@ function Projects() {
                 <div className="mt-1">Add a business with its website and Google profile to get started.</div>
                 <Link to="/onboarding" className="inline-flex mt-4 h-9 px-3.5 items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700"><Plus size={14} /> New project</Link>
               </div>
-            ) : !shown.length ? <div className="py-12 text-center text-13 text-slate-500">No projects match "{query}".</div>
-              : <ProjectsTable rows={shown} busy={busy} onOpen={open} onRemove={remove} onAdd={add} onDelete={del} />}
+            ) : !shown.length ? <div className="py-12 text-center text-13 text-slate-500">No projects match the current search and filter.</div>
+              : <ProjectsTable rows={shown} busy={busy} stage={stage} onOpen={open} onRemove={remove} onAdd={add} onDelete={del} onAudit={audit} />}
       </Card>
       <p className="text-12 text-slate-500 px-1">Removing a service deletes only what this app stored for it. The project and its other services stay, and nothing is changed on Google or on the website. Click + on a greyed service to set it up again.</p>
     </div>
@@ -189,7 +240,7 @@ export const targetText = (p) => {
 
 export default function ProjectsPage() {
   return (
-    <SeoShell step="details" title="Projects" subtitle="Every project you manage, the services it is set up for, and where to remove a service or the whole project" hideSwitcher needsBusiness={false}>
+    <SeoShell step="details" title="Projects" subtitle="Every project you manage, the services it is set up for, and where to remove a service or the whole project" hideSwitcher portfolio needsBusiness={false}>
       <Projects />
     </SeoShell>
   );

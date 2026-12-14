@@ -306,6 +306,30 @@ def _pattern(p: str) -> "re.Pattern[str]":
     return re.compile(".*".join(re.escape(x) for x in p.strip().split("*")), re.I)
 
 
+def _get(client: httpx.Client, url: str, tries: int = 2):
+    """One GET, tried again once when the site is slow to answer: a busy shared server often times out the first request and answers the second."""
+    for n in range(tries):
+        try:
+            return client.get(url)
+        except (httpx.TimeoutException, httpx.NetworkError):
+            if n == tries - 1:
+                raise
+
+
+class _Blank:
+    """What stands in for robots.txt or the sitemap when the site did not answer them: not found, so the audit goes on instead of stopping."""
+    status_code = 0
+    text = ""
+    headers: dict = {}
+
+
+def _soft(client: httpx.Client, url: str):
+    try:
+        return _get(client, url)
+    except httpx.HTTPError:
+        return _Blank()
+
+
 def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress: Callable[[dict[str, Any]], None] | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
     """`on_progress` (optional) gets an event per step so a caller can show the scan live:
     {"step": "robots" | "sitemap" | "fetching" | "page", ...}.
@@ -343,12 +367,12 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
     client = site_client(timeout, MOBILE_UA if opts.get("user_agent") == "mobile" else None)
     site: dict[str, Any] = {"start_url": start, "host": host, "max_pages": max_pages, "options": opts}
     try:
-        robots = client.get(urljoin(start, "/robots.txt"))
+        robots = _soft(client, urljoin(start, "/robots.txt"))
         site["robots_txt"] = robots.status_code == 200
         site["robots_blocks_all"] = bool(re.search(r"(?im)^user-agent:\s*\*\s*$[\s\S]*?^disallow:\s*/\s*$", robots.text)) if robots.status_code == 200 else False
         report({"step": "robots", "found": site["robots_txt"], "blocks_all": site["robots_blocks_all"]})
         sitemap_urls = re.findall(r"(?im)^sitemap:\s*(\S+)", robots.text) if robots.status_code == 200 else []
-        sm = client.get(sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"))
+        sm = _soft(client, sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"))
         site["sitemap"] = sm.status_code == 200 and ("<urlset" in sm.text or "<sitemapindex" in sm.text)
         site["https"] = start.startswith("https")
         try:  # AI / GEO: a /llms.txt for AI assistants, and whether robots.txt shuts the AI crawlers out
@@ -377,9 +401,9 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
             seen.add(_norm_url(url))
             report({"step": "fetching", "url": url, "done": len(pages), "queued": len(queue)})
             try:
-                r = client.get(url)
+                r = _get(client, url)
             except httpx.HTTPError as exc:
-                broken.append({"url": url, "error": str(exc)[:120]})
+                broken.append({"url": url, "error": str(exc)[:120] or type(exc).__name__})
                 continue
             if "text/html" not in r.headers.get("content-type", ""):
                 continue

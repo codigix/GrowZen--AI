@@ -16,9 +16,10 @@ os.environ.update({
     "CRM_API_URL": "",
     "SCHEDULER_ENABLED": "false", "BACKLINK_AUTOSTART": "false",
     **{k: "" for k in ["APIFY_KEY"] + [f"APIFY_KEY_{n}" for n in range(1, 11)]},  # the real Apify tokens in .env must never make a test spend credit
-    "DEEPSEEK_API_KEY": "", "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "",
-    "ALLOW_SAMPLE_DATA": "true",  # the suite exercises the sample providers; test_real_data_only.py turns it off to prove nothing invented is shown by default
-    "RANK_LANDSCAPE_MOCK": "false", "INTAKE_ALLOWED_SENDERS": "codigixinfotech.com", "INTAKE_WEBHOOK_TOKEN": "hook-token",
+    "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "",
+    "CRAWLER_URL": "", "CRAWLER_API_KEY": "",  # the real backlink crawler in .env must never be called by a test (the crawler tests switch a fake one on themselves)
+    "PUBLIC_BASE_URL": "", "FRONTEND_URL": "http://localhost:3100", "COOKIE_SECURE": "false",  # the test client speaks plain http: a Secure cookie from the developer's .env would never be sent back
+    "INTAKE_ALLOWED_SENDERS": "codigixinfotech.com", "INTAKE_WEBHOOK_TOKEN": "hook-token",
     "SITE_AUTODETECT": "false", "SMTP_HOST": "", "SECRET_KEY": "test-session-secret-0123456789-abcdef", "ADMIN_EMAIL": "", "ADMIN_PASSWORD": "",
     "PAGESPEED_API_KEY": "", "GOOGLE_PLACES_API_KEY": "", "GOOGLE_API_KEY": "", "TOKEN_ENCRYPTION_KEY": "aGol6LzAESrBGxyWgYQb0ObDl04ajkjTg_snnQRslJ4=",  # test-only key
     "LIGHTHOUSE_REPORTS_DIR": os.path.join(os.path.dirname(_db), "reports"), "LIGHTHOUSE_RATE_LIMIT_PER_MINUTE": "1000",
@@ -61,6 +62,59 @@ def client(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """The rate limiters count in the database for an hour, and every test is the same user: without this, the checks made by the tests before would use up the allowance of the ones after,
+    and which tests failed would depend on where the hour's window happened to fall."""
+    from sqlalchemy import delete
+
+    from app.db import SessionLocal
+    from app.models import RateHit
+    with SessionLocal() as s:
+        s.execute(delete(RateHit))
+        s.commit()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _quiet_pool_before_each_test():
+    """A background job left by the test before may still hold a database connection for a moment; the tests that check "no connection is held" would then count it. Wait (at most 3 s) until the pool is idle."""
+    import time
+
+    from app.db import engine
+    for _ in range(60):
+        try:
+            if engine.pool.checkedout() == 0:
+                break
+        except AttributeError:  # a pool that does not count its connections
+            break
+        time.sleep(0.05)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ai_calls(request, monkeypatch):
+    """No test calls a real AI provider (the developer's keys in .env would spend credit, hit rate limits and hang the suite): the code takes its own fallback, as it does when no engine answers.
+    A test that needs an answer sets its own fake after this runs. Whether an AI is "configured" still follows the keys, so the tests that fake the answers keep working."""
+    if request.module.__name__.rsplit(".", 1)[-1] == "test_ai_layer":  # that file tests the provider layer itself
+        return
+    from app.services import ai
+
+    def unavailable(*a, **k):
+        raise ai.AiUnavailable("no real AI calls in tests")
+    for name in ("complete", "complete_json", "complete_json_with_image"):
+        monkeypatch.setattr(ai, name, unavailable)
+
+
+@pytest.fixture(autouse=True)
+def _no_overview_cache(monkeypatch):
+    """The backlink overview keeps its answer for a minute in the running app; a test changes data and asks again, so it must always be rebuilt."""
+    from app.backlinks import hub_router
+    monkeypatch.setattr(hub_router, "OVERVIEW_TTL", 0.0)
+    monkeypatch.setattr(hub_router, "OVERVIEW_STALE", 0.0)
+    hub_router._OVERVIEW_MEMO.clear()
+
+
+@pytest.fixture(autouse=True)
 def _offline_keyword_metrics(monkeypatch):
     """Tests never call the Google Ads Keyword Planner, even when the developer's .env has its credentials."""
     from app.services import keyword_metrics
@@ -72,7 +126,7 @@ def _no_paid_data_services(monkeypatch):
     """The real Moz, DataForSEO, Open PageRank and search keys in the developer's .env must never be used (or spent) by a test: a test that needs one sets it up itself."""
     from app.config import get_settings
     s = get_settings()
-    for name in ("moz_access_id", "moz_secret_key", "dataforseo_auth", "openpagerank_api_key"):
+    for name in ("moz_access_id", "moz_secret_key", "dataforseo_auth", "openpagerank_api_key", "serper_api_key"):
         monkeypatch.setattr(s, name, "", raising=False)
     from app.services import backlink_checker as bc
     monkeypatch.setattr(bc, "_moz_pause_until", 0.0)  # a test that made Moz look out of quota must not leak that into the next one

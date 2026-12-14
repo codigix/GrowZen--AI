@@ -1,8 +1,8 @@
 import React from 'react';
-import { MapPin, Monitor, Smartphone, Tablet, Copy, Download, Printer, Plus, Trophy, Check, Globe } from 'lucide-react';
-import { Card, Badge, Button, useAction, Tabs } from './SeoUi';
-import { api, useApi } from './seoApi';
-import DataTable, { downloadCsv, downloadFile } from './DataTable';
+import { MapPin, Monitor, Smartphone, Tablet, Copy, Download, Printer, Globe } from 'lucide-react';
+import { Card, Button, Tabs } from './SeoUi';
+import { useApi } from './seoApi';
+import DataTable, { downloadFile } from './DataTable';
 
 export const SECTIONS = [['sec-landscape', 'Landscape'], ['sec-overview', 'Overview'], ['sec-distribution', 'Rankings Distribution'], ['sec-tags', 'Tags'], ['sec-pages', 'Pages'],
 ['sec-cannibal', 'Cannibalization'], ['sec-competitors', 'Competitors Discovery'], ['sec-devices', 'Devices & Locations'], ['sec-snippets', 'Featured Snippets']];
@@ -48,63 +48,6 @@ export function ExportButtons({ d, toast }) {
       <Button size="sm" icon={Download} onClick={() => downloadFile(`position-tracking-summary-${d.domain}-${new Date().toISOString().slice(0, 10)}.md`, `# Position tracking: ${d.domain}\n\n${d.period.start} to ${d.period.end}\n\n${d.summary.map(s => `- ${s}`).join('\n')}\n`, 'text/markdown')} title="Download the summary as a Markdown file">Download summary</Button>
       <Button size="sm" icon={Printer} onClick={() => window.print()}>PDF</Button>
     </div>
-  );
-}
-
-export function ShareOfVoice({ d }) {
-  const mine = d.share_of_voice?.value ?? 0;
-  return (
-    <Card title="Share of voice" subtitle="Your visibility as a share of all the visibility in these Google results">
-      <div className="flex items-center gap-4">
-        <div className="text-2xl font-bold text-slate-900 tabular-nums">{mine}%</div>
-        <div className="flex-1">
-          <div className="h-3 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-indigo-500" style={{ width: `${Math.min(100, mine)}%` }} /></div>
-          <div className="text-12 text-slate-500 mt-1.5">{d.share_of_voice?.domains ?? 0} domains share the results of your tracked keywords.</div>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-export function FeaturedSnippets({ d }) {
-  const rows = d.snippets || [];
-  return (
-    <Card title="Featured snippets" subtitle="Keywords where Google shows a snippet, answer box or People-also-ask, and whether it is yours" pad={false}>
-      {rows.length ? (
-        <DataTable bare minWidth={0} rows={rows} rowKey={r => r.keyword} exportName={`featured-snippets-${d.domain}`} label="keywords" searchPlaceholder="Search keywords" columnsMenu={false}
-          columns={[
-            { id: 'keyword', header: 'Keyword', value: r => r.keyword, className: 'px-4 py-2.5', thClass: 'px-4 py-2.5' },
-            { id: 'feature', header: 'Feature', value: r => r.feature, className: 'px-4 py-2.5 text-slate-600', thClass: 'px-4 py-2.5' },
-            { id: 'rank', header: 'Your position', right: true, value: r => r.rank || null, cell: r => (r.rank ? `#${r.rank}` : '—'), className: 'px-4 py-2.5  tabular-nums', thClass: 'px-4 py-2.5' },
-            { id: 'yours', header: 'Yours?', right: true, value: r => (r.yours ? 'Yes' : 'Opportunity'), cell: r => (r.yours ? <Badge tone="green"><Check size={11} /> Yes</Badge> : <Badge tone="amber">Opportunity</Badge>), className: 'px-4 py-2.5 text-right', thClass: 'px-4 py-2.5' },
-          ]} />
-      ) : <div className="py-8 text-center text-13 text-slate-500">No snippet or answer box was seen on the latest checks.</div>}
-      {rows.some(r => !r.yours) && <p className="px-4 py-3 text-12 text-slate-500 border-t border-slate-100">To win one: add a 40-60 word direct answer under a question heading, plus FAQ schema, on the page that ranks.</p>}
-    </Card>
-  );
-}
-
-/** Domains that outrank you in the results, with a one-click way to track them as competitors. */
-export function CompetitorsDiscovery({ d, b, onChanged }) {
-  const [busy, error, run] = useAction();
-  const tracked = new Set((d.tracked_competitors || []).map(u => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, '')));
-  const rivals = (d.competitors || []).filter(c => !c.you && c.domain).slice(0, 10);
-  const add = (domain) => run(domain, async () => { await api(`/businesses/${b.id}/seo/track-competitor`, { method: 'POST', body: { domain } }); onChanged(); });
-  return (
-    <Card title="Competitors discovery" subtitle="Domains found in the Google results of your keywords"
-      action={(d.competitors || []).some(c => !c.you && c.domain) && <Button size="sm" icon={Download} onClick={() => downloadCsv(`competitors-discovered-${d.domain}`, ['Domain', 'Keywords', 'Average position', 'Visibility (%)', 'Tracked as competitor'], (d.competitors || []).filter(c => !c.you && c.domain).map(c => [c.domain, c.keywords, c.avg_position ?? '', c.visibility ?? '', tracked.has(c.domain) ? 'Yes' : 'No']))} title="Download every domain found in the results (not only the first 10) as a CSV file">Export CSV</Button>}>
-      {rivals.length ? (
-        <ul className="divide-y divide-slate-100 -my-2">{rivals.map(c => (
-          <li key={c.domain} className="flex items-center gap-3 py-2.5 text-13">
-            <Trophy size={14} className="text-amber-500" />
-            <span className="flex-1 min-w-0 truncate"><a href={`https://${c.domain}`} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">{c.domain}</a>
-              <span className="text-slate-400"> · {c.keywords} keyword{c.keywords !== 1 ? 's' : ''} · avg #{c.avg_position} · {c.visibility}% visibility</span></span>
-            {tracked.has(c.domain) ? <Badge tone="green">Tracked</Badge> : <Button size="sm" icon={Plus} busy={busy === c.domain} onClick={() => add(c.domain)}>Track</Button>}
-          </li>))}
-        </ul>
-      ) : <div className="py-6 text-center text-13 text-slate-500">Competitors appear after the first position check.</div>}
-      {error && <p className="text-12 text-rose-600 mt-2">{error}</p>}
-    </Card>
   );
 }
 

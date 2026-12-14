@@ -205,6 +205,9 @@ class Competitor(TimestampMixin, Base):
     domain: Mapped[str | None] = mapped_column(String(255), index=True)  # the website's host with no www or path: one competitor per domain
     kind: Mapped[str | None] = mapped_column(String(10))  # direct | indirect | NULL = not judged yet. A Maps business is not automatically an organic SEO competitor
     discovery: Mapped[list[str] | None] = mapped_column(JSON)  # every way it was found: google_places | organic_serp | manual
+    maps_rank: Mapped[int | None] = mapped_column(Integer)  # its best position on Google Maps across the searches of the last find (1 = first)
+    found_for: Mapped[int | None] = mapped_column(Integer)  # how many of that find's searches (business type and services) Google showed it for
+    found_by: Mapped[list[str] | None] = mapped_column(JSON)  # those searches
     # What the last successful analysis found, kept on the competitor itself so the whole record is in one place and survives when the detailed rows change. A figure is only ever replaced by a newer real one, never emptied.
     da: Mapped[int | None] = mapped_column(Integer)  # Domain Authority
     pa: Mapped[int | None] = mapped_column(Integer)  # home-page Page Authority
@@ -569,7 +572,7 @@ class RankScan(TimestampMixin, Base):
     top3: Mapped[int] = mapped_column(Integer, default=0)
     found: Mapped[int] = mapped_column(Integer, default=0)
     competitors: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
-    data_source: Mapped[str] = mapped_column(String(20), default="sample")
+    data_source: Mapped[str] = mapped_column(String(20), default="live")
 
 
 class RankArea(TimestampMixin, Base):

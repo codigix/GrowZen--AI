@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, ExternalLink, ChevronLeft, ChevronRight, Plus, RefreshCw, Download, Check, Play, SkipForward, RotateCcw, ShieldCheck, Cpu, Globe } from 'lucide-react';
-import { SeoShell, Card, Tabs, Badge, Button, Meter, Modal, Drawer, Field, inputCls, areaCls, ErrorNote, useAction, useToast, useUrlTab, SkPage, Stat } from './SeoUi';
+import { Card, Tabs, Badge, Button, Meter, Modal, Drawer, Field, inputCls, areaCls, ErrorNote, useAction, useToast, SkPage, Stat } from './SeoUi';
 import { Act } from './TableBits';
 import { api, useApi, usePoll, fmtDate } from './seoApi';
 import Select from '../components/Select';

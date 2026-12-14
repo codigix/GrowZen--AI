@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, X, Upload, Trash2, Save, Loader2, Pencil, MapPin, Play } from 'lucide-react';
+import { Search, X, Upload, Trash2, Save, Loader2, MapPin, Play } from 'lucide-react';
 import { Card, Button, Field, ErrorNote, inputCls, areaCls, Modal, Badge, useAction, refreshBusinesses, useDoubleConfirm, Sk, SkList, Segmented } from './SeoUi';
 import { api, useApi } from './seoApi';
-import { BusinessAvatar } from './GbpWorkspace';
 import Select from '../components/Select';
 
 /** True when the client's profile is linked to Google, so edits here are written to Google. */
@@ -321,27 +320,3 @@ export function LivePostEditor({ b, post, onClose, onSaved }) {
   );
 }
 
-/** Posts already on Google (including ones made outside this software): edit or remove them. Writing new posts is in the composer above. */
-export function LivePosts({ b, toast }) {
-  const live = useApi(isLinked(b) ? `/businesses/${b.id}/gbp/live` : null);
-  const [busy, error, run] = useAction();
-  const posts = live.data?.live?.posts || [];
-  const [editing, setEditing] = useState(null);
-  const [ask, confirmNode] = useDoubleConfirm();
-  const del = (p) => ask({ what: 'this post', effect: 'It is removed from your Google Business Profile, so customers will no longer see it.', onConfirm: () => run(`d${p.id}`, async () => { await api(`/businesses/${b.id}/gbp/live-post?name=${encodeURIComponent(p.id)}`, { method: 'DELETE' }); toast('Post deleted from Google'); live.reload(true); }) });
-  if (!isLinked(b)) return null;
-  return (
-    <Card title={`Live on Google (${posts.length})`} subtitle="Posts currently on the profile">
-      {confirmNode}
-      {editing && <LivePostEditor b={b} post={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Post updated on Google'); live.reload(true); }} />}
-      <ErrorNote>{error}</ErrorNote>
-      {posts.length === 0 ? <p className="text-13 text-slate-500 py-3 text-center">No posts on Google yet.</p> : (
-        <ul className="divide-y divide-slate-100">{posts.map(p => (
-          <li key={p.id} className="py-2.5 flex items-start gap-3"><BusinessAvatar name={b.name} src={b.logo} size="w-8 h-8" /><div className="min-w-0 flex-1"><div className="flex gap-1.5 items-center"><Badge tone="blue">{String(p.type || 'post').toLowerCase()}</Badge><Badge tone={p.state === 'LIVE' ? 'green' : 'amber'}>{String(p.state || '').toLowerCase()}</Badge></div><p className="text-13 text-slate-700 mt-1 line-clamp-2">{p.summary || p.title}</p></div>
-            <button type="button" aria-label="Edit post" title="Edit this post" onClick={() => setEditing(p)} className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"><Pencil size={14} /></button>
-            <button type="button" aria-label="Delete post" onClick={() => del(p)} className="p-1 text-slate-400 hover:text-red-600 cursor-pointer">{busy === `d${p.id}` ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}</button></li>
-        ))}</ul>
-      )}
-    </Card>
-  );
-}

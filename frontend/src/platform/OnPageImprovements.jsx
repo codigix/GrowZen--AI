@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Copy, Check, ExternalLink, Wrench, Sparkles, TrendingUp, Clock, FileCode, Download, RotateCw, OctagonAlert, TriangleAlert, CircleAlert, Lightbulb, BookOpen } from 'lucide-react';
 import { Card, Button } from './SeoUi';
-import { pathOf, LEVEL_ORDER, SEVERITY_TONE as TONE } from './siteUtils';
+import { pathOf, LEVEL_ORDER } from './siteUtils';
 
 /**
  * Improvements for the on-page screen: every audit issue grouped by kind across pages, ranked by

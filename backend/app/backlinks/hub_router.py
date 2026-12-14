@@ -1,4 +1,7 @@
 """The backlink workspace API: /businesses/{id}/backlink-hub/... (read from what the crawler stored; Moz figures only on request)."""
+import threading
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -9,6 +12,11 @@ from ..deps import get_business
 from ..models import Business
 from . import hub, pitch, playbook
 
+_OVERVIEW_MEMO: dict = {}
+OVERVIEW_TTL = 60.0
+OVERVIEW_STALE = 3600.0
+_REFRESHING: set = set()
+
 router = APIRouter(prefix="/businesses/{business_id}/backlink-hub", tags=["backlinks"], dependencies=[Depends(current_user)])
 
 
@@ -16,7 +24,45 @@ router = APIRouter(prefix="/businesses/{business_id}/backlink-hub", tags=["backl
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db), months: int = Query(0, ge=0, le=1830)) -> dict:
     """The backlink overview of the project's website: authority, referring domains and backlinks over time, new and lost, anchors, follow types, TLDs, hosting and top pages."""
     from . import overview as backlink_overview
-    return backlink_overview.overview(db, b, months)
+    key = (b.id, months)
+    hit = _OVERVIEW_MEMO.get(key)
+    age = time.monotonic() - hit[0] if hit else None
+    if hit and age < OVERVIEW_TTL:  # opened again within a minute: no rebuild (it reads every link and asks Moz, Search Console and DNS)
+        return hit[1]
+    if hit and age < OVERVIEW_STALE:  # older but recent: show it now and rebuild in the background, so the next visit is fresh and this one is instant
+        _refresh_in_background(key)
+        return hit[1]
+    return _build_overview(db, b, months, key)
+
+
+def _build_overview(db: Session, b: Business, months: int, key: tuple) -> dict:
+    from . import overview as backlink_overview
+    out = backlink_overview.overview(db, b, months)
+    if len(_OVERVIEW_MEMO) > 64:
+        _OVERVIEW_MEMO.clear()
+    _OVERVIEW_MEMO[key] = (time.monotonic(), out)
+    return out
+
+
+def _refresh_in_background(key: tuple) -> None:
+    if key in _REFRESHING:
+        return
+    _REFRESHING.add(key)
+
+    def work() -> None:
+        from ..db import SessionLocal
+        s = SessionLocal()
+        try:
+            b = s.get(Business, key[0])
+            if b:
+                _build_overview(s, b, key[1], key)
+        except Exception:  # noqa: BLE001 -- the next visit simply rebuilds it
+            pass
+        finally:
+            s.close()
+            _REFRESHING.discard(key)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 @router.get("/authority-history")

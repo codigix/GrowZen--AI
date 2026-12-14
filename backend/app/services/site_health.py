@@ -5,6 +5,7 @@ Lighthouse run); a figure the stored audit cannot support (older audits did not 
 and fills in after the next audit, never guessed."""
 import re
 from statistics import mean
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -70,20 +71,58 @@ def _of(rows: list[Audit], i: int) -> Audit | None:
     return rows[i] if len(rows) > i else None
 
 
-def _latest_two_all(db: Session) -> dict[tuple[int, str], list[Audit]]:
-    """The two newest finished on-page and technical audits of every project, in one query (a window function) instead of two queries per project."""
+def _latest_two_all(db: Session, ids: list[int] | None = None) -> dict[tuple[int, str], list[Any]]:
+    """The two newest finished on-page and technical audits of every project, in one query (a window function) instead of two queries per project.
+    A technical audit keeps the whole Lighthouse report (about 200 KB), of which the table needs only the scores and metrics: the database cuts those
+    out itself, so the rest never travels (the database can be far away). Rows are light objects with the few fields the table reads."""
     rank = func.row_number().over(partition_by=(Audit.business_id, Audit.kind), order_by=Audit.id.desc()).label("rn")
-    sub = select(Audit.id, rank).where(Audit.business_id.is_not(None), Audit.kind.in_(("onpage", "technical")), Audit.status == "done").subquery()
-    out: dict[tuple[int, str], list[Audit]] = {}
-    for a in db.scalars(select(Audit).join(sub, sub.c.id == Audit.id).where(sub.c.rn <= 2).order_by(Audit.id.desc())):
-        out.setdefault((a.business_id, a.kind), []).append(a)
+    where = [Audit.business_id.is_not(None), Audit.kind.in_(("onpage", "technical")), Audit.status == "done"]
+    if ids is not None:
+        where.append(Audit.business_id.in_(ids or [-1]))
+    sub = select(Audit.id, rank).where(*where).subquery()
+    out: dict[tuple[int, str], list[Any]] = {}
+    # two plain queries, one per kind: the on-page result is small and read whole; of the technical one only its scores and metrics are cut out (in the database)
+    for kind, cols in (("onpage", (Audit.result.label("slim"),)), ("technical", (Audit.result.op("->")("scores").label("scores"), Audit.result.op("->")("metrics").label("metrics")))):
+        q = select(Audit.business_id, Audit.kind, Audit.score, Audit.issues, Audit.finished_at, *cols).join(sub, sub.c.id == Audit.id).where(sub.c.rn <= 2, Audit.kind == kind).order_by(Audit.id.desc())
+        for r in db.execute(q):
+            res = r.slim if kind == "onpage" else {"scores": r.scores, "metrics": r.metrics}
+            out.setdefault((r.business_id, r.kind), []).append(SimpleNamespace(business_id=r.business_id, kind=r.kind, score=r.score, issues=r.issues, finished_at=r.finished_at, result=res))
     return out
+
+
+_MEMO: dict[Any, tuple[Any, list[dict[str, Any]]]] = {}
+
+
+def _fingerprint(db: Session, ids: list[int] | None) -> tuple:
+    """What the table is made of, as three tiny reads: the newest finished audit, the newest AI answer and the newest change to a project.
+    While none of them moves, the table is the same, so it is not rebuilt (building it reads whole audit reports from the database)."""
+    a = db.execute(select(func.max(Audit.id), func.count(Audit.id)).where(Audit.status == "done", Audit.kind.in_(("onpage", "technical")))).one()
+    g = db.execute(select(func.max(GeoResult.created_at), func.count(GeoResult.id))).one()
+    bz = db.execute(select(func.max(Business.updated_at), func.count(Business.id))).one()
+    return (tuple(a), tuple(g), tuple(bz))
 
 
 def table(db: Session, ids: list[int] | None = None) -> list[dict[str, Any]]:
     """One row per project, newest audit first: the figures, and the change against the audit before."""
+    key = tuple(sorted(ids)) if ids is not None else None
+    try:
+        fp = _fingerprint(db, ids)
+    except Exception:  # noqa: BLE001 - a table that cannot be fingerprinted is just built
+        fp = None
+    hit = _MEMO.get(key)
+    if fp is not None and hit and hit[0] == fp:
+        return [dict(r) for r in hit[1]]
+    rows = _build_table(db, ids)
+    if fp is not None:
+        if len(_MEMO) > 30:
+            _MEMO.clear()
+        _MEMO[key] = (fp, rows)
+    return [dict(r) for r in rows]
+
+
+def _build_table(db: Session, ids: list[int] | None = None) -> list[dict[str, Any]]:
     rows = []
-    audits_by = _latest_two_all(db)
+    audits_by = _latest_two_all(db, ids)
     geo_by: dict[int, list] = {}
     for g in db.scalars(select(GeoResult).order_by(GeoResult.created_at.desc())):
         geo_by.setdefault(g.business_id, []).append(g)

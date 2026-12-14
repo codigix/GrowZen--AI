@@ -56,7 +56,7 @@ export function Growth({ rows: all, current }) {
           </ResponsiveContainer>
         </div>
       </div>
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+      <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
         <div className="px-4 pt-3 pb-1"><h3 className="text-14 font-semibold text-slate-900">Month by month</h3><p className="text-12 text-slate-500">The change is against the month before.</p></div>
         <DataTable bare rows={[...rows].reverse()} rowKey={r => r.month} pageSize={12} sizes={[12, 24, 60]} search={false} columnsMenu={false} exportName="monthly-growth" label="months" headClass="bg-slate-100 text-slate-700" serial={false}
           rowClass={r => (r.month === current ? 'bg-indigo-50/60' : '')}
@@ -103,7 +103,7 @@ export function ReportBody({ d }) {
           {Object.keys(d.did || {}).length === 0 ? <p className="text-13 text-slate-500">No work was recorded this month.</p> : (
             <ul className="divide-y divide-slate-100">{Object.entries(d.did).map(([k, n]) => <li key={k} className="py-1.5 flex items-center justify-between text-13"><span className="text-slate-700">{DID[k] || k}</span><b className="tabular-nums text-slate-900">{n}</b></li>)}</ul>)}
         </div>
-        <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+        <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
           <div className="px-4 pt-3 pb-1"><h3 className="text-14 font-semibold text-slate-900">Search positions</h3><p className="text-12 text-slate-500">Where the tracked searches stand on Google.</p></div>
           {(d.keywords || []).length === 0 ? <p className="px-4 pb-4 text-13 text-slate-500">No search positions have been measured yet.</p> : (
             <DataTable bare rows={d.keywords} rowKey={k => k.keyword} pageSize={6} sizes={[6]} search={false} columnsMenu={false} serial={false} headClass="bg-slate-100 text-slate-700"

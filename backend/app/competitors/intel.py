@@ -104,12 +104,11 @@ LOCAL_RADIUS_M = 4000  # a local business's rivals are the ones its customers ca
 
 def google_places(q: str, location: str | None, gl: str | None, lat: float | None = None, lng: float | None = None, radius_m: float | None = None) -> dict[str, Any]:
     """The Google Maps results for a search from the Places API (Google's own order), around the business's pin when there is one."""
-    from .service import CompetitorSearchError, places_search
+    from .service import CompetitorSearchError, maps_search
     area = (location or "").strip()
     text = q if not area or area.lower() in q.lower() else f"{q} in {area}"
     try:
-        limit_to_area = {"restrict": True} if radius_m and lat is not None and lng is not None else {}
-        found = places_search(text, (gl or "in"), lat, lng, radius_m or 5000.0, **limit_to_area)
+        found = maps_search(text, (gl or "in"), lat, lng, radius_m or 5000.0, restrict=bool(radius_m and lat is not None and lng is not None))
     except CompetitorSearchError as exc:
         raise IntelError(str(exc)) from exc
     return {"places": found}
@@ -460,7 +459,7 @@ def analyse(b: Any, keywords: list[str], location: str | None, on_progress: Call
     serps: list[dict[str, Any]] = []
     # A local business competes with the businesses around it: when it has a pin, only places within LOCAL_RADIUS_M of it count. Other projects search wherever their market is.
     pin_lat, pin_lng = center if center else (getattr(b, "lat", None), getattr(b, "lng", None))  # the chosen place is the centre of the search; without one, the business's own pin
-    area_m = (radius_m or LOCAL_RADIUS_M) if (center or (market.scope(b) == "local" and pin_lat is not None and pin_lng is not None)) and pin_lat is not None else None
+    area_m = radius_m if (center or (market.scope(b) == "local" and pin_lat is not None and pin_lng is not None)) and pin_lat is not None else None
     for kw in keywords:
         progress(f"Google Maps results for \"{kw}\"", live() if serps else None)
         plc = google_places(kw, location, region_gl, pin_lat, pin_lng, area_m)

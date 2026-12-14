@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ExternalLink, Globe, Lightbulb, MapPin, Star } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Globe, Lightbulb, Star } from 'lucide-react';
 import { Badge, Button } from './SeoUi';
 import DataTable from './DataTable';
 

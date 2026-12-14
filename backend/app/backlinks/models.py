@@ -189,17 +189,6 @@ class BiBotConfig(TimestampMixin, Base):
     last_stats: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
-class BiRotationState(TimestampMixin, Base):
-    """Where the batch rotation of the discovery bot stands (one row): which businesses are in the current window, when it started,
-    and the last business served, so the next batch carries on from there and a restart resumes the same window."""
-    __tablename__ = "bi_rotation_state"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    batch: Mapped[list[int] | None] = mapped_column(JSON)
-    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cursor: Mapped[int] = mapped_column(Integer, default=0)  # business id of the last business in the latest batch
-    pass_number: Mapped[int] = mapped_column(Integer, default=1)  # goes up each time the rotation wraps back to the first businesses
-
-
 class BacklinkFinderTarget(TimestampMixin, Base):
     """A domain, subdomain or exact URL a business wants watched for backlinks, independent of the tracked-competitor set."""
     __tablename__ = "bi_finder_targets"

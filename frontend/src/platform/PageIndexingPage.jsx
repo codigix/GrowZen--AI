@@ -6,7 +6,7 @@ import PageDetail from './PageDetail';
 import Select from '../components/Select';
 import { api, useApi } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
-import { Ring, Segments, StatCard, Spark, Delta, trendOf } from './StatBits';
+import { Ring, Segments, Spark, Delta, trendOf } from './StatBits';
 
 const when = (iso) => { if (!iso) return '—'; const t = new Date(iso); return Number.isNaN(t.getTime()) ? '—' : t.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
 const TH = 'px-3 py-2.5 text-left font-medium whitespace-nowrap';
@@ -135,7 +135,7 @@ function Indexing({ b }) {
         const Dot = ({ color, label, n }) => <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: color }} />{label} <b className="tabular-nums text-slate-900">{n}</b></span>;
         const Mini = ({ label, n, k, low, hint }) => <div className="px-4 py-2 min-w-0" title={hint}><div className="text-12 text-slate-500">{label}</div><div className="flex items-baseline gap-2"><span className="text-20 font-bold tabular-nums text-slate-900">{n}</span><Move k={k} now={n} low={low} /></div></div>;
         return (
-          <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+          <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
             <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
               <div className="p-4 flex items-center gap-4">
                 <Ring value={c.indexed} total={total} label="indexed" size={72} stroke={7} />
@@ -195,7 +195,7 @@ function Indexing({ b }) {
           <Button size="sm" icon={ShieldCheck} busy={busy === 'tech'} onClick={() => techCheck()} title="Load each page like a crawler and check what could stop indexing">Check pages</Button>
           <Button size="sm" icon={SearchIcon} busy={busy === 'inspect'} onClick={() => inspect()}>Check Google (25)</Button>
           <Button size="sm" title="Download the pages shown as a spreadsheet" icon={Download} disabled={!d.pages.length} onClick={() => downloadCsv('page-indexing', ['Page URL', 'First seen', 'New this week', 'Can it be indexed?', 'Reasons', 'In Google', 'Last crawled by Google', 'Sent to other engines', 'Not sent because'],
-        d.pages.map(p => [p.url, p.first_seen || '', p.is_new ? 'yes' : 'no', p.tech ? (TECH[p.tech.verdict] || ['Not checked'])[0] : 'Not checked', (p.tech?.reasons || []).join('; '), (STATE[p.g_state] || ['Not checked'])[0], p.g_last_crawl || '', p.submitted_at || '', p.skip_reason || '']))}>CSV</Button>
+            d.pages.map(p => [p.url, p.first_seen || '', p.is_new ? 'yes' : 'no', p.tech ? (TECH[p.tech.verdict] || ['Not checked'])[0] : 'Not checked', (p.tech?.reasons || []).join('; '), (STATE[p.g_state] || ['Not checked'])[0], p.g_last_crawl || '', p.submitted_at || '', p.skip_reason || '']))}>CSV</Button>
           <Button size="sm" variant="primary" icon={Send} busy={busy === 'send'} disabled={!c.pending || !d.key.ready} title={d.key.ready ? '' : 'Put the key file on the site first'} onClick={() => send()}>Send {c.pending} waiting</Button>
         </div>
         <IndexTable pages={d.pages} d={d} gs={gs} busy={busy} goGoogle={goGoogle} onDetails={setDetail} total={c.total} resetKey={`${status}|${q}`} />

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // VITE_API_URL wins. Without it: the local backend in dev, and the same origin in a production build
 // (the backend serves the built frontend, so /api/v1 is on the same host).
 import { withFilter, useFilterVersion } from './reportFilter';
+import { loaderBegin, loaderEnd } from '../pageLoader';
 export const SEO_API = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000/api/v1' : '/api/v1')).replace(/\/$/, '');
 
 export class SeoApiError extends Error {
@@ -69,7 +70,13 @@ const CRAWLER_READ_TIMEOUT_MS = 200000;
 const CRAWLER_PATH = /\/backlink-intel\/(crawler\/|lookup)/;
 const SLOW_MESSAGE = 'The server is taking too long to answer. It may be busy: wait a moment and try again.';
 
-async function request(path, { method = 'GET', body, raw = false, repeat = false, codeTried = false, timeout } = {}) {
+async function request(path, opts = {}) {
+  const track = (opts.method || 'GET') === 'GET';
+  if (track) loaderBegin();
+  try { return await requestInner(path, opts); } finally { if (track) loaderEnd(); }
+}
+
+async function requestInner(path, { method = 'GET', body, raw = false, repeat = false, codeTried = false, timeout } = {}) {
   const safeToRepeat = repeat || method === 'GET' || method === 'HEAD';
   if (!safeToRepeat && Date.now() - lastNetworkFailure < 30000) await waitUntilReachable();
   let r;
@@ -109,7 +116,7 @@ async function request(path, { method = 'GET', body, raw = false, repeat = false
       if (m) window.dispatchEvent(new CustomEvent('seo:project-missing', { detail: Number(m[1]) }));
     }
     if (r.status === 403 && b?.detail?.code === 'project_code_required' && codeHandler && !codeTried && await codeHandler(b.detail.business_id)) {
-      return request(path, { method, body, raw, repeat, codeTried: true });
+      return requestInner(path, { method, body, raw, repeat, codeTried: true });
     }
     throw new SeoApiError(messageOf(b, r.status), r.status);
   }

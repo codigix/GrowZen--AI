@@ -65,21 +65,24 @@ export function VisibilityPage({ d, f }) {
 }
 
 /* ---------- Prompt tracking ---------- */
-export function PromptsPage({ d, f, add, del, busy, prompt, setPrompt, b }) {
+export function PromptsPage({ d, f, add, del, busy, prompt, setPrompt, b, checking = false }) {
   const [status, setStatus] = useState('all');
+  const [openId, setOpenId] = useState(null); // the prompt whose answers are shown
   const rows = useMemo(() => d.prompts.map(p => {
     const rs = f.byPrompt[p.id] || [], hit = rs.filter(r => r.mentioned), pos = hit.map(r => r.position).filter(Boolean);
     return { id: p.id, prompt: p.prompt, rs, state: !rs.length ? 'none' : hit.length ? 'yes' : 'no', best: pos.length ? Math.min(...pos) : null, at: rs.map(r => r.created_at).sort().pop() || '' };
   }), [d.prompts, f.byPrompt]);
   const shown = status === 'all' ? rows : rows.filter(r => r.state === status);
+  const openRow = rows.find(r => r.id === openId);
   const named = rows.filter(r => r.state === 'yes').length, not = rows.filter(r => r.state === 'no').length;
   const pos = rows.map(r => r.best).filter(Boolean), avg = pos.length ? (pos.reduce((a, z) => a + z, 0) / pos.length).toFixed(1) : '—';
   const cols = [
     { id: 'prompt', header: 'Search prompt', value: r => r.prompt, cell: r => <div className="min-w-[240px] max-w-[420px] font-medium text-slate-900">{r.prompt}</div>, className: 'px-3 py-2.5' },
     { id: 'eng', header: 'Platforms', value: r => r.rs.filter(x => x.mentioned).length, cell: r => (r.rs.length ? <span className="inline-flex flex-wrap gap-1">{r.rs.map(x => <span key={x.engine} title={`${x.engine}: ${x.mentioned ? `named${x.position ? ` at #${x.position}` : ''}` : 'not named'}`} className={`rounded px-1.5 py-0.5 text-11 font-semibold ring-1 ring-inset ${x.mentioned ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-50 text-slate-400 ring-slate-200'}`}>{x.engine}</span>)}</span> : <span className="text-slate-300">—</span>), className: 'px-3 py-2.5' },
-    { id: 'res', header: 'AI result', value: r => r.state, cell: r => (r.state === 'yes' ? <Badge tone="green"><CheckCircle2 size={11} /> Mentioned</Badge> : r.state === 'no' ? <Badge tone="red"><XCircle size={11} /> Not mentioned</Badge> : <Badge tone="gray">Not checked</Badge>), className: 'px-3 py-2.5 whitespace-nowrap' },
+    { id: 'res', header: 'AI result', value: r => r.state, cell: r => (checking ? <Badge tone="blue"><CircleDashed size={11} className="animate-spin" /> Checking…</Badge> : r.state === 'yes' ? <Badge tone="green"><CheckCircle2 size={11} /> Mentioned</Badge> : r.state === 'no' ? <Badge tone="red"><XCircle size={11} /> Not mentioned</Badge> : <Badge tone="gray">Not checked</Badge>), className: 'px-3 py-2.5 whitespace-nowrap' },
     { id: 'pos', header: 'Position', right: true, value: r => r.best ?? 99, cell: r => (r.best ? `#${r.best}` : '—'), className: 'px-3 py-2.5 tabular-nums' },
     { id: 'at', header: 'Last checked', value: r => r.at, cell: r => (r.at ? when(r.at) : '—'), className: 'px-3 py-2.5 whitespace-nowrap' },
+    { id: 'ans', header: 'Answers', cell: r => (r.rs.length ? <button type="button" onClick={() => setOpenId(openId === r.id ? null : r.id)} aria-expanded={openId === r.id} className="cursor-pointer text-12.5 font-semibold text-indigo-600 hover:underline">{openId === r.id ? 'Hide' : 'View'}</button> : <span className="text-slate-300">—</span>), className: 'px-3 py-2.5 whitespace-nowrap' },
     { id: 'x', header: '', cell: r => <button type="button" onClick={() => del(r.id)} className="cursor-pointer text-slate-400 hover:text-red-600" aria-label="Delete prompt"><Trash2 size={14} /></button>, className: 'px-3 py-2.5 text-right' },
   ];
   return (
@@ -97,6 +100,20 @@ export function PromptsPage({ d, f, add, del, busy, prompt, setPrompt, b }) {
           <input className={inputCls} placeholder={`Add a prompt, e.g. best ${String(b.primaryCategory || b.primary_category || 'business').toLowerCase()} near ${b.area || 'me'}`} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => e.key === 'Enter' && prompt.trim().length > 2 && add()} />
           <Button icon={Plus} busy={busy === 'add'} disabled={prompt.trim().length < 3} onClick={add}>Add</Button>
         </div>
+        {checking && <div role="status" className="border-b border-slate-100 bg-blue-50/60 px-4 py-2 text-12.5 text-blue-800">The AI engines are answering every prompt now. The table updates by itself when the answers arrive.</div>}
+        {openRow && (
+          <div className="border-b border-slate-100 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3"><div className="text-13 font-semibold text-slate-900">{openRow.prompt}</div><button type="button" onClick={() => setOpenId(null)} className="cursor-pointer text-12 font-semibold text-slate-500 hover:text-slate-800">Close</button></div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {[...openRow.rs].sort((a, z) => String(a.engine).localeCompare(String(z.engine))).map(x => (
+                <div key={x.id || x.engine} className="rounded border border-slate-200 bg-white p-3">
+                  <div className="flex flex-wrap items-center gap-2"><b className="text-13 text-slate-900">{x.engine}</b>{x.mentioned ? <Badge tone="green">Named{x.position ? ` at #${x.position}` : ''}</Badge> : <Badge tone="red">Not named</Badge>}{x.sentiment && <Badge tone="gray">{x.sentiment}</Badge>}<span className="ml-auto text-11.5 text-slate-400">{x.created_at ? when(x.created_at) : ''}</span></div>
+                  <p className="mt-2 whitespace-pre-line text-12.5 leading-relaxed text-slate-700">{x.answer_excerpt || 'No answer text was stored for this check.'}</p>
+                  {(x.competitors || []).length > 0 && <div className="mt-2 text-12 text-slate-500">Also named: {x.competitors.join(', ')}</div>}
+                  {(x.cited_urls || []).length > 0 && <div className="mt-1 text-12 text-slate-500 break-all">Sources: {x.cited_urls.slice(0, 4).join(' · ')}</div>}
+                </div>))}
+            </div>
+          </div>)}
         <DataTable bare rows={shown} rowKey={r => r.id} columns={cols} pageSize={10} sizes={[10, 25, 50]} search searchPlaceholder="Search prompts" columnsMenu={false} serial={false} exportName="geo-prompts" label="prompts" minWidth={760} />
       </Card>
     </div>
@@ -168,7 +185,7 @@ export function CitationsPage({ b, d, f }) {
         <Card title="Citations by platform"><Donut rows={Object.entries(byEngine).map(([name, value]) => ({ name, value }))} centre={f.ownCites} sub="citations" /></Card>
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Card title="Top cited pages" subtitle="Which of your pages the AI links to" pad={false}>{pageRows.length ? <DataTable bare rows={pageRows} rowKey={r => r.page} columns={pc} initialSort={{ key: 'n', dir: 'desc' }} pageSize={8} sizes={[8]} columnsMenu={false} serial={false} minWidth={420} label="pages" /> : <Empty>No AI answer links to your site yet. Engines with web search (like Perplexity) cite most.</Empty>}</Card>
+        <Card title="Top cited pages" subtitle="Which of your pages the AI links to" pad={false}>{pageRows.length ? <DataTable bare rows={pageRows} rowKey={r => r.page} columns={pc} initialSort={{ key: 'n', dir: 'desc' }} pageSize={8} sizes={[8]} columnsMenu={false} serial={false} minWidth={420} label="pages" /> : <Empty>No AI answer links to your site yet. Engines with web search cite most.</Empty>}</Card>
         <Card title="Top cited sources" subtitle="Every site the AI engines cite: get listed on these" pad={false}>{domRows.length ? <DataTable bare rows={domRows} rowKey={r => r.host} columns={dc} initialSort={{ key: 'n', dir: 'desc' }} pageSize={8} sizes={[8, 25]} search={domRows.length > 8} columnsMenu={false} serial={false} minWidth={360} label="sources" exportName="ai-cited-sources" /> : <Empty>No cited sources yet.</Empty>}</Card>
       </div>
     </div>

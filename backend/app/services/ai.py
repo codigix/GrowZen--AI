@@ -1,4 +1,4 @@
-"""AI calls through an OpenAI-compatible API (DeepSeek, OpenAI, Gemini) or Anthropic Claude.
+"""AI calls through an OpenAI-compatible API (Gemini, Groq, NVIDIA, OpenAI) or Anthropic Claude.
 
 Every prompt is grounded in the business profile and carries the blueprint's rules: never
 invent reviews, prices, credentials or statistics; keep the owner's tone; follow Google's
@@ -22,13 +22,14 @@ from ..config import get_settings
 log = logging.getLogger("seo.ai")
 
 PROVIDERS = {
-    "deepseek": ("https://api.deepseek.com", "deepseek_api_key", "deepseek-chat"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini_api_key", "gemini-1.5-flash"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini_api_key", "gemini-flash-latest"),
+    "groq": ("https://api.groq.com/openai/v1", "groq_api_key", "openai/gpt-oss-120b"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "nvidia_api_key", "nvidia/nemotron-3.5-lightning-30b-a3b"),
     "openai": (None, "openai_api_key", "gpt-4o"),
     "claude": ("https://api.anthropic.com", "anthropic_api_key", "claude-haiku-5-5"),
     "anthropic": ("https://api.anthropic.com", "anthropic_api_key", "claude-haiku-5-5"),
 }
-FALLBACK_ORDER = ("claude", "openai", "deepseek", "gemini")  # tried after the chosen provider, if they have a key
+FALLBACK_ORDER = ("claude", "gemini", "groq", "nvidia", "openai")  # tried after the chosen provider, if they have a key
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 MAX_ATTEMPTS = 3
 TIMEOUT_SECONDS = 60

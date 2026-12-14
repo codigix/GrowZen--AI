@@ -66,7 +66,7 @@ export function RowsTable({ rows, cols, row, initialSort = null, size = 10, labe
   return (
     <>
       {(searchText || exportName) && (
-        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+        <div className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">
           {searchText && <label className="relative inline-block"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search this table" aria-label="Search this table" className="h-8 w-56 pl-8 pr-2 text-13 rounded-md border border-slate-200 bg-white focus:border-indigo-400 outline-none" /></label>}
           {exportName && <button type="button" disabled={!sorted.length} onClick={() => { const ec = exportCols || cols.filter(c => c.csv !== false && c.value).map(c => [c.csvLabel || (typeof c.label === 'string' ? c.label : c.id), c.value]); downloadCsv(exportName, ec.map(c => c[0]), sorted.map(r => ec.map(c => c[1](r)))); }} title="Download every row of this table (all pages, with the search applied) as a CSV file" className="ml-auto h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer hover:bg-slate-50 disabled:opacity-40"><Download size={13} />Export CSV</button>}
         </div>)}
@@ -110,14 +110,14 @@ export function IntelBar({ intel, loading, market, setMarket, onRefresh, refresh
   }
   return (
     <div className="flex flex-wrap items-center gap-3 text-12.5 text-slate-600">
-      {intel.mock ? <Badge tone="amber" title="DOMAIN_INTEL_MOCK is on in backend/.env"><AlertTriangle size={11} />Sample data: not real</Badge> : <span className="inline-flex items-center gap-1.5"><Database size={13} className="text-slate-400" />Source: Google Search Console{intel.account ? ` (${intel.account})` : ''}</span>}
+      <span className="inline-flex items-center gap-1.5"><Database size={13} className="text-slate-400" />Source: Google Search Console{intel.account ? ` (${intel.account})` : ''}</span>
       {intel.markets.length > 1 && (
         <Select value={market || intel.country} onChange={e => setMarket(e.target.value)} className="h-8 px-2 text-12.5 rounded border border-slate-200 bg-white cursor-pointer" aria-label="Market">
           {intel.markets.map(m => <option key={m.code} value={m.code} data-flag={m.code}>{m.name}</option>)}
         </Select>
       )}
       {intel.markets.length <= 1 && <span>{flag(intel.country)} {intel.country_name}</span>}
-      {when && !intel.mock && <span className="text-slate-400">Fetched {when}{intel.cached ? ' (saved copy)' : ''}</span>}
+      {when && <span className="text-slate-400">Fetched {when}{intel.cached ? ' (saved copy)' : ''}</span>}
       <Button size="sm" icon={RefreshCw} busy={refreshing || loading} onClick={onRefresh} className="ml-auto">Refresh data</Button>
     </div>
   );
@@ -363,7 +363,7 @@ export function IntelSections({ intel }) {
       <Markets intel={intel} />
       <Heading sub="From Google results in the selected market">Organic research</Heading>
       <OrganicResearch intel={intel} />
-      <p className="text-11.5 text-slate-400">{intel?.mock ? 'These figures are generated sample data for testing the layout. ' : ''}Clicks, impressions, queries, pages and countries are your site's own Search Console figures (average position, not a rank check). Authority score, backlinks, competitor traffic and other sites' ads are not shown: Google offers no API for them.</p>
+      <p className="text-11.5 text-slate-400">Clicks, impressions, queries, pages and countries are your site's own Search Console figures (average position, not a rank check). Authority score, backlinks, competitor traffic and other sites' ads are not shown: Google offers no API for them.</p>
     </div>
   );
 }

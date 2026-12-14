@@ -2,16 +2,14 @@ import React, { useMemo, useState } from 'react';
 import Flag from './CountryFlag';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import {
-  Globe, Sparkles, ArrowUp, ArrowDown, Download, PlugZap, ExternalLink, Info, Monitor, Smartphone, Tablet, Search, Bot, Link2, MousePointerClick, Eye, KeyRound, FileText, Gauge
-} from 'lucide-react';
+import { Globe, Sparkles, ArrowUp, ArrowDown, Download, PlugZap, ExternalLink, Info, Monitor, Smartphone, Tablet, Search, Link2, MousePointerClick, Eye, KeyRound, FileText } from 'lucide-react';
 import SearchPerfNav from './SearchPerfNav';
 import { SeoShell, Card, Badge, Button, ErrorNote, Tabs, useAction, useToast, SkPage } from './SeoUi';
 import { api, useApi, fmt } from './seoApi';
 import { IntelBar, IntelSections, headline } from './DomainIntel';
 import Select from '../components/Select';
 import { StatCard, Delta } from './StatBits';
-import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
+import DataTable, { downloadCsv } from './DataTable';
 
 const CsvBtn = ({ onClick, disabled = false, label = 'Export CSV', className = '', title = 'Download every row of this table (all pages) as a CSV file' }) => <button type="button" onClick={onClick} disabled={disabled} title={title} className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer hover:bg-slate-50 disabled:opacity-40 ${className}`}><Download size={13} />{label}</button>;
 
@@ -62,8 +60,6 @@ function LinkList({ title, columns, rows, empty, rowKey, exportName }) {
     </Card>
   );
 }
-const countryValue = (c, k) => ({ country: country(c.code), clicks: numOf(c.clicks), impressions: numOf(c.impressions), position: numOf(c.position), ctr: numOf(c.ctr), share: numOf(c.clicks) })[k];
-const monthValue = (m, k) => ({ month: m.month, clicks: numOf(m.clicks), change: numOf(m.change), impressions: numOf(m.impressions), ctr: numOf(m.ctr) })[k];
 const kwValue = (x, k) => ({ name: x.query || x.page, clicks: numOf(x.clicks), impressions: numOf(x.impressions), ctr: numOf(x.ctr), position: numOf(x.position) })[k];
 const pct = (now, before) => (before ? Math.round(((now - before) / before) * 100) : null);
 

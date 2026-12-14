@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ResponsiveContainer, LineChart, Line, Legend, AreaChart, Area, PieChart, Pie, Cell, ScatterChart, Scatter, XAxis, YAxis, ZAxis, CartesianGrid, Tooltip } from 'recharts';
-import { ExternalLink, Plus, Check, Info, RefreshCw, ChevronRight } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ResponsiveContainer, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { ExternalLink, Check, Info, RefreshCw, ChevronRight } from 'lucide-react';
 import { Card, Badge, Button, useAction, SkList } from './SeoUi';
 import { api, useApi, usePoll, fmt, fmtDate } from './seoApi';
 import { KeywordActs, OpenAct } from './TableBits';

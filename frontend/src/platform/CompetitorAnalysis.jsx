@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, Check, Clock, Settings, CheckCircle2, ExternalLink, Eye, Layers, Loader2, MapPin, MoreHorizontal, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { BarChart3, Check, Clock, Settings, CheckCircle2, ExternalLink, Eye, Layers, Loader2, MapPin, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { Button, Badge, ErrorNote, Modal, useToast } from './SeoUi';
 import DataTable from './DataTable';
-import { BANDS, DISTANCE, band } from './CompetitorTables';
+import { BANDS, band } from './CompetitorTables';
 import Select from '../components/Select';
 import Tip from './Tip';
 import { FocusBar, sameSite } from './TableBits';
@@ -107,7 +107,7 @@ export function AutoControls({ auto }) {
         <button type="button" role="switch" aria-checked={on} onClick={() => toggle(!on)} className={`relative w-9 h-5 rounded-full transition-colors cursor-pointer ${on ? 'bg-indigo-600' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} /></button>
         Auto-analyze
       </label>
-      <Button size="sm" icon={Settings} onClick={() => setOpen(true)} title="What is read by itself, retries, refresh, the daily limit, and the calls made so far">Settings and usage</Button>
+      <Button icon={Settings} onClick={() => setOpen(true)} title="What is read by itself, retries, refresh, the daily limit, and the calls made so far">Settings and usage</Button>
       {open && <AutoSettings auto={auto} onClose={() => setOpen(false)} />}
     </div>
   );
@@ -354,6 +354,8 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
   const Go = ({ tip, onClick, children }) => (
     <Tip text={tip} align="left"><button type="button" onClick={onClick} aria-label={tip} className="rounded px-1 -mx-1 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 hover:underline decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-indigo-400/60 outline-none">{children}</button></Tip>
   );
+  // A saved name that is only the website's address (healthcaredms.com) is not shown twice: the address line becomes a plain "Visit website" link.
+  const sameAsHost = (c) => String(c.name || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '') === String(c.host || '').toLowerCase();
   const num0 = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US'));
   const Icon = ({ label, onClick, children, disabled, tone = 'text-slate-500 hover:text-indigo-700' }) => <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} className={`p-1 cursor-pointer disabled:opacity-30 disabled:cursor-default ${tone}`}>{children}</button>;
 
@@ -370,7 +372,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
           <Logo host={c.host} name={c.name} />
           <div className="min-w-0">
             <button type="button" onClick={() => onDetail(c)} className="block max-w-full text-left font-semibold text-slate-900 hover:text-indigo-700 hover:underline truncate cursor-pointer" title={`Open the full profile of ${c.name}: rankings, strategy, Google Maps listing, site and links`}>{c.name}{c.chosen && <span className="ml-2 text-11 font-semibold text-emerald-700">Selected</span>}</button>
-            {c.host ? <a href={`https://${c.host}`} target="_blank" rel="noreferrer" title={`Open ${c.host} in a new tab`} className="text-12.5 text-blue-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{c.host}</span><ExternalLink size={10} className="shrink-0" /></a> : <span className="block text-12 text-slate-400">no website</span>}
+            {c.host && !sameAsHost(c) ? <a href={`https://${c.host}`} target="_blank" rel="noreferrer" title={`Open ${c.host} in a new tab`} className="text-12.5 text-blue-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{c.host}</span><ExternalLink size={10} className="shrink-0" /></a> : c.host ? <a href={`https://${c.host}`} target="_blank" rel="noreferrer" title={`Open ${c.host} in a new tab`} className="text-12 text-slate-400 hover:text-blue-700 hover:underline inline-flex items-center gap-1">Visit website<ExternalLink size={10} className="shrink-0" /></a> : <span className="block text-12 text-slate-400">no website</span>}
             <span className="flex items-center gap-1 text-12 text-slate-500 min-w-0"><MapPin size={11} className="text-slate-400 shrink-0" />{c.maps?.address ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${c.name} ${c.maps.address}`)}`} target="_blank" rel="noreferrer" title={`${c.maps.address}. Open it on Google Maps in a new tab`} className="truncate hover:text-indigo-700 hover:underline">{city(c)}</a> : <span className="truncate text-slate-400">location not available</span>}{c.maps?.distance_m != null && <span className="shrink-0 text-slate-400">· {c.maps.distance_m < 1000 ? `${c.maps.distance_m} m` : `${(c.maps.distance_m / 1000).toFixed(1)} km`}</span>}</span>
           </div>
         </div>)
@@ -388,6 +390,9 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
     { id: 'gmaps', header: 'Rating', right: true, first: 'desc', value: c => c.reg?.rating ?? c.maps?.rating ?? null,
       tip: { what: 'Its average Google rating and how many reviews it has, from its Google Maps listing. It is there even when the competitor has no website.', from: 'Google Maps' },
       cell: c => { const r = c.reg?.rating ?? c.maps?.rating; const n = c.reg?.reviews ?? c.maps?.reviews; return r == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums" title={`${r} stars from ${n ?? '?'} Google reviews`}>★ {r}{n != null && <span className="text-slate-500"> ({num0(n)})</span>}</span>; } },
+    { id: 'mapsrank', header: 'Maps rank', right: true, value: c => c.reg?.maps_rank ?? c.maps?.rank ?? null,
+      tip: { what: 'Its best position on Google Maps in your last Find, and how many of your searches (business type and services) showed it. Lower is better.', from: 'Google Places' },
+      cell: c => { const rk = c.reg?.maps_rank ?? c.maps?.rank, fn = c.reg?.found_for ?? c.maps?.found_for, fb = c.reg?.found_by || c.maps?.found_by_all || []; return (rk ? <span className="tabular-nums" title={fb.length ? `Shown for: ${fb.join(', ')}` : undefined}>#{rk}{fn > 1 && <span className="text-slate-500"> · {fn} searches</span>}</span> : <span className="text-slate-300">—</span>); } },
     { id: 'listing', hide: true, header: 'Listing score', right: true, first: 'desc', value: c => c.reg?.listing_score ?? null,
       tip: { what: 'How complete its Google listing is, 0 to 100: category, description, phone, website, hours, photos, reviews and rating.', from: 'Google Maps listing' },
       cell: c => (c.reg?.listing_score == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{c.reg.listing_score}</span>) },
@@ -400,7 +405,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
     { id: 'rd', hide: true, header: 'Ref. domains', right: true, first: 'desc', value: c => c.m.rd ?? null, cell: c => <Go tip={`Websites linking to ${c.name}. Open the backlink comparison`} onClick={() => onGo('backlinks', c.host)}>{kfmt(c.m.rd)}</Go>, tip: { what: 'Websites linking to it. Not available until analyzed.', from: 'Moz' } },
     {
       id: 'match', header: 'Match', first: 'desc', value: c => c.maps?.relevance?.score ?? null, tip: { what: 'Match score, 0 to 100: how closely it competes with your business. Press the score for the factors. It is not Domain Authority.', from: 'Calculated here from its Maps listing and site' },
-      cell: c => (!c.maps?.relevance && rating?.loading ? <span className="inline-flex items-center gap-1 text-12 text-slate-400"><Loader2 size={12} className="animate-spin" />rating…</span> : c.maps?.relevance ? <Go tip={`${c.maps.relevance.label_text || 'Match'}, score ${c.maps.relevance.score}/100. Press to see which factors make it up`} onClick={() => setWhy(c)}><span className="inline-flex items-center gap-1.5"><b className="tabular-nums">{c.maps.relevance.score}</b><span className={`w-2 h-2 rounded-full ${c.maps.relevance.label === 'direct' ? 'bg-emerald-500' : c.maps.relevance.label === 'related' ? 'bg-amber-400' : 'bg-slate-300'}`} /></span></Go> : <span className="text-slate-300">—</span>)
+      cell: c => (!c.maps?.relevance && rating?.loading ? <span className="inline-flex items-center gap-1 text-12 text-slate-400"><Loader2 size={12} className="animate-spin" />rating…</span> : c.maps?.relevance ? <Go tip={`${c.maps.relevance.label_text || 'Match'}, score ${c.maps.relevance.score}/100. Press to see which factors make it up`} onClick={() => setWhy(c)}><span className="inline-flex min-w-[64px] flex-col gap-1"><span className="inline-flex items-center gap-1.5"><b className="tabular-nums">{c.maps.relevance.score}</b><span className={`w-2 h-2 rounded-full ${c.maps.relevance.label === 'direct' ? 'bg-emerald-500' : c.maps.relevance.label === 'related' ? 'bg-amber-400' : 'bg-slate-300'}`} /></span><span className="h-1 w-full overflow-hidden rounded-full bg-slate-100"><span className={`block h-full rounded-full ${c.maps.relevance.label === 'direct' ? 'bg-emerald-500' : c.maps.relevance.label === 'related' ? 'bg-amber-400' : 'bg-slate-300'}`} style={{ width: `${Math.max(4, Math.min(100, c.maps.relevance.score))}%` }} /></span></span></Go> : <span className="text-slate-300">—</span>)
     },
     {
       id: 'last', hide: true, header: 'Last analyzed', first: 'desc', value: c => c.m.kw_read_at || c.m.site_read_at || null, className: 'px-3 py-1.5 whitespace-nowrap text-12.5 text-slate-600', tip: { what: 'When its figures were last read. Not available until it has been analyzed.' },
@@ -434,9 +439,6 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
       <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Which competitors">
         {[[false, `All (${data.length})`], [true, `Chosen (${data.filter(c => c.chosen).length})`]].map(([v, l]) => <button key={String(v)} type="button" aria-pressed={onlyChosen === v} onClick={() => setOnlyChosen(v)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${onlyChosen === v ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
       </div>
-      <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Where">
-        {[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} (${nearCount})`], ['all', `Everywhere (${allCount})`]].map(([k, l]) => <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${scope === k ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
-      </div>
       <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
       <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
     </>
@@ -454,7 +456,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
         </form>
       )}
       <DataTable columnsKey="competitors" compactTools dense columns={cols} rows={shown} rowKey={c => c.key} toolbar={toolbar} initialSort={{ key: 'match', dir: 'desc' }} pageSize={15} serial minWidth={900} label="competitors"
-        exportName="competitors" searchPlaceholder="Search competitor by name or domain" onState={s => { viewRef.current = s.rows; }}
+        exportName="competitors" searchPlaceholder="Search competitors" onState={s => { viewRef.current = s.rows; }}
         rowClass={c => (sel.has(c.key) ? 'bg-indigo-50/50' : c.chosen ? 'bg-emerald-50/30 hover:bg-emerald-50/60' : 'hover:bg-slate-50')}
         empty={rows.length ? 'No competitor matches these filters.' : scope === 'near' ? `No competitor found within ${radius >= 1000 ? `${radius / 1000} km` : `${radius} m`} of ${placeName || 'this place'}. Try Everywhere, a larger distance or Find more.` : 'No competitors yet. Find them on Google Maps or add one by its website.'} />
       <p className="text-12 text-slate-500">Ranking keywords, Top 3, Top 10, average position and traffic are for the market of this project{rating?.market ? ` (${rating.market})` : ''}, read from each competitor's ranked keywords. Distance and Match are for {placeName || 'the chosen place'}.</p>
@@ -514,8 +516,6 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
     </div>
   );
 }
-const BarChartIcon = ({ size = 14, ...p }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M12 3v12" /><path d="m7 11 5 5 5-5" /><path d="M5 21h14" /></svg>;
-
 // ---------------------------------------------------------------------------------------------------------------------------------- comparison tabs
 function Bars({ rows, value, fmt = kfmt, color = '#6366f1' }) {
   const max = Math.max(1, ...rows.map(r => r.v || 0));

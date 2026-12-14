@@ -1,10 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Search, Smartphone, Monitor, Download, CheckCircle2, XCircle, CircleDashed, History, ArrowUp, ArrowDown, Loader2, Globe, Gauge,
-  FileText, Layers, X, ShieldCheck, RotateCw, ListChecks, ExternalLink, Accessibility, BadgeCheck, Sparkles, Clock, ArrowRight
-} from 'lucide-react';
-import { Card, Button, Badge, ScoreRing, Tabs, inputCls, ErrorNote, useToast, useAction, SkList, LoadMore, Segmented } from './SeoUi';
+import { Search, Smartphone, Monitor, Download, CheckCircle2, XCircle, CircleDashed, ArrowUp, ArrowDown, Loader2, Globe, Gauge, FileText, RotateCw, ExternalLink, Accessibility, BadgeCheck, Clock, ArrowRight } from 'lucide-react';
+import { Card, Button, ScoreRing, Tabs, ErrorNote, useToast, useAction, SkList, Segmented } from './SeoUi';
 import { api, useApi, usePaged, usePoll, fmtDateTime } from './seoApi';
 import NewAuditModal from './NewAuditModal';
 import { PagesCard } from './SitePages';
@@ -12,45 +9,8 @@ import { pathOnly as pathOf, hostOf, LEVEL_ORDER, SEVERITY_TONE as TONE } from '
 import LighthouseDetails from './LighthouseDetails';
 import DevLinkButton from './DevLinkButton';
 import CategoryScores from './CategoryScores';
-const STACK_ORDER = [['framework', 'Framework'], ['language', 'Language'], ['libraries', 'Libraries'], ['theme', 'Theme'], ['plugins', 'Plugins'], ['ecommerce', 'E-commerce'],
-  ['hosting', 'Hosting'], ['cdn', 'CDN'], ['server', 'Web server'], ['analytics', 'Analytics & tags']];
-const DEVICE_TABS = [['mobile', Smartphone, 'Mobile'], ['desktop', Monitor, 'Desktop']]; // every audit now scans both; this only switches which one is shown
-
-/** What the website is built with, read live from its homepage, headers and cookies. A compact card for the side column. */
-function TechStack({ url }) {
-  const t = useApi(url ? `/website-audits/tech-stack?url=${encodeURIComponent(url)}` : null);
-  const d = t.data;
-  const main = d && d.platform && !['unknown', 'static'].includes(d.platform) ? `${d.label}${d.version ? ` ${d.version}` : ''}` : null;
-  const groups = d ? STACK_ORDER.filter(([k]) => d.details?.[k]?.length) : [];
-  return (
-    <Card title="Tech stack" subtitle={url ? hostOf(url) : 'Add a website to read its technology'} className="mt-5"
-      action={url && <Button size="sm" icon={RotateCw} busy={t.loading} aria-label="Re-detect" onClick={() => t.reload()} />}>
-      {!url ? <p className="text-13 text-slate-500">This project has no website yet.</p>
-        : t.error ? <ErrorNote>{t.error.message}</ErrorNote>
-          : !d ? <SkList rows={3} />
-            : d.reachable === false ? <p className="text-13 text-slate-500">{d.error || 'The site could not be opened.'}</p> : (
-              <div className="grid gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="w-10 h-10 rounded bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 flex items-center justify-center shrink-0"><Globe size={18} /></span>
-                  <div className="min-w-0"><div className="text-14 font-bold text-slate-900 truncate">{main || (d.platform === 'static' ? 'Custom / static site' : 'Not recognised')}</div>
-                    <div className="text-11.5 text-slate-500">{d.platform === 'unknown' ? 'The site did not reveal its platform.' : `Confidence: ${d.confidence || 'n/a'}`}</div></div>
-                </div>
-                {groups.map(([k, label]) => (
-                  <div key={k}><div className="text-10.5 font-semibold text-slate-400 uppercase tracking-wide mb-1">{label}</div>
-                    <div className="flex flex-wrap gap-1.5">{d.details[k].map(v => <Badge key={v} tone="blue">{v}</Badge>)}</div></div>
-                ))}
-                {d.server && <div><div className="text-10.5 font-semibold text-slate-400 uppercase tracking-wide mb-1">Server header</div><Badge>{d.server}</Badge></div>}
-                {!groups.length && !main && !d.server && <p className="text-13 text-slate-500">No technologies could be read from the homepage.</p>}
-                {d.evidence?.length > 0 && <details className="text-12 text-slate-500"><summary className="cursor-pointer font-semibold">How we know ({d.evidence.length})</summary><ul className="list-disc pl-5 mt-1.5 grid gap-1">{d.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></details>}
-              </div>
-            )}
-    </Card>
-  );
-}
-
-const WeeklyTasks = lazy(() => import('./WorkPlanPage').then(m => ({ default: m.ThisWeek }))); // loaded only when the tab opens
+const DEVICE_TABS = [['mobile', Smartphone, 'Mobile'], ['desktop', Monitor, 'Desktop']];  // loaded only when the tab opens
 const SiteResearch = lazy(() => import('./WorkPlanPage').then(m => ({ default: m.Research })));
-const SITE_AREAS = ['technical', 'metadata', 'content', 'seo'];
 import { AuditSummary } from './AuditAI';
 import Select from '../components/Select';
 import { downloadCsv } from './DataTable';
@@ -423,109 +383,7 @@ function Sparkline({ values, width = 160, height = 36 }) {
   );
 }
 
-const siteKey = (u) => `${hostOf(u)}${pathOf(u) !== '/' ? pathOf(u) : ''}`;
 const scoreTone = (s) => (s == null ? 'bg-slate-100 text-slate-400' : lhLevel(s) === 'good' ? 'bg-emerald-50 text-emerald-700' : lhLevel(s) === 'warning' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700');
-
-/** The selected project's own audit history: one row per run, newest first, with the change from the run before it. */
-function RecentSites({ history, business, current, running, onView, onRerun }) {
-  const [all, setAll] = useState(false);
-  const host = hostOf(business?.website || '');
-  const runs = useMemo(() => (history.data || []).filter(h => host && hostOf(h.target) === host), [history.data, host]);
-  const shown = all ? runs : runs.slice(0, 8);
-  const done = runs.filter(r => r.status === 'done' && r.score != null);
-  const best = done[0];
-  return (
-    <Card title="Audit history" subtitle={!history.data ? 'Loading…' : host ? `${runs.length} audit${runs.length === 1 ? '' : 's'} of ${host}` : 'This project has no website yet'}
-      action={runs[0] && <Button size="sm" icon={RotateCw} disabled={running} onClick={() => onRerun(runs[0])}>Audit again</Button>}>
-      {!history.data ? <SkList rows={3} />
-        : !host ? <div className="py-6 text-center text-13 text-slate-500">Add the website in Business Onboarding to audit it here.</div>
-          : !runs.length ? <div className="py-6 text-center text-13 text-slate-500">No audits of {host} yet. Run the first one.</div> : (
-            <>
-              {best && (
-                <div className="mb-3 flex items-center gap-3 rounded bg-slate-50 px-3 py-2.5">
-                  <span className={`w-11 h-11 rounded flex items-center justify-center text-16 font-bold tabular-nums shrink-0 ${scoreTone(best.score)}`}>{best.score}</span>
-                  <div className="min-w-0"><div className="text-13 font-semibold text-slate-900">Latest score</div><div className="text-11.5 text-slate-500">{lhWord(best.score)} · {fmtDateTime(best.finished_at || best.created_at)}</div></div>
-                  <Button size="sm" variant="primary" className="ml-auto" onClick={() => onView(best)}>View</Button>
-                </div>
-              )}
-              <ul className="-mx-2 divide-y divide-slate-100">
-                {shown.map(r => {
-                  const i = done.findIndex(d => d.id === r.id);
-                  const delta = r.status === 'done' && i >= 0 && done[i + 1] ? r.score - done[i + 1].score : null;
-                  const busyRun = ['queued', 'running'].includes(r.status);
-                  return (
-                    <li key={r.id} className={`flex items-center gap-2.5 px-2 py-2 rounded ${r.id === current ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}>
-                      <span className={`w-9 h-9 rounded flex items-center justify-center text-13 font-bold tabular-nums shrink-0 ${scoreTone(r.score)}`}>{busyRun ? <Loader2 size={13} className="animate-spin" /> : r.status === 'done' ? r.score ?? '—' : '!'}</span>
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-13 text-slate-800">{fmtDateTime(r.finished_at || r.created_at)}</span>
-                        <span className="block text-11.5 text-slate-500">
-                          {busyRun ? 'Running…' : r.status === 'failed' ? 'Failed' : `${r.issue_count ?? (r.issues || []).length} issues`}
-                          {delta ? <span className={`ml-1.5 font-semibold ${delta > 0 ? 'text-emerald-700' : 'text-red-600'}`}>{delta > 0 ? '▲' : '▼'}{Math.abs(delta)}</span> : null}
-                        </span>
-                      </span>
-                      <button type="button" onClick={() => onView(r)} className="text-12 font-semibold text-indigo-600 hover:underline cursor-pointer">{busyRun ? 'Watch' : 'Open'}</button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <LoadMore list={history} label="Load older audits" />
-              {runs.length > 8 && <button type="button" onClick={() => setAll(v => !v)} className="mt-2 text-12 font-semibold text-indigo-600 hover:underline cursor-pointer">{all ? 'Show fewer' : `Show all ${runs.length} audits`}</button>}
-            </>
-          )}
-    </Card>
-  );
-}
-
-/** The latest report at a glance: overall score, the five scores, history for this site. */
-function LatestReport({ report, history, onOpen }) {
-  const ps = report.result?.pagespeed;
-  const crawl = report.result?.crawl;
-  const runs = (history.data || []).filter(h => siteKey(h.target) === siteKey(report.target) && h.status === 'done' && h.score != null);
-  const scores = runs.slice(0, 10).map(h => h.score).reverse();
-  const prev = runs.find(h => h.id !== report.id && new Date(h.finished_at) < new Date(report.finished_at));
-  const delta = prev && report.score != null ? report.score - prev.score : null;
-  const issues = report.issues || [];
-  const counts = Object.fromEntries(LEVELS.map(l => [l, issues.filter(i => i.level === l).length]));
-  const rows = [...CATEGORIES.map(([k, l]) => [l, ps?.scores?.[k] ?? null]), ['On-page', crawl?.score ?? null]];
-  return (
-    <Card>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-11 font-semibold   text-slate-500">Latest report</div>
-          <a href={report.target} target="_blank" rel="noreferrer" className="text-15 font-semibold text-slate-900 hover:text-indigo-700 inline-flex items-center gap-1.5 max-w-full"><span className="truncate">{siteKey(report.target)}</span><ExternalLink size={12} className="text-slate-400 shrink-0" /></a>
-          <div className="text-12 text-slate-500">{fmtDateTime(report.finished_at)}{report.fromBusiness ? ' · scheduled audit' : ''}</div>
-        </div>
-        <Button variant="primary" icon={ArrowRight} onClick={onOpen}>View report</Button>
-      </div>
-      <div className="mt-4 grid grid-cols-1 md:grid-cols-[auto_1fr] gap-5 items-center">
-        <div className="flex items-center gap-4">
-          <ScoreRing score={report.score ?? 0} label="Overall" size={104} level={lhLevel(report.score ?? 0)} />
-          <div className="max-w-[230px]">
-            <div className={`text-14 font-semibold ${LH_TEXT[lhLevel(report.score ?? 0)]}`}>{lhWord(report.score ?? 0)}</div>
-            <div className="text-12 text-slate-600 mt-0.5">{verdict(report.score, issues)}</div>
-            {delta !== null && delta !== 0 && <div className={`mt-1 text-12 font-semibold inline-flex items-center gap-1 ${delta > 0 ? 'text-emerald-700' : 'text-red-600'}`}>{delta > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(delta)} since the previous audit</div>}
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          {rows.map(([l, v]) => {
-            const lvl = v == null ? null : lhLevel(v);
-            return (
-              <div key={l} className="flex items-center gap-3 text-12.5">
-                <span className="w-28 shrink-0 text-slate-600">{l}</span>
-                <span className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden"><span className={`block h-full rounded-full ${lvl === 'good' ? 'bg-emerald-500' : lvl === 'warning' ? 'bg-amber-400' : lvl ? 'bg-red-500' : ''}`} style={{ width: `${v ?? 0}%` }} /></span>
-                <span className={`w-8 text-right font-bold tabular-nums ${lvl ? LH_TEXT[lvl] : 'text-slate-400'}`}>{v ?? '—'}</span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">{LEVELS.map(l => counts[l] > 0 && <span key={l} className={`text-10.5 font-bold  px-1.5 py-0.5 rounded ring-1 ring-inset ${TONE[l]}`}>{counts[l]} {l}</span>)}{!issues.length && <span className="text-12 text-emerald-700">No issues found</span>}</div>
-        <div className="flex items-center gap-2 text-11 text-slate-500"><span>Score history</span><Sparkline values={scores} /></div>
-      </div>
-    </Card>
-  );
-}
 
 /**
  * One scan drives the whole flow: the Audit step runs it (live), the Report step shows it.
@@ -586,98 +444,6 @@ export function useSiteAudit(business) {
     };
   }
   return { url, setUrl, crawlPages, setCrawlPages, current, setCurrent, audit, history, busy, error, running, startedAt, launch, start, report };
-}
-
-/** Step 1: choose the site, run the scan and watch it live. */
-export function AuditStep({ sa, business, onOpenReport }) {
-  const { url, setUrl, crawlPages, setCrawlPages, busy, error, running, audit, report } = sa;
-  const own = business?.website && hostOf(normalise(url)) === hostOf(business.website);
-  const [drawer, setDrawer] = useState(null); // tech | recent: a panel on the right, opened on click
-  const [setup, setSetup] = useState(false); // the "New audit" window
-  const openSetup = () => { const t = normalise(url); if (!t) { sa.start(); return; } setSetup(true); };
-  const begin = (cfg) => {
-    const target = normalise(url);
-    setSetup(false);
-    // Start the audit at once; saving the settings for scheduled audits happens in the background and can never hold the audit back.
-    sa.launch(target, cfg.limit, { pages_to_crawl: cfg.pages_to_crawl, subdomains: cfg.subdomains, allow: cfg.allow, disallow: cfg.disallow, ignore_params: cfg.ignore_params, user_agent: cfg.user_agent });
-    if (own && business?.id) api(`/businesses/${business.id}/audit-config`, { method: 'PUT', body: cfg, repeat: true }).catch(() => { /* the schedule is not saved; the audit still runs */ });
-  };
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" icon={Layers} onClick={() => setDrawer('tech')}>Tech stack</Button>
-        <Button size="sm" icon={History} onClick={() => setDrawer('recent')}>Recent audits</Button>
-      </div>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start min-w-0">
-        <Card>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-indigo-500/20"><Globe size={18} /></div>
-            <div className="min-w-0">
-              <div className="text-15 font-semibold text-slate-900">Audit a website</div>
-              <div className="text-12 text-slate-500">Google Lighthouse plus a crawl of every page. Watch it scan live, then get the report.</div>
-            </div>
-          </div>
-          <div className="mt-4 flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1 min-w-0">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input className={`${inputCls} pl-10 h-11 text-14`} placeholder="https://yourbusiness.com" value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => e.key === 'Enter' && sa.start()} aria-label="Website address" />
-            </div>
-            <Button variant="primary" className="h-11 px-5" icon={Search} busy={busy === 'start' || running} onClick={openSetup}>{running ? 'Auditing…' : 'Run audit'}</Button>
-          </div>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <span className="h-9 px-2.5 inline-flex items-center gap-1.5 text-11.5 font-medium text-slate-500 bg-slate-100 rounded-lg"><Smartphone size={13} />&amp;<Monitor size={13} /> Scans mobile and desktop together</span>
-            <Select value={crawlPages} onChange={e => setCrawlPages(Number(e.target.value))} className="h-10 px-2.5 rounded text-12 font-semibold text-slate-700 bg-white ring-1 ring-inset ring-slate-200 outline-none cursor-pointer" aria-label="Pages to crawl">
-              {[5, 10, 25, 50, 100, 300].map(n => <option key={n} value={n}>{n === 300 ? 'Crawl all pages (up to 300)' : `Crawl ${n} pages`}</option>)}
-            </Select>
-            <span className="text-12 text-slate-500 min-w-0">
-              {own ? <span className="inline-flex items-center gap-1.5"><CheckCircle2 size={13} className="text-emerald-600 shrink-0" /> Updates this business's scores, dashboard and AI tasks</span>
-                : business?.website ? <>Another site (not saved to {business.name}) · <button type="button" onClick={() => setUrl(business.website)} className="font-medium text-indigo-700 hover:underline cursor-pointer">use {hostOf(business.website)}</button></>
-                  : 'No website on file for this business; you can still check any site.'}
-            </span>
-          </div>
-          <ErrorNote>{error || audit.error?.message}</ErrorNote>
-        </Card>
-
-        {running && <div className="xl:col-span-2"><LiveScan audit={audit.data} startedAt={sa.startedAt} /></div>}
-
-        {!running && audit.data?.status === 'failed' && (
-          <Card className="xl:col-span-2">
-            <div className="flex items-start gap-3">
-              <XCircle size={18} className="text-red-600 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="text-14 font-semibold text-slate-900">The audit of {hostOf(audit.data.target)} couldn't finish</div>
-                <div className="text-12.5 text-slate-600 mt-0.5 break-words">{audit.data.error || 'The site could not be reached.'}</div>
-                <div className="text-12 text-slate-500 mt-1">Check the address opens in a browser, then run it again.</div>
-              </div>
-            </div>
-          </Card>
-        )}
-
-        {!running && report && <LatestReport report={report} history={sa.history} onOpen={onOpenReport} />}
-
-        {!running && !report && (
-          <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[[ShieldCheck, 'Technical health', 'HTTPS, robots.txt, sitemap, indexing, broken pages and structured data.'], [FileText, 'Every page checked', 'Titles, meta descriptions, headings, content depth and image alt text.'], [Sparkles, 'Fixes, not just scores', 'Problems ranked by impact, with ready-to-paste code and copy.']].map(([I, t, d]) => (
-              <Card key={t}><div className="flex items-start gap-3"><div className="w-9 h-9 rounded bg-slate-50 ring-1 ring-inset ring-slate-200 flex items-center justify-center text-slate-600 shrink-0"><I size={16} /></div><div><div className="text-14 font-semibold text-slate-900">{t}</div><div className="text-12.5 text-slate-500 mt-0.5">{d}</div></div></div></Card>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <NewAuditModal open={setup} onClose={() => setSetup(false)} target={normalise(url)} host={hostOf(normalise(url) || url)} business={business} own={Boolean(own)} busy={busy === 'start'} onStart={begin} />
-      {drawer && (
-        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={drawer === 'tech' ? 'Tech stack' : 'Recent audits'}>
-          <button type="button" aria-label="Close" onClick={() => setDrawer(null)} className="absolute inset-0 bg-slate-900/30 cursor-default" />
-          <aside className="relative w-full sm:w-[440px] h-full bg-slate-50 shadow-2xl overflow-y-auto p-5">
-            <button type="button" onClick={() => setDrawer(null)} aria-label="Close panel" className="absolute top-4 right-4 w-8 h-8 rounded flex items-center justify-center text-slate-500 hover:bg-slate-200 cursor-pointer"><X size={16} /></button>
-            {drawer === 'recent' && <RecentSites history={sa.history} business={business} current={sa.current} running={running || busy === 'start'}
-              onView={h => { setDrawer(null); sa.setCurrent(h.id); if (h.status === 'done') onOpenReport(); }} onRerun={h => { setDrawer(null); setUrl(h.target); sa.launch(h.target); }} />}
-            {drawer === 'tech' && <TechStack url={business?.website || null} />}
-          </aside>
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** Step 2: the report for the scan: summary, ranked improvements, Google checks, vitals, foundations, pages. */

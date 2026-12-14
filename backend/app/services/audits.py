@@ -238,7 +238,7 @@ def record_for_business(db: Session, b: Business, web: Audit) -> list[Audit]:
 DEVICES = ("mobile", "desktop")  # every website audit scans both; `strategy` only picks which one scores the audit and is shown by default
 
 
-def website_audit(db: Session, url: str, strategy: str = "mobile", crawl_pages: int = 10, audit: Audit | None = None, options: dict[str, Any] | None = None) -> Audit:
+def website_audit(db: Session | None, url: str, strategy: str = "mobile", crawl_pages: int = 10, audit: Audit | None = None, options: dict[str, Any] | None = None, persist: bool = True) -> Audit:
     """One-off audit of any URL (no business needed): PageSpeed (both mobile and desktop) + a short crawl. Always starts from the site's homepage.
     `strategy` chooses which device's Lighthouse run is the audit's primary one (used for `audit.score` and wherever a single `pagespeed`
     result is expected); both devices' results are kept under `result["pagespeed_devices"]` so the report can switch between them without
@@ -247,8 +247,9 @@ def website_audit(db: Session, url: str, strategy: str = "mobile", crawl_pages: 
     audit = audit or Audit(kind="website", target=url)
     audit.target = url
     audit.status, audit.started_at = "running", _now()
-    db.add(audit)
-    db.commit()
+    if persist:  # persist=False: the audit is only held in memory by the caller (a quick audit), nothing is written to the database
+        db.add(audit)
+        db.commit()
     result: dict[str, Any] = {}
     issues: list[dict[str, Any]] = []
     errors = []
@@ -272,7 +273,8 @@ def website_audit(db: Session, url: str, strategy: str = "mobile", crawl_pages: 
         if progress["lighthouse"] == "running" and all(f.done() for f in lh_futures.values()):
             progress["lighthouse"] = "done" if any(not f.exception() for f in lh_futures.values()) else "failed"
         audit.result = {"progress": dict(progress)}  # a new dict, so SQLAlchemy sees the JSON change
-        db.commit()
+        if persist:
+            db.commit()
 
     crawl_issues: list[dict[str, Any]] = []
     try:
@@ -326,5 +328,6 @@ def website_audit(db: Session, url: str, strategy: str = "mobile", crawl_pages: 
     audit.status = "done" if parts else "failed"
     audit.error = "; ".join(errors) or None
     audit.finished_at = _now()
-    db.commit()
+    if persist:
+        db.commit()
     return audit

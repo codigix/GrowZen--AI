@@ -22,8 +22,6 @@ const RANGES = [['30', 'Last 30 days'], ['60', 'Last 60 days'], ['90', 'Last 90 
 const sel = 'h-8 text-13 min-w-[110px]';
 const box = 'h-4 w-4 rounded border-slate-300 cursor-pointer';
 const host = (u) => { try { return new URL(u).host; } catch (e) { return ''; } };
-const trimUrl = (u) => String(u || '').replace(/^(https?:\/\/)/, '$1');
-
 /** A URL written like Semrush does it: the site in bold, the rest plain, with an open and a copy icon. */
 function UrlLine({ label, url, onCopied }) {
   if (!url) return null;

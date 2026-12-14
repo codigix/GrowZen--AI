@@ -15,7 +15,7 @@ def grid_points(lat: float, lng: float, size: int, radius_km: float) -> list[dic
 
 
 class RankProvider(ABC):
-    source = "sample"
+    source = "live"
 
     @abstractmethod
     def scan_grid(self, business: Any, keyword: str, size: int, radius_km: float) -> dict[str, Any]:
@@ -23,7 +23,7 @@ class RankProvider(ABC):
 
 
 class KeywordProvider(ABC):
-    source = "sample"
+    source = "live"
 
     @abstractmethod
     def ideas(self, seed: str, location: str, business: Any | None = None) -> list[dict[str, Any]]:
@@ -31,7 +31,7 @@ class KeywordProvider(ABC):
 
 
 class BacklinkProvider(ABC):
-    source = "sample"
+    source = "live"
 
     @abstractmethod
     def summary(self, domain: str, name: str = "", city: str = "", country: str | None = None) -> dict[str, Any]:
@@ -40,7 +40,7 @@ class BacklinkProvider(ABC):
 
 
 class CitationProvider(ABC):
-    source = "sample"
+    source = "live"
 
     @abstractmethod
     def check(self, business: Any) -> list[dict[str, Any]]:

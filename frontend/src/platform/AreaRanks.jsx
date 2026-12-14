@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { MapPin, Plus, X, Play, ArrowUp, ArrowDown, Loader2, Trophy, Target, Search } from 'lucide-react';
+import { MapPin, X, Play, ArrowUp, ArrowDown, Loader2, Trophy, Target, Search } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, useAction, SkList } from './SeoUi';
 import DataTable from './DataTable';
 import { api, useApi, fmtDateTime } from './seoApi';

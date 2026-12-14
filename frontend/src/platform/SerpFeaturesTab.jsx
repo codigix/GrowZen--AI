@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Area, AreaChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ExternalLink, Info, Lightbulb, Loader2, RefreshCw } from 'lucide-react';
 import { Button, ErrorNote, useAction } from './SeoUi';
 import { api, useApi } from './seoApi';
@@ -104,7 +104,7 @@ export default function SerpFeaturesTab({ b, keyword }) {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
-            <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+            <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
               <div className="px-4 pt-4 pb-2"><h3 className="text-15 font-semibold text-slate-900">SERP Features Details</h3></div>
               <div className="overflow-x-auto">
                 <table className="w-full text-13">

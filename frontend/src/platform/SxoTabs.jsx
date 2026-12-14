@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, ComposedChart, Bar, Line, AreaChart, Area, PieChart as RPie, Pie, Cell, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
-import { Search, Eye, Users, FileText, MousePointerClick, Clock, Target, Gauge, Layers, Smartphone, Monitor, Zap, ExternalLink, CheckCircle2, AlertTriangle, ArrowRight, TrendingUp, ShieldCheck, ListChecks } from 'lucide-react';
+import { Search, Eye, Users, FileText, MousePointerClick, Clock, Target, Gauge, Layers, Smartphone, Monitor, Zap, ExternalLink, AlertTriangle, TrendingUp, ShieldCheck, ListChecks } from 'lucide-react';
 import { Card, Badge, Meter, SkList } from './SeoUi';
 import DataTable from './DataTable';
 import { Kpi, COLORS } from './GeoViews';
-import { useSxo, fmt, dur, pct, avg, SEV, word, tone, weekOf, short, AX, Gate } from './SxoDashboardPage';
+import { useSxo, fmt, dur, pct, SEV, word, tone, weekOf, short, AX, Gate } from './SxoDashboardPage';
 
 const G = ({ n = 4, children }) => <div className={`grid grid-cols-2 gap-3 ${n === 6 ? 'lg:grid-cols-3 2xl:grid-cols-6' : n === 5 ? 'lg:grid-cols-5' : n === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}`}>{children}</div>;
 const Empty = ({ children }) => <div className="py-10 text-center text-13 text-slate-500">{children}</div>;

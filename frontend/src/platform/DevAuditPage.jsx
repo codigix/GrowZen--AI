@@ -18,7 +18,7 @@ function Row({ k, children, accent }) {
 function Issue({ i, isNew }) {
   const [lab, bg, fg] = LEVEL[i.level] || LEVEL.info;
   return (
-    <article className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+    <article className="bg-white ring-1 ring-slate-200 overflow-hidden">
       <div className={`h-1 ${bg}`} />
       <div className="p-4">
         <div className="flex flex-wrap items-start gap-2">
@@ -92,7 +92,7 @@ export default function DevAuditPage({ token }) {
             <h1 className="text-17 font-semibold text-slate-900 truncate">SEO audit: {d.website.replace(/^https?:\/\//, '').replace(/\/$/, '') || d.business}</h1>
             <p className="text-12 text-slate-500">For the developer of {d.business}{a ? ` · last checked ${when(a.finished_at)}` : ''}</p>
           </div>
-          <button type="button" onClick={() => { navigator.clipboard?.writeText(window.location.href).then(() => setMsg('Link copied')).catch(() => {}); }} className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-13 font-medium inline-flex items-center gap-1.5 cursor-pointer"><Copy size={14} />Copy link</button>
+          <button type="button" onClick={() => { navigator.clipboard?.writeText(window.location.href).then(() => setMsg('Link copied')).catch(() => { }); }} className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-13 font-medium inline-flex items-center gap-1.5 cursor-pointer"><Copy size={14} />Copy link</button>
           <button type="button" onClick={recheck} disabled={starting || d.running} className="h-9 px-4 rounded-lg bg-indigo-600 text-white text-13 font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60">
             {d.running || starting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}{d.running ? 'Checking…' : 'Check again'}
           </button>

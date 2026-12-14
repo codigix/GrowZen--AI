@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.errors import DataUnavailable
 from app.config import get_settings
 from app.services import providers
 from app.services.match import is_same_business, same_name
@@ -35,8 +36,12 @@ def test_the_rank_provider_is_google_places_when_its_key_is_set(places):
     assert providers.citation_provider().__class__.__name__ == "ManualCitations"  # no automatic listing search any more
 
 
-def test_providers_fall_back_to_sample_without_keys():
-    assert providers.rank_provider().source == "sample"  # tests run with no keys
+def test_providers_refuse_without_keys(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "google_places_api_key", "")
+    monkeypatch.setattr(s, "google_api_key", "")
+    with pytest.raises(DataUnavailable):
+        providers.rank_provider()
 
 
 def test_rank_grid_finds_the_business_by_its_google_place(places):

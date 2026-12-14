@@ -8,13 +8,10 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { AutopilotPanel } from './AutopilotPanels';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  Search, Plus, Sparkles, FileText, Trash2, Loader2, MapPin, Globe, Users, X, Star, CheckCircle2, CircleDashed, AlertTriangle, Copy, Check, BarChart2,
-  Pencil, PenLine, Eye, TrendingUp, TrendingDown, Download, Flame, HelpCircle, Navigation, Tag, Wrench, ExternalLink, ArrowLeft, ArrowRight
-} from 'lucide-react';
+import { Search, Plus, Sparkles, FileText, Trash2, Loader2, MapPin, Globe, Users, X, Star, CheckCircle2, CircleDashed, AlertTriangle, Copy, Check, BarChart2, Pencil, PenLine, Eye, TrendingUp, TrendingDown, Download, Flame, HelpCircle, Navigation, Tag, Wrench, ExternalLink, ArrowRight } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { SeoShell, Card, Tabs, Badge, Button, inputCls, Meter, ErrorNote, useToast, useAction, useUrlTab, useDoubleConfirm, SkTable, SkCard, Segmented } from './SeoUi';
-import { api, useApi, usePoll, fmtDateTime, fmt, SEO_API } from './seoApi';
+import { SeoShell, Card, Badge, Button, inputCls, Meter, ErrorNote, useToast, useAction, useUrlTab, useDoubleConfirm, SkTable, SkCard, Segmented } from './SeoUi';
+import { api, useApi, usePoll, fmt, SEO_API } from './seoApi';
 import { pathOnly as pathOf } from './siteUtils';
 import Select from '../components/Select';
 import KeywordStatus from './KeywordStatus';
@@ -602,21 +599,6 @@ function JustAdded({ names, added, total, mapped }) {
   );
 }
 
-/** The website pages that use a keyword (page title, heading or description), from the last site crawl. */
-function UsedOn({ info, keyword }) {
-  if (!info) return null;
-  if (!info.crawled) return <span className="block mt-1 text-11 text-slate-400">Run a site audit to see which pages use it.</span>;
-  const list = info.pages?.[keyword] || [];
-  if (!list.length) return <span className="block mt-1 text-11 text-amber-700">No page uses it yet (title, heading or description).</span>;
-  return (
-    <span className="mt-1 flex flex-wrap items-center gap-1">
-      <span className="text-11 text-slate-400">Used on:</span>
-      {list.slice(0, 4).map(x => <a key={x.url} href={x.url} target="_blank" rel="noreferrer" title={`In the page ${x.in.join(', ')}`} className="inline-flex items-center rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-2 py-0.5 text-11">{x.path}</a>)}
-      {list.length > 4 && <span title={list.slice(4).map(x => x.path).join(', ')} className="text-11 text-slate-500">+{list.length - 4} more</span>}
-    </span>
-  );
-}
-
 /** Choose the page a keyword should rank on: every page of the website as a real link (its address, and a button to open it), with a search box. It floats over the table (a layer above the page, placed under the cell, or above it near the bottom of the screen) and closes on a click outside. */
 function PagePicker({ b, pages: fallback, value, onPick, onCancel, listId }) {
   const r = useApi(`/businesses/${b.id}/keywords/site-pages`);
@@ -850,7 +832,7 @@ function Tracked({ b, kw }) {
             {tbl.data?.error && !tbl.data?.refreshing && <span className="text-amber-700" title={tbl.data.error}>last refresh failed</span>}
           </div>
           <Card pad={false}>
-            <div role="group" aria-label="Filter the table" className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Filter the table" className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">
               {chips.map(c => <button key={c.key} type="button" onClick={() => setFilter(c.key, '')} title="Remove this filter" className="h-7 px-2.5 rounded-full bg-indigo-50 ring-1 ring-inset ring-indigo-200 text-12 font-semibold text-indigo-800 inline-flex items-center gap-1 cursor-pointer hover:bg-indigo-100">{c.label}<X size={11} /></button>)}
               <details className="relative ml-auto">
                 <summary className="h-8 px-3 inline-flex items-center rounded-md border border-slate-200 bg-white text-12.5 font-semibold text-slate-700 cursor-pointer list-none hover:bg-slate-50" title="Choose which columns to show">Columns{hidden.size ? ` (${COLS.length - hidden.size} of ${COLS.length})` : ''}</summary>
@@ -1653,7 +1635,6 @@ function UseIt({ b, kw }) {
 }
 
 const FIND_TABS = ['ai', 'discover', 'planner', 'explorer'];
-const SAVE_TABS = ['tracked', 'topics', 'use', 'status'];
 const SOURCES = [['ai', 'AI suggestions', 'Keywords and questions written from what your business has really done and could grow into'], ['discover', 'Ideas for my business', 'Built from your services, area, website and competitors'], ['planner', 'Google numbers', 'Search volume, competition and bids from the Google Keyword Planner'], ['explorer', 'Other platforms', 'Suggestions from YouTube, Bing, Amazon and more']];
 
 function Keywords({ b, tab, kw, onSaved, seedSearch }) {
@@ -1680,8 +1661,6 @@ function Keywords({ b, tab, kw, onSaved, seedSearch }) {
     </>
   );
 }
-
-const FLOW_AT = { workspace: 'workspace', ai: 'find', discover: 'find', planner: 'find', explorer: 'find', tracked: 'mine', topics: 'topics', use: 'use', mapping: 'mapping', status: 'status' };
 
 const FIND_ICON = { ai: Sparkles, discover: MapPin, planner: BarChart2, explorer: Globe };
 const FIND_CARDS = [

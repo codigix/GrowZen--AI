@@ -319,7 +319,7 @@ READERS = {
     "/rank-tracking/landscape": _rankings, "/keyword-management/status": _rankings,
     "/backlinks/overview": _backlinks, "/backlinks/domains": _domains, "/backlink-audit": _backlink_audit, "/off-page-seo/outreach": _outreach, "/off-page-seo/tasks": _link_tasks, "/backlink-checker": _checker,
     "/page-xray": _xray, "/gmb-profile/aeo": _aeo, "/gmb-profile/geo": _geo, "/on-page-seo": _onpage,
-    "/geo-optimization": _ai_visibility, "/geo-optimization/prompts": _ai_prompts, "/search-insights": _search_insights, "/leads": _leads,
+    "/geo-optimization": _ai_visibility, "/ai/visibility": _ai_visibility, "/geo-optimization/prompts": _ai_prompts, "/ai/prompts": _ai_prompts, "/search-insights": _search_insights, "/leads": _leads,
     "/gmb-profile/gmb-audit": _gbp_audit, "/off-page-seo/citations": _citations_audit, "/reviews": _reviews, "/google-posts": _posts,
 }
 
@@ -347,6 +347,7 @@ STAMPS = {
     "/rank-tracking/landscape": lambda db, b: db.scalar(select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id)),
     "/ai-content-generation/blog": lambda db, b: db.scalar(select(func.max(Article.updated_at)).where(Article.business_id == b.id)),
     "/geo-optimization": lambda db, b: db.scalar(select(func.max(GeoResult.created_at)).where(GeoResult.business_id == b.id)),
+    "/ai/visibility": lambda db, b: db.scalar(select(func.max(GeoResult.created_at)).where(GeoResult.business_id == b.id)),
     "/reviews": lambda db, b: db.scalar(select(func.max(Review.updated_at)).where(Review.business_id == b.id)),
     "/google-posts": lambda db, b: db.scalar(select(func.max(Post.published_at)).where(Post.business_id == b.id)),
     "/leads": lambda db, b: db.scalar(select(func.max(Lead.created_at)).where(Lead.business_id == b.id)),

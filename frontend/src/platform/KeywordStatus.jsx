@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUp, ArrowDown, Download, Search, MapPin, CheckCircle2, ExternalLink } from 'lucide-react';
-import { Card, Badge, Stat, ErrorNote, SkList } from './SeoUi';
+import { ArrowUp, ArrowDown, Download, Search, MapPin, ExternalLink } from 'lucide-react';
+import { Card, Badge, ErrorNote, SkList } from './SeoUi';
 import { useApi } from './seoApi';
 import Tip from './Tip';
-import { Head } from './TableBits';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 
 const TONE = { working: 'green', climbing: 'amber', weak: 'red', invisible: 'gray', unchecked: 'gray' };

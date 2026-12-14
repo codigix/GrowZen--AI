@@ -3,13 +3,13 @@ import { Country } from './CountryFlag';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend as ChartLegend } from 'recharts';
 import Tip from './Tip';
 import { Info, Lightbulb, Activity, Users, UserPlus, MousePointerClick, Zap, Eye, Clock, Gauge, RefreshCw, Radio, ExternalLink, ShieldCheck, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
-import { Drawer, SeoShell, useBusinesses, Card, Stat, Badge, Button, ErrorNote, Empty, Tabs, SERIES, INK, SkPage, refreshBusinesses } from './SeoUi';
+import { Drawer, SeoShell, useBusinesses, Card, Badge, Button, ErrorNote, Empty, Tabs, SERIES, INK, SkPage, refreshBusinesses } from './SeoUi';
 import AccessGate from './AccessGate';
 import { api, useApi, fmt } from './seoApi';
 import Select from '../components/Select';
 import TrafficAcquisition from './TrafficAcquisition';
 import DateRangePicker from './DateRangePicker';
-import { getFilter, setFilter, useFilterVersion, useReportFilter } from './reportFilter';
+import { getFilter, useFilterVersion } from './reportFilter';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
 
 /**
@@ -76,15 +76,6 @@ function Table({ cols, rows, empty = 'No data for this period.', search = false,
       <Pager p={pager} label="rows" />
     </div>
   );
-}
-
-/** "▲ 12%": how a number moved against the period before. */
-function PctMove({ v }) {
-  if (v == null) return null;
-  const n = Number(v);
-  if (!Number.isFinite(n) || n === 0) return <span className="inline-flex items-center text-11.5 font-semibold text-slate-400"><Minus size={12} />0%</span>;
-  const up = n > 0;
-  return <span className={`inline-flex items-center text-11.5 font-semibold tabular-nums ${up ? 'text-emerald-600' : 'text-rose-600'}`}>{up ? <ArrowUpRight size={13} strokeWidth={2.5} /> : <ArrowDownRight size={13} strokeWidth={2.5} />}{Math.abs(Math.round(n * 10) / 10)}%</span>;
 }
 
 const ORIGIN_HINT = {
@@ -821,30 +812,6 @@ function Suggestions({ data, b }) {
 
 const PERIODS = [['today', 'Today'], ['7d', 'Last 7 days'], ['28d', 'Last 28 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['90d', 'Last 3 months'], ['365d', 'Last 12 months'], ['this_year', 'This year'], ['all', 'All time'], ['custom', 'Custom range']];
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-/** The period of this page: Today, week, month, year, all time or a custom from-to. It is the same choice as the period in the page header, so every page follows it. */
-function PeriodPicker({ sel }) {
-  const f = useReportFilter();
-  const preset = f.preset === 'default' || !PERIODS.some(x => x[0] === f.preset) ? '28d' : f.preset;
-  const change = (v) => {
-    if (v === 'custom') { const t = todayIso(); setFilter({ preset: 'custom', from: f.from && f.to ? f.from : t, to: f.from && f.to ? f.to : t }); } else setFilter({ preset: v, from: '', to: '' });
-  };
-  const date = 'h-9 px-2 rounded text-13 bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-slate-900';
-  return (
-    <div className="flex flex-wrap items-end gap-2">
-      <label className="block">
-        <span className="block text-12 font-semibold text-slate-600 mb-1">Period</span>
-        <Select className={`${sel} min-w-[150px]`} value={preset} onChange={(e) => change(e.target.value)}>{PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
-      </label>
-      {preset === 'custom' && (
-        <>
-          <label className="block"><span className="block text-12 font-semibold text-slate-600 mb-1">From</span><input type="date" className={date} value={f.from || ''} max={f.to || todayIso()} onChange={(e) => e.target.value && setFilter({ preset: 'custom', from: e.target.value, to: f.to || e.target.value })} aria-label="From date" /></label>
-          <label className="block"><span className="block text-12 font-semibold text-slate-600 mb-1">To</span><input type="date" className={date} value={f.to || ''} min={f.from || undefined} max={todayIso()} onChange={(e) => e.target.value && setFilter({ preset: 'custom', from: f.from || e.target.value, to: e.target.value })} aria-label="To date" /></label>
-        </>
-      )}
-    </div>
-  );
-}
 
 /** A long period would draw thousands of points: days are summed into weeks (over four months) or months (over eighteen). */
 function rebucket(rows, fields, groupBy) {

@@ -3,7 +3,6 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, AlertTriangle, CircleDashed, Star, Search, Phone, Navigation, MousePointerClick, Eye } from 'lucide-react';
 import { SeoShell, Card, SkList } from './SeoUi';
 import { useApi, fmt } from './seoApi';
-import Tiles from './BacklinkTiles';
 import SectorGrowth from './SectorGrowth';
 import { AREAS, AREA_ORDER, areaHealth } from './areas';
 
@@ -147,10 +146,12 @@ export function Overview({ b }) {
 
 export default function AreasPage() {
   const { area } = useParams();
+  if (area === 'sxo') return <Navigate to="/sxo" replace />; // the SXO overview now sits on the SXO dashboard
+  if (area === 'aeo' || area === 'geo') return <Navigate to="/areas/ai" replace />; // AEO and GEO are one AI Search area
   if (area && !AREAS[area]) return <Navigate to="/areas" replace />;
   const cfg = area ? AREAS[area] : null;
   return (
-    <SeoShell title={cfg ? `${cfg.name}: ${cfg.long}` : 'SEO, SXO, AEO, GEO and GMB'} subtitle={cfg ? cfg.question : 'The five areas of search visibility, how each stands, and how they work together.'}>
+    <SeoShell title={cfg ? `${cfg.name}: ${cfg.long}` : 'SEO, SXO, AI Search and GMB'} subtitle={cfg ? cfg.question : 'The four areas of search visibility, how each stands, and how they work together.'}>
       {(b) => (cfg ? <AreaHub key={`${b.id}-${area}`} b={b} area={area} /> : <Overview key={b.id} b={b} />)}
     </SeoShell>
   );

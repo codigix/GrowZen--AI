@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Star, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { Card, Badge, Button, ErrorNote, useAction, useToast, SkList, Meter } from './SeoUi';
 import { api, useApi, fmtDate } from './seoApi';
 

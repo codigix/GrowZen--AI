@@ -110,66 +110,6 @@ function RangeMeter({ value, min, max, unit = 'characters' }) {
   );
 }
 
-function FixBox({ t, bad }) {
-  const { reason, readOnly } = useContext(FixCtx);
-  if (readOnly) return null; // inside the website audit the page only reports: fixes are planned in the Growth plan
-  if (!t) return bad && reason === null ? null : null;
-  const st = FIX_STATUS[t.status] || FIX_STATUS.todo;
-  const fixed = t.status === 'verified';
-  if (!bad && !fixed) return null;
-  return (
-    <div className={`mt-2 rounded-lg border px-3 py-2.5 text-13 ${fixed ? 'border-emerald-200 bg-emerald-50/60' : 'border-slate-200 bg-slate-50'}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={`inline-flex items-center gap-1 rounded-full ring-1 ring-inset px-2.5 py-0.5 text-12 font-semibold ${st[1]}`}>{fixed ? <Check size={12} /> : <AlertTriangle size={12} />}{fixed ? 'Fixed: this scan passes it' : st[0]}</span>
-        {!fixed && <span className="text-12 text-slate-500">{t.overdue ? 'Overdue' : 'Due'} {t.due_on}</span>}
-        {!fixed && <span className="text-12 font-semibold text-slate-600 capitalize">{t.severity}</span>}
-        {t.fix_mode_label && <span className="text-12 rounded-full bg-indigo-50 text-indigo-700 px-2.5 py-0.5 font-medium">{t.fix_mode_label}</span>}
-        <Link target="_blank" rel="noopener noreferrer" to={`/growth/fix/${t.id}`} className="ml-auto"><Button size="sm" variant={fixed ? undefined : 'primary'} icon={Wrench}>{fixed ? 'See the fix' : 'Fix guide'}</Button></Link>
-      </div>
-      {!fixed && (
-        <>
-          {t.how?.length > 0 && <ol className="mt-2 list-decimal pl-5 space-y-0.5 text-13 text-slate-700">{t.how.map((h, i) => <li key={i}>{h}</li>)}</ol>}
-          <p className="mt-2 text-12 text-slate-500"><b>Fixed when:</b> {t.closes_when} Scan again after the change: if the check passes, this turns to Fixed; if not, it stays Pending.</p>
-          {t.last_check && t.status !== 'todo' && <p className="mt-1 text-12 text-amber-800">Last result: {t.last_check}</p>}
-        </>
-      )}
-    </div>
-  );
-}
-
-function CheckCard2({ label, hint, area, filter, areaKey }) {
-  const { tasks, readOnly } = useContext(FixCtx);
-  const checks = arr(area?.checks);
-  const failed = checks.filter(c => !c.passed), passed = checks.filter(c => c.passed);
-  const row = (c, bad) => (
-    <li key={c.key} className="flex gap-3">
-      <span className={`mt-0.5 w-[18px] h-[18px] rounded-full flex items-center justify-center shrink-0 ${bad ? 'bg-red-50 text-red-500' : 'bg-emerald-50 text-emerald-600'}`}>{bad ? <X size={12} /> : <Check size={12} />}</span>
-      <div className="min-w-0 flex-1">
-        <div className="text-14 font-medium text-slate-900 leading-snug">{c.label}{c.weight != null && <span className="ml-2 text-11 text-slate-400 font-normal">weight {c.weight}</span>}</div>
-        {c.detail && <div className="text-13 text-slate-500 mt-0.5 break-words">{c.detail}</div>}
-        {bad && c.fix && !readOnly && <div className="mt-2 rounded-lg bg-indigo-50 text-indigo-900 text-13 px-3 py-2 leading-snug"><b className="font-semibold">Fix: </b>{c.fix}</div>}
-        <FixBox t={tasks[`${areaKey}.${c.key}`]} bad={bad} />
-      </div>
-    </li>
-  );
-  return (
-    <Card2 icon={ShieldCheck} title={`${label} checks`} hint={hint} aside={area ? <Pill tint={area.score >= 75 ? 'bg-emerald-50 text-emerald-700' : area.score >= 45 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}>{area.score} · {area.passed}/{area.total}</Pill> : <span className="text-slate-400">—</span>}>
-      {!checks.length ? <p className="text-14 text-slate-400">No checks were returned.</p> : (
-        <>
-          {filter !== 'passed' && (failed.length === 0 ? <p className="text-14 text-emerald-700 flex items-center gap-2"><Check size={16} />Nothing failed.</p> : <ul className="space-y-4">{failed.map(c => row(c, true))}</ul>)}
-          {filter === 'all' && passed.length > 0 && (
-            <details className="mt-4 pt-4 border-t border-slate-100 group">
-              <summary className="text-13 font-semibold text-emerald-700 cursor-pointer select-none list-none flex items-center gap-1.5"><ChevronDown size={15} className="group-open:rotate-180 transition-transform" />{passed.length} passed</summary>
-              <ul className="mt-3 space-y-3">{passed.map(c => row(c, false))}</ul>
-            </details>
-          )}
-          {filter === 'passed' && (passed.length ? <ul className="space-y-3">{passed.map(c => row(c, false))}</ul> : <p className="text-14 text-slate-400">No check passed yet.</p>)}
-        </>
-      )}
-    </Card2>
-  );
-}
-
 const AREA_TINT = { seo: 'bg-indigo-50 text-indigo-700', aeo: 'bg-violet-50 text-violet-700', geo: 'bg-sky-50 text-sky-700' };
 const AREA_NAME = { seo: 'SEO', aeo: 'AEO: answer engines', geo: 'GEO: AI search' };
 

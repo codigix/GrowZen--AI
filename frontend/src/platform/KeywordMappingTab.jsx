@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Copy, Download, ExternalLink, Eye, Lightbulb, PenLine, Search } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Eye, Lightbulb, PenLine, Search } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, useAction, useToast, Segmented } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { Act } from './TableBits';

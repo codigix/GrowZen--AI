@@ -17,6 +17,9 @@ ABOUT, CONTACT, PRIVACY, TERMS = (re.compile(x, re.I) for x in (r"/(about|who-we
 # Problems the crawl already reports as their own issues (per page, or once for the site): they count in the scores here but are not listed a second time
 COVERED = {("core", "title"), ("core", "title_len"), ("core", "meta"), ("core", "h1"), ("core", "indexable"), ("core", "viewport"), ("core", "status"), ("core", "dup_title"),
            ("core", "sitemap"), ("core", "robots"), ("security", "https"), ("structured", "org"), ("content", "thin"), ("images", "alt")}
+# Hardening headers: good practice, not a fault. Security scanners that grade a site "fine" (valid HTTPS, no mixed content) still note them, so here they count for a small part
+# of the score and are shown as a suggestion (amber / info), never as a red failure.
+ADVISORY = {("security", "hsts"), ("security", "nosniff"), ("security", "csp"), ("security", "referrer"), ("security", "frame")}
 ORG = {"Organization", "LocalBusiness", "Corporation", "Store", "Dentist", "MedicalClinic", "Restaurant", "ProfessionalService", "HealthAndBeautyBusiness", "Physician", "BeautySalon"}
 
 
@@ -67,11 +70,11 @@ P: list[tuple] = [
     ("images", "size", "have images without width and height", 1.5, lambda p: p["images"] > 0, lambda p: p.get("images_sized", 0) < p["images"] * 0.7, "Without sizes the page jumps while it loads (layout shift).", "The <img> tags: width and height attributes.", "Width and height on every image.", "Set width and height on images."),
     ("images", "lazy", "do not lazy-load their images", 1, lambda p: p["images"] > 4, lambda p: p.get("images_lazy", 0) == 0, "Lazy loading makes pages with many images load faster.", "The <img> tags: loading=\"lazy\".", "loading=\"lazy\" on images below the top of the page.", "Add loading=\"lazy\" to images below the fold."),
     ("images", "modern", "use no modern image format (WebP / AVIF)", 1, lambda p: p["images"] > 2, lambda p: p.get("images_modern", 0) == 0, "WebP and AVIF are much smaller than JPG and PNG.", "The image files and the media settings.", "WebP or AVIF images.", "Convert images to WebP."),
-    ("security", "hsts", "do not send an HSTS header", 2, lambda p: p["url"].startswith("https"), lambda p: not p.get("sec", {}).get("hsts"), "HSTS forces browsers to use HTTPS only.", "The web server's response headers: Strict-Transport-Security.", "Strict-Transport-Security on every page.", "Add the HSTS header."),
-    ("security", "nosniff", "do not send X-Content-Type-Options", 1, None, lambda p: not p.get("sec", {}).get("nosniff"), "It stops browsers from guessing file types, a common attack.", "Response header X-Content-Type-Options.", "X-Content-Type-Options: nosniff", "Add the header."),
-    ("security", "csp", "have no Content-Security-Policy", 1, None, lambda p: not p.get("sec", {}).get("csp"), "A CSP limits what scripts can run on the page.", "Response header Content-Security-Policy.", "A Content-Security-Policy header.", "Add a CSP header."),
-    ("security", "referrer", "have no Referrer-Policy", 0.5, None, lambda p: not p.get("sec", {}).get("referrer"), "It controls how much of the address is passed to other sites.", "Response header Referrer-Policy.", "A Referrer-Policy header.", "Add the header."),
-    ("security", "frame", "can be shown inside another site's frame", 1, None, lambda p: not p.get("sec", {}).get("frame"), "Other sites can embed the page to trick visitors (clickjacking).", "Response header X-Frame-Options or CSP frame-ancestors.", "X-Frame-Options: SAMEORIGIN", "Add the header."),
+    ("security", "hsts", "do not send an HSTS header", 0.5, lambda p: p["url"].startswith("https"), lambda p: not p.get("sec", {}).get("hsts"), "HSTS forces browsers to use HTTPS only.", "The web server's response headers: Strict-Transport-Security.", "Strict-Transport-Security on every page.", "Add the HSTS header."),
+    ("security", "nosniff", "do not send X-Content-Type-Options", 0.25, None, lambda p: not p.get("sec", {}).get("nosniff"), "It stops browsers from guessing file types, a common attack.", "Response header X-Content-Type-Options.", "X-Content-Type-Options: nosniff", "Add the header."),
+    ("security", "csp", "have no Content-Security-Policy", 0.25, None, lambda p: not p.get("sec", {}).get("csp"), "A CSP limits what scripts can run on the page.", "Response header Content-Security-Policy.", "A Content-Security-Policy header.", "Add a CSP header."),
+    ("security", "referrer", "have no Referrer-Policy", 0.1, None, lambda p: not p.get("sec", {}).get("referrer"), "It controls how much of the address is passed to other sites.", "Response header Referrer-Policy.", "A Referrer-Policy header.", "Add the header."),
+    ("security", "frame", "can be shown inside another site's frame", 0.25, None, lambda p: not p.get("sec", {}).get("frame"), "Other sites can embed the page to trick visitors (clickjacking).", "Response header X-Frame-Options or CSP frame-ancestors.", "X-Frame-Options: SAMEORIGIN", "Add the header."),
     ("security", "mixed", "load some files over plain http (mixed content)", 3, lambda p: p["url"].startswith("https"), lambda p: p.get("mixed_content", 0) > 0, "Browsers block or warn about insecure files on a secure page.", "The src / href links in the page that start with http://.", "Every file loads over https.", "Change http:// links to https://."),
     ("accessibility", "labels", "have form fields without a label", 2, lambda p: True, lambda p: p.get("form_fields_unlabelled", 0) > 0, "Screen readers cannot tell what the field is for.", "The form fields: add a <label> or aria-label.", "Every field has a label.", "Label each form field."),
     ("accessibility", "buttons", "have buttons with no text", 1.5, None, lambda p: p.get("empty_buttons", 0) > 0, "A button with no text is announced as just \"button\".", "The <button> tags: add text or aria-label.", "Every button has a name.", "Name each button."),
@@ -139,11 +142,11 @@ def categorise(site: dict[str, Any], lighthouse: dict[str, int] | None = None) -
     def add(cat: str, cid: str, label: str, weight: float, failing: list[str], total: int, meta: tuple, site_level: bool = False) -> None:
         why, where, target, fix = meta
         share = (len(failing) / total) if total else 0
-        status = "ok" if not failing else ("fail" if share >= 0.3 or site_level else "warn")
+        status = "ok" if not failing else ("warn" if (cat, cid) in ADVISORY else "fail" if share >= 0.3 or site_level else "warn")
         cats[cat].append({"id": cid, "label": label, "weight": weight, "failing": len(failing), "total": total, "share": round(share, 3), "status": status, "pages": failing[:25]})
         if failing and (cat, cid) not in COVERED and not (cat == "accessibility" and cid == "alt_a11y"):
             title = label if site_level else f"{len(failing)} of {total} pages {label}"
-            issues.append({"code": f"cat:{cat}:{cid}", "area": LABEL[cat], "category": cat, "level": _level(weight, 1.0 if site_level else share), "title": title, "fix": fix, "why": why, "where": where, "target": target,
+            issues.append({"code": f"cat:{cat}:{cid}", "area": LABEL[cat], "category": cat, "level": "info" if (cat, cid) in ADVISORY else _level(weight, 1.0 if site_level else share), "title": title, "fix": fix, "why": why, "where": where, "target": target,
                            "count": len(failing), "pages": failing[:50], "url": failing[0] if failing and not site_level else None})
 
     for cat, cid, label, weight, applies, fails, why, where, target, fix in P:

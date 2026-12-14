@@ -1,4 +1,4 @@
-"""With ALLOW_SAMPLE_DATA off (the default everywhere except this test suite), nothing invented is shown as real: a missing key means "not available"."""
+"""Nothing invented is ever shown as real: there is no sample-data mode, a missing key means "not available"."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,15 +9,14 @@ from app.errors import DataUnavailable
 from app.models import Business, GeoResult, Schedule
 from app.services import audits, geo, landscape, providers, schedules
 
-AI_KEYS = ("openai_api_key", "gemini_api_key", "perplexity_api_key", "deepseek_api_key", "anthropic_api_key")
+AI_KEYS = ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "perplexity_api_key", "anthropic_api_key")
 ADS_KEYS = ("google_ads_developer_token", "google_ads_client_id", "google_ads_client_secret", "google_ads_refresh_token", "google_ads_customer_id")
 
 
 @pytest.fixture()
 def real_only(monkeypatch):
-    """No sample data, and no keys: what a fresh install looks like."""
+    """No keys: what a fresh install looks like."""
     s = get_settings()
-    monkeypatch.setattr(s, "allow_sample_data", False)
     monkeypatch.setattr(s, "google_places_api_key", "")
     monkeypatch.setattr(s, "google_api_key", "")
     for k in (*AI_KEYS, *ADS_KEYS):
@@ -38,11 +37,11 @@ def test_every_provider_refuses_and_names_the_missing_key(real_only):
         assert key in e.value.message and e.value.code == "data_unavailable"
 
 
-def test_the_sample_providers_exist_only_when_explicitly_allowed(real_only, monkeypatch):
-    monkeypatch.setattr(real_only, "allow_sample_data", True)
-    assert providers.rank_provider().source == "sample" and providers.keyword_provider().source == "sample"
+def test_a_real_key_gives_a_live_provider_and_there_is_no_sample_provider(real_only, monkeypatch):
     monkeypatch.setattr(real_only, "google_places_api_key", "k")
-    assert providers.rank_provider().source == "live"  # a real key always wins
+    assert providers.rank_provider().source == "live"
+    import importlib.util
+    assert importlib.util.find_spec("app.services.providers.sample") is None
 
 
 def test_routes_answer_503_data_unavailable_instead_of_invented_numbers(client, real_only):
@@ -82,44 +81,27 @@ def test_geo_never_stores_random_mentions_and_lists_engines_as_not_connected(cli
     finally:
         db.close()
     d = client.get(f"/api/v1/businesses/{bid}/geo").json()
-    assert [e["engine"] for e in d["engines"]] == ["ChatGPT", "Gemini", "Perplexity", "DeepSeek", "Claude"] and not any(e["connected"] for e in d["engines"])
+    assert [e["engine"] for e in d["engines"]] == list(geo.ENGINE_NAMES) and not any(e["connected"] for e in d["engines"])
     assert d["results"] == [] and "AI Overviews" not in str(d)
     monkeypatch.setattr(real_only, "anthropic_api_key", "sk-test")
     assert [e["engine"] for e in geo.engine_status() if e["connected"]] == ["Claude"]  # only the engine with a key is connected
 
 
-def test_even_with_sample_data_allowed_there_is_no_ai_overviews_result(client, monkeypatch):
-    s = get_settings()
-    monkeypatch.setattr(s, "allow_sample_data", True)
-    for k in AI_KEYS:
-        monkeypatch.setattr(s, k, "")
+def test_with_one_engine_only_that_engine_is_asked_and_stored_as_live(client, real_only, monkeypatch):
+    monkeypatch.setattr(real_only, "anthropic_api_key", "sk-test")
+    monkeypatch.setattr(geo, "_ask", lambda engine, prompt: "Real Only Co is a good choice, see https://realonly.example/")
     bid = _project(client)
     db = SessionLocal()
     try:
         geo.run_prompts(db, db.get(Business, bid))
-        engines = {g.engine for g in db.query(GeoResult).filter(GeoResult.business_id == bid)}
-        assert engines == set(geo.ENGINE_NAMES) and "AI Overviews" not in engines
-        assert all(g.data_source == "sample" for g in db.query(GeoResult).filter(GeoResult.business_id == bid))  # and it says so
+        rows = db.query(GeoResult).filter(GeoResult.business_id == bid).all()
+        assert rows and {g.engine for g in rows} == {"Claude"} and all(g.data_source == "live" for g in rows)
     finally:
         db.close()
 
 
-def test_the_landscape_mock_refuses_in_production_and_without_the_switch(monkeypatch):
-    from datetime import date
-    s = get_settings()
-    monkeypatch.setattr(s, "allow_sample_data", True)
-    monkeypatch.setattr(s, "rank_landscape_mock", True)
-    monkeypatch.setattr(s, "environment", "development")
-    assert s.rank_landscape_mock_on and landscape.mock_obs("example.com", 3, date.today())[0]
-    monkeypatch.setattr(s, "environment", "production")
-    assert not s.rank_landscape_mock_on
-    with pytest.raises(DataUnavailable):
-        landscape.mock_obs("example.com", 3, date.today())
-    monkeypatch.setattr(s, "environment", "development")
-    monkeypatch.setattr(s, "allow_sample_data", False)
-    assert not s.rank_landscape_mock_on  # RANK_LANDSCAPE_MOCK alone is not enough
-    with pytest.raises(DataUnavailable):
-        landscape.mock_obs("example.com", 3, date.today())
+def test_the_rank_landscape_has_no_generated_sample_mode():
+    assert not hasattr(landscape, "mock_obs") and not hasattr(get_settings(), "rank_landscape_mock")
 
 
 def test_a_scheduled_job_without_its_data_source_is_skipped_with_the_reason(client, real_only):

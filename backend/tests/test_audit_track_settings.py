@@ -9,6 +9,7 @@ from app.services import crawler, organic
 class _Resp:
     def __init__(self, url, text="", status=200, ctype="text/html"):
         self.url, self.text, self.status_code, self.headers, self.content = url, text, status, {"content-type": ctype}, text.encode()
+        self.elapsed = timedelta(milliseconds=5)  # the crawler reads how long the page took
 
 
 def _site(monkeypatch, pages: dict[str, str]):

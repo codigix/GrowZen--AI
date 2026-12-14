@@ -73,8 +73,6 @@ export function AuditTab({ b, rep, markers, filterPreset, toast }) {
   return <BacklinkWorkTable key={`${group}|${JSON.stringify(preset)}`} b={b} rep={rep} markers={markers} toast={toast} links={links} infoOf={infoOf} header={header} preset={preset} defaultSortKey="date" />;
 }
 
-// ------------------------------------------------------------------------------------------------------------------------ Lost & Found
-const SUBS = [['new', 'New'], ['broken', 'Broken'], ['lost', 'Lost']];
 const RANGES = [['30', 'Last 30 days'], ['60', 'Last 60 days'], ['90', 'Last 90 days'], ['0', 'All time']];
 
 export function LostFoundTab({ b, rep, markers, toast, filterPreset }) {

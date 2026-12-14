@@ -4,7 +4,7 @@
 when a Google profile is linked, a Google account is connected to it, or it has a Google Maps listing. Once a person changes a service the list is saved explicitly.
 
 GEO and AEO share one dataset (GeoPrompt / GeoResult: the questions asked to AI engines and who they name), so they are split by engine:
-  * GEO (generative engines): the chat assistants that write an answer from their own knowledge: ChatGPT, Gemini, Claude, DeepSeek.
+  * GEO (generative engines): the chat assistants that write an answer from their own knowledge: Gemini, Groq, NVIDIA, Claude.
   * AEO (answer engines): the engines that answer with live search and cite their sources: Perplexity (and any engine not listed above).
 The prompts (questions) are shared; they are deleted only when both GEO and AEO are removed. Removing one deletes only that group's results.
 
@@ -16,10 +16,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..models import Audit, Business, GeoPrompt, GeoResult, InsightDay, Keyword, KeywordRankLog, Post, RankScan, Review, Schedule
+from . import countries
 
 MODULES = ("seo", "geo", "aeo", "gmb")
 LABELS = {"seo": "SEO", "geo": "GEO", "aeo": "AEO", "gmb": "GMB"}
-GEO_ENGINES = {"ChatGPT", "Gemini", "Claude", "DeepSeek"}  # everything else (Perplexity) counts as an answer engine
+GEO_ENGINES = {"ChatGPT", "Gemini", "Groq", "NVIDIA", "Claude"}  # everything else (Perplexity) counts as an answer engine
 # Scheduled jobs that belong to one service ("geo" runs for GEO or AEO).
 JOB_MODULE = {"full_audit": "seo", "rank_scan": "seo", "technical": "seo", "report": "seo", "weekly_plan": "seo", "site_research": "seo", "site_crawl": "seo",
               "reviews": "gmb", "posts": "gmb", "geo": "geo", "autopilot": "gmb", "indexing": "seo"}
@@ -60,7 +61,7 @@ def stats(db: Session, b: Business) -> dict[str, dict[str, Any]]:
 
 
 def row_for(db: Session, b: Business) -> dict[str, Any]:
-    return {"id": b.id, "name": b.name, "website": b.website, "city": b.city, "target_scope": b.target_scope, "target_countries": b.target_countries or [], "target_areas": b.target_areas or [], "plan": b.plan, "status": b.status, "health": b.last_audit_score,
+    return {"id": b.id, "name": b.name, "website": b.website, "city": b.city, "country": b.country, "country_name": countries.name(b.country) if b.country else None, "languages": b.languages, "target_scope": b.target_scope, "target_countries": b.target_countries or [], "target_areas": b.target_areas or [], "plan": b.plan, "status": b.status, "health": b.last_audit_score,
             "created_at": b.created_at.isoformat() if b.created_at else None, "owner_id": b.owner_id, "modules": enabled(b), "stats": stats(db, b)}
 
 

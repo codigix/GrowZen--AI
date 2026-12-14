@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, Shield, UserCheck, Key, UserX, Users as UsersIcon, Mail, Calendar, FolderOpen, Search, Eye, EyeOff, Trash2 } from 'lucide-react';
+import { UserPlus, Key, Users as UsersIcon, Mail, Calendar, FolderOpen, Search, Eye, EyeOff, Trash2 } from 'lucide-react';
 import { api, useApi, fmtDateTime } from '../platform/seoApi';
 import Breadcrumbs from '../platform/Breadcrumbs';
 import { Card, Badge, Button, Modal, Field, inputCls, ErrorNote, Empty, useToast } from '../platform/SeoUi';

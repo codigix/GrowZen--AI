@@ -16,8 +16,11 @@ const friendly = (m) => (/quota/i.test(m || '') ? "Google Maps has reached its d
 export default function MyCompetitors({ list, auditMap, onAdd, onFind, onAudit, onRemove, onChoose, addBusy, addError, findBusy, findError, running }) {
   const [url, setUrl] = useState('');
   const [sure, setSure] = useState(null);
-  const chosen = list.filter(c => c.selected !== false);
-  const left = list.filter(c => c.selected === false);
+  // The businesses Google Maps showed for the most of your searches first, then the best Google position; those never ranked (added by hand) keep their order after them.
+  const byGoogle = (a, z) => (z.found_for || 0) - (a.found_for || 0) || (a.maps_rank || 1e9) - (z.maps_rank || 1e9);
+  const ranked = [...list].sort(byGoogle);
+  const chosen = ranked.filter(c => c.selected !== false);
+  const left = ranked.filter(c => c.selected === false);
   const n = chosen.length;
   const enough = n >= 3;
   const add = async () => { const v = url.trim(); if (!v) return; const c = await onAdd(v, ''); if (c) setUrl(''); }; // a refused address stays in the box, with the reason shown
@@ -34,6 +37,7 @@ export default function MyCompetitors({ list, auditMap, onAdd, onFind, onAudit, 
             <div className="flex items-center gap-1.5"><span className="text-13 font-semibold text-slate-900 truncate" title={c.name}>{c.name}</span><Badge tone={srcTone}>{srcLabel}</Badge></div>
             <a href={c.website} target="_blank" rel="noreferrer" className="text-12 text-indigo-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{host(c.website)}</span><ExternalLink size={10} className="shrink-0" /></a>
             {c.rating ? <span className="ml-2 text-12 text-slate-500 inline-flex items-center gap-0.5"><Star size={11} className="text-amber-500" />{c.rating}{c.reviews ? ` (${c.reviews})` : ''}</span> : null}
+            {c.maps_rank ? <div className="mt-0.5 text-11.5 text-slate-500" title={(c.found_by || []).length ? `Shown on Google Maps for: ${c.found_by.join(', ')}` : undefined}>Google Maps #{c.maps_rank}{c.found_for > 1 ? ` · shown for ${c.found_for} of your searches` : ''}</div> : null}
           </div>
           {sure === c.id
             ? <span className="inline-flex items-center gap-1.5 shrink-0"><Button size="sm" variant="danger" onClick={() => { setSure(null); onRemove(c); }}>Delete</Button><button type="button" onClick={() => setSure(null)} className="text-12 text-slate-500 hover:underline cursor-pointer">Keep</button></span>

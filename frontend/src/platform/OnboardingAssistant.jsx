@@ -154,13 +154,6 @@ export function refreshedValues(prev, next, form) {
   return { patch, changes };
 }
 
-/** Share of the profile that is complete. */
-export function completeness(form, res) {
-  const items = profileGaps(form, res);
-  const done = items.filter(i => i.done).length;
-  return { done, total: items.length, pct: Math.round((done / items.length) * 100), missing: items.filter(i => !i.done).map(i => i.label) };
-}
-
 /** Details where Google Maps, the website and the form disagree, until one is chosen. */
 export function decisions(res) {
   return Object.entries(res?.fields || {}).filter(([, v]) => v.status === 'conflict')

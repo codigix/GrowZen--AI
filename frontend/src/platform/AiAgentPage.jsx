@@ -1,18 +1,8 @@
 import OutcomesPanel from './OutcomesPanel';
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Sparkles, Check, X, Bot, ShieldCheck, Loader2, ArrowRight, CheckCircle2, TrendingUp,
-  AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Layers,
-  Activity, Eye, Terminal, ChevronDown, ChevronRight, Lock, Unlock, Play,
-  FileCode, CheckCheck, MessageSquare, Globe, ExternalLink, ArrowUpRight,
-  BarChart3, Database, Sliders, Info, Shield, Award, Clock, Copy, CornerDownRight,
-  Send, AlertCircle, Bookmark, Code, ThumbsUp, ThumbsDown
-} from 'lucide-react';
-import {
-  SeoShell, useSeoBusiness, Card, Tabs, Stat, StatusPill, Badge, Button, ErrorNote, Modal,
-  Field, inputCls, areaCls, useToast, useAction, useBusinesses, LoadMore
-} from './SeoUi';
+import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, Lock, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
+import { SeoShell, useSeoBusiness, Card, Tabs, Badge, Button, ErrorNote, areaCls, useToast, useAction, useBusinesses, LoadMore } from './SeoUi';
 import { api, useApi, usePaged, fmtDateTime } from './seoApi';
 
 const AUTOPILOT_RULES = [

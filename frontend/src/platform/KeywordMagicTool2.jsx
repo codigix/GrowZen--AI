@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Flag from './CountryFlag';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Download, ExternalLink, Loader2, Search, Send, X } from 'lucide-react';
+import { ChevronRight, Download, ExternalLink, Loader2, Search, Send, X } from 'lucide-react';
 import { SeoShell, Button, ErrorNote, useAction, useToast, LinkTabs } from './SeoUi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi } from './seoApi';

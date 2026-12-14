@@ -1,7 +1,7 @@
 """Connect Google accounts and import the Business Profiles they manage."""
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..backlinks import autostart as backlink_autostart
@@ -52,10 +52,20 @@ def _own_front(request: Request) -> str | None:
 
 
 @router.get("/google/start")
-def google_start(request: Request, purpose: str = "gbp", user: User = Depends(current_user)):
-    """Returns Google's sign-in URL; the frontend sends the browser there. Every sign-in asks for all the permissions the app uses (Business Profile, Search Console, Analytics, Google Ads), so an account is connected once."""
+def google_start(request: Request, purpose: str = "gbp", account: str = "", db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Returns the address the frontend sends the browser to. Every sign-in asks for all the permissions the app uses, so an account is connected once.
+    When the signed-in user's own email already has a Google connection with the needed permission, nothing is asked of Google: the address returned is the app's own result page
+    ("connected": true). Otherwise Google is opened with that email as the hint, so it signs straight in to that account. `account=other` opens the account chooser instead."""
+    purpose = "gsc" if purpose == "gsc" else "gbp"
+    email = (user.email or "").strip().lower() if account != "other" else ""
+    front = (_own_front(request) or get_settings().frontend_url).rstrip("/")
+    if email:
+        mine = db.scalar(only_my_connections(select(GoogleConnection), user).where(func.lower(GoogleConnection.email) == email))
+        if gbp.has_access(mine, purpose):
+            dest = f"{front}/domain-overview?gsc=connected&connection={mine.id}" if purpose == "gsc" else f"{front}/connect-result?connection={mine.id}"
+            return {"url": dest, "connected": True, "connection_id": mine.id, "email": mine.email}
     try:
-        return {"url": gbp.auth_url(user.id, "gsc" if purpose == "gsc" else "gbp", _own_front(request))}
+        return {"url": gbp.auth_url(user.id, purpose, _own_front(request), login_hint=email or None), "connected": False, "email": email or None}
     except gbp.GbpError as exc:
         raise HTTPException(400, str(exc)) from exc
 

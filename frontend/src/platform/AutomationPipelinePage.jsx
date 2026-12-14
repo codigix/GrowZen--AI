@@ -273,7 +273,7 @@ function Pipeline({ tab }) {
 export default function AutomationPipelinePage() {
   const [tab, setTab] = useState('pipeline');
   return (
-    <SeoShell hideSwitcher needsBusiness={false} title="Automation pipeline" subtitle="Onboarding emails in, audited and scheduled client profiles out. The AI runs every step on its own.">
+    <SeoShell hideSwitcher portfolio needsBusiness={false} title="Automation pipeline" subtitle="Onboarding emails in, audited and scheduled client profiles out. The AI runs every step on its own.">
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'pipeline', label: 'Live pipeline' }, { id: 'inbox', label: 'Onboarding inbox' }, { id: 'profiles', label: 'Profiles & schedule' }, { id: 'playbook', label: 'AI playbook' }]} />
       <Pipeline tab={tab} />
     </SeoShell>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ExternalLink, Eye, Copy, Check, Download, FileSearch, Sparkles } from 'lucide-react';
-import { Card, Badge, Button, ErrorNote, SkList, Modal } from './SeoUi';
+import { Card, Badge, ErrorNote, SkList, Modal } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { Act } from './TableBits';
 import BriefButtons from './DevBrief';

@@ -1,8 +1,8 @@
 import { KeywordActs } from './TableBits';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, ScatterChart, Scatter, PieChart, Pie, Cell, XAxis, YAxis, ZAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { ArrowUp, ArrowDown, RefreshCw, ExternalLink, AlertTriangle, Search, Inbox, Info } from 'lucide-react';
+import { ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { RefreshCw, ExternalLink, Search, Info } from 'lucide-react';
 import { Card, Badge, Button, ErrorNote, useAction, useToast, useModulePath, SkPage, Segmented } from './SeoUi';
 import { api, useApi, fmt } from './seoApi';
 import { TrackingHeader, ExportButtons, DevicesLocations, TabBar, CsvButton } from './PositionExtras';
@@ -10,7 +10,7 @@ import PositionOverview from './PositionOverview';
 import CurrentPositions from './CurrentPositions';
 import PositionCompetitors from './PositionCompetitors';
 import { Distribution, PagesTab, Cannibalization, Snippets } from './PositionTabs';
-import { AXIS, PALETTE, Th, path, sign, Chg, Spark, Empty } from './PositionUi';
+import { AXIS, Th, path, sign, Chg, Spark, Empty } from './PositionUi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import Select from '../components/Select';
 
@@ -63,7 +63,7 @@ function KeywordTable({ rows: all, empty = 'No keywords.', resetKey = '', name =
   const rows = pg.rows;
   return (
     <>
-      {all.length > 0 && <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">{all.length > 10 && <label className="relative inline-block"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search keywords" aria-label="Search keywords" className="h-8 w-56 pl-8 pr-3 text-13 rounded border border-slate-200 bg-white focus:border-indigo-400 outline-none" /></label>}
+      {all.length > 0 && <div className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">{all.length > 10 && <label className="relative inline-block"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search keywords" aria-label="Search keywords" className="h-8 w-56 pl-8 pr-3 text-13 rounded border border-slate-200 bg-white focus:border-indigo-400 outline-none" /></label>}
         <CsvButton className="ml-auto" onClick={() => downloadCsv(name, ['Keyword', 'Position', 'Change in position', 'Searches per month', 'Visibility (%)', 'Tag', 'Ranking page'], sorted.map(r => [r.keyword, r.rank ?? '', r.change ?? '', r.volume ?? '', r.visibility ?? '', r.tag || '', r.url || '']))} /></div>}
       <div className="overflow-auto max-h-[420px]">
         <table className="w-full text-13">
@@ -295,25 +295,25 @@ function TagsTab({ d }) {
   const tagged = d.tags.reduce((n, t) => n + (t.keywords || 0), 0);
   return (
     <div className="space-y-3">
-    {d.tags.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[['Tags', d.tags.length, 'keyword clusters'], ['Tagged keywords', tagged, `of ${d.tracked} tracked`], ['Best tag', topTag?.tag || '—', topTag ? `${topTag.visibility}% visibility` : ''], ['Total est. traffic', d.has_volume ? fmt(Math.round(d.tags.reduce((n, t) => n + (t.traffic || 0), 0))) : '—', 'visits a month, modelled']].map(([l, v, sub]) => <div key={l} className="min-w-0 rounded-xl bg-white p-3.5 ring-1 ring-slate-200"><div className="text-12 font-semibold text-slate-500">{l}</div><div className="mt-0.5 truncate text-20 font-bold tabular-nums text-slate-900" title={String(v)}>{v}</div><div className="text-11.5 text-slate-500">{sub}</div></div>)}</div>}
-    <Card title={`Tags (${d.tags.length})`} subtitle="Keywords grouped by their cluster" pad={false}>
-      {d.tags.length ? (
-        <table className="w-full text-13">
-          <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><SortTh id="tag" sort={sort} onSort={onSort} className={TC}>Tag</SortTh><SortTh id="keywords" sort={sort} onSort={onSort} right first="desc" className={TC}>Keywords</SortTh><SortTh id="visibility" sort={sort} onSort={onSort} right first="desc" className={TC}>Visibility</SortTh><SortTh id="traffic" sort={sort} onSort={onSort} right first="desc" className={TC}>Est. traffic</SortTh><SortTh id="pos" sort={sort} onSort={onSort} right className={TC}>Avg. pos.</SortTh><SortTh id="volume" sort={sort} onSort={onSort} right first="desc" className={TC}>Volume</SortTh></tr></thead>
-          <tbody className="divide-y divide-slate-100">{pg.rows.map(t => (
-            <tr key={t.tag} className="hover:bg-slate-50">
-              <td className="px-4 py-2.5"><span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-12 font-medium text-slate-700">{t.tag}</span></td>
-              <td className="px-4 py-2.5 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-14 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${((t.keywords || 0) / maxKw) * 100}%` }} /></span><b className="text-indigo-700">{t.keywords}</b></span></td>
-              <td className="px-4 py-2.5  tabular-nums">{t.visibility}% <Chg v={t.visibility_change} /></td>
-              <td className="px-4 py-2.5  tabular-nums">{d.has_volume ? <>{t.traffic} <Chg v={t.traffic_change} /></> : '—'}</td>
-              <td className="px-4 py-2.5  tabular-nums">{t.avg_position ?? '—'} <Chg v={t.avg_position_change} better="down" d={1} /></td>
-              <td className="px-4 py-2.5  tabular-nums">{t.volume != null ? fmt(t.volume) : '—'}</td>
-            </tr>))}</tbody>
-        </table>
-      ) : <Empty>No keyword has a tag yet. Group keywords into clusters in Keyword Strategy Builder and they show up here.</Empty>}
-      {d.tags.length > 0 && <div className="px-4 py-3 border-t border-slate-100"><CsvButton onClick={() => downloadCsv(`keyword-tags-${d.domain}`, ['Tag', 'Keywords', 'Visibility (%)', 'Estimated traffic', 'Average position', 'Searches per month'], sorted.map(t => [t.tag, t.keywords, t.visibility ?? '', d.has_volume ? (t.traffic ?? '') : '', t.avg_position ?? '', t.volume ?? '']))} /></div>}
-      {d.tags.length > 0 && <Pager p={pg} label="tags" />}
-    </Card>
+      {d.tags.length > 0 && <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[['Tags', d.tags.length, 'keyword clusters'], ['Tagged keywords', tagged, `of ${d.tracked} tracked`], ['Best tag', topTag?.tag || '—', topTag ? `${topTag.visibility}% visibility` : ''], ['Total est. traffic', d.has_volume ? fmt(Math.round(d.tags.reduce((n, t) => n + (t.traffic || 0), 0))) : '—', 'visits a month, modelled']].map(([l, v, sub]) => <div key={l} className="min-w-0 rounded-xl bg-white p-3.5 ring-1 ring-slate-200"><div className="text-12 font-semibold text-slate-500">{l}</div><div className="mt-0.5 truncate text-20 font-bold tabular-nums text-slate-900" title={String(v)}>{v}</div><div className="text-11.5 text-slate-500">{sub}</div></div>)}</div>}
+      <Card title={`Tags (${d.tags.length})`} subtitle="Keywords grouped by their cluster" pad={false}>
+        {d.tags.length ? (
+          <table className="w-full text-13">
+            <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><SortTh id="tag" sort={sort} onSort={onSort} className={TC}>Tag</SortTh><SortTh id="keywords" sort={sort} onSort={onSort} right first="desc" className={TC}>Keywords</SortTh><SortTh id="visibility" sort={sort} onSort={onSort} right first="desc" className={TC}>Visibility</SortTh><SortTh id="traffic" sort={sort} onSort={onSort} right first="desc" className={TC}>Est. traffic</SortTh><SortTh id="pos" sort={sort} onSort={onSort} right className={TC}>Avg. pos.</SortTh><SortTh id="volume" sort={sort} onSort={onSort} right first="desc" className={TC}>Volume</SortTh></tr></thead>
+            <tbody className="divide-y divide-slate-100">{pg.rows.map(t => (
+              <tr key={t.tag} className="hover:bg-slate-50">
+                <td className="px-4 py-2.5"><span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-12 font-medium text-slate-700">{t.tag}</span></td>
+                <td className="px-4 py-2.5 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-14 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${((t.keywords || 0) / maxKw) * 100}%` }} /></span><b className="text-indigo-700">{t.keywords}</b></span></td>
+                <td className="px-4 py-2.5  tabular-nums">{t.visibility}% <Chg v={t.visibility_change} /></td>
+                <td className="px-4 py-2.5  tabular-nums">{d.has_volume ? <>{t.traffic} <Chg v={t.traffic_change} /></> : '—'}</td>
+                <td className="px-4 py-2.5  tabular-nums">{t.avg_position ?? '—'} <Chg v={t.avg_position_change} better="down" d={1} /></td>
+                <td className="px-4 py-2.5  tabular-nums">{t.volume != null ? fmt(t.volume) : '—'}</td>
+              </tr>))}</tbody>
+          </table>
+        ) : <Empty>No keyword has a tag yet. Group keywords into clusters in Keyword Strategy Builder and they show up here.</Empty>}
+        {d.tags.length > 0 && <div className="px-4 py-3 border-t border-slate-100"><CsvButton onClick={() => downloadCsv(`keyword-tags-${d.domain}`, ['Tag', 'Keywords', 'Visibility (%)', 'Estimated traffic', 'Average position', 'Searches per month'], sorted.map(t => [t.tag, t.keywords, t.visibility ?? '', d.has_volume ? (t.traffic ?? '') : '', t.avg_position ?? '', t.volume ?? '']))} /></div>}
+        {d.tags.length > 0 && <Pager p={pg} label="tags" />}
+      </Card>
     </div>
   );
 }
@@ -340,7 +340,7 @@ export default function PositionLandscape({ b, tab: forced, onTab }) {
     <div className="space-y-4">
       <div className="ai-glass-card rounded px-5 py-3.5 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-16 font-semibold text-slate-900 flex items-center gap-2 flex-wrap">{b.name}{d?.mock && <Badge tone="amber" title="RANK_LANDSCAPE_MOCK is on in backend/.env"><AlertTriangle size={11} />Sample data: not real</Badge>}</div>
+          <div className="text-16 font-semibold text-slate-900 flex items-center gap-2 flex-wrap">{b.name}</div>
           <div className="text-12 text-slate-500">{d?.domain ? <>Tracking <b>{d.domain}</b> · {d.tracked} keyword{d.tracked !== 1 ? 's' : ''}</> : 'Google organic positions of the tracked keywords'}</div>
         </div>
         <Select className={sel} value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period">{RANGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>

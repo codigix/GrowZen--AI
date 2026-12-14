@@ -1,26 +1,11 @@
-import PositionTrackingHome from './PositionTrackingHome';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ResponsiveContainer, LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
-import {
-  Sparkles, Bot, Cpu, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target,
-  Search, CheckCircle2, XCircle, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick,
-  Settings2, LayoutGrid, List, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3
-} from 'lucide-react';
-import { SeoShell, Card, Badge, Button, ScoreRing, ChartTooltip, ErrorNote, SERIES, scoreLevel, scoreWord, useModulePath, useSeoBusiness, useAction, useToast, Drawer, Tabs, Sk, SkStats, SkTable, SkChart, SkList, SkCard } from './SeoUi';
-import { api, useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
+import { ResponsiveContainer, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
+import { Sparkles, Bot, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target, Search, CheckCircle2, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick, Settings2, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3, Plus } from 'lucide-react';
+import { SeoShell, Card, ChartTooltip, ErrorNote, SERIES, scoreLevel, scoreWord, useModulePath, useSeoBusiness, Drawer, Tabs, Sk, SkStats, SkTable, SkChart, SkList, SkCard } from './SeoUi';
+import { useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
 import { ReportsModal } from './CopilotPanel';
 import SiteAuditTable from './SiteAuditTable';
-import { JourneyButton } from './JourneyBar';
-
-/**
- * Command Center: every project (client business) at once, with the AI side of the work in front.
- * AI briefing + recommended next steps, projects (cards or table), AI operations (agents, approvals,
- * schedule), performance and health. Data: GET /businesses/portfolio, /tasks, /activity, /me.
- * Real data only; the briefing text is built from these numbers, not generated.
- */
-
-const AREA_LABELS = { gbp: 'Profile', rankings: 'Rankings', technical: 'Technical', onpage: 'On-page', backlinks: 'Backlinks', citations: 'Citations' };
 const STATUS_META = {
   active: { label: 'Active', tone: 'green', color: '#1abc9c' },
   needs_approval: { label: 'Needs approval', tone: 'amber', color: '#f7b84b' },
@@ -28,15 +13,8 @@ const STATUS_META = {
 };
 const EVERY = { daily: 'Daily', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' };
 const LEVEL_DOT = { critical: 'bg-red-500', serious: 'bg-orange-500', warning: 'bg-amber-400', info: 'bg-slate-300' };
-const IMPACT_ORDER = { High: 0, Medium: 1, Low: 2 };
 const PLAN_ORDER = { Starter: 0, Growth: 1, Pro: 2, Agency: 3, 'No plan': 4 };
 const AGENT_ICON = { audit: Globe, gbp: Store, review: Star, outreach: Send };
-const TASK_KIND = {
-  review_reply_high: '4–5★ review replies', review_reply_low: '1–3★ review replies', gbp_post: 'GBP posts', profile_edit: 'Profile edits',
-  website_fix: 'Website fixes', blog_draft: 'Blog drafts', outreach_email: 'Outreach emails'
-};
-const VIEW_KEY = 'growzen.dashboard.view';
-
 const scoreText = (s) => (s == null ? 'text-slate-400' : s >= 80 ? 'text-emerald-700' : s >= 60 ? 'text-amber-700' : 'text-red-600');
 const scoreBar = (s) => (s >= 80 ? 'bg-emerald-500' : s >= 60 ? 'bg-amber-400' : s >= 40 ? 'bg-orange-500' : 'bg-red-500');
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
@@ -54,8 +32,6 @@ const dayGroup = (iso) => {
   return diff <= 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
 };
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
-const readView = () => { try { return localStorage.getItem(VIEW_KEY) || 'table'; } catch (e) { return 'table'; } };
-
 function SectionHeader({ icon: Icon, title, subtitle, right }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
@@ -71,22 +47,6 @@ function SectionHeader({ icon: Icon, title, subtitle, right }) {
   );
 }
 
-/* ── AI briefing ─────────────────────────────────────────────────────────── */
-
-function Kpi({ icon: Icon, label, value, hint, tone }) {
-  const tones = { indigo: 'bg-indigo-50 text-indigo-500', emerald: 'bg-emerald-50 text-emerald-500', red: 'bg-red-50 text-red-500', amber: 'bg-amber-50 text-amber-500', sky: 'bg-sky-50 text-sky-500', slate: 'bg-slate-100 text-slate-500' };
-  return (
-    <div className="ai-glass-card rounded p-4 flex items-center gap-3.5 min-w-0">
-      <span className={`w-12 h-12 rounded-full ${tones[tone] || tones.slate} flex items-center justify-center shrink-0`}><Icon size={20} /></span>
-      <div className="min-w-0">
-        <div className="text-12 font-semibold  tracking-wide text-slate-400 truncate">{label}</div>
-        <div className="text-22 leading-tight font-bold text-slate-900 tabular-nums">{value}</div>
-        {hint && <div className="text-11.5 text-slate-500 truncate" title={hint}>{hint}</div>}
-      </div>
-    </div>
-  );
-}
-
 /* ── Projects ────────────────────────────────────────────────────────────── */
 
 function nextStepFor(p) {
@@ -94,129 +54,6 @@ function nextStepFor(p) {
   if (top) return { text: top.text, level: top.level };
   if (p.next_job) return { text: `Next: ${p.next_job.label} ${relDay(p.next_job.at)}`, level: 'ok' };
   return { text: 'On track', level: 'ok' };
-}
-
-function ProjectCard({ p, onOpen, journey }) {
-  const st = STATUS_META[p.status] || { label: p.status, tone: 'gray' };
-  const step = nextStepFor(p);
-  return (
-    <div role="button" tabIndex={0} onClick={() => onOpen(p.id)} onKeyDown={e => e.key === 'Enter' && onOpen(p.id)}
-      className="group ai-glass-card rounded p-5 flex flex-col gap-4 cursor-pointer transition-transform hover:-translate-y-0.5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
-      <div className="flex items-start gap-3">
-        <span className="w-10 h-10 rounded bg-gradient-to-br from-indigo-500 to-violet-500 text-white text-15 font-bold flex items-center justify-center shrink-0">{p.name.slice(0, 1).toUpperCase()}</span>
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold text-slate-900 truncate">{p.name}</div>
-          <div className="text-12 text-slate-500 truncate">{[p.category, p.area || p.city].filter(Boolean).join(' · ') || '—'}{p.plan ? ` · ${p.plan}` : ''}</div>
-        </div>
-        <Badge tone={st.tone}>{st.label}</Badge>
-      </div>
-
-      <div className="flex items-center gap-4">
-        {p.health != null
-          ? <ScoreRing score={p.health} size={76} label="health" />
-          : <div className="w-[76px] h-[76px] rounded-full border-[7px] border-slate-100 flex flex-col items-center justify-center text-slate-400 shrink-0"><span className="text-lg font-bold">—</span><span className="text-9  ">no audit</span></div>}
-        <div className="flex-1 grid grid-cols-2 gap-x-3 gap-y-1.5">
-          {Object.entries(AREA_LABELS).map(([k, label]) => {
-            const a = p.areas[k];
-            return (
-              <div key={k} title={!a ? `${label}: not audited` : a.status === 'failed' ? `${label}: audit failed` : `${label}: ${a.score}/100`}>
-                <div className="flex justify-between text-10 text-slate-500"><span>{label}</span><span className={a?.status === 'failed' ? 'text-red-600' : scoreText(a?.score)}>{!a ? '—' : a.status === 'failed' ? 'failed' : a.score}</span></div>
-                <div className="h-1 rounded-full bg-slate-100 overflow-hidden">{a && a.status === 'done' && <div className={`h-full ${scoreBar(a.score)}`} style={{ width: `${a.score}%` }} />}</div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {journey && (
-        <div className="rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 px-3 py-2.5" onClick={e => e.stopPropagation()}>
-          <div className="flex items-center justify-between gap-2 text-12">
-            <span className="font-semibold text-slate-800">Journey: {journey.done} of {journey.total} steps done</span>
-            <JourneyButton bid={p.id} name={p.name} stage={journey} link />
-          </div>
-          <div className="mt-1.5 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${journey.percent}%` }} /></div>
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-1 min-h-[22px]">
-        {p.services.length ? p.services.slice(0, 4).map(s => (
-          <span key={s.job} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-11 font-medium ring-1 ring-inset ${s.last_status === 'failed' ? 'bg-red-50 text-red-700 ring-red-200' : 'bg-slate-50 text-slate-700 ring-slate-200'}`} title={`${s.label} · ${EVERY[s.every] || s.every}`}>
-            {s.last_status === 'failed' && <XCircle size={10} />}{s.label}
-          </span>
-        )) : <span className="text-12 text-slate-400">No services scheduled</span>}
-        {p.services.length > 4 && <span className="text-11 text-slate-500 px-1">+{p.services.length - 4}</span>}
-      </div>
-
-      <div className={`rounded px-3 py-2 flex items-start gap-2 text-12 ring-1 ring-inset ${step.level === 'ok' ? 'bg-emerald-50 ring-emerald-100 text-emerald-800' : step.level === 'critical' ? 'bg-red-50 ring-red-100 text-red-800' : 'bg-violet-50 ring-violet-100 text-violet-900'}`}>
-        <Sparkles size={13} className="mt-0.5 shrink-0" />
-        <span><span className="font-semibold">AI next step: </span>{step.text}</span>
-      </div>
-
-      <div className="mt-auto pt-3 border-t border-slate-100 flex items-center justify-between text-12 text-slate-500">
-        <span className="flex gap-3">
-          <span title="Changes waiting for approval"><b className="text-slate-900 tabular-nums">{p.pending_tasks}</b> to approve</span>
-          <span title="Leads in the last 30 days"><b className="text-slate-900 tabular-nums">{p.leads_30}</b> leads</span>
-          <span title="Reviews without a reply"><b className="text-slate-900 tabular-nums">{p.unreplied_reviews}</b> unreplied</span>
-        </span>
-        <span className="inline-flex items-center gap-1 font-semibold text-indigo-700 opacity-70 group-hover:opacity-100">Open <ArrowRight size={13} /></span>
-      </div>
-    </div>
-  );
-}
-
-const scorePill = (s) => (s == null ? 'bg-slate-100 text-slate-400 ring-slate-200' : s >= 80 ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : s >= 60 ? 'bg-amber-50 text-amber-700 ring-amber-200' : 'bg-red-50 text-red-600 ring-red-200');
-
-function Projects({ projects, onOpen }) {
-  const path = useModulePath();
-  const journeys = useApi('/flow/projects').data?.projects || {};
-  const [view, setView] = useState(readView);
-  const [filter, setFilter] = useState('all');
-  const [query, setQuery] = useState('');
-  useEffect(() => { try { localStorage.setItem(VIEW_KEY, view); } catch (e) { /* private window */ } }, [view]);
-  const needsAttention = (p) => p.attention.some(a => a.level === 'critical' || a.level === 'serious');
-  const filters = [['all', 'All', projects.length], ['active', 'Active', projects.filter(p => p.status === 'active').length],
-  ['needs_approval', 'Needs approval', projects.filter(p => p.status === 'needs_approval').length], ['paused', 'Paused', projects.filter(p => p.status === 'paused').length],
-  ['attention', 'Needs attention', projects.filter(needsAttention).length]];
-  const shown = projects.filter(p => (filter === 'all' || (filter === 'attention' ? needsAttention(p) : p.status === filter))
-    && (!query || `${p.name} ${p.category || ''} ${p.city || ''} ${p.area || ''}`.toLowerCase().includes(query.toLowerCase())));
-  const seg = (on) => `h-8 px-3 rounded-lg text-12 font-semibold whitespace-nowrap cursor-pointer transition-colors ${on ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800'}`;
-
-  return (
-    <section>
-      <SectionHeader icon={Briefcase} title="Projects" subtitle="Every client, its health, the services we run and the AI's next step"
-        right={<Link to={path('onboarding')} className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">+ New project</Link>} />
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        {view === 'cards' && (<>
-          <div className="flex gap-0.5 p-0.5 rounded bg-slate-100 overflow-x-auto max-w-full">
-            {filters.map(([id, label, n]) => <button key={id} className={seg(filter === id)} onClick={() => setFilter(id)}>{label} <span className="opacity-60 tabular-nums">{n}</span></button>)}
-          </div>
-          <label className="relative flex-1 min-w-[180px] max-w-xs ml-auto">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search projects" className="w-full h-9 pl-8 pr-3 text-13 rounded bg-white ring-1 ring-inset ring-slate-200 focus:ring-indigo-400 outline-none text-slate-900 placeholder-slate-400" />
-          </label>
-        </>)}
-        <div className="flex gap-0.5 p-0.5 rounded bg-slate-100">
-          <button className={seg(view === 'cards')} onClick={() => setView('cards')} aria-label="Card view" title="Cards"><LayoutGrid size={14} /></button>
-          <button className={seg(view === 'table')} onClick={() => setView('table')} aria-label="Table view" title="Table"><List size={14} /></button>
-        </div>
-      </div>
-      {view === 'table' && projects.length > 0 && (
-        <div className="mb-4 ai-glass-card rounded divide-y divide-slate-100">
-          {projects.map(p => { const j = journeys[p.id]; return j ? (
-            <div key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-13">
-              <span className="font-semibold text-slate-900 min-w-[140px]">{p.name}</span>
-              <span className="flex-1" />
-              <span className="w-32 h-1.5 rounded-full bg-slate-200 overflow-hidden hidden sm:block"><span className="block h-full bg-emerald-500" style={{ width: `${j.percent}%` }} /></span>
-              <span className="text-12 text-slate-500 tabular-nums">{j.done}/{j.total}</span>
-              <JourneyButton bid={p.id} name={p.name} stage={j} link />
-            </div>) : null; })}
-        </div>
-      )}
-      {view === 'table' ? <SiteAuditTable />
-        : !shown.length ? <div className="ai-glass-card rounded py-12 text-center text-13 text-slate-500">No projects match.</div>
-          : <div className="grid grid-cols-1 md:grid-cols-2 gap-4">{shown.map(p => <ProjectCard key={p.id} p={p} onOpen={onOpen} journey={journeys[p.id]} />)}</div>}
-    </section>
-  );
 }
 
 /* ── AI operations ───────────────────────────────────────────────────────── */
@@ -419,76 +256,152 @@ const PANELS = {
   activity: { label: 'Activity log', icon: Activity, hint: 'Everything the team and the agents did' }
 };
 
-/* ── Overview ────────────────────────────────────────────────────────────── */
+/* ── Control panel ───────────────────────────────────────────────────────── */
 
-function ServiceTile({ icon: Icon, label, value, note, to, tone = 'indigo' }) {
+/** The top band: the state of the whole portfolio in one sentence, and the things done most often. */
+function StatusBand({ t, onReports }) {
   const path = useModulePath();
-  const tones = { indigo: 'bg-indigo-50 text-indigo-600', emerald: 'bg-emerald-50 text-emerald-600', violet: 'bg-violet-50 text-violet-600', amber: 'bg-amber-50 text-amber-600', sky: 'bg-sky-50 text-sky-600' };
+  const bad = t.needs_attention > 0 || t.pending_tasks > 0;
+  const line = t.projects === 0 ? 'No projects yet. Add the first one to start.'
+    : !bad ? `All ${plural(t.projects, 'project')} on track.`
+    : [t.needs_attention > 0 && `${plural(t.needs_attention, 'project')} need${t.needs_attention === 1 ? 's' : ''} attention`, t.pending_tasks > 0 && `${plural(t.pending_tasks, 'AI change')} waiting for approval`].filter(Boolean).join(' · ');
+  const btn = 'h-9 px-3 rounded ring-1 ring-inset inline-flex items-center gap-1.5 text-12.5 font-semibold cursor-pointer';
   return (
-    <Link to={path(to)} title={note} className="group ai-glass-card rounded px-3 py-2.5 flex items-center gap-2.5 min-w-0 transition-transform hover:-translate-y-0.5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
-      <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tones[tone]}`}><Icon size={15} /></span>
+    <div className="ai-glass-card rounded px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center gap-3 min-w-0">
+        <span className="relative flex h-3 w-3 shrink-0"><span className={`absolute inline-flex h-full w-full rounded-full opacity-60 ${bad ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`} /><span className={`relative inline-flex h-3 w-3 rounded-full ${bad ? 'bg-amber-500' : 'bg-emerald-500'}`} /></span>
+        <div className="min-w-0">
+          <div className="text-16 font-semibold text-slate-900 leading-tight">{greeting()}</div>
+          <div className="text-13 text-slate-600 truncate">{line}</div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {t.pending_tasks > 0 && <Link to={path('automation')} className={`${btn} bg-amber-50 ring-amber-200 text-amber-900 hover:bg-amber-100`}><ClipboardCheck size={14} />Approve {t.pending_tasks}</Link>}
+        <button type="button" onClick={onReports} className={`${btn} bg-white ring-slate-200 text-slate-700 hover:bg-slate-50`}><FileText size={14} className="text-indigo-500" />Reports</button>
+        <Link to={path('onboarding')} className={`${btn} bg-slate-900 ring-slate-900 text-white hover:bg-slate-800`}><Plus size={14} />Add project</Link>
+      </div>
+    </div>
+  );
+}
+
+/** A figure that is also the way in: click it to open the screen it comes from. */
+function KpiLink({ icon: Icon, label, value, hint, tone, to }) {
+  const path = useModulePath();
+  const tones = { indigo: 'bg-indigo-50 text-indigo-600', emerald: 'bg-emerald-50 text-emerald-600', red: 'bg-red-50 text-red-600', amber: 'bg-amber-50 text-amber-600', sky: 'bg-sky-50 text-sky-600', violet: 'bg-violet-50 text-violet-600', slate: 'bg-slate-100 text-slate-500' };
+  return (
+    <Link to={path(to)} title={hint} className="group ai-glass-card rounded p-3.5 flex items-center gap-3 min-w-0 transition-transform hover:-translate-y-0.5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+      <span className={`w-10 h-10 rounded-lg ${tones[tone] || tones.slate} flex items-center justify-center shrink-0`}><Icon size={18} /></span>
       <span className="min-w-0 flex-1">
-        <span className="block text-11.5 text-slate-500 truncate">{label}</span>
-        <span className="block text-13.5 leading-tight font-bold text-slate-900 tabular-nums truncate">{value}</span>
+        <span className="block text-12 font-medium text-slate-500 truncate">{label}</span>
+        <span className="block text-20 leading-tight font-bold text-slate-900 tabular-nums">{value}</span>
+        {hint && <span className="block text-11.5 text-slate-500 truncate">{hint}</span>}
       </span>
+      <ChevronRight size={14} className="shrink-0 text-slate-300 group-hover:text-indigo-500" />
     </Link>
   );
 }
 
-function Services({ pf }) {
+const dotFor = (s) => (s == null ? 'bg-slate-300' : s >= 80 ? 'bg-emerald-500' : s >= 60 ? 'bg-amber-400' : 'bg-red-500');
+
+function ModuleRow({ icon: Icon, label, value, note, to, score }) {
+  const path = useModulePath();
+  return (
+    <Link to={path(to)} title={note} className="group flex items-center gap-2.5 rounded px-2 py-1.5 hover:bg-slate-50 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+      <Icon size={15} className="shrink-0 text-slate-400 group-hover:text-indigo-500" />
+      <span className="min-w-0 flex-1 truncate text-13 text-slate-700">{label}</span>
+      {score !== undefined && <span className={`h-2 w-2 shrink-0 rounded-full ${dotFor(score)}`} />}
+      <span className="shrink-0 text-12.5 font-semibold tabular-nums text-slate-900">{value}</span>
+    </Link>
+  );
+}
+
+/** Every part of the software, grouped the way the sidebar is, each with its number and a link in. */
+function Modules({ pf }) {
   const { totals: t, areas = {}, coverage = {}, ai, projects } = pf;
   const avg = (...keys) => { const v = keys.map(k => areas[k]?.avg).filter(x => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
   const score = (n) => (n == null ? 'Not audited' : `${n}/100`);
-  const agents = Object.values(ai?.agents || {});
-  const waiting = agents.reduce((n, a) => n + a.pending, 0);
+  const waiting = Object.values(ai?.agents || {}).reduce((n, a) => n + a.pending, 0);
   const unreplied = projects.reduce((n, p) => n + (p.unreplied_reviews || 0), 0);
-  const tiles = [
-    { icon: Globe, label: 'Website & on-page', value: score(avg('technical', 'onpage')), note: 'Technical and on-page health', to: 'website-audit', tone: 'sky' },
-    { icon: Target, label: '1. Competitors', value: 'Compare', note: 'Who ranks above you', to: 'competitor-finder', tone: 'sky' },
-    { icon: Search, label: '2. Keywords', value: 'Research', note: 'Built from the competitor research', to: 'keyword-management', tone: 'sky' },
-    { icon: Store, label: 'Google profile', value: score(areas.gbp?.avg), note: `${t.gbp_linked} of ${t.projects} linked`, to: 'gmb-profile', tone: 'emerald' },
-    { icon: Navigation, label: 'Rank tracking', value: score(areas.rankings?.avg), note: 'Local grid rankings', to: 'rank-tracking', tone: 'emerald' },
-    { icon: Star, label: 'Reviews', value: `${unreplied} unreplied`, note: 'Reviews waiting for a reply', to: 'reviews', tone: 'emerald' },
-    { icon: ShieldCheck, label: 'Citations & NAP', value: score(areas.citations?.avg), note: 'Listings and backlinks', to: 'off-page-seo', tone: 'emerald' },
-    { icon: Sparkles, label: 'AI visibility', value: `${coverage.geo?.projects ?? 0} projects`, note: 'Tracked in AI answers', to: 'geo-optimization', tone: 'violet' },
-    { icon: FileText, label: 'Posts & content', value: `${coverage.posts?.projects ?? 0} projects`, note: 'Posts and blogs drafted by AI', to: 'ai-content-generation', tone: 'violet' },
-    { icon: Bot, label: 'AI agents', value: `${waiting} waiting`, note: 'Changes waiting for approval', to: 'automation', tone: 'violet' },
-    { icon: Phone, label: 'Leads', value: `${t.leads_30} in 30d`, note: 'Calls, forms and bookings', to: 'leads', tone: 'amber' },
-    { icon: BarChart3, label: 'Client reports', value: `${coverage.report?.projects ?? 0} scheduled`, note: 'Monthly results emails', to: 'reports', tone: 'amber' }
+  const site = avg('technical', 'onpage'), gbp = areas.gbp?.avg ?? null, rk = areas.rankings?.avg ?? null, cit = areas.citations?.avg ?? null;
+  const groups = [
+    { title: 'Search & website', icon: Globe, tone: 'text-sky-600 bg-sky-50', rows: [
+      { icon: Globe, label: 'Website & on-page', value: score(site), score: site, to: 'website-audit', note: 'Technical and on-page health' },
+      { icon: Target, label: 'Competitors', value: 'Compare', to: 'competitor-finder', note: 'Who ranks above you' },
+      { icon: Search, label: 'Keywords', value: 'Research', to: 'keyword-management', note: 'Built from the competitor research' },
+      { icon: Navigation, label: 'Rank tracking', value: score(rk), score: rk, to: 'rank-tracking', note: 'Local grid rankings' }] },
+    { title: 'Local & reputation', icon: Store, tone: 'text-emerald-600 bg-emerald-50', rows: [
+      { icon: Store, label: 'Google profile', value: score(gbp), score: gbp, to: 'gmb-profile', note: `${t.gbp_linked} of ${t.projects} linked` },
+      { icon: Star, label: 'Reviews', value: `${unreplied} unreplied`, score: unreplied ? 50 : 90, to: 'reviews', note: 'Reviews waiting for a reply' },
+      { icon: ShieldCheck, label: 'Citations & NAP', value: score(cit), score: cit, to: 'off-page-seo', note: 'Listings and backlinks' },
+      { icon: Phone, label: 'Leads', value: `${t.leads_30} in 30d`, to: 'leads', note: 'Calls, forms and bookings' }] },
+    { title: 'AI search & content', icon: Sparkles, tone: 'text-violet-600 bg-violet-50', rows: [
+      { icon: Sparkles, label: 'AI visibility', value: `${coverage.geo?.projects ?? 0} projects`, to: 'geo-optimization', note: 'Tracked in AI answers' },
+      { icon: FileText, label: 'Posts & content', value: `${coverage.posts?.projects ?? 0} projects`, to: 'ai-content-generation', note: 'Posts and blogs drafted by AI' },
+      { icon: Bot, label: 'AI agents', value: `${waiting} waiting`, score: waiting ? 50 : 90, to: 'automation', note: 'Changes waiting for approval' }] },
+    { title: 'Reporting', icon: BarChart3, tone: 'text-amber-600 bg-amber-50', rows: [
+      { icon: BarChart3, label: 'Client reports', value: `${coverage.report?.projects ?? 0} scheduled`, to: 'reports', note: 'Monthly results emails' },
+      { icon: Search, label: 'Search & visitor insights', value: 'Open', to: 'search-insights', note: 'Google Search Console and Analytics together' },
+      { icon: Layers, label: 'Data sources', value: 'Open', to: 'data-sources', note: 'Where every value comes from' }] }
   ];
   return (
     <section>
-      <SectionHeader icon={Layers} title="Services" subtitle="One number per part of the software. Click to open." />
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">{tiles.map(x => <ServiceTile key={x.label} {...x} />)}</div>
+      <SectionHeader icon={Layers} title="Control panel" subtitle="Every part of the software with its number. Click a row to open it." />
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        {groups.map(g => (
+          <div key={g.title} className="ai-glass-card rounded p-3">
+            <div className="mb-1.5 flex items-center gap-2 px-1"><span className={`flex h-6 w-6 items-center justify-center rounded ${g.tone}`}><g.icon size={13} /></span><h3 className="text-12 font-semibold uppercase tracking-wide text-slate-500">{g.title}</h3></div>
+            <div>{g.rows.map(r => <ModuleRow key={r.label} {...r} />)}</div>
+          </div>))}
+      </div>
     </section>
   );
 }
 
-function FeaturedProjects({ projects, onOpen }) {
-  const top = [...projects].filter(p => p.health != null).sort((a, b) => b.health - a.health || b.leads_30 - a.leads_30).slice(0, 3);
+
+/** One split of the portfolio (by status, by health, by plan): a stacked bar and the count and share of each part. */
+function Split({ title, subtitle, items, total }) {
+  const shown = items.filter(i => i.n > 0);
   return (
-    <section>
-      <SectionHeader icon={Star} title="Featured projects" subtitle="Healthiest clients right now" />
-      {top.length ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {top.map(p => (
-            <button key={p.id} type="button" onClick={() => onOpen(p.id)} className="ai-glass-card rounded p-4 text-left cursor-pointer transition-transform hover:-translate-y-0.5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
-              <div className="flex items-start gap-3">
-                <span className="w-10 h-10 rounded bg-gradient-to-br from-indigo-500 to-violet-500 text-white font-bold flex items-center justify-center shrink-0">{p.name.slice(0, 1).toUpperCase()}</span>
-                <div className="min-w-0 flex-1"><div className="font-semibold text-slate-900 truncate" title={p.name}>{p.name}</div><div className="text-12 text-slate-500 truncate">{[p.category, p.area || p.city].filter(Boolean).join(' · ') || '—'}</div></div>
-                <span className={`inline-flex items-center justify-center min-w-[44px] h-8 px-2 rounded-lg text-14 font-bold tabular-nums ring-1 ring-inset ${scorePill(p.health)}`}>{p.health}</span>
-              </div>
-              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-12 text-slate-500">
-                <span>{p.plan ? `${p.plan} plan` : 'No plan'}</span>
-                <span><b className="text-slate-900 tabular-nums">{p.leads_30}</b> leads · <b className="text-slate-900 tabular-nums">{p.services.length}</b> services</span>
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : <div className="ai-glass-card rounded py-8 text-center text-13 text-slate-500">Projects appear here once they have been audited.</div>}
-    </section>
+    <Card className="h-full" title={title} subtitle={subtitle}>
+      <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-100">
+        {shown.map(i => <div key={i.label} title={`${i.label}: ${i.n}`} style={{ width: `${total ? (i.n / total) * 100 : 0}%`, background: i.color }} />)}
+      </div>
+      <ul className="mt-3 space-y-1.5">
+        {items.map(i => (
+          <li key={i.label} className="flex items-center gap-2 text-13">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: i.color }} />
+            <span className="flex-1 truncate text-slate-700">{i.label}</span>
+            <b className="tabular-nums text-slate-900">{i.n}</b>
+            <span className="w-10 text-right text-12 tabular-nums text-slate-400">{total ? Math.round((i.n / total) * 100) : 0}%</span>
+          </li>))}
+      </ul>
+    </Card>
   );
 }
+
+/** How far each project is set up: the four things every project needs before the AI can work on it. */
+function SetupCoverage({ projects }) {
+  const n = projects.length;
+  const rows = [
+    ['Website added', projects.filter(p => p.website).length],
+    ['Google profile linked', projects.filter(p => p.gbp_linked).length],
+    ['Audited at least once', projects.filter(p => p.health != null).length],
+    ['Services scheduled', projects.filter(p => p.services_configured).length]
+  ];
+  return (
+    <Card className="h-full" title="Setup progress" subtitle="Projects that have each step done">
+      <ul className="space-y-3">
+        {rows.map(([label, c]) => (
+          <li key={label}>
+            <div className="flex items-center justify-between text-13"><span className="text-slate-700">{label}</span><span className="text-12 text-slate-500"><b className="tabular-nums text-slate-900">{c}</b> of {n}</span></div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${c === n && n ? 'bg-emerald-500' : 'bg-indigo-500'}`} style={{ width: `${n ? (c / n) * 100 : 0}%` }} /></div>
+          </li>))}
+      </ul>
+    </Card>
+  );
+}
+
+const PLAN_COLORS = ['#6658dd', '#4a81d4', '#1abc9c', '#f7b84b', '#94a3b8'];
 
 function NeedsAction({ projects, totals, onOpen }) {
   const path = useModulePath();
@@ -615,7 +528,6 @@ function Dashboard() {
   const path = useModulePath();
   const [panel, setPanel] = useState(null); // side panel: performance | health | agents | activity
   const [reports, setReports] = useState(false);
-  const [view, setView] = useState('overview'); // overview | projects
   const projects = pf.data?.projects || [];
   const t = pf.data?.totals;
   usePoll(() => pf.reload(true), projects.some(p => p.audit_running), 5000);
@@ -627,6 +539,12 @@ function Dashboard() {
   if (!t) return <DashboardSkeleton />;
   const { insights, areas, coverage, upcoming, ai } = pf.data;
   const outdated = !insights || !areas || !coverage || !upcoming || !ai;
+  const rated = projects.filter(p => p.rating != null);
+  const reviews = projects.reduce((n, p) => n + (p.review_count || 0), 0);
+  const unreplied = projects.reduce((n, p) => n + (p.unreplied_reviews || 0), 0);
+  const sum3 = (x) => (x ? (x.calls || 0) + (x.directions || 0) + (x.website_clicks || 0) : 0);
+  const actions30 = sum3(insights?.last_30), actionsPrev = sum3(insights?.previous_30);
+  const plans = Object.entries(projects.reduce((m, p) => ({ ...m, [p.plan || 'No plan']: (m[p.plan || 'No plan'] || 0) + 1 }), {})).sort(([x], [y]) => (PLAN_ORDER[x] ?? 9) - (PLAN_ORDER[y] ?? 9));
 
   return (
     <div className="space-y-6">
@@ -637,25 +555,37 @@ function Dashboard() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-0.5 p-0.5 rounded bg-slate-100">
-          {[['overview', 'Overview', LayoutGrid], ['projects', `Projects (${projects.length})`, Briefcase]].map(([id, label, Icon]) => (
-            <button key={id} type="button" onClick={() => setView(id)} className={`h-9 px-4 rounded-lg text-13 font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${view === id ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800'}`}><Icon size={14} />{label}</button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {Object.entries(PANELS).map(([id, x]) => <button key={id} type="button" onClick={() => setPanel(id)} title={x.hint} className="h-9 px-3 rounded ring-1 ring-inset ring-slate-200 bg-white hover:bg-slate-50 text-12 font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"><x.icon size={13} className="text-indigo-500" />{x.label.split(' & ')[0]}</button>)}
           <button type="button" onClick={() => setReports(true)} className="h-9 px-3 rounded ring-1 ring-inset ring-slate-200 bg-white hover:bg-slate-50 text-12 font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"><FileText size={13} className="text-indigo-500" />Reports</button>
         </div>
       </div>
 
-      {view === 'projects' ? <Projects projects={projects} onOpen={(id) => openProject(id)} /> : (
+      {(
         <>
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-            <Kpi icon={Briefcase} tone="indigo" label="Projects" value={t.projects} hint={`${t.by_status.active} active · ${t.by_status.needs_approval} pending`} />
-            <Kpi icon={Activity} tone={t.avg_health == null ? 'slate' : scoreLevel(t.avg_health) === 'good' ? 'emerald' : 'amber'} label="Average health" value={t.avg_health ?? '—'} hint={t.avg_health == null ? 'No audits yet' : scoreWord(t.avg_health)} />
-            <Kpi icon={AlertTriangle} tone={t.needs_attention ? 'red' : 'emerald'} label="Need attention" value={t.needs_attention} hint={plural(t.critical_issues, 'critical issue')} />
-            <Kpi icon={Target} tone="emerald" label="Leads · 30 days" value={t.leads_30} hint="All projects" />
+          <StatusBand t={t} onReports={() => setReports(true)} />
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <KpiLink icon={Briefcase} tone="indigo" label="Total projects" value={t.projects} hint={`${t.by_status.active} active · ${t.by_status.needs_approval} to approve · ${t.by_status.paused} paused`} to="projects" />
+            <KpiLink icon={Activity} tone={t.avg_health == null ? 'slate' : scoreLevel(t.avg_health) === 'good' ? 'emerald' : 'amber'} label="Average SEO health" value={t.avg_health == null ? '—' : `${t.avg_health}/100`} hint={t.avg_health == null ? 'No audits yet' : `${scoreWord(t.avg_health)} · ${projects.filter(p => p.health != null).length} audited`} to="website-audit" />
+            <KpiLink icon={AlertTriangle} tone={t.needs_attention ? 'red' : 'emerald'} label="Need attention" value={t.needs_attention} hint={t.needs_attention ? 'Critical or serious problems' : 'Everything is on track'} to="fix-plan" />
+            <KpiLink icon={ShieldCheck} tone={t.critical_issues ? 'red' : 'emerald'} label="Critical issues" value={t.critical_issues} hint="Across all projects" to="fix-plan" />
+            <KpiLink icon={Store} tone="emerald" label="Google profiles" value={`${t.gbp_linked}/${t.projects}`} hint="Projects linked" to="gmb-profile" />
+            <KpiLink icon={Star} tone="amber" label="Average rating" value={rated.length ? (rated.reduce((s, p) => s + p.rating, 0) / rated.length).toFixed(1) : '—'} hint={`${reviews.toLocaleString()} reviews · ${unreplied} unreplied`} to="reviews" />
+            <KpiLink icon={Target} tone="violet" label="Leads · 30 days" value={t.leads_30} hint="All projects" to="leads" />
+            <KpiLink icon={Phone} tone="sky" label="Customer actions · 30 days" value={actions30.toLocaleString()} hint={actionsPrev ? `${actions30 >= actionsPrev ? '+' : ''}${Math.round(((actions30 - actionsPrev) / actionsPrev) * 100)}% vs previous 30 days` : 'Calls, directions, website clicks'} to="gmb-profile" />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+            <Split title="By status" subtitle="Where every project stands" total={t.projects} items={Object.entries(STATUS_META).map(([k, m]) => ({ label: m.label, color: m.color, n: t.by_status[k] || 0 }))} />
+            <Split title="By SEO health" subtitle="Latest audit score" total={t.projects} items={[
+              { label: 'Healthy · 80 and up', color: '#1abc9c', n: projects.filter(p => p.health != null && p.health >= 80).length },
+              { label: 'Fair · 60 to 79', color: '#f7b84b', n: projects.filter(p => p.health != null && p.health >= 60 && p.health < 80).length },
+              { label: 'Poor · under 60', color: '#f1556c', n: projects.filter(p => p.health != null && p.health < 60).length },
+              { label: 'Not audited', color: '#cbd5e1', n: projects.filter(p => p.health == null).length }]} />
+            <Split title="By plan" subtitle="What each project is on" total={t.projects} items={plans.map(([label, n], i) => ({ label, n, color: PLAN_COLORS[i % PLAN_COLORS.length] }))} />
+            <SetupCoverage projects={projects} />
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
@@ -664,12 +594,18 @@ function Dashboard() {
           </div>
 
           <section>
-            <SectionHeader icon={ScanSearch} title="Site audit" subtitle="Every project's site health, broken down, with the change since the previous audit" />
-            <SiteAuditTable />
+            <SectionHeader icon={ScanSearch} title={`All projects (${t.projects})`} subtitle="Site health, Google and AI visibility, issues and the next step for each project" />
+            <SiteAuditTable tracking />
           </section>
 
-          <FeaturedProjects projects={projects} onOpen={(id) => openProject(id)} />
-          <Services pf={pf.data} />
+          {(ai || upcoming || areas) && (
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+              {areas && <AreaHealth areas={areas} total={t.projects} />}
+              {ai && <Agents ai={ai} />}
+              {upcoming && <AgentSchedule upcoming={upcoming} />}
+            </div>)}
+
+          <Modules pf={pf.data} />
         </>
       )}
 
@@ -691,10 +627,7 @@ function Dashboard() {
 function DashboardSkeleton() {
   return (
     <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading the dashboard">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-0.5 p-0.5 rounded bg-slate-100">
-          {[['Overview', LayoutGrid], ['Projects', Briefcase]].map(([label, Icon], i) => <span key={label} className={`h-9 px-4 rounded-lg text-13 font-semibold inline-flex items-center gap-2 ${i === 0 ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500'}`}><Icon size={14} />{label}</span>)}
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {Object.values(PANELS).map(x => <span key={x.label} className="h-9 px-3 rounded ring-1 ring-inset ring-slate-200 bg-white text-12 font-semibold text-slate-700 inline-flex items-center gap-1.5"><x.icon size={13} className="text-indigo-500" />{x.label.split(' & ')[0]}</span>)}
           <span className="h-9 px-3 rounded ring-1 ring-inset ring-slate-200 bg-white text-12 font-semibold text-slate-700 inline-flex items-center gap-1.5"><FileText size={13} className="text-indigo-500" />Reports</span>
@@ -749,23 +682,10 @@ function GrowthSkeleton() {
   );
 }
 
-/** Every project's Position Tracking on the Dashboard: visibility, movement and keywords, the same table as Tracking Overview. */
-function TrackingTable() {
-  return (
-    <section className="mt-8" aria-label="Position tracking across projects">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-        <div><h2 className="text-18 font-semibold text-slate-900">Position tracking</h2><p className="text-13 text-slate-500">Every project's visibility on Google and in AI answers. Click a project to open its tracking.</p></div>
-        <Link to="/tracking-overview" className="text-13 font-semibold text-indigo-600 hover:underline">Open as a page →</Link>
-      </div>
-      <PositionTrackingHome />
-    </section>
-  );
-}
-
 export default function SeoOverviewPage() {
   return (
-    <SeoShell title="Command Center" subtitle="Your AI-run SEO portfolio at a glance" hideSwitcher>
-      {() => <><Dashboard /><TrackingTable /></>}
+    <SeoShell title="Command Center" subtitle="Your AI-run SEO portfolio at a glance" hideSwitcher portfolio>
+      {() => <Dashboard />}
     </SeoShell>
   );
 }

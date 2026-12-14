@@ -15,7 +15,7 @@ import { Act } from './TableBits';
 import { MarketCard } from './Market';
 import GbpPublicReport from './GbpPublicReport';
 import PublicReviews from './PublicReviews';
-import { GbpAccounts, GoogleSignIn, ListingStatus, VerifyPill } from './GbpAccounts';
+import { GbpAccounts, GoogleSignIn, ListingStatus } from './GbpAccounts';
 import { hoursFrom, hoursTo, isAllDay, WeekEditor, StatusCard, MoreHoursCard, QuickHoursActions, LabelsField, ServiceAreaCard } from './GbpLocationExtras';
 import CreateOnGoogle from './GbpCreate';
 import CompetitorSection from './GbpCompetitors';

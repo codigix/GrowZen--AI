@@ -1,24 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { KeywordGap, CompareDomains } from './SeoToolkit';
-import {
-  Users, Search, MapPin, Star, Globe, ExternalLink, Loader2, AlertTriangle, Lightbulb, Plus, X, Link2, FileText, Gauge, Settings2, Play,
-  CheckCircle2, Minus, Layers, ArrowRight, BookOpen, Code2, ListChecks, HelpCircle, Sparkles, ShieldCheck, Smartphone, Monitor, RotateCcw, Eye, Download
-} from 'lucide-react';
-import { SeoShell, Card, Badge, Button, Drawer, Field, Tabs, Modal, inputCls, ErrorNote, useToast, useAction, Sk, SkStats, SkTable, SkCard, Segmented } from './SeoUi';
-import { api, useApi, usePoll, fmt, fmtDateTime } from './seoApi';
-import { ComparisonResult } from './CompetitorAuditCompare';
+import { Users, Search, MapPin, Star, ExternalLink, Loader2, AlertTriangle, Lightbulb, Plus, X, Link2, Gauge, Settings2, Play, CheckCircle2, Layers, ArrowRight, HelpCircle, Sparkles, ShieldCheck, Download } from 'lucide-react';
+import { SeoShell, Card, Badge, Button, Drawer, Field, Tabs, Modal, inputCls, ErrorNote, useToast, useAction, Sk, SkTable, SkCard, Segmented } from './SeoUi';
+import { api, usePoll, fmt, fmtDateTime } from './seoApi';
 import CompetitorPagesTab from './CompetitorPagesTab';
 import MyCompetitors from './MyCompetitors';
-import { MapsTable, Pos as RankPos, RankingsTable } from './CompetitorTables';
-import { AnalysisStats, AutoControls, AutoNotices, BacklinkTab, CompetitorsPanel, TopPagesTab, TrafficTab, recordMetrics, useAnalysis, useAutoAnalysis, useRatings } from './CompetitorAnalysis';
+import { MapsTable, RankingsTable } from './CompetitorTables';
+import { AnalysisStats, AutoNotices, BacklinkTab, CompetitorsPanel, TopPagesTab, TrafficTab, recordMetrics, useAnalysis, useAutoAnalysis, useRatings } from './CompetitorAnalysis';
 import PlacePicker from './PlacePicker';
 import Select from '../components/Select';
 import { CompetitorKeywordsTab, KeywordGapTab } from './CompetitorKeywordTabs';
 import ResearchTab from './CompetitorResearch';
 import CompetitorMaps from './CompetitorMaps';
 import MorePanel from './MorePanel';
-import { Act, Head } from './TableBits';
+import { Head } from './TableBits';
 import { usePager, Pager, useSorted, SortTh, downloadCsv, downloadFile } from './DataTable';
 
 const slugOf = (t) => String(t || 'project').toLowerCase().replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -50,10 +45,10 @@ const MAX_KEYWORDS = 10;
 const isRunning = (r) => r && (r.status === 'queued' || r.status === 'running');
 const running = (s) => s === 'queued' || s === 'running';
 const baseSite = (d) => String(d || '').replace(/^(www|in|en|m)\./, '');
+/** The business's own name from a Maps title full of keywords: "Name | Best Digital Marketing" and "Name - Digital Marketing Agency" become "Name". */
+const cleanName = (s) => { const n = String(s || '').trim(); const first = n.split(/\s*[|\u2022\u00b7\ufffd]\s*|\s+[-\u2013\u2014]\s+/).map(x => x.trim().replace(/^[\s,.-]+|[\s,.-]+$/g, '')).find(Boolean); return (first && first.length >= 2 ? first : n).slice(0, 90); };
 const hostOf = (u) => { if (!u) return ''; try { return baseSite(new URL(/^https?:\/\//.test(u) ? u : `https://${u}`).hostname); } catch (e) { return ''; } };
 const AUDIT_LABEL = { queued: 'Queued…', running: 'Auditing…', done: 'Audited', failed: 'Failed' };
-// Compare always works: it reads what the competitor has (website, Google listing, or both) and compares each with yours.
-const compareHint = (c) => c?.website ? 'Compare its website and its Google listing with yours' : 'No website: compare its Google listing with yours';
 const PRIORITY = { high: ['red', 'Do first'], medium: ['amber', 'Next'], low: ['gray', 'Later'] };
 
 /** A Google position as a chip: the number is always shown, colour only backs it up. */
@@ -231,10 +226,12 @@ function AddCompetitorForm({ onAdd, busy, error }) {
 }
 
 export function CompetitorsTable({ rows, r, onDetail, onKeywords, onGap, onFindMaps, findBusy, onAddManual, addBusy, addError, onChoose, placeName }) {
-  const isChosen = (c) => Boolean(c.reg) && c.reg.selected !== false;
+  const [flip, setFlip] = useState({}); // a tick shows at once and is undone if the server refuses (for example the limit of chosen competitors)
+  const isChosen = (c) => (c.host in flip ? flip[c.host] : Boolean(c.reg) && c.reg.selected !== false);
+  const choose = async (c, on) => { setFlip(f => ({ ...f, [c.host]: on })); try { await onChoose({ ...(c.reg || {}), id: c.reg?.id, name: c.name, website: c.website, maps: c.maps }, on); } finally { setFlip(f => { const n = { ...f }; delete n[c.host]; return n; }); } };
   const chosenCount = rows.filter(isChosen).length;
   const [view, setView] = useState('all'); // all | chosen | others
-  const [scope, setScope] = useState('near'); // near: only the businesses around the place searched | all: also the ones found further away or only online
+  const [scope, setScope] = useState('all'); // every competitor found: there is no distance limit
   const [open, setOpen] = useState(() => new Set());
   const radius = r.radius_m || 5000;
   const isNear = (c) => isChosen(c) || (c.maps ? (c.maps.distance_m == null || c.maps.distance_m <= radius) : false);
@@ -252,7 +249,6 @@ export function CompetitorsTable({ rows, r, onDetail, onKeywords, onGap, onFindM
     <Card pad={false}>
       <div className="px-4 py-2 border-b border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div className="text-13 font-semibold text-slate-900 whitespace-nowrap">{pool.length} {scope === 'near' ? 'near ' + (placeName || 'this place') : 'found'} <span className="font-normal text-slate-500">· {chosenCount} chosen</span></div>
-        <Segmented size="sm" label="Where" value={scope} onChange={setScope} options={[['near', `Within ${radius >= 1000 ? `${Math.round(radius / 100) / 10} km` : `${radius} m`} (${near.length})`], ['all', `Everywhere (${rows.length})`]]} />
         <Segmented size="sm" label="Show" value={view} onChange={setView} options={[['all', `All ${pool.length}`], ['chosen', `Chosen ${chosenCount}`], ['others', `Not chosen ${pool.length - chosenCount}`]]} />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
           <Button size="sm" variant="secondary" icon={MapPin} busy={findBusy} onClick={onFindMaps} title="Find more competitors on Google Maps">Find more</Button>
@@ -273,7 +269,7 @@ export function CompetitorsTable({ rows, r, onDetail, onKeywords, onGap, onFindM
         {pager.rows.map(c => {
           return (
             <React.Fragment key={c.host}><tr className={isChosen(c) ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50'}>
-              <td className="px-3 py-2.5"><input type="checkbox" aria-label={`Choose ${c.name}`} checked={isChosen(c)} onChange={() => onChoose({ ...(c.reg || {}), id: c.reg?.id, name: c.name, website: c.website, maps: c.maps }, !isChosen(c))} className="w-4 h-4 cursor-pointer accent-indigo-600" /></td>
+              <td className="px-3 py-2"><label className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg hover:bg-indigo-50" title={isChosen(c) ? 'Chosen: click to leave it out' : 'Click to choose this competitor'}><input type="checkbox" aria-label={`Choose ${c.name}`} checked={isChosen(c)} disabled={c.host in flip} onChange={() => choose(c, !isChosen(c))} className="h-6 w-6 cursor-pointer rounded-md accent-indigo-600 disabled:opacity-60" /></label></td>
               <td className="px-3 py-2.5 min-w-[200px]">
                 <button type="button" onClick={() => onDetail(c)} className="text-left cursor-pointer group max-w-[280px]">
                   <span className="block font-semibold text-slate-900 group-hover:text-indigo-700 truncate">{c.name}</span>
@@ -403,85 +399,6 @@ const SCORE_WORD = { queued: 'Queued…', running: 'Auditing…', done: 'Audited
 
 const DOT = { ok: ['bg-emerald-500', 'Good'], warn: ['bg-amber-400', 'Could be better'], bad: ['bg-red-500', 'Missing or weak'] };
 
-/** The Google-listing comparison, inside the same Compare window as a website comparison: the listing checks, then the services and keywords you share and the ones you do not. */
-export function ListingComparison({ c, bid }) {
-  const [pick, setPick] = useState([]);
-  const [added, setAdded] = useState([]);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const toggle = (k) => setPick(p => (p.includes(k) ? p.filter(x => x !== k) : [...p, k]));
-  const gaps = c.keywords.only_them.filter(k => !added.includes(k));
-  const save = async () => {
-    if (!pick.length || !bid) return;
-    setSaving(true); setSaveError('');
-    try {
-      const res = await api(`/businesses/${bid}/keywords`, { method: 'POST', body: pick.map(k => ({ keyword: k, source: { kind: 'competitor_compare', label: `${c.competitor.name} Google listing`, side: 'competitor', from: c.competitor.name, pages: [], searches: null, at: new Date().toISOString().slice(0, 10) } })) });
-      setAdded(a => [...a, ...pick]); setPick([]);
-      if (res?.existing?.length) setSaveError(`${res.existing.length} of them were already in My keywords, so they were not saved twice${res.updated ? `; ${res.updated} got this competitor as a new source` : ''}.`);
-    } catch (e) { setSaveError(e.message || 'The keywords could not be added.'); } finally { setSaving(false); }
-  };
-  const Chips = ({ items, tone, empty }) => (items && items.length ? <div className="flex flex-wrap gap-1.5">{items.map(x => <span key={x} className={`px-2.5 py-1 rounded-full text-12.5 border ${tone === 'rose' ? 'bg-rose-50 text-rose-800 border-rose-200' : tone === 'green' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-50 text-slate-700 border-slate-200'}`}>{x}</span>)}</div> : <p className="text-13 text-slate-500">{empty}</p>);
-  const dot = (row) => { const [col, word] = DOT[row?.status] || ['bg-slate-200', '']; return row ? <span className="inline-flex items-start gap-2 text-left"><span className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${col}`} title={word} /><span className="text-12.5 text-slate-700">{row.detail}</span></span> : <span className="text-slate-400">—</span>; };
-  return (
-    <div className="space-y-5">
-      <div className="rounded-lg bg-slate-50 px-4 py-3">
-        <div className="text-12 font-semibold uppercase tracking-wide text-slate-500">Read from its Google Maps listing (it has no website)</div>
-        <p className="mt-1 text-13.5 text-slate-800"><b>{c.competitor.name}</b>{c.competitor.kind ? <> is a <b>{c.competitor.kind}</b>.</> : '.'} {c.competitor.summary}</p>
-      </div>
-      <div className="grid grid-cols-2 gap-3 max-w-md">
-        <div className="rounded-lg ring-1 ring-emerald-200 bg-emerald-50 px-4 py-3 text-center"><div className="text-11.5 text-emerald-800">Your listing</div><div className="text-24 font-bold text-emerald-700 tabular-nums">{c.scores.ours ?? '—'}</div></div>
-        <div className="rounded-lg ring-1 ring-slate-200 px-4 py-3 text-center"><div className="text-11.5 text-slate-500">{c.competitor.name}</div><div className="text-24 font-bold text-slate-800 tabular-nums">{c.scores.theirs ?? '—'}</div></div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {csvBtn(() => downloadCsv(`google-listing-comparison-${slugOf(c.competitor.name)}`, ['Google listing check', 'You: result', 'You: detail', `${c.competitor.name}: result`, `${c.competitor.name}: detail`], c.checks.map(x => [x.label, x.ours?.status || '', x.ours?.detail || '', x.theirs?.status || '', x.theirs?.detail || ''])), 'Checks CSV')}
-        {csvBtn(() => downloadFile(`google-listing-comparison-${slugOf(c.competitor.name)}-${today()}.md`, [`# Google listing comparison: ${c.competitor.name}`, '', c.competitor.summary || '', '', `Listing score: you ${c.scores.ours ?? 'n/a'}, ${c.competitor.name} ${c.scores.theirs ?? 'n/a'}`, '', '## Services', '', `Both offer: ${c.services.shared.join(', ') || 'none'}`, `Only they offer: ${c.services.only_them.join(', ') || 'none'}`, `Only you offer: ${c.services.only_us.join(', ') || 'none'}`, '', '## Keywords', '', `Both target: ${c.keywords.shared.join(', ') || 'none'}`, `Only they target (gap): ${c.keywords.only_them.join(', ') || 'none'}`, `Only you target: ${c.keywords.only_us.join(', ') || 'none'}`, '', '## Listing checks', '', ...c.checks.map(x => `- ${x.label}: you ${x.ours?.detail || 'n/a'}; ${c.competitor.name} ${x.theirs?.detail || 'n/a'}`), ''].join('\n'), 'text/markdown'), 'Download comparison')}
-      </div>
-      {!c.you.listing_read && <p className="text-12 text-amber-800 bg-amber-50 rounded px-3 py-1.5">Your own Google listing could not be read (no Google place is linked to this project), so only the services and keywords are compared.</p>}
-      <div>
-        <div className="text-13 font-semibold text-slate-900 mb-1.5">Services</div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div><div className="text-11.5 font-semibold text-emerald-700 mb-1">Both offer</div><Chips items={c.services.shared} tone="green" empty="None in common." /></div>
-          <div><div className="text-11.5 font-semibold text-rose-700 mb-1">Only they offer (you could add)</div><Chips items={c.services.only_them} tone="rose" empty="Nothing they offer that you do not." /></div>
-          <div><div className="text-11.5 font-semibold text-slate-600 mb-1">Only you offer</div><Chips items={c.services.only_us} empty="Nothing only you offer." /></div>
-        </div>
-      </div>
-      <div>
-        <div className="text-13 font-semibold text-slate-900 mb-1.5">Keywords</div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div><div className="text-11.5 font-semibold text-emerald-700 mb-1">Both target</div><Chips items={c.keywords.shared} tone="green" empty="None in common." /></div>
-          <div>
-            <div className="text-11.5 font-semibold text-rose-700 mb-1">Only they target (a gap for you)</div>
-            {c.keywords.only_them.length === 0 ? <p className="text-13 text-slate-500">No gap found.</p> : (
-              <div className="flex flex-wrap gap-1.5">
-                {c.keywords.only_them.map(k => {
-                  const done = added.includes(k), on = pick.includes(k);
-                  return <button key={k} type="button" disabled={done} onClick={() => toggle(k)} aria-pressed={on} className={`px-2.5 py-1 rounded-full text-12.5 border inline-flex items-center gap-1.5 ${done ? 'bg-emerald-50 text-emerald-800 border-emerald-200 cursor-default' : on ? 'bg-indigo-600 text-white border-indigo-600 cursor-pointer' : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100 cursor-pointer'}`}>{done ? <CheckCircle2 size={12} /> : <input type="checkbox" readOnly checked={on} tabIndex={-1} className="pointer-events-none" />}{k}</button>;
-                })}
-              </div>
-            )}
-            {c.keywords.only_them.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="primary" icon={Plus} busy={saving} disabled={!pick.length} onClick={save}>Add {pick.length ? pick.length : ''} to my keywords</Button>
-                {gaps.length > 0 && <Button size="sm" onClick={() => setPick(pick.length === gaps.length ? [] : gaps)}>{pick.length === gaps.length ? 'Clear' : `Select all ${gaps.length}`}</Button>}
-                {added.length > 0 && <span className="text-12 text-emerald-700">{added.length} added to My keywords</span>}
-              </div>
-            )}
-            {saveError && <p className="mt-1.5 text-12 text-red-600" role="alert">{saveError}</p>}
-          </div>
-          <div><div className="text-11.5 font-semibold text-slate-600 mb-1">Only you target</div><Chips items={c.keywords.only_us} empty="Nothing only you target." /></div>
-        </div>
-      </div>
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full text-13 min-w-[520px]">
-          <thead className="bg-slate-50 text-11.5 text-slate-500"><tr><th className="px-3 py-2 text-left font-semibold">Google listing</th><th className="px-3 py-2 text-left font-semibold text-emerald-700">You</th><th className="px-3 py-2 text-left font-semibold">{c.competitor.name}</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">{c.checks.map(r => <tr key={r.key}><td className="px-3 py-2 font-medium text-slate-900 align-top">{r.label}</td><td className="px-3 py-2 align-top">{dot(r.ours)}</td><td className="px-3 py-2 align-top">{dot(r.theirs)}</td></tr>)}</tbody>
-        </table>
-        <p className="px-3 py-2 text-11.5 text-slate-500 border-t border-slate-100">Maps shows at most 10 photos and 5 reviews, and no posts, services list or owner replies.</p>
-      </div>
-    </div>
-  );
-}
-
 /** Audit your site and every Maps competitor in one go, then see them side by side: the scores of each audited site against yours. */
 export function MapsAudit({ r, kit }) {
   const sites = r.local_competitors; // every one: a site audit when it has a website, its Google listing when it has none
@@ -551,87 +468,6 @@ export function MapsTab({ r, kit }) {
       <MapsTable r={r} />
       <OtherPlaces r={r} />
     </div>
-  );
-}
-
-function ListingsTab({ r, setupInfo }) {
-  const cols = [{ key: 'you', label: 'You', sources: r.you.link_sources }, ...r.profiles.map(p => ({ key: p.domain, label: p.domain, sources: p.link_sources }))];
-  const sites = [...new Set(cols.flatMap(c => c.sources.map(s => baseSite(s.domain))))];
-  const count = (site) => cols.slice(1).filter(c => c.sources.some(s => baseSite(s.domain) === site)).length;
-  sites.sort((a, b) => count(b) - count(a));
-  const [q, setQ] = useState('');
-  const needle = q.trim().toLowerCase();
-  const siteRows = sites.filter(x => !needle || x.toLowerCase().includes(needle));
-  const hasAt = (c, site) => c.sources.some(x => baseSite(x.domain) === site);
-  const siteVal = (site, k) => (k === 'site' ? site : k.startsWith('c:') ? Number(hasAt(cols.find(c => c.key === k.slice(2)), site)) : undefined);
-  const { sorted, sort, onSort } = useSorted(siteRows, siteVal);
-  const pager = usePager(sorted, { size: 25, resetKey: `${needle}|${sort?.key}|${sort?.dir}|${sites.length}` });
-  return (
-    <Card pad={false}>
-      {r.gaps.listings.length > 0 && (
-        <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2 text-12.5">
-          <span className="font-semibold text-slate-700 inline-flex items-center gap-1.5"><Link2 size={13} className="text-indigo-500" /> Listings to get:</span>
-          {r.gaps.listings.map(g => <span key={g.domain} className="px-2 py-0.5 rounded-full bg-white border border-slate-200"><b className="text-slate-900">{g.domain}</b> <span className="text-slate-500">{g.seen}×</span></span>)}
-          <Link to="/off-page-seo" className="ml-auto font-semibold text-indigo-700 hover:underline">Manage citations →</Link>
-          <Link to="/backlinks/opportunities" className="font-semibold text-indigo-700 hover:underline ml-3">See who links to these competitors →</Link>
-        </div>
-      )}
-      {sites.length === 0 ? <p className="px-6 py-10 text-center text-13 text-slate-500">No listings or mentions found.</p> : (
-        <Table pager={pager} exportCsv={() => downloadCsv(`listings-and-mentions-${slugOf(r.business?.name)}`, ['Site', ...cols.map(c => `${c.label}: page where listed`), 'You are missing'],
-          sorted.map(site => { const mineHas = cols[0].sources.some(x => baseSite(x.domain) === site); const listing = cols.some(c => c.sources.some(x => baseSite(x.domain) === site && x.type === 'directory')); return [site, ...cols.map(c => c.sources.find(x => baseSite(x.domain) === site)?.url || ''), !mineHas && (listing || count(site) >= 2) ? 'yes' : 'no']; }))} bar={sites.length > 10 ? <SearchBar q={q} setQ={setQ} placeholder="Search sites" /> : null} head={<><Th id="site" sort={sort} onSort={onSort}>Site</Th>{cols.map(c => <Th key={c.key} id={`c:${c.key}`} sort={sort} onSort={onSort} first="desc" c="text-center" cls={`normal-case max-w-[120px] truncate ${c.key === 'you' ? 'text-emerald-700' : ''}`}>{c.label}</Th>)}</>}>
-          {pager.rows.map(site => {
-            const mineHas = cols[0].sources.some(s => baseSite(s.domain) === site);
-            const listing = cols.some(c => c.sources.some(x => baseSite(x.domain) === site && x.type === 'directory'));
-            const missing = !mineHas && (listing || count(site) >= 2);
-            return (
-              <tr key={site} className={missing ? 'bg-rose-50/40' : ''}>
-                <td className="px-4 py-2.5 font-medium text-slate-900">{site}{missing && <span className="ml-2"><Badge tone="red">You're missing</Badge></span>}</td>
-                {cols.map(c => {
-                  const hit = c.sources.find(s => baseSite(s.domain) === site);
-                  return <td key={c.key} className="px-4 py-2.5 text-center">{hit ? <a href={hit.url} target="_blank" rel="noreferrer" title={hit.title} className="inline-flex text-emerald-600 hover:text-emerald-800"><CheckCircle2 size={16} /></a> : <Minus size={16} className="inline text-slate-300" />}</td>;
-                })}
-              </tr>
-            );
-          })}
-        </Table>
-      )}
-      <div className="px-5 py-2.5 border-t border-slate-200 text-11.5 text-slate-500">
-        Links and listings Google shows for each name, not a full backlink index: Google has no API for backlink totals.
-      </div>
-    </Card>
-  );
-}
-
-function PlanTab({ r }) {
-  return (
-    <Card pad={false}>
-      <Table bar={<div className="px-4 py-2 border-b border-slate-100 flex flex-wrap justify-end gap-2">{csvBtn(() => downloadCsv(`competitor-action-plan-${slugOf(r.business?.name)}`, ['Type', 'Action or keyword', 'Priority', 'Why or competitors on page 1', 'Link'],
-        [...r.actions.map(a => ['Action', a.title, (PRIORITY[a.priority] || PRIORITY.low)[1], a.why || '', a.to || '']), ...r.gaps.keywords.map(g => ['Keyword gap', g.keyword, '', g.competitors.map(c => `${c.domain} (#${c.position})`).join('; '), ''])]))}{csvBtn(() => downloadFile(`competitor-research-${slugOf(r.business?.name)}-${today()}.md`, researchMd(r), 'text/markdown'), 'Download plan')}</div>} head={<><Th cls="w-10">#</Th><Th>Action</Th><Th>Priority</Th><Th>Why</Th><Th c="text-right"> </Th></>}>
-        {r.actions.map((a, i) => {
-          const [tone, label] = PRIORITY[a.priority] || PRIORITY.low;
-          return (
-            <tr key={i} className="hover:bg-slate-50 align-top">
-              <td className="px-4 py-2.5 text-slate-500 tabular-nums">{i + 1}</td>
-              <td className="px-4 py-2.5 font-semibold text-slate-900 min-w-[200px]">{a.title}</td>
-              <td className="px-4 py-2.5"><Badge tone={tone}>{label}</Badge></td>
-              <td className="px-4 py-2.5 text-slate-600 min-w-[260px]">{a.why}</td>
-              <td className="px-4 py-2.5 text-right whitespace-nowrap">{a.to && <Link to={a.to} className="text-12.5 font-semibold text-indigo-700 hover:underline">Open →</Link>}</td>
-            </tr>
-          );
-        })}
-        {r.gaps.keywords.length > 0 && <tr className="bg-slate-50"><td colSpan={5} className="px-4 py-2 text-11.5 font-semibold  tracking-wide text-slate-500"><span className="inline-flex items-center gap-1.5"><ListChecks size={13} /> Keywords where competitors are on page 1 and you are not</span></td></tr>}
-        {r.gaps.keywords.map(g => (
-          <tr key={g.keyword} className="hover:bg-slate-50">
-            <td className="px-4 py-2.5" />
-            <td className="px-4 py-2.5 font-semibold text-slate-900">{g.keyword}</td>
-            <td className="px-4 py-2.5" colSpan={2}><span className="inline-flex flex-wrap gap-x-3 gap-y-1">{g.competitors.map(c => <span key={c.domain} className="inline-flex items-center gap-1 text-slate-600">{c.domain}<Pos value={c.position} /></span>)}</span></td>
-            <td className="px-4 py-2.5 text-right text-12 text-emerald-700">{g.you_local && <span className="inline-flex items-center gap-1"><MapPin size={12} /> #{g.you_local} in Maps</span>}</td>
-          </tr>
-        ))}
-        {!r.actions.length && !r.gaps.keywords.length && <tr><td colSpan={5} className="px-5 py-10 text-center text-13 text-slate-500">No gaps found for these keywords. Try more keywords or another area.</td></tr>}
-      </Table>
-      <div className="px-5 py-2.5 border-t border-slate-200 text-11.5 text-slate-500 flex items-center gap-1.5"><Sparkles size={12} /> {r.sources.maps_only ? (r.sources.note || "Based on the Google Places API (Maps businesses) and a scan of the top competitors' websites.") : `Based on live Google results (${r.sources.credits} searches) and a scan of the top competitors' websites.`}</div>
-    </Card>
   );
 }
 
@@ -791,22 +627,6 @@ function IdeasModal({ open, r, onClose }) {
   );
 }
 
-export function CompareModal({ state, onClose, bid }) {
-  const c = state?.competitor;
-  const has = (k) => Boolean(state?.[k]);
-  // what was compared: the website, the Google listing, or both; they are tabs of one window, not two long sections one under the other
-  const listing = has('listing') ? [{ id: 'listing', label: 'Google listing', node: <ListingComparison key={c?.id} c={state.listing} bid={bid} /> }] : [];
-  return (
-    <Modal open={Boolean(state)} onClose={onClose} width="max-w-5xl" title={c ? <span className="inline-flex flex-wrap items-center gap-x-3">Compare with {c.name}<span className="text-12 font-normal text-slate-500">{[has('result') && 'website', has('listing') && 'Google listing'].filter(Boolean).join(' + ')}</span></span> : ''}>
-      {state?.loading && <div className="space-y-4"><SkStats n={3} cols="grid-cols-3" /><SkTable cols={4} rows={5} /></div>}
-      {state?.notes?.length > 0 && <div className="mb-3 space-y-1">{state.notes.map(n => <p key={n} className="text-12.5 text-amber-900 bg-amber-50 rounded px-3 py-1.5">{n}</p>)}</div>}
-      {state?.error && <ErrorNote>{state.error}</ErrorNote>}
-      {state?.result && <div className="max-h-[74vh] overflow-y-auto pr-1"><ComparisonResult key={c?.id} c={state.result} bare onGo={onClose} extraTabs={listing} /></div>}
-      {!state?.result && state?.listing && <div className="max-h-[74vh] overflow-y-auto pr-1"><ListingComparison key={c?.id} c={state.listing} bid={bid} /></div>}
-    </Modal>
-  );
-}
-
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
 function Research({ b }) {
@@ -822,18 +642,22 @@ function Research({ b }) {
   const goTo = (t, host = '', band = '') => { setFocus({ host, band }); setTab(t); };
   const [settings, setSettings] = useState(false);
   const [place, setPlace] = useState(''); // where competitors are found: '' = the project's own area
-  const [radiusKm, setRadiusKm] = useState('5'); // how far around the place a competitor may be
+  const [radiusKm, setRadiusKm] = useState(''); // no distance limit: the search is for the place chosen
   const optKey = `discovery.${b.id}`;
   const [opts, setOptsState] = useState(() => { try { return { category: '', services: '', seeds: '', country: '', language: 'en', ...(JSON.parse(localStorage.getItem(optKey)) || {}) }; } catch { return { category: '', services: '', seeds: '', country: '', language: 'en' }; } }); // what to look for: business type, services, seed keywords, country, language
   const setOpts = (patch) => setOptsState(o => { const n = { ...o, ...patch }; try { localStorage.setItem(optKey, JSON.stringify(n)); } catch { /* not remembered */ } return n; });
   const listOf = (t) => [...new Set(String(t || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean))];
-  const [scope, setScope] = useState('near'); // near: the businesses around the place | all: also the ones further away or only online
+  const [scope, setScope] = useState('all'); // every competitor found: there is no distance limit
   const [researchView, setResearchView] = useState('overview');
   const [detail, setDetail] = useState(null);
   const [serp, setSerp] = useState(null);
   const [ideas, setIdeas] = useState(false);
   const [compare, setCompare] = useState(null); // { competitor, loading, result, error }
   const [registered, setRegistered] = useState([]); // competitors registered for audits (Google Maps)
+  const foundKey = `gz-found-${b.id}`;
+  const [found, setFoundState] = useState(() => { try { return JSON.parse(sessionStorage.getItem(foundKey)) || []; } catch { return []; } }); // what the last searches showed: kept here only, saved when one is chosen
+  const setFound = (list) => { setFoundState(list); try { sessionStorage.setItem(foundKey, JSON.stringify(list)); } catch { /* storage full or blocked: the list stays on screen */ } };
+  const addFound = (list) => setFound([...(list || []), ...found.filter(o => !(list || []).some(n => (n.place_id && n.place_id === o.place_id) || (n.website && n.website === o.website)))]);
   const [auditMap, setAuditMap] = useState({}); // { [competitorId]: { id, status } }
   const [ourAudit, setOurAudit] = useState(null);
   const [strategy, setStrategy] = useState('mobile');
@@ -899,9 +723,29 @@ function Research({ b }) {
     const type = opts.category.trim() || b.primaryCategory || (state?.defaults?.keywords?.[0] || '').split(' in ')[0] || 'business';
     const where = place || [b.area, b.city].filter(Boolean).join(', ') || state?.defaults?.location || '';
     const r = await api('/competitors', { method: 'POST', body: { business_type: type, location: where, business_id: b.id, top_n: 15, services: listOf(opts.services).slice(0, 3), country: opts.country || undefined, language: opts.language || undefined, radius_km: Number(radiusKm) || undefined } });
-    const list = await loadRegistered();
-    setLastFind({ n: r.registered?.length || 0, at: new Date().toISOString() });
-    toast(`${r.registered?.length || 0} competitor${r.registered?.length === 1 ? '' : 's'} with a website found or updated on Google Maps (${r.requests} Google request${r.requests === 1 ? '' : 's'}).`);
+    addFound(r.competitors);
+    const sm = r.summary || { found: r.count || 0, added: [], added_count: 0, already: 0 };
+    setLastFind({ n: 0, at: new Date().toISOString(), ...sm });
+    toast(sm.found ? `Google Maps showed ${sm.found}. Nothing is saved: tick the ones you want to keep.` : 'No competitors found for this search.');
+    return r;
+  });
+
+  // Service-wise search: the businesses Google Maps shows for one service (typed here) in the chosen place and distance, added to the same list.
+  const [svc, setSvc] = useState('');
+  const [svcOpen, setSvcOpen] = useState(false);
+  const [svcAt, setSvcAt] = useState(-1);
+  // Suggestions: the project's own services and the services typed in the discovery options, narrowed to what is being typed (at most 8).
+  const svcOptions = [...(b.services || []).map(s => s?.name), ...listOf(opts.services)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
+    .filter(v => !svc.trim() || (v.toLowerCase().includes(svc.trim().toLowerCase()) && v.toLowerCase() !== svc.trim().toLowerCase())).slice(0, 8);
+  const findForService = () => runMaps('maps', async () => {
+    const q = svc.trim();
+    if (q.length < 2) return null;
+    const where = place || [b.area, b.city].filter(Boolean).join(', ') || state?.defaults?.location || '';
+    const r = await api('/competitors', { method: 'POST', body: { business_type: q, location: where, business_id: b.id, top_n: 20, country: opts.country || undefined, language: opts.language || undefined, radius_km: Number(radiusKm) || undefined } });
+    addFound(r.competitors);
+    const sm = r.summary || { found: r.count || 0, added: [], added_count: 0, already: 0 };
+    setLastFind({ n: 0, at: new Date().toISOString(), ...sm });
+    toast(sm.found ? `Google Maps showed ${sm.found} for "${q}". Nothing is saved: tick the ones you want to keep.` : `No businesses found for "${q}" in this area. Try a broader service name or a wider distance.`);
     return r;
   });
 
@@ -946,7 +790,8 @@ function Research({ b }) {
     }
   }, [registered.map(c => `${c.id}:${c.selected}:${c.listing_done}`).join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   // A business found on Maps is saved through its Google listing: used when it has no website, and when the "website" is an Instagram or Google business page (the server refuses those as a competitor's own site).
-  const saveFromMaps = (m) => api('/competitors/maps', { method: 'POST', body: { business_id: b.id, name: m.name, address: m.address, cid: m.cid, phone: m.phone, rating: m.rating, reviews: m.reviews } });
+  const foundOf = (m) => (m ? { address: m.address, phone: m.phone || m.phoneNumber, rating: m.rating, reviews: m.reviews, maps_link: m.maps_link, place_id: m.cid, lat: m.lat, lng: m.lng, maps_rank: m.rank, found_for: m.found_for, found_by: m.found_by_all } : undefined);
+  const saveFromMaps = (m) => api('/competitors/maps', { method: 'POST', body: { business_id: b.id, name: m.name, address: m.address, cid: m.cid, phone: m.phone, rating: m.rating, reviews: m.reviews, found: foundOf(m) } });
   const notItsOwnSite = (e) => /social network or directory/i.test(e?.message || '');
   // A business found on Maps or in the Google results is saved as a competitor first (by its website, else through its Google listing); a saved one is used as it is.
   const ensureSaved = async (c) => {
@@ -960,7 +805,7 @@ function Research({ b }) {
     if (!m?.name) return null;
     let made;
     if (m.website) {
-      try { made = await api('/competitors/manual', { method: 'POST', body: { business_id: b.id, url: m.website, name: m.name } }); }
+      try { made = await api('/competitors/manual', { method: 'POST', body: { business_id: b.id, url: m.website, name: m.name, found: foundOf(m) } }); }
       catch (e) { if (!(m.cid && notItsOwnSite(e))) throw e; made = await saveFromMaps(m); }
     } else made = await saveFromMaps(m);
     await loadRegistered();
@@ -1008,7 +853,7 @@ function Research({ b }) {
     try {
       if (c.id) await api(`/competitors/${c.id}`, { method: 'PATCH', body: { selected: on } });
       else if (on && c.website) {
-        try { await api('/competitors/manual', { method: 'POST', body: { business_id: b.id, url: c.website, name: c.name || '' } }); }
+        try { await api('/competitors/manual', { method: 'POST', body: { business_id: b.id, url: c.website, name: c.name || '', found: foundOf(c.maps) } }); }
         catch (e) { if (!(c.maps && notItsOwnSite(e))) throw e; await saveFromMaps({ ...c.maps, name: c.maps.name || c.name }); } // its "website" is an Instagram or Google page: saved through its Google listing
       } else if (on) { // a business found on Google Maps that has no website: it is saved through its Google listing instead
         const m = c.maps || c;
@@ -1024,7 +869,7 @@ function Research({ b }) {
   };
 
   const start = (keywords, location) => run('start', async () => {
-    const r = await api(`/businesses/${b.id}/competitor-research`, { method: 'POST', body: { keywords, location: place || location, radius_km: Number(radiusKm) } });
+    const r = await api(`/businesses/${b.id}/competitor-research`, { method: 'POST', body: { keywords, location: place || location, radius_km: Number(radiusKm) || undefined } });
     setState(s => ({ ...s, run: r }));
     setSettings(false);
     if (!registered.length) findOnMaps().catch(() => { }); // the first run also registers the Maps competitors for audits
@@ -1097,15 +942,33 @@ function Research({ b }) {
       const row = byHost.get(host) || { host, name: e.name, website: e.website || null, profile: null, reg: null };
       row.maps = e; row.website = row.website || e.website || null; byHost.set(host, row);
     }
+    for (const f of found) { // found by the searches but not saved: shown from this page's memory, saved only when chosen
+      const host = f.domain ? baseSite(f.domain) : hostOf(f.website) || `maps:${f.name}`;
+      const e = { name: f.name, website: f.website || '', domain: f.domain || hostOf(f.website) || '', cid: f.place_id, address: f.address, phoneNumber: f.phone, rating: f.rating, reviews: f.reviews, maps_link: f.maps_link, distance_m: f.distance_m, lat: f.lat, lng: f.lng, category: f.category, rank: f.best_rank, found_for: f.appearances, found_by_all: f.found_by_all };
+      const row = byHost.get(host) || { host, name: f.name, website: f.website || null, profile: null, reg: null };
+      row.maps = row.maps || e; row.website = row.website || e.website || null; byHost.set(host, row);
+    }
     for (const c of registered) {
       const host = hostOf(c.website) || (c.place_id && [...byHost.values()].find(x => x.maps?.cid === c.place_id)?.host) || `maps:${c.name}`;
       if (!host) continue;
       const row = byHost.get(host) || { host, name: c.name, website: c.website, profile: null, reg: null };
       row.reg = c; row.name = row.profile ? row.name : c.name; byHost.set(host, row);
     }
+    // A business shown only by name (no website, keyed maps:NAME) and the same business with its website are one row: they were listed twice.
+    const nameKey = (s) => cleanName(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const byName = new Map();
+    for (const [k, r_] of [...byHost.entries()]) {
+      r_.name = cleanName(r_.name);
+      const n = nameKey(r_.name);
+      const other = n ? byName.get(n) : null;
+      if (!other || !(/^maps:/.test(k) || /^maps:/.test(other.k))) { if (n && !other) byName.set(n, { k, r: r_ }); continue; }
+      const real = /^maps:/.test(k) ? other : { k, r: r_ }, gone = real === other ? { k, r: r_ } : other;
+      real.r.profile = real.r.profile || gone.r.profile; real.r.maps = real.r.maps || gone.r.maps; real.r.reg = real.r.reg || gone.r.reg; real.r.website = real.r.website || gone.r.website;
+      byHost.delete(gone.k); byName.set(n, real);
+    }
     const rank = (r_) => (r_.profile?.visibility ?? r_.maps?.visibility ?? -1) + (r_.maps?.relevance?.score ?? 0) / 1000;
     return [...byHost.values()].sort((x, y) => rank(y) - rank(x));
-  }, [result, registered]);
+  }, [result, registered, found]);
 
   const rating = useRatings(b, place || state?.defaults?.location || '', registered.map(c => c.id));
   const tableRows = useMemo(() => rows.map(c => {
@@ -1141,12 +1004,34 @@ function Research({ b }) {
 
       {/* Two slim rows keep the table on the screen: what to search and run, then the numbers and the automatic analysis. The rest is under "More". */}
       <div className="rounded-xl bg-white ring-1 ring-slate-200 shadow-sm">
-        <div className="px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="inline-flex items-center gap-1.5 text-13 font-semibold text-slate-800"><MapPin size={15} className="text-indigo-500" />Find competitors in</span>
+        <form onSubmit={e => { e.preventDefault(); findForService(); }} className="flex flex-wrap items-center gap-2.5 border-b border-slate-100 px-4 py-2.5">
+          <div className="relative min-w-0 flex-1 basis-72">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={svc} onChange={e => { setSvc(e.target.value); setSvcOpen(true); setSvcAt(-1); }} onFocus={() => setSvcOpen(true)} onBlur={() => setTimeout(() => setSvcOpen(false), 120)}
+              onKeyDown={e => {
+                if (e.key === 'ArrowDown') { e.preventDefault(); setSvcOpen(true); setSvcAt(i => Math.min(svcOptions.length - 1, i + 1)); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); setSvcAt(i => Math.max(-1, i - 1)); }
+                else if (e.key === 'Enter' && svcOpen && svcAt >= 0 && svcOptions[svcAt]) { e.preventDefault(); setSvc(svcOptions[svcAt]); setSvcOpen(false); }
+                else if (e.key === 'Escape') setSvcOpen(false);
+              }}
+              role="combobox" aria-expanded={svcOpen && svcOptions.length > 0} aria-controls="svc-suggest" aria-autocomplete="list" autoComplete="off"
+              placeholder="Search a service to find its competitors, e.g. saree rental" aria-label="Service to find competitors for"
+              className="h-10 w-full rounded-lg bg-white pl-9 pr-3 text-14 text-slate-900 ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            {svcOpen && svcOptions.length > 0 && (
+              <ul id="svc-suggest" role="listbox" className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg bg-white py-1 shadow-xl ring-1 ring-slate-200">
+                {svcOptions.map((o, i) => (
+                  <li key={o} role="option" aria-selected={i === svcAt}>
+                    <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { setSvc(o); setSvcOpen(false); }} onMouseEnter={() => setSvcAt(i)}
+                      className={`flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-13.5 ${i === svcAt ? 'bg-indigo-50 text-indigo-800' : 'text-slate-700 hover:bg-slate-50'}`}><Search size={13} className="shrink-0 text-slate-400" /><span className="truncate">{o}</span></button>
+                  </li>))}
+              </ul>)}
+          </div>
           <PlacePicker b={b} value={place} onChange={(v) => setPlace(v)} width={220} canSave={false} places={[{ name: state?.defaults?.location || [b.area, b.city].filter(Boolean).join(', ') || 'Project area', kind: 'project area' }, ...(b.target_areas || []).map(n => ({ name: n, kind: 'area' }))]} />
-          <label className="inline-flex items-center gap-1.5 text-12.5 text-slate-600">within
-            <Select value={radiusKm} onChange={e => setRadiusKm(e.target.value)} aria-label="Distance around the place" className="h-9 w-24 rounded-lg ring-1 ring-inset ring-slate-300 bg-white px-2.5 text-13 text-left">{['2', '5', '10', '20', '30'].map(k => <option key={k} value={k}>{k} km</option>)}</Select></label>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button variant="primary" icon={Search} type="submit" busy={mapsBusy === 'maps'} disabled={svc.trim().length < 2 || isRunning(current)} title="Finds the businesses Google Maps shows for this service in the place and distance chosen below, and adds them to your list">Find competitors</Button>
+        </form>
+        <div className="px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2.5">
+          {tab === 'competitors' && <AnalysisStats rows={poolRows} status={statusOf} isChosen={isChosenRow} metrics={analysis.metrics} />}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
             <Button icon={MapPin} busy={mapsBusy === 'maps'} disabled={isRunning(current)} onClick={findOnMaps} title="Looks up the businesses Google Maps shows for your type of business around this place. Pressing it again refreshes them.">Find on Google Maps</Button>
             <Button variant="primary" icon={Play} busy={busy === 'start' || isRunning(current)} disabled={!state.setup?.google_results} onClick={() => start(listOf(opts.seeds).length ? listOf(opts.seeds) : defaults.keywords, place || defaults.location)} title="Reads Google's results for your keywords, searched from this place">{result ? 'Run research again' : 'Research this place'}</Button>
             <MorePanel label="More">
@@ -1172,9 +1057,14 @@ function Research({ b }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-14 font-semibold text-slate-900">Discovery options</h3>
                     <span className={`inline-flex items-center gap-1.5 text-12 rounded-full px-2.5 py-0.5 ${mapsBusy === 'maps' ? 'bg-indigo-50 text-indigo-700' : pendingApply ? 'bg-amber-50 text-amber-700' : lastFind ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`} aria-live="polite">
-                      {mapsBusy === 'maps' ? <><Loader2 size={12} className="animate-spin" />Applying…</> : pendingApply ? 'Applies when you stop typing' : lastFind ? `Applied: ${lastFind.n} competitor${lastFind.n === 1 ? '' : 's'} found` : 'Applies by itself when you change them'}
+                      {mapsBusy === 'maps' ? <><Loader2 size={12} className="animate-spin" />Applying…</> : pendingApply ? 'Applies when you stop typing' : lastFind ? (lastFind.found ? `${lastFind.found} found, none saved` : 'None found') : 'Applies by itself when you change them'}
                     </span>
                   </div>
+                  {lastFind && mapsBusy !== 'maps' && (lastFind.found > 0
+                    ? <div role="status" className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-13 text-emerald-800 ring-1 ring-emerald-200"><b>{lastFind.found} found.</b> Only the ones you tick are saved.{lastFind.already ? ` ${lastFind.already} already in your list.` : ''}</div>
+                    : lastFind.found
+                      ? <div role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-13 text-amber-800 ring-1 ring-amber-200"><b>No new competitors.</b> Google Maps returned {lastFind.found}, and {lastFind.already ? `${lastFind.already} ${lastFind.already === 1 ? 'is' : 'are'} already in your list` : 'none could be added'}{lastFind.skipped ? `; ${lastFind.skipped} left out (no website, or not a competitor)` : ''}. Try another category, service or a wider distance.</div>
+                      : <div role="status" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-13 text-rose-800 ring-1 ring-rose-200"><b>No competitors found.</b> Google Maps returned nothing for this category and place. Try a broader category, another place or a wider distance.</div>)}
                   <p className="text-12.5 text-slate-500 mt-0.5">What Google Maps is asked for and from where. Changing the category, services, country or language searches again by itself; nothing to press. The seed keywords are used when you run the research.</p>
                   <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
                     <label className="block text-12.5 text-slate-600">Business category<input value={opts.category} onChange={e => setOpts({ category: e.target.value })} placeholder={b.primaryCategory || 'e.g. clothing rental'} className="mt-1 h-9 w-full rounded-lg ring-1 ring-inset ring-slate-300 px-2.5 text-13" /><span className="text-11.5 text-slate-400">What Google Maps is asked for. Empty = the project's category.</span></label>
@@ -1191,20 +1081,12 @@ function Research({ b }) {
             </MorePanel>
           </div>
         </div>
-        {tab === 'competitors' && <div className="px-4 py-1.5 border-t border-slate-100 bg-slate-50/60 rounded-b-xl flex flex-wrap items-center gap-x-6 gap-y-1.5">
-          <AnalysisStats rows={poolRows} status={statusOf} isChosen={isChosenRow} metrics={analysis.metrics} />
-          <div className="ml-auto flex flex-wrap items-center gap-3">
-            <Button size="sm" icon={Users} onClick={() => setPanel(true)} title="Add, choose and remove competitors">My competitors<span className="ml-1.5 px-1.5 rounded-full bg-indigo-50 text-indigo-700 text-12 font-semibold tabular-nums">{chosenTotal}</span></Button>
-            <AutoControls auto={auto} />
-          </div>
-        </div>}
       </div>
       {!isRunning(current) && result && place && result.location && !String(result.location).toLowerCase().includes(String(place).split(',')[0].toLowerCase()) && (
         <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-1.5 text-12.5 text-amber-900">The last research is for {result.location}. Press “Run research again” to read {place.split(',')[0]}.</div>
       )}
       <AutoNotices auto={auto} />
       {current?.status === 'failed' && <ErrorNote>{current.error || 'The research failed.'}</ErrorNote>}
-      {isRunning(current) && <LiveResults progress={p} />}
 
       <div className="grid gap-3 items-start">
         <div className="min-w-0 space-y-3">
@@ -1229,26 +1111,30 @@ function Research({ b }) {
                     addBusy={addBusy === 'add'} addError={addError} onFindMaps={findOnMaps} findBusy={mapsBusy === 'maps'} />
                   <ErrorNote>{mapsError}</ErrorNote>
                 </>}
-                {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length > 0 && (
-              <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1 text-12 text-emerald-900" role="note">
-                <b>Only your {chosenPool.length} chosen competitor{chosenPool.length === 1 ? '' : 's'}:</b>
-                <span className="truncate">{chosenPool.map(c => c.host).join(', ')}</span>
-                <button type="button" onClick={() => goTo('competitors')} className="ml-auto font-semibold text-emerald-800 hover:underline cursor-pointer">Change the choice</button>
-              </div>
-            )}
-            {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length === 0 && (
-                  <div className="rounded-xl bg-white ring-1 ring-slate-200 px-6 py-10 text-center">
-                    <div className="mx-auto w-11 h-11 rounded-full bg-indigo-50 text-indigo-600 inline-flex items-center justify-center"><Users size={20} /></div>
-                    <h3 className="mt-3 text-15 font-semibold text-slate-900">Please select a competitor first</h3>
-                    <p className="mt-1 text-13 text-slate-600 max-w-md mx-auto">This tab shows the data of the competitors you have chosen. {tableRows.length ? 'Tick the checkbox of the competitors you want to compare yourself with on the Competitors tab.' : 'Find competitors first, then tick the ones you want.'}</p>
-                    <div className="mt-4"><Button variant="primary" onClick={() => goTo('competitors')}>Go to Competitors</Button></div>
+                {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && (
+                  <div className="space-y-3  bg-white p-3 ring-1 ring-slate-200">
+                    {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-emerald-50 ring-1 ring-emerald-200 px-3 py-1 text-12 text-emerald-900" role="note">
+                        <b>Only your {chosenPool.length} chosen competitor{chosenPool.length === 1 ? '' : 's'}:</b>
+                        <span className="truncate">{chosenPool.map(c => c.host).join(', ')}</span>
+                        <button type="button" onClick={() => goTo('competitors')} className="ml-auto font-semibold text-emerald-800 hover:underline cursor-pointer">Change the choice</button>
+                      </div>
+                    )}
+                    {['gap', 'keywords', 'traffic', 'pages', 'backlinks'].includes(tab) && chosenPool.length === 0 && (
+                      <div className="rounded-xl bg-white ring-1 ring-slate-200 px-6 py-10 text-center">
+                        <div className="mx-auto w-11 h-11 rounded-full bg-indigo-50 text-indigo-600 inline-flex items-center justify-center"><Users size={20} /></div>
+                        <h3 className="mt-3 text-15 font-semibold text-slate-900">Please select a competitor first</h3>
+                        <p className="mt-1 text-13 text-slate-600 max-w-md mx-auto">This tab shows the data of the competitors you have chosen. {tableRows.length ? 'Tick the checkbox of the competitors you want to compare yourself with on the Competitors tab.' : 'Find competitors first, then tick the ones you want.'}</p>
+                        <div className="mt-4"><Button variant="primary" onClick={() => goTo('competitors')}>Go to Competitors</Button></div>
+                      </div>
+                    )}
+                    {chosenPool.length > 0 && tab === 'gap' && <KeywordGapTab key={focus.host} b={b} focus={focus.host} />}
+                    {chosenPool.length > 0 && tab === 'keywords' && <CompetitorKeywordsTab key={`${focus.host}|${focus.band}`} b={b} focus={focus.host} band={focus.band} />}
+                    {chosenPool.length > 0 && tab === 'traffic' && <TrafficTab key={focus.host} b={b} rows={chosenPool} analysis={analysis} focus={focus.host} />}
+                    {chosenPool.length > 0 && tab === 'pages' && <TopPagesTab key={focus.host} b={b} rows={chosenPool} focus={focus.host} />}
+                    {chosenPool.length > 0 && tab === 'backlinks' && <BacklinkTab key={focus.host} rows={chosenPool} analysis={analysis} focus={focus.host} />}
                   </div>
                 )}
-                {chosenPool.length > 0 && tab === 'gap' && <KeywordGapTab key={focus.host} b={b} focus={focus.host} />}
-                {chosenPool.length > 0 && tab === 'keywords' && <CompetitorKeywordsTab key={`${focus.host}|${focus.band}`} b={b} focus={focus.host} band={focus.band} />}
-                {chosenPool.length > 0 && tab === 'traffic' && <TrafficTab key={focus.host} b={b} rows={chosenPool} analysis={analysis} focus={focus.host} />}
-                {chosenPool.length > 0 && tab === 'pages' && <TopPagesTab key={focus.host} b={b} rows={chosenPool} focus={focus.host} />}
-                {chosenPool.length > 0 && tab === 'backlinks' && <BacklinkTab key={focus.host} rows={chosenPool} analysis={analysis} focus={focus.host} />}
                 {tab === 'maps' && <CompetitorMaps key={b.id} b={b} rows={tableRows} legacy={result ? <MapsTab r={result} kit={null} /> : null} />}
                 {tab === 'research' && <ResearchTab key={b.id} b={b} legacy={result ? (
                   <div className="space-y-3">

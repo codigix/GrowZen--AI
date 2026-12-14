@@ -1,12 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  RefreshCw, Sparkles, Copy, ChevronDown, ChevronRight, Lightbulb,
-  ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2,
-  MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target,
-  SlidersHorizontal, ExternalLink, ShieldCheck, Zap, Info, ArrowUpRight,
-  TrendingUp, Check, Layers, Globe, Phone, Clock, Mail, Calendar, Download, Printer
-} from 'lucide-react';
+import { RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer } from 'lucide-react';
 import { downloadFile } from './DataTable';
 import { Card, Badge, Button, ErrorNote, useAction, useToast, SkList, ScoreRing } from './SeoUi';
 import { api, useApi } from './seoApi';

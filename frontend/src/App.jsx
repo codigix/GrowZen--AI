@@ -32,7 +32,6 @@ const AutomationPipelinePage = lazy(() => import('./platform/AutomationPipelineP
 const GbpManagerPage = lazy(() => import('./platform/GbpManagerPage'));
 const ReviewManagerPage = lazy(() => import('./platform/ReviewManagerPage'));
 const LocalRankTrackerPage = lazy(() => import('./platform/LocalRankTrackerPage'));
-const TrackingOverviewPage = lazy(() => import('./platform/TrackingOverviewPage'));
 const KeywordResearchPage = lazy(() => import('./platform/KeywordResearchPage'));
 const CompetitorFinderPage = lazy(() => import('./platform/CompetitorFinderPage'));
 const ContentStudioPage = lazy(() => import('./platform/ContentStudioPage'));
@@ -77,6 +76,7 @@ const ReportsLeadsPage = lazy(() => import('./platform/ReportsLeadsPage'));
 const AiAgentPage = lazy(() => import('./platform/AiAgentPage'));
 const BusinessOnboardingPage = lazy(() => import('./platform/BusinessOnboardingPage'));
 const ProjectsPage = lazy(() => import('./platform/ProjectsPage'));
+const QuickAuditPage = lazy(() => import('./platform/QuickAuditPage'));
 const ProjectDashboardPage = lazy(() => import('./platform/ProjectDashboardPage'));
 const ConnectionsPage = lazy(() => import('./platform/ConnectionsPage'));
 const ConnectResultPage = lazy(() => import('./platform/ConnectResultPage'));
@@ -84,6 +84,10 @@ const TrafficPage = lazy(() => import('./platform/TrafficPage'));
 const SeoBriefPage = lazy(() => import('./platform/ToolPages').then(m => ({ default: m.SeoBriefPage })));
 const SocialPosterPage = lazy(() => import('./platform/ToolPages').then(m => ({ default: m.SocialPosterPage })));
 const AdsAssistantPage = lazy(() => import('./platform/ToolPages').then(m => ({ default: m.AdsAssistantPage })));
+const AiCompetitorsPage = lazy(() => import('./platform/AiCompetitorsPage'));
+const AI_VIEWS = {};
+const aiView = (view, title, subtitle) => { const V = AI_VIEWS[view] || (AI_VIEWS[view] = lazy(() => import('./platform/GeoTrackerPage').then(m => ({ default: () => <m.AiView view={view} title={title} subtitle={subtitle} /> })))); return <V />; };
+const AiReadinessPage = lazy(() => import('./platform/AiReadinessPage'));
 const AiQuestionsPage = lazy(() => import('./platform/ToolPages').then(m => ({ default: m.AiQuestionsPage })));
 const FeaturePage = lazy(() => import('./platform/ToolPages').then(m => ({ default: m.FeaturePage })));
 const OrganicRankingsPage = lazy(() => import('./platform/OrganicResearch').then(m => ({ default: m.OrganicRankingsPage })));
@@ -180,6 +184,7 @@ export default function App() {
         <Route path="dashboard" element={<SeoOverviewPage />} />
         <Route path="onboarding" element={<BusinessOnboardingPage />} />
         <Route path="projects" element={<ProjectsPage />} />
+        <Route path="quick-audit" element={<QuickAuditPage />} />
         <Route path="projects/:projectId" element={<ProjectDashboardPage />} />
         <Route path="project-dashboard" element={<Navigate to="/projects" replace />} />
         <Route path="work-plan" element={<Navigate to="/dashboard" replace />} />
@@ -190,19 +195,28 @@ export default function App() {
         <Route path="google-posts" element={<GbpManagerPage initialTab="posts" />} />
         <Route path="media-management" element={<GbpManagerPage initialTab="photos" />} />
         <Route path="reviews" element={<ReviewManagerPage />} />
-        <Route path="tracking-overview" element={<TrackingOverviewPage />} />
         <Route path="rank-tracking" element={<LocalRankTrackerPage />} />
         <Route path="rank-tracking/:tab" element={<LocalRankTrackerPage />} />
         <Route path="keyword-management" element={<KeywordResearchPage />} />
         <Route path="keyword-management/use/:purpose" element={<KeywordUsePage />} />
         <Route path="keyword-management/:tab" element={<KeywordResearchPage />} />
+        <Route path="off-page-seo" element={<BacklinksCitationsPage />} />
+        <Route path="off-page-seo/:tab" element={<BacklinksCitationsPage />} />
+        <Route path="backlink-checker" element={<BacklinkCheckerPage />} />
         <Route path="competitor-finder" element={<CompetitorFinderPage />} />
         <Route path="competitor-watch" element={<CompetitorWatchPage />} />
         <Route path="traffic" element={<TrafficPage />} />
         <Route path="seo-brief" element={<SeoBriefPage />} />
         <Route path="social-poster" element={<SocialPosterPage />} />
         <Route path="ads-assistant" element={<AdsAssistantPage />} />
+        <Route path="ai-readiness" element={<AiReadinessPage />} />
         <Route path="ai-questions" element={<AiQuestionsPage />} />
+        <Route path="ai/visibility" element={aiView('visibility', 'Visibility Overview', 'How often AI platforms name your brand, by platform and over time')} />
+        <Route path="ai/prompts" element={aiView('prompts', 'Prompt Tracking', 'The prompts you track and which AI platforms name you for each')} />
+        <Route path="ai/sources" element={aiView('sources', 'Cited Sources', 'The pages and sites AI platforms link to in their answers')} />
+        <Route path="ai/brand" element={aiView('mentions', 'Brand Performance', 'Where and how AI platforms mention your brand')} />
+        <Route path="ai/perception" element={aiView('entity', 'Perception', 'The people, services and places AI platforms use to recognise your business')} />
+        <Route path="feature/ai-competitors" element={<AiCompetitorsPage />} />
         <Route path="feature/:slug" element={<FeaturePage />} />
         <Route path="domain-overview" element={<DomainOverviewPage />} />
         <Route path="keyword-management/magic" element={<KeywordHubPage />} />
@@ -232,14 +246,12 @@ export default function App() {
         <Route path="autopilot" element={<Navigate to="/google-posts" replace />} />
         <Route path="growth/fix/:id" element={<GrowthFixPage />} />
         <Route path="on-page-seo" element={<Navigate to="/website-audit?tab=site" replace />} />
-        <Route path="off-page-seo" element={<BacklinksCitationsPage />} />
-        <Route path="off-page-seo/:tab" element={<BacklinksCitationsPage />} />
-        <Route path="backlink-checker" element={<BacklinkCheckerPage />} />
         <Route path="page-indexing" element={<PageIndexingPage />} />
         <Route path="areas" element={<AreasPage />} />
         <Route path="areas/:area" element={<AreasPage />} />
+        <Route path="organic-traffic" element={<Navigate to="/search-insights?tab=pages" replace />} />
         <Route path="search-insights" element={<SearchInsightsPage />} />
-        <Route path="projects/:id/journey" element={<Navigate to="/tracking-overview" replace />} />
+        <Route path="projects/:id/journey" element={<Navigate to="/projects" replace />} />
         <Route path="fix-plan" element={<FixPlanRedirect />} />
         <Route path="fix-plan/:area" element={<FixPlanArea />} />
         <Route path="backlinks" element={<Navigate to="/backlinks/overview" replace />} />

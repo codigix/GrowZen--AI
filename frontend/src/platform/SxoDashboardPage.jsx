@@ -6,6 +6,8 @@ import { SeoShell, Card, Badge, Meter, SkList } from './SeoUi';
 import { TAB_PAGES } from './SxoTabs';
 import { useApi, usePoll } from './seoApi';
 import { Kpi, COLORS } from './GeoViews';
+import { useFixPlan } from './projectData';
+import AreaReport from './AreaReport';
 
 export const AX = { fontSize: 11, fill: '#64748b' };
 export const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
@@ -28,7 +30,7 @@ export function Gate({ title, children }) {
 export function useSxo(b) {
   const ins = useApi(`/businesses/${b.id}/search-insights`);
   const spd = useApi(`/businesses/${b.id}/search-insights/speed`);
-  const fixes = useApi(`/businesses/${b.id}/fix-plan`);
+  const fixes = useFixPlan(b);
   usePoll(() => ins.reload(true), Boolean(ins.data?.refreshing), 4000);
   usePoll(() => spd.reload(true), Boolean(spd.data?.refreshing), 4000);
   const ga = ins.data?.data?.analytics, sc = ins.data?.data?.search_console;
@@ -198,15 +200,13 @@ function Dashboard({ b }) {
             : <div className="flex items-center gap-2 py-4 text-13 text-slate-600"><CheckCircle2 size={16} className="text-emerald-500" />{fixes.data ? 'No experience fixes are open.' : 'Loading…'}</div>}
         </Card>
       </div>
+      <AreaReport b={b} area="sxo" color="#f59e0b" name="SXO" />
+
       <p className="text-11.5 text-slate-400">Analytics and Search Console cover the last {ga?.period?.days || sc?.period?.days || 90} days{ins.data.fetched_at ? ` · read ${new Date(ins.data.fetched_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}. “Previous half” compares the second half of that period with the first.</p>
     </div>
   );
 }
 
-export const SXO_TABS = [
-  ['overview', 'Overview'], ['search', 'Search experience'], ['behavior', 'User behaviour'], ['content', 'Content engagement'], ['conversions', 'Conversion tracking'],
-  ['ux', 'Page experience'], ['vitals', 'Core Web Vitals'], ['audit', 'SXO audit'], ['recommendations', 'Recommendations'],
-];
 const TITLES = { overview: ['SXO Dashboard', 'Search Experience Optimization: align search visibility with a great user experience to drive engagement and conversions'],
   search: ['Search Experience', 'Understand how users find, evaluate and experience your website from search'], behavior: ['User Behaviour', 'Analyse how users interact with your website and identify experience improvements'],
   content: ['Content Engagement', 'Measure how users engage with your content and identify what drives more value'], conversions: ['Conversion Tracking', 'Track key conversions, goals and the user actions that drive business results'],

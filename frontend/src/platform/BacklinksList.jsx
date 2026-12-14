@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ExternalLink, Search, Download, FileText, Link2, Layers, Globe, FileStack, CheckCircle2, Ban, ArrowUp, ArrowDown, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Flame, MoreVertical, Plus, Minus, Calendar, X, Info, List, Rows3, Image as ImageIcon } from 'lucide-react';
+import { ExternalLink, Search, Download, FileText, Link2, Layers, Globe, FileStack, CheckCircle2, Ban, ArrowUp, ArrowDown, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Flame, Gauge, MoreVertical, Plus, Minus, Calendar, X, Info, List, Rows3, Image as ImageIcon } from 'lucide-react';
 import { RefreshCw as RefreshIcon, Loader2 as SpinIcon } from 'lucide-react';
 import { Card, ErrorNote, Button, Tabs } from './SeoUi';
 import Select from '../components/Select';
 import Tip from './Tip';
-import { api, useApi } from './seoApi';
+import { api, useApi, usePoll } from './seoApi';
 import { Pager, downloadCsv } from './DataTable';
+import { useBacklinkOverview } from './projectData';
 
 const PERIODS = [['0', 'All time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 3 months'], ['180', 'Last 6 months'], ['365', 'Last 12 months'], ['730', 'Last 2 years']];
 const AUTH = [['', 'Authority Score'], ['80-100', '80 to 100'], ['60-79', '60 to 79'], ['40-59', '40 to 59'], ['20-39', '20 to 39'], ['0-19', '0 to 19']];
@@ -147,6 +148,58 @@ function GroupDetail({ g, onViewAll }) {
   );
 }
 
+const ago = (iso) => {
+  if (!iso) return 'never';
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+};
+
+/** Brings in what our crawler has found since the last read: a Sync now button, and an automatic update every hour. */
+function SyncBar({ b, onDone }) {
+  const base = `/businesses/${b.id}/backlink-intel/bot`;
+  const s = useApi(base);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  const d = s.data;
+  const running = Boolean(d?.running) || busy;
+  const was = useRef(false);
+  usePoll(() => s.reload(true), running, 4000);
+  usePoll(() => s.reload(true), Boolean(d?.config?.enabled) && !running, 60000); // while the page is open, notice an hourly run that finished
+  useEffect(() => {
+    if (was.current && !d?.running && !busy) { onDone(); const n = d?.last_stats?.new_backlinks; if (n != null) setNote(n ? `${n} new backlink${n === 1 ? '' : 's'} found.` : 'Up to date: no new backlinks.'); }
+    was.current = Boolean(d?.running);
+  }, [d?.running, d?.last_run_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => {
+    setBusy(true); setNote(null);
+    try { await api(`${base}/run`, { method: 'POST' }); await s.reload(true); }
+    catch (e) { setNote(e.message || 'Could not start the sync.'); }
+    finally { setBusy(false); }
+  };
+  const auto = async () => {
+    try { await api(base, { method: 'PUT', body: { enabled: !d.config.enabled, interval_minutes: 60 } }); await s.reload(true); setNote(d.config.enabled ? 'Automatic update is off.' : 'Automatic update is on: the crawler is read every hour.'); }
+    catch (e) { setNote(e.message || 'Could not change the setting.'); }
+  };
+  if (!d) return null;
+  const on = d.config.enabled;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-white px-4 py-2.5 ring-1 ring-slate-200">
+      <div className="min-w-0 text-13 text-slate-600">
+        {d.source !== 'crawler' ? <span className="text-amber-700">The backlink crawler is not connected, so there is nothing to sync.</span>
+          : running ? <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700"><SpinIcon size={14} className="animate-spin" />Reading the latest links from the crawler…</span>
+          : <>Last synced <b className="text-slate-900">{ago(d.last_run_at)}</b>{d.last_stats?.links_read != null && !d.last_stats?.skipped ? <> · {fmt(d.last_stats.links_read)} links read</> : null}</>}
+        {note && !running && <span className="ml-2 font-semibold text-emerald-700">{note}</span>}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-3">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-13 text-slate-700" title="Reads the crawler again every hour and saves new, lost and changed links">
+          <button type="button" role="switch" aria-checked={on} onClick={auto} className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-indigo-600' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} /></button>
+          Auto-update every hour
+        </label>
+        <Button size="sm" variant="secondary" icon={RefreshIcon} busy={running} disabled={running || d.source !== 'crawler'} onClick={start}>Sync now</Button>
+      </div>
+    </div>
+  );
+}
+
 export default function BacklinksList({ b }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -173,7 +226,7 @@ export default function BacklinksList({ b }) {
   const [lo, hi] = f.auth ? f.auth.split('-') : ['', ''];
   const qs = new URLSearchParams(Object.entries({ status: tile ? 'all' : T.status, preset: tile || T.preset || '', scope, follow: f.follow, kind: f.kind, category: f.category, useful: f.useful, anchor: exact, anchor_type: f.anchorType, q: dq, sort, min_authority: lo, max_authority: hi, since_days: f.since === '0' ? '' : f.since, group: view === 'group' ? 1 : '', limit: size, offset: (page - 1) * size }).filter(([, v]) => v !== '' && v != null)).toString();
   const r = useApi(`/businesses/${b.id}/backlink-hub/links?${qs}`);
-  const ov = useApi(`/businesses/${b.id}/backlink-hub/overview?months=0`); // the figures on top: read apart, so the list does not wait for them
+  const ov = useBacklinkOverview(b); // the figures on top: read apart, so the list does not wait for them
   const d = r.data;
   const filterKey = `${tile}|${tab}|${view}|${scopeF}|${JSON.stringify(f)}|${exact}|${dq}|${size}`;
   useEffect(() => { setPage(1); setPicked(new Set()); setOpen(new Set()); }, [filterKey]);
@@ -315,11 +368,12 @@ export default function BacklinksList({ b }) {
           </button>))}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 divide-x divide-y xl:divide-y-0 divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 divide-x divide-y xl:divide-y-0 divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
         <Stat icon={Link2} tint="indigo" label="Total Backlinks" hint="Live links our crawler has found to your website." value={t ? fmt(t.backlinks) : ov.error ? '—' : undefined} change={t?.links_change} onClick={() => pickTab('all')} />
+        <Stat icon={Gauge} tint="amber" label="Domain Rating" hint="How strong your website is, 0 to 100 (its Domain Authority, from Moz)." value={ov.data ? (ov.data.authority?.da ?? '—') : ov.error ? '—' : undefined} sub={ov.data?.authority?.score != null ? `Authority Score ${ov.data.authority.score}` : null} to="/backlinks/reports" />
         <Stat icon={Layers} tint="violet" label="Referring Domains" hint="Different websites that link to you." value={t ? fmt(t.referring_domains) : ov.error ? '—' : undefined} change={t?.domains_change} onClick={() => pickTab('domain')} />
-        <Stat icon={Globe} tint="blue" label="Domain-wide Links" hint={`Links from sites that link to you from ${tiles.sitewide_pages || 5} or more of their pages (usually a header, footer or sidebar).`} value={live != null ? fmt(tiles.domain_wide) : undefined} sub={live != null ? pct(tiles.domain_wide, live) : null} onClick={() => pickTab('domain')} />
-        <Stat icon={FileStack} tint="sky" label="Page-level Links" hint="Links from sites that link to you from only a few of their pages." value={live != null ? fmt(tiles.page_level) : undefined} sub={live != null ? pct(tiles.page_level, live) : null} onClick={() => pickTab('page')} />
+        <Stat icon={Globe} tint="blue" label="Domain-wide Links" hint="Links the crawler found in a footer, sidebar or header: they repeat on every page of that site." value={live != null ? fmt(tiles.domain_wide) : undefined} sub={live != null ? pct(tiles.domain_wide, live) : null} onClick={() => pickTab('domain')} />
+        <Stat icon={FileStack} tint="sky" label="Page-level Links" hint="Links inside the content of a page (a post, an article, a listing): one link on one page." value={live != null ? fmt(tiles.page_level) : undefined} sub={live != null ? pct(tiles.page_level, live) : null} onClick={() => pickTab('page')} />
         <Stat icon={CheckCircle2} tint="emerald" label="Follow Links" hint="Links that can pass ranking value." value={fol ? fmt(fol.follow) : ov.error ? '—' : undefined} sub={fol?.total ? pct(fol.follow, fol.total) : null} to="/backlinks/attributes" />
         <Stat icon={Ban} tint="rose" label="Nofollow Links" hint="Links marked nofollow, sponsored or UGC: they bring visitors but pass little ranking value." value={fol ? fmt(nofollow) : ov.error ? '—' : undefined} sub={fol?.total ? pct(nofollow, fol.total) : null} to="/backlinks/attributes" />
       </div>
@@ -330,6 +384,8 @@ export default function BacklinksList({ b }) {
           <span><b className="text-slate-900">{fmt(d.referral_domains)}</b> directory, bookmarking and submission platform{d.referral_domains === 1 ? ' is' : 's are'} not listed here: they are places your site is listed, so they count as <b>referring domains only</b>. <Link to="/backlinks/domains?ref=1" className="font-semibold text-indigo-700 hover:underline">See them in Referring Domains</Link></span>
         </div>)}
 
+
+      <SyncBar b={b} onDone={() => { r.reload(true); ov.reload?.(true); }} />
 
       <Tabs label="Backlinks" className="!mb-0" wrap value={tab} onChange={pickTab} tabs={Object.entries(TABS).map(([k, { label }]) => ({ id: k, label, count: counts[k] != null ? fmt(counts[k]) : undefined }))} />
 

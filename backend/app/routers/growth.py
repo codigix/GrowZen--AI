@@ -293,6 +293,11 @@ def geo_run(tasks: BackgroundTasks, b: Business = Depends(get_business)):
     return {"queued": True}
 
 
+@router.post("/geo/engines/{engine}/test")
+def geo_engine_test(engine: str, b: Business = Depends(get_business)):
+    return geo.test_engine(engine)
+
+
 # Backlinks & citations (latest audit results)
 @router.get("/backlinks")
 def backlinks(b: Business = Depends(get_business), db: Session = Depends(get_db)):

@@ -23,7 +23,8 @@ def _clean():
 def test_fetch_shows_the_own_site_figures_and_a_second_press_is_free(client, monkeypatch):
     asked = []
     monkeypatch.setattr(am, "configured", lambda: True)
-    monkeypatch.setattr(am, "lookup", lambda doms: asked.append(list(doms)) or [{"domain": d, "domain_authority": 6, "home_page_authority": 16, "spam_score": 1} for d in doms])
+    # only the calls that concern this site are recorded: a background job left by an earlier test may ask about other sites at any moment
+    monkeypatch.setattr(am, "lookup", lambda doms: (asked.append(list(doms)) if "codigix.co" in doms else None) or [{"domain": d, "domain_authority": 6, "home_page_authority": 16, "spam_score": 1} for d in doms])
     bid = client.post("/api/v1/businesses", json={"name": "Codigix", "website": "https://www.codigix.co/about"}).json()["id"]
     base = f"/api/v1/businesses/{bid}/site-authority"
     empty = client.get(base).json()

@@ -1,7 +1,7 @@
 import { useCrumb } from './crumbs';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSearchParams, useLocation } from 'react-router-dom';
-import { ChevronDown, Globe, Loader2, Search, Check, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Globe, Loader2, Search, Check, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { SeoShell, Card, Button, Tabs } from './SeoUi';
 import { useSiteAudit, ReportStep, LiveScan } from './WebsiteAuditTool';
 import SchemaStudio from './SchemaStudio';

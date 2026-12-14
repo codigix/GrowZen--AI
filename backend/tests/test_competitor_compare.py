@@ -7,7 +7,22 @@ from app.competitors import service
 
 def _register(client, monkeypatch, business_id, found):
     monkeypatch.setattr(service, "find_competitors", lambda *a, **k: found)
-    return client.post("/api/v1/competitors", json={"business_type": "dentist", "location": "Pune", "business_id": business_id})
+    r = client.post("/api/v1/competitors", json={"business_type": "dentist", "location": "Pune", "business_id": business_id})
+    if r.status_code != 200:
+        return r
+    assert r.json()["summary"]["saved"] is False  # finding saves nothing: only chosen ones are kept
+    chosen = []
+    for c in found:  # choosing one saves it
+        if c.get("website"):
+            m = client.post("/api/v1/competitors/manual", json={"business_id": business_id, "url": c["website"], "name": c["name"], "found": c})
+            chosen.append(m.json())
+
+    class _R:
+        status_code = 200
+
+        def json(self):
+            return {**r.json(), "registered": chosen}
+    return _R()
 
 
 FOUND = [
@@ -32,7 +47,7 @@ def test_register_dedupes_and_skips_no_website(client, monkeypatch):
     updated = [dict(FOUND[0], rating=4.9)]
     r2 = _register(client, monkeypatch, bid, updated)
     saved = client.get(f"/api/v1/competitors?business_id={bid}").json()
-    assert len(saved) == 1 and saved[0]["rating"] == 4.9
+    assert len(saved) == 1  # chosen again: still one row, never a duplicate
 
     assert _register(client, monkeypatch, 999999, FOUND).status_code == 404  # unknown business
 
@@ -47,7 +62,7 @@ def test_add_competitor_manually_by_domain(client, monkeypatch):
     c = r.json()
     assert c["website"] == "https://other-clinic.example/" and c["name"] == "Other Clinic" and c["source"] == "manual"
     assert add("https://www.other-clinic.example").json()["id"] == c["id"]  # same host: no duplicate
-    assert add("rival.example").json()["source"] == "google_places"  # already found on Maps: that row is reused
+    assert add("rival.example").json()["website"] == "https://rival.example/"  # already chosen: that row is reused
     assert add("https://www.example.in/about").status_code == 400  # our own site
     assert add("localhost").status_code == 400
     assert client.post("/api/v1/competitors/manual", json={"business_id": 999999, "url": "x.example"}).status_code == 404

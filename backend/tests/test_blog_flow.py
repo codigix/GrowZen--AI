@@ -279,6 +279,8 @@ def test_web_discovery_finds_publishing_sites_beyond_competitors_and_verifies_th
     a = _article(db, bid)
     base = f"/api/v1/businesses/{bid}/blog-flow/discovery/{a.id}"
     monkeypatch.setattr(get_settings(), "serper_api_key", "")
+    from app.services import ai
+    monkeypatch.setattr(ai, "is_configured", lambda: False)  # with an AI engine the discovery can search without the search key
     assert client.get(base).json()["state"] == "no_search"
     monkeypatch.setattr(get_settings(), "serper_api_key", "k")
     asked = []

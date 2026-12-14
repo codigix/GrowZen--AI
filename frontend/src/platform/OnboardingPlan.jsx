@@ -140,7 +140,7 @@ export default function ActionPlan({ form, res, source, planName, jobs }) {
 
   return (
     <div className="rounded ring-1 ring-inset ring-slate-200 bg-white">
-      <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+      <div className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">
         <Flag size={15} className="text-indigo-600" />
         <div className="min-w-0">
           <div className="text-14 font-bold text-slate-900">Plan of action</div>

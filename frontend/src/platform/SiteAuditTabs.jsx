@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { ChevronRight, ExternalLink, Download, Check, LayoutGrid, BarChart3, Folder, FileText, Search } from 'lucide-react';
+import { ChevronRight, ExternalLink, Download, Check, Folder, FileText, Search } from 'lucide-react';
 import { Card, Badge, Button } from './SeoUi';
-import { AXIS, PALETTE, Th, Empty, Segmented } from './PositionUi';
+import { AXIS, PALETTE, Th, Segmented } from './PositionUi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import Select from '../components/Select';
 

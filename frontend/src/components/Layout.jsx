@@ -1,19 +1,17 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { loaderBegin, loaderEnd } from '../pageLoader';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard, Workflow, Store, Star, Search, ScanSearch, Sparkles, FileBarChart, Bot, Globe, Plug, Users,
-  LogOut, Menu, X, KeyRound, MapPin, Building2, CalendarDays, Target, Swords, Award, Radar, PanelLeftClose, PanelLeftOpen,
-  TrendingUp, Check, FileText, Columns3, Wand2, Layers, Bookmark, Lightbulb, Link2, Send, Activity
-} from 'lucide-react';
+import { Search, LogOut, Menu, X, KeyRound, PanelLeftClose, PanelLeftOpen, Check } from 'lucide-react';
 import { SIDEBAR_GROUPS, SIDEBAR_SECTIONS } from './sidebarGroups';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../platform/seoApi';
-import { SkPage, useSeoBusiness } from '../platform/SeoUi';
+import { useSeoBusiness } from '../platform/SeoUi';
 import AssistantWidget from './AssistantWidget';
 import TableHelp from '../platform/TableHelp';
 import ErrorBoundary from './ErrorBoundary';
 
 export { SIDEBAR_GROUPS };
+
 
 const BADGE_TONES = {
   AI: 'bg-indigo-50 text-indigo-600 ring-indigo-100',
@@ -51,27 +49,8 @@ function useConnections() {
   return { connected: checks.filter(Boolean).length, total: checks.length, problems: Array.isArray(data.startup_problems) ? data.startup_problems : [] };
 }
 
-function NavItem({ to, label, icon: Icon, badge, collapsed, active, onNavigate }) {
-  return (
-    <NavLink
-      to={to}
-      onClick={onNavigate}
-      title={collapsed ? label : undefined}
-      aria-label={collapsed ? label : undefined}
-      className={`group relative flex items-center h-9 rounded text-14 transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${collapsed ? 'justify-center px-0' : 'gap-3 px-3'
-        } ${active
-          ? 'text-indigo-500 font-semibold bg-indigo-50'
-          : 'text-slate-600 hover:text-indigo-500'}`}
-    >
-      <Icon size={16} strokeWidth={active ? 2.2 : 1.8} className={`shrink-0 transition-colors ${active ? 'text-indigo-500' : 'text-slate-500 group-hover:text-indigo-500'}`} />
-      {!collapsed && <span className="truncate flex-1">{label}</span>}
-      {!collapsed && badge && (
-        <span className={`shrink-0 text-10 font-semibold leading-none px-1.5 py-1 rounded-md ring-1 ring-inset ${BADGE_TONES[badge] || 'bg-slate-500/15 text-slate-700 ring-slate-400/25'}`}>{badge}</span>
-      )}
-      {collapsed && badge && <span className="absolute top-1.5 right-2.5 w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />}
-    </NavLink>
-  );
-}
+// While a page's code downloads, hold the screen loader open.
+function LoaderHold() { useEffect(() => { loaderBegin(); return loaderEnd; }, []); return null; }
 
 export default function Layout({ user, onLogout, onChangePassword, checking = false }) {
   const [open, setOpen] = useState(false); // mobile drawer
@@ -274,13 +253,13 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
           </div>
         </header>
 
-        <main className="flex-1 min-w-0">
+                <main className="flex-1 min-w-0">
           {connections?.problems?.length > 0 && (
             <div role="alert" className="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-13 text-red-800">
               <b>The server did not start cleanly.</b> Some pages may fail until this is fixed: {connections.problems.map(p => `${p.step} (${p.error})`).join('; ')}. Check the backend log, fix the cause and restart it.
             </div>
           )}
-          <ErrorBoundary key={location.pathname}><Suspense fallback={<SkPage />}><Outlet /></Suspense></ErrorBoundary>
+          <ErrorBoundary key={location.pathname}><Suspense fallback={<LoaderHold />}><Outlet /></Suspense></ErrorBoundary>
         </main>
       </div>
       <AssistantWidget />

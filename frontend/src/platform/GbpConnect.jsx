@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, MapPin } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { Button, StatusPill, Badge, ErrorNote, useAction, refreshBusinesses, SkList } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { VerifyPill } from './GbpAccounts';

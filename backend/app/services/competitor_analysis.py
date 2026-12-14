@@ -565,7 +565,7 @@ def ratings(db: Session, b: Business, location: str | None) -> dict[str, Any]:
     from ..models import Audit, Competitor  # noqa: PLC0415
     from ..services import keyword_locations, market  # noqa: PLC0415
     comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
-    key = (b.id, (location or "").lower(), tuple(c.id for c in comps))
+    key = (b.id, (location or "").lower(), tuple((c.id, c.lat, c.lng) for c in comps))  # a competitor's point changing (a new Find) must not show the old distances
     hit = _rated.get(key)
     if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]

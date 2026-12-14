@@ -1,7 +1,7 @@
 import { KeywordActs } from './TableBits';
 import React, { useMemo, useState } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { ExternalLink, X, Plus, Download, Settings2, Sparkles, ChevronRight } from 'lucide-react';
+import { ExternalLink, Plus, Download, Settings2, Sparkles, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Card, Button, useModulePath, useAction, Segmented } from './SeoUi';
 import { api, fmt } from './seoApi';

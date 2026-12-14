@@ -1,14 +1,11 @@
 import ProcessTasks from './ProcessTasks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, MessageCircleQuestion, Sparkles, Swords, Bot, FileText,
-  ListTodo, History, Settings2, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe
-} from 'lucide-react';
+import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe } from 'lucide-react';
 import { ReviewLinkCard } from './ReviewLink';
 import { ProfileStrength, QuickTiles, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
-import { refreshBusinesses, Card, Badge, Button, ErrorNote, ScoreRing, scoreWord, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkTable, SkList, SkScore, SkCard, Segmented } from './SeoUi';
+import { refreshBusinesses, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
 import { Growth, Tile as GrowthTile } from './ClientReportPage';
 import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
@@ -72,32 +69,6 @@ export const TRAFFIC_VIEWS = [
   { id: 'rt', label: 'Realtime overview' },
   { id: 'rtp', label: 'Realtime pages' },
 ];
-
-export function SectionNav({ value, onChange }) {
-  return (
-    <nav aria-label="Client workspace" className="lg:sticky lg:top-24 lg:self-start">
-      <div className="bg-white shadow-card rounded p-2 flex lg:block gap-1 overflow-x-auto no-scrollbar">
-        {SECTIONS.map(g => (
-          <div key={g.group} className="flex lg:block gap-1 lg:mb-2 lg:last:mb-0">
-            <div className="hidden lg:block px-3 pt-2 pb-1 text-11 font-semibold uppercase tracking-wide text-slate-400">{g.group}</div>
-            {g.items.map(i => {
-              const active = value === i.id;
-              const Icon = i.icon;
-              return (
-                <div key={i.id} className="flex lg:block gap-1">
-                  <button type="button" onClick={() => onChange(i.id)} aria-current={active ? 'page' : undefined}
-                    className={`w-full shrink-0 flex items-center gap-2.5 px-3 py-2 rounded text-13 font-medium whitespace-nowrap text-left cursor-pointer transition-colors ${active ? 'bg-indigo-500 text-white' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
-                    <Icon size={15} className="shrink-0" />{i.label}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    </nav>
-  );
-}
 
 /** The website's own icon, for a project whose Google profile has no logo (yet). */
 export function siteIcon(website) {

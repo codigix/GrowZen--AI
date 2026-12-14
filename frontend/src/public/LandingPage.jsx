@@ -1,11 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight, ScanSearch, Search, Store, MapPin, Star, Sparkles, Bot, FileBarChart, ShieldCheck, CheckCircle2, Lock, KeyRound, Trash2, Eye,
-  ChevronDown, Menu, X, Building2, Wand2, LineChart, BadgeCheck, Mail, Clock, XCircle, Globe, Gauge, Check, AlertTriangle, Users, Zap, Layers,
-  TrendingUp, Swords, Play, Phone, Compass, Award, Cpu, Shield, ArrowUpRight, CheckCircle, Flame, ExternalLink, HelpCircle
-} from 'lucide-react';
-import { SITE, CONTACT, GOOGLE_ACCESS } from './site';
+import { ArrowRight, ScanSearch, Search, Store, MapPin, Star, Sparkles, Bot, FileBarChart, ShieldCheck, CheckCircle2, ChevronDown, Menu, X, Building2, Wand2, LineChart, Mail, XCircle, Gauge, Layers, TrendingUp, Swords, Play, Shield } from 'lucide-react';
+import { SITE, GOOGLE_ACCESS } from './site';
 import { PLANS } from '../platform/plans';
 
 /**
@@ -378,7 +374,7 @@ export default function LandingPage({ user }) {
                 <span className="inline-flex items-center gap-2 hover:text-slate-900 transition-colors"><TrendingUp size={17} className="text-indigo-500" /> Google Search Console</span>
                 <span className="inline-flex items-center gap-2 hover:text-slate-900 transition-colors"><MapPin size={17} className="text-rose-600" /> Google Maps Platform</span>
                 <span className="inline-flex items-center gap-2 hover:text-slate-900 transition-colors"><Gauge size={17} className="text-amber-400" /> Google Lighthouse</span>
-                <span className="inline-flex items-center gap-2 hover:text-slate-900 transition-colors"><Bot size={17} className="text-emerald-600" /> DeepSeek & Gemini</span>
+                <span className="inline-flex items-center gap-2 hover:text-slate-900 transition-colors"><Bot size={17} className="text-emerald-600" /> Gemini & Groq</span>
               </div>
             </div>
           </div>

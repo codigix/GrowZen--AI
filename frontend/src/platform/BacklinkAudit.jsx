@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { RefreshCw, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, Info, Mail, Search, ShieldBan, ShieldCheck, Upload, Undo2, X, Copy } from 'lucide-react';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, Legend } from 'recharts';
+import { RefreshCw, CheckCircle2, Download, ExternalLink, Info, Mail, Search, ShieldBan, Upload, Undo2, X, Copy } from 'lucide-react';
 import { Card, Button, ErrorNote, Modal, SkList, useAction, useToast, Tabs } from './SeoUi';
 import Select from './../components/Select';
 import { usePager, Pager, downloadCsv } from './DataTable';
@@ -12,7 +11,6 @@ import { AuditTab, LostFoundTab, TargetPagesTab } from './BacklinkAuditTabs';
 
 const TABS = [['overview', 'Overview'], ['audit', 'Audit'], ['remove', 'Remove'], ['disavow', 'Disavow'], ['lost', 'Lost & Found'], ['pages', 'Target Pages'], ['about', 'About']];
 const BAND = { toxic: ['Toxic', 'bg-rose-50 text-rose-700', 'bg-rose-500'], potential: ['Potentially toxic', 'bg-amber-50 text-amber-700', 'bg-amber-400'], clean: ['Non-toxic', 'bg-emerald-50 text-emerald-700', 'bg-emerald-500'], unknown: ['Not judged', 'bg-slate-100 text-slate-600', 'bg-slate-300'] };
-const REMOVE_STATES = [['to_contact', 'To contact'], ['not_replied', 'Not replied'], ['replied', 'Replied'], ['removed', 'Removed']];
 const AUTH = [['', 'Authority Score'], ['80-100', '80 to 100'], ['60-79', '60 to 79'], ['40-59', '40 to 59'], ['20-39', '20 to 39'], ['0-19', '0 to 19']];
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const date = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');

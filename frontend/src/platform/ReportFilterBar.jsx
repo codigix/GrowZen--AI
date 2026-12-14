@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Segmented } from './SeoUi';
 import { Calendar, ChevronDown, MapPin, RotateCcw, Search, X } from 'lucide-react';
-import { api, useApi } from './seoApi';
+import { useApi } from './seoApi';
 import PlacePicker from './PlacePicker';
 import { MAX_LOCATIONS, PRESETS, describePeriod, isDefault, resetFilter, resolveRange, setFilter, useReportFilter } from './reportFilter';
 import Select from '../components/Select';

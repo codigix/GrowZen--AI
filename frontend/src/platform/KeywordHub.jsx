@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { SeoShell, LinkTabs } from './SeoUi';
 import { KeywordMagicBody } from './KeywordMagicTool';
 

@@ -10,6 +10,15 @@ import { api, useApi, usePoll } from './seoApi';
 const TAB_CLS = (on) => `h-8 px-3 text-12.5 font-semibold rounded-md cursor-pointer whitespace-nowrap ${on ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-800'}`;
 const TH = 'px-3 py-2 text-left font-semibold text-11.5 text-slate-500 whitespace-nowrap';
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
+/** The change against the period before, small and coloured (green up, red down). */
+function Chg({ now, prev, abs = false }) {
+  if (prev == null || now == null) return null;
+  if (!prev && !now) return null;
+  const v = prev ? Math.round(((now - prev) * 1000) / prev) / 10 : null;
+  if (abs) { const d = Math.round((now - prev) * 10) / 10; return d ? <div className={`text-11.5 font-semibold tabular-nums ${d > 0 ? 'text-emerald-600' : 'text-red-500'}`}>{d > 0 ? '+' : ''}{d}</div> : null; }
+  if (v == null) return <div className="text-11.5 font-semibold text-emerald-600">new</div>;
+  return v ? <div className={`text-11.5 font-semibold tabular-nums ${v > 0 ? 'text-emerald-600' : 'text-red-500'}`}>{v > 0 ? '+' : ''}{v}%</div> : null;
+}
 const secs = (s) => (s == null ? '—' : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
 /** A page address in full: the site's own address in front of a path. */
 const abs = (p, site) => (/^https?:/.test(p || '') ? p : `${(site || '').replace(/\/$/, '')}${String(p || '').startsWith('/') ? p : `/${p || ''}`}`);
@@ -149,9 +158,9 @@ function Performance({ o }) {
     { k: 'position', label: 'Average position', value: t.position ?? '—', color: G.orange, sub: pv.position && t.position ? `${signed(dpp(t.position, pv.position))} vs before (lower is better)` : 'no figure before' },
   ];
   const lines = tiles.filter(x => on[x.k]);
-  const views = [['queries', 'Searches'], ['pages', 'Pages'], ['devices', 'Devices'], ['countries', 'Countries']];
+  const views = [['queries', 'Searches'], ['devices', 'Devices'], ['countries', 'Countries']];
   const rows = o[view] || [];
-  const key = { queries: 'query', pages: 'page', devices: 'device', countries: 'code' }[view];
+  const key = { queries: 'query', devices: 'device', countries: 'code' }[view];
   const maxImp = Math.max(1, ...rows.map(r => r.impressions));
   return (
     <section className="rounded-xl bg-white ring-1 ring-slate-200 shadow-sm overflow-hidden">
@@ -303,14 +312,18 @@ function Gate({ part, name }) {
   );
 }
 
-function SearchConsole({ d, site }) {
+function SearchConsole({ d, show }) {
   const s = d.search_console;
   if (s.state !== 'ok') return <Gate part={s} name="Search Console" />;
   const ix = s.index;
-  return (
+  if (show === 'overview') return (
     <div className="space-y-4">
       <p className="text-12.5 text-slate-500">Search Console · <b className="text-slate-700">{s.property}</b> · last {s.period.days} days to {s.period.end} · read with {s.account}</p>
       <Performance o={s.overview} />
+    </div>
+  );
+  if (show === 'searches') return (
+    <div className="space-y-4">
       <Section title="Searches you do not track yet" subtitle="What people really typed before seeing your site, that is not in your keywords" part={s.untracked}
         why="Add the ones that fit your business to My Keywords: they already bring impressions, so they are the cheapest keywords to win.">
         {s.untracked.state === 'ok' && <>
@@ -321,24 +334,35 @@ function SearchConsole({ d, site }) {
           <Table head={['Search', 'Impressions', 'Clicks', 'Click rate', 'Position', 'What it means', 'Actions']} empty="Every search that showed your site is already in your keywords." csv={{ name: 'searches-not-tracked', head: ['Search', 'Impressions', 'Clicks', 'Click rate (%)', 'Position'], row: r => [r.query, r.impressions, r.clicks, r.ctr, r.position] }} data={s.untracked.rows} by={[r => r.query, r => r.impressions, r => r.clicks, r => r.ctr, r => r.position, null, null]} row={r => <tr key={r.query} className="hover:bg-slate-50"><td className="px-3 py-2 font-medium text-slate-900">{r.query}</td><td className="px-3 py-2 tabular-nums">{num(r.impressions)}</td><td className="px-3 py-2 tabular-nums">{num(r.clicks)}</td><td className="px-3 py-2 tabular-nums">{r.ctr}%</td><td className="px-3 py-2 tabular-nums"><span className={`inline-block min-w-[2.5rem] rounded-md px-1.5 py-0.5 text-center font-semibold ${posLook(r.position)}`}>{r.position}</span></td><td className="px-3 py-2 text-12.5">{(() => { const m = readRow(r); return m ? <span className={`font-medium ${TONE[m[1]]}`}>{m[0]}</span> : <span className="text-slate-400">Worth tracking: people already see your site for it</span>; })()}</td><td className={ACT_TD}><KeywordAction q={r.query} /></td></tr>}></Table>
           {s.untracked.rows.length > 1 && <div className="mt-2"><AddAll list={s.untracked.rows.map(r => r.query)} /></div>}</>}
       </Section>
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <Section title="Pages that show but are not clicked" subtitle="Position 3 to 12, clicked clearly less than usual for that position" part={s.low_ctr_pages} why="The usual click rate by position is an industry average: it only points to pages worth a better title and description.">
-          {s.low_ctr_pages.state === 'ok' && <Why rows={s.low_ctr_pages.rows || []} what="pages" />}
-          <Table head={['Page', 'Position', 'Click rate against usual', 'Usual', 'Clicks missing', 'Actions']} empty="No page with enough impressions earns clearly less than usual." csv={{ name: 'pages-shown-but-not-clicked', head: ['Page address', 'Position', 'Click rate (%)', 'Usual click rate (%)', 'Clicks missing'], row: r => [abs(r.page, d.website), r.position, r.ctr, r.expected_ctr, r.clicks_missing] }} size={10} data={s.low_ctr_pages.rows} by={[r => r.page, r => r.position, r => r.ctr, r => r.expected_ctr, r => r.clicks_missing, null]} init={{ key: 4, dir: 'desc' }} row={r => <tr key={r.page} className="hover:bg-slate-50"><td className="px-3 py-2"><Path p={r.page} site={d.website} /></td><td className="px-3 py-2">{posBadge(r.position)}</td><td className="px-3 py-2"><CtrGap ctr={r.ctr} usual={r.expected_ctr} /></td><td className="px-3 py-2 tabular-nums text-slate-500">{r.expected_ctr}%</td><td className="px-3 py-2 tabular-nums font-semibold text-amber-700">~{num(r.clicks_missing)}</td><td className={ACT_TD}><PageActions url={r.page} /></td></tr>}></Table>
-        </Section>
         <Section title="Searches that show but are not clicked" subtitle="The same check for the searches" part={s.low_ctr_queries}>
           {s.low_ctr_queries.state === 'ok' && <Why rows={s.low_ctr_queries.rows || []} what="searches" />}
           <Table head={['Search', 'Position', 'Click rate against usual', 'Usual', 'Clicks missing', 'Actions']} empty="No search with enough impressions earns clearly less than usual." csv={{ name: 'searches-shown-but-not-clicked', head: ['Search', 'Position', 'Click rate (%)', 'Usual click rate (%)', 'Clicks missing'], row: r => [r.query, r.position, r.ctr, r.expected_ctr, r.clicks_missing] }} size={10} data={s.low_ctr_queries.rows} by={[r => r.query, r => r.position, r => r.ctr, r => r.expected_ctr, r => r.clicks_missing, null]} init={{ key: 4, dir: 'desc' }} row={r => <tr key={r.query} className="hover:bg-slate-50"><td className="max-w-[220px] truncate px-3 py-2 font-medium text-slate-900" title={r.query}>{r.query}</td><td className="px-3 py-2">{posBadge(r.position)}</td><td className="px-3 py-2"><CtrGap ctr={r.ctr} usual={r.expected_ctr} /></td><td className="px-3 py-2 tabular-nums text-slate-500">{r.expected_ctr}%</td><td className="px-3 py-2 tabular-nums font-semibold text-amber-700">~{num(r.clicks_missing)}</td><td className={ACT_TD}><KeywordAction q={r.query} /></td></tr>}></Table>
         </Section>
+    </div>
+  );
+  if (show === 'pages') return (
+    <div className="space-y-4">
+        <Section title="Pages that show but are not clicked" subtitle="Position 3 to 12, clicked clearly less than usual for that position" part={s.low_ctr_pages} why="The usual click rate by position is an industry average: it only points to pages worth a better title and description.">
+          {s.low_ctr_pages.state === 'ok' && <Why rows={s.low_ctr_pages.rows || []} what="pages" />}
+          <Table head={['Page', 'Position', 'Click rate against usual', 'Usual', 'Clicks missing', 'Actions']} empty="No page with enough impressions earns clearly less than usual." csv={{ name: 'pages-shown-but-not-clicked', head: ['Page address', 'Position', 'Click rate (%)', 'Usual click rate (%)', 'Clicks missing'], row: r => [abs(r.page, d.website), r.position, r.ctr, r.expected_ctr, r.clicks_missing] }} size={10} data={s.low_ctr_pages.rows} by={[r => r.page, r => r.position, r => r.ctr, r => r.expected_ctr, r => r.clicks_missing, null]} init={{ key: 4, dir: 'desc' }} row={r => <tr key={r.page} className="hover:bg-slate-50"><td className="px-3 py-2"><Path p={r.page} site={d.website} /></td><td className="px-3 py-2">{posBadge(r.position)}</td><td className="px-3 py-2"><CtrGap ctr={r.ctr} usual={r.expected_ctr} /></td><td className="px-3 py-2 tabular-nums text-slate-500">{r.expected_ctr}%</td><td className="px-3 py-2 tabular-nums font-semibold text-amber-700">~{num(r.clicks_missing)}</td><td className={ACT_TD}><PageActions url={r.page} /></td></tr>}></Table>
+        </Section>
+    </div>
+  );
+  if (show === 'sitemaps') return (
+    <div className="space-y-4">
+      <Section title="Sitemaps" subtitle="What Google read from each sitemap" part={s.sitemaps}>
+        {s.sitemaps.state === 'ok' && (s.sitemaps.sitemaps.length ? <Table head={['Sitemap', 'Pages submitted', 'Errors', 'Warnings', 'Last read by Google']} empty="" csv={{ name: 'sitemaps-read-by-google', head: ['Sitemap address', 'Pages submitted', 'Errors', 'Warnings', 'Last read by Google'], row: r => [abs(r.path, d.website), r.submitted, r.errors, r.warnings, r.last_read || ''] }} data={s.sitemaps.sitemaps} by={[r => r.path, r => r.submitted, r => r.errors, r => r.warnings, r => (r.last_read ? Date.parse(r.last_read) : null)]} row={m => <tr key={m.path}><td className="px-3 py-2"><Path p={m.path} /></td><td className="px-3 py-2 tabular-nums">{m.submitted}</td><td className={`px-3 py-2 tabular-nums ${m.errors ? 'text-red-600 font-semibold' : ''}`}>{m.errors}</td><td className={`px-3 py-2 tabular-nums ${m.warnings ? 'text-amber-700 font-semibold' : ''}`}>{m.warnings}</td><td className="px-3 py-2">{m.last_read ? new Date(m.last_read).toLocaleDateString('en-GB') : 'Not read yet'}</td></tr>}></Table> : <p className="text-13 text-amber-800">{s.sitemaps.message || 'Google has no sitemap on record for this site. Submit your sitemap.xml in Search Console (Indexing, Sitemaps) so Google reads it, then refresh here.'}</p>)}
+      </Section>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
       <Section wide title="Which pages Google indexed, and why not" subtitle="Google's own reason for each page it was asked about" part={ix} why="Pages are checked from Page Indexing. Press Check there to refresh Google's answers.">
         {ix.state === 'ok' && (ix.total === 0 ? <p className="text-13 text-slate-500">{ix.message}</p> : <>
           <div className="flex flex-wrap gap-2 mb-3">
             <Badge tone="green">{ix.states.indexed || 0} indexed</Badge><Badge tone="amber">{ix.states.not_indexed || 0} not indexed</Badge>{ix.states.blocked ? <Badge tone="red">{ix.states.blocked} blocked</Badge> : null}{ix.unchecked ? <Badge tone="gray">{ix.unchecked} not asked yet</Badge> : null}
           </div>
           <Table head={['Google says', 'Pages', 'Example', 'Actions']} empty="Google has not been asked about any page yet." csv={{ name: 'google-indexing-reasons', head: ['Google says', 'Pages', 'Example page address'], row: r => [r.reason, r.pages, r.example ? abs(r.example, d.website) : ''] }} size={10} data={ix.reasons} by={[r => r.reason, r => r.pages, r => r.example, null]} init={{ key: 1, dir: 'desc' }} row={r => { const good = /indexed|shows in google|submitted and indexed/i.test(r.reason) && !/not indexed|currently not/i.test(r.reason); const tot = Math.max(1, ix.total || 0); return <tr key={r.reason} className="hover:bg-slate-50"><td className="px-3 py-2 text-slate-900"><span className="inline-flex items-start gap-2"><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${good ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden="true" /><span>{r.reason}<span className="block text-11.5 text-slate-500">{good ? 'Fine: nothing to do' : 'Google did not index these: open one and Check it'}</span></span></span></td><td className="px-3 py-2 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-16 rounded-full bg-slate-100 sm:block"><span className={`block h-1.5 rounded-full ${good ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.max(4, (r.pages / tot) * 100)}%` }} /></span><b>{r.pages}</b><span className="text-11.5 text-slate-400">{Math.round((r.pages / tot) * 100)}%</span></span></td><td className="px-3 py-2">{r.example ? <Path p={r.example} site={d.website} /> : '—'}</td><td className={ACT_TD}>{r.example ? <PageActions url={r.example} /> : null}</td></tr>; }}></Table></>)}
-      </Section>
-      <Section title="Sitemaps" subtitle="What Google read from each sitemap" part={s.sitemaps}>
-        {s.sitemaps.state === 'ok' && (s.sitemaps.sitemaps.length ? <Table head={['Sitemap', 'Pages submitted', 'Errors', 'Warnings', 'Last read by Google']} empty="" csv={{ name: 'sitemaps-read-by-google', head: ['Sitemap address', 'Pages submitted', 'Errors', 'Warnings', 'Last read by Google'], row: r => [abs(r.path, d.website), r.submitted, r.errors, r.warnings, r.last_read || ''] }} data={s.sitemaps.sitemaps} by={[r => r.path, r => r.submitted, r => r.errors, r => r.warnings, r => (r.last_read ? Date.parse(r.last_read) : null)]} row={m => <tr key={m.path}><td className="px-3 py-2"><Path p={m.path} /></td><td className="px-3 py-2 tabular-nums">{m.submitted}</td><td className={`px-3 py-2 tabular-nums ${m.errors ? 'text-red-600 font-semibold' : ''}`}>{m.errors}</td><td className={`px-3 py-2 tabular-nums ${m.warnings ? 'text-amber-700 font-semibold' : ''}`}>{m.warnings}</td><td className="px-3 py-2">{m.last_read ? new Date(m.last_read).toLocaleDateString('en-GB') : 'Not read yet'}</td></tr>}></Table> : <p className="text-13 text-amber-800">{s.sitemaps.message || 'Google has no sitemap on record for this site. Submit your sitemap.xml in Search Console (Indexing, Sitemaps) so Google reads it, then refresh here.'}</p>)}
       </Section>
       <Section title="Rich results Google found" subtitle="Structured data Google itself detected on your busiest pages" part={s.rich_results}>
         {s.rich_results.state === 'ok' && (() => { const pg = [...new Map((s.rich_results.pages || []).map(x => [x.url, x])).values()]; const withR = pg.filter(x => (x.types || []).length).length, bad = pg.filter(x => (x.types || []).some(t => t.errors || t.warnings)).length;
@@ -353,10 +377,10 @@ function SearchConsole({ d, site }) {
               <td className="px-3 py-2 text-12.5">{(p.types || []).filter(t => t.errors || t.warnings).map(t => <div key={t.type} className="text-red-700">{t.type}: {t.errors} errors, {t.warnings} warnings{t.message ? ` (${t.message})` : ''}</div>)}{!(p.types || []).some(t => t.errors || t.warnings) && <span className="text-slate-300">—</span>}</td>
               <td className={ACT_TD}><PageActions url={p.url} /></td></tr>); }}></Table></>); })()}
       </Section>
-      </div>
     </div>
   );
 }
+
 
 /** One device's speed: a score ring (test only) and each Core Web Vital with its rating, the limit for "good", what it means and what to do. */
 const VITALS = {
@@ -413,24 +437,53 @@ function Speed({ b }) {
   );
 }
 
-function Analytics({ d }) {
+function Analytics({ d, show }) {
   const a = d.analytics;
   const [lp, setLp] = useState('organic'); // landing pages: organic | sources
   if (a.state !== 'ok') return <Gate part={a} name="Google Analytics 4" />;
   const eng = (r) => <><td className="px-3 py-2 tabular-nums">{num(r.sessions)}</td><td className="px-3 py-2 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-12 rounded-full bg-slate-100 sm:block"><span className={`block h-1.5 rounded-full ${r.engagement_rate >= 60 ? 'bg-emerald-500' : r.engagement_rate >= 40 ? 'bg-amber-400' : 'bg-red-400'}`} style={{ width: `${Math.min(100, r.engagement_rate)}%` }} /></span>{r.engagement_rate}%</span></td><td className="px-3 py-2 tabular-nums text-slate-500">{r.bounce_rate}%</td><td className="px-3 py-2 tabular-nums">{secs(r.avg_engagement_seconds)}</td><td className="px-3 py-2 tabular-nums">{num(r.key_events)}</td></>;
   const H = ['Sessions', 'Engaged', 'Bounce', 'Time per visit', 'Key events'];
-  return (
+  // Search Console's numbers for the same pages, so one row shows what Google sent and what the visitors then did
+  const pathKey = (u) => { try { const x = new URL(u, 'https://x.invalid'); return (x.pathname || '/') + (x.search || ''); } catch { return u || '/'; } };
+  const gsc = new Map(((d.search_console?.overview?.pages) || []).map(p => [pathKey(p.page), p]));
+  const pk = d.search_console?.page_keywords || {};
+  const lpRows = a.landing_pages.rows.map(r => { const g = gsc.get(r.path); return { ...r, kw: pk[r.path]?.now ?? null, kwPrev: pk[r.path]?.prev ?? null, clicks: g ? g.clicks : null, impressions: g ? g.impressions : null, position: g ? g.position : null, share: a.totals.sessions ? Math.round(r.sessions * 1000 / a.totals.sessions) / 10 : 0 }; });
+  const dash = <span className="text-slate-300">—</span>;
+  // the same rule the server uses for "visitors arrive but do not engage": a busy page whose visits are short or never convert
+  const flagOf = (r) => { if (r.sessions < 20) return dash; const w = []; if (r.engagement_rate < 40) w.push('Low engagement'); if (r.sessions >= 50 && r.key_events === 0) w.push('No conversion'); return w.length ? <span title="The ranking works, the page does not: check that it answers the search, and put a clear call to action near the top." className="inline-flex flex-wrap gap-1">{w.map(x => <Badge key={x} tone="amber">{x}</Badge>)}</span> : <span className="text-12 text-emerald-700">Good</span>; };
+  const errNote = (
+    Object.keys(a.errors || {}).length > 0 && <p className="text-12 text-amber-800">Google refused {Object.keys(a.errors).length} report(s): {Object.values(a.errors)[0]}</p>
+  );
+  if (show === 'overview') return (
     <div className="space-y-4">
       <p className="text-12.5 text-slate-500">Analytics 4 · <b className="text-slate-700">{a.property_name || a.property}</b> · last {a.period.days} days to {a.period.end}</p>
       <VisitorsOverview a={a} />
+    </div>
+  );
+  const T = a.totals, TP = T.previous;
+  const strip = [
+    ['Users', num(T.users), T.users, TP?.users], ['New users', num(T.new_users), T.new_users, TP?.new_users], ['Sessions', num(T.sessions), T.sessions, TP?.sessions],
+    ['Engaged sessions', num(T.engaged_sessions), T.engaged_sessions, TP?.engaged_sessions], ['Avg. engagement time', secs(T.avg_engagement_seconds), T.avg_engagement_seconds, TP?.avg_engagement_seconds],
+    ['Engagement rate', `${T.engagement_rate}%`, T.engagement_rate, TP?.engagement_rate, true], ['Conversions', num(T.key_events), T.key_events, TP?.key_events],
+  ];
+  if (show === 'landing') return (
+    <div className="space-y-4">
+      <Card title="Organic search traffic" subtitle={`Visitors measured by Google Analytics 4, ${a.period.start} to ${a.period.end}, against the ${a.period.days} days before`}>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 xl:grid-cols-7">{strip.map(([l, v, now, prev, ab]) => <div key={l} className="min-w-0 border-slate-200 xl:border-l xl:pl-4 first:xl:border-l-0 first:xl:pl-0"><div className="text-12.5 text-slate-600">{l}</div><div className="mt-0.5 flex items-baseline gap-1.5"><span className="text-22 font-bold leading-tight tabular-nums text-slate-900">{v}</span><Chg now={now} prev={prev} abs={ab} /></div></div>)}</div>
+        <p className="mt-2 text-11.5 text-slate-400">Totals are for the whole site; the change is against the previous {a.period.days} days.</p>
+      </Card>
       <Section title="Landing pages" subtitle="Where visitors arrive, and what they do next" part={{ state: 'ok' }} why={lp === 'organic' ? 'Engaged = a visit longer than 10 seconds, with a key event or 2+ pages. Bounce is the opposite.' : undefined}>
         <div className="mb-2"><Segmented size="sm" label="Landing pages" value={lp} onChange={setLp} options={[['organic', 'From Google search: do they engage?'], ['sources', "Where each page's visitors come from"]]} /></div>
         {lp === 'organic' ? (<>
-        <Table head={['Landing page', ...H, 'Conversion', 'Actions']} empty="No organic landing-page visits were recorded in this period." csv={{ name: 'organic-landing-pages', head: ['Landing page address', 'Sessions', 'Engaged visits (%)', 'Bounce (%)', 'Time per visit (seconds)', 'Key events', 'Conversion rate (%)'], row: r => [abs(r.path, d.website), r.sessions, r.engagement_rate, r.bounce_rate, r.avg_engagement_seconds, r.key_events, r.conversion_rate] }} data={a.landing_pages.rows} by={[r => r.path, r => r.sessions, r => r.engagement_rate, r => r.bounce_rate, r => r.avg_engagement_seconds, r => r.key_events, r => r.conversion_rate, null]} row={r => <tr key={r.path}><td className="px-3 py-2"><Path p={r.path} site={d.website} /></td>{eng(r)}<td className="px-3 py-2 tabular-nums">{r.conversion_rate}%</td><td className={ACT_TD}><PageActions url={r.path} /></td></tr>}></Table>
+        <Table head={['Landing page', 'Keywords', 'Google clicks', 'Position', 'Users', 'New users', 'Sessions', 'Engaged sessions', 'Time per visit', 'Engaged', 'Conversions', 'Check', 'Actions']} empty="No organic landing-page visits were recorded in this period." init={{ key: 6, dir: 'desc' }} csv={{ name: 'organic-landing-pages', head: ['Landing page address', 'Keywords in Google', 'Keywords before', 'Google clicks', 'Impressions', 'Average position', 'Users', 'New users', 'Sessions', 'Sessions before', 'Share of all sessions (%)', 'Engaged sessions', 'Time per visit (seconds)', 'Engaged visits (%)', 'Key events'], row: r => [abs(r.path, d.website), r.kw ?? '', r.kwPrev ?? '', r.clicks ?? '', r.impressions ?? '', r.position ?? '', r.users, r.new_users, r.sessions, r.previous?.sessions ?? '', r.share, r.engaged_sessions, r.avg_engagement_seconds, r.engagement_rate, r.key_events] }} data={lpRows} by={[r => r.path, r => r.kw, r => r.clicks, r => r.position, r => r.users, r => r.new_users, r => r.sessions, r => r.engaged_sessions, r => r.avg_engagement_seconds, r => r.engagement_rate, r => r.key_events, null, null]} row={r => { const pv = r.previous; return <tr key={r.path} className="hover:bg-slate-50"><td className="px-3 py-2"><Path p={r.path} site={d.website} /></td><td className="px-3 py-2 tabular-nums">{r.kw == null ? dash : <><div>{num(r.kw)}</div><Chg now={r.kw} prev={r.kwPrev} /></>}</td><td className="px-3 py-2 tabular-nums">{r.clicks == null ? dash : num(r.clicks)}</td><td className="px-3 py-2 tabular-nums">{r.position == null ? dash : r.position}</td><td className="px-3 py-2 tabular-nums"><div>{num(r.users)}</div><Chg now={r.users} prev={pv?.users} /></td><td className="px-3 py-2 tabular-nums"><div>{num(r.new_users)}</div><Chg now={r.new_users} prev={pv?.new_users} /></td><td className="px-3 py-2 tabular-nums"><div>{num(r.sessions)} <span className="text-11.5 font-normal text-slate-400">{r.share}%</span></div><Chg now={r.sessions} prev={pv?.sessions} /></td><td className="px-3 py-2 tabular-nums"><div>{num(r.engaged_sessions)}</div><Chg now={r.engaged_sessions} prev={pv?.engaged_sessions} /></td><td className="px-3 py-2 tabular-nums"><div>{secs(r.avg_engagement_seconds)}</div><Chg now={r.avg_engagement_seconds} prev={pv?.avg_engagement_seconds} /></td><td className="px-3 py-2 tabular-nums"><div>{r.engagement_rate}%</div><Chg now={r.engagement_rate} prev={pv?.engagement_rate} abs /></td><td className="px-3 py-2 tabular-nums"><div>{num(r.key_events)}</div><Chg now={r.key_events} prev={pv?.key_events} /></td><td className="px-3 py-2">{flagOf(r)}</td><td className={ACT_TD}><PageActions url={r.path} /></td></tr>; }}></Table>
       </>) : (<>
         <Table head={['Landing page', 'Sessions', 'Channels']} empty="No visits were recorded." csv={{ name: 'landing-page-traffic-sources', head: ['Landing page address', 'Sessions', 'Channels (share of visits)'], row: r => [abs(r.path, d.website), r.total, r.channels.map(x => `${x.channel} ${x.share}%`).join('; ')] }} data={a.landing_channels.rows} by={[r => r.path, r => r.total, null]} row={r => <tr key={r.path}><td className="px-3 py-2"><Path p={r.path} site={d.website} /></td><td className="px-3 py-2 tabular-nums">{num(r.total)}</td><td className="px-3 py-2"><div className="flex flex-wrap gap-1.5">{r.channels.map(c => <span key={c.channel} className="px-2 py-0.5 rounded-full bg-slate-100 text-12 text-slate-700">{c.channel} <b className="tabular-nums">{c.share}%</b></span>)}</div></td></tr>}></Table>
       </>)}
       </Section>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
         <Section title="Cities" subtitle="Where engaged visitors are" part={{ state: 'ok' }}>
           <Table head={['City', ...H]} empty="No city data." csv={{ name: 'visitor-cities', head: ['City', 'Sessions', 'Engaged visits (%)', 'Bounce (%)', 'Time per visit (seconds)', 'Key events'], row: r => [r.city, r.sessions, r.engagement_rate, r.bounce_rate, r.avg_engagement_seconds, r.key_events] }} data={a.cities.rows} by={[r => r.city, r => r.sessions, r => r.engagement_rate, r => r.bounce_rate, r => r.avg_engagement_seconds, r => r.key_events]} row={r => <tr key={r.city}><td className="px-3 py-2 font-medium">{r.city}</td>{eng(r)}</tr>}></Table>
@@ -451,13 +504,14 @@ function Analytics({ d }) {
         </Section>
         </div>
       </div>
-      {Object.keys(a.errors || {}).length > 0 && <p className="text-12 text-amber-800">Google refused {Object.keys(a.errors).length} report(s): {Object.values(a.errors)[0]}</p>}
+      {errNote}
     </div>
   );
 }
 
-function Together({ d }) {
-  const [how, setHow] = useState(false);
+
+function Together({ d, show }) {
+
   const j = d.joined || {};
   const ch = j.changes;
   const none = (p) => p && p.state !== 'ok';
@@ -469,24 +523,14 @@ function Together({ d }) {
   const prog = from && ready ? Math.max(0, Math.min(100, Math.round(((Date.now() - from) / (ready - from)) * 100))) : null;
   const left = ready ? Math.max(0, Math.ceil((ready - Date.now()) / day)) : null;
   const lead = (n, label, sub, tone) => <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-inset ring-slate-200"><div className={`text-24 font-bold leading-none tabular-nums ${tone}`}>{n}</div><div className="min-w-0 text-12.5 leading-tight text-slate-700">{label}<div className="truncate text-11.5 text-slate-500">{sub}</div></div></div>;
-  const steps = [
-    ['1', 'Two Google sources, joined', 'Search Console says who saw you on Google and who clicked. Analytics says what those visitors did on your site. This tab puts the two side by side, page by page.', 'bg-indigo-100 text-indigo-700'],
-    ['2', 'Three questions answered', 'Did the changes we applied move clicks? Which pages get visitors who do nothing? Which indexed pages does nobody ever see?', 'bg-emerald-100 text-emerald-700'],
-    ['3', 'Then you act', 'Use Check on a page to read it and list what to fix, or Open to look at it. Fixes are planned in the Growth plan, not here.', 'bg-amber-100 text-amber-800'],
-  ];
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-12.5 text-slate-500">Google Search Console and Analytics 4, joined page by page.</p>
-        <button type="button" aria-expanded={how} onClick={() => setHow(v => !v)} className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-12.5 font-semibold text-indigo-700 hover:bg-slate-50"><span className="grid h-4 w-4 place-items-center rounded-full bg-indigo-600 text-11 font-bold text-white">?</span>How this works</button>
-      </div>
-      {how && <div className="grid gap-2.5 md:grid-cols-3">{steps.map(([n, t, w, c]) => <div key={n} className="rounded-xl bg-white p-4 ring-1 ring-slate-200"><div className="flex items-center gap-2"><span className={`grid h-6 w-6 place-items-center rounded-full text-12 font-bold ${c}`}>{n}</span><span className="text-13.5 font-semibold text-slate-900">{t}</span></div><p className="mt-1.5 text-12.5 leading-relaxed text-slate-600">{w}</p></div>)}</div>}
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-        {lead(ch?.state === 'ok' ? `${ch.change.clicks > 0 ? '+' : ''}${ch.change.clicks ?? '—'}${ch.change.clicks == null ? '' : '%'}` : left != null ? `${left}d` : '—', 'AI changes: effect on clicks', ch?.state === 'ok' ? `after ${ch.batch} changes` : left != null ? 'until the result is ready' : 'no result yet', ch?.state === 'ok' ? ((ch.change.clicks || 0) >= 0 ? 'text-emerald-700' : 'text-red-600') : 'text-indigo-700')}
+  if (show === 'lead') return (
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
         {lead(gaps.length, 'Pages visitors leave or ignore', gaps.length ? 'organic visits, weak result' : 'none: visitors engage', gaps.length ? 'text-amber-700' : 'text-emerald-700')}
         {lead(z?.state === 'ok' ? z.count : '—', 'Indexed but unseen pages', z?.state === 'ok' ? `of ${z.of} indexed pages` : 'not read', z?.state === 'ok' && z.count ? 'text-amber-700' : 'text-emerald-700')}
       </div>
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+  );
+  if (show === 'changes') return (
+    <div className="space-y-4">
         <Section title="Did the AI changes move clicks?" subtitle="How it works: clicks in the 14 days before the latest applied changes, against the 14 days after. Google's data lags two days, so the result needs 16 days." part={ch && { state: 'ok' }}>
           {ch?.state === 'ok' ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -500,6 +544,10 @@ function Together({ d }) {
               <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-12 text-sky-900 ring-1 ring-inset ring-sky-200">Google reports its numbers two days late, and a fair comparison needs 14 days after the change. Check back on the ready date.</p>
             </div>)}
         </Section>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
         <Section title="Indexed but unseen pages" subtitle="How it works: pages Google has indexed that got no impressions in 90 days and no Analytics visits. Merge, improve or remove them." part={none(z) ? z : { state: 'ok' }} why={z?.basis}>
           {z?.state === 'ok' && (z.count === 0
             ? <div className="flex items-start gap-3 rounded-lg bg-emerald-50 px-4 py-3 ring-1 ring-inset ring-emerald-200"><span className="text-20 font-bold text-emerald-700">0</span><p className="text-13 text-emerald-900">of {z.of} indexed pages are unseen. Every indexed page shows in search results, so there is nothing to merge or remove.</p></div>
@@ -507,17 +555,10 @@ function Together({ d }) {
               <p className="mb-2 text-13 text-slate-600"><b>{z.count}</b> of {z.of} indexed pages. {z.fix}</p>
               <Table size={10} head={['Page', 'Last crawled by Google', 'Actions']} empty="" csv={{ name: 'indexed-but-unseen-pages', head: ['Page address', 'Last crawled by Google'], row: r => [abs(r.url, d.website), r.last_crawl || ''] }} data={z.rows} by={[r => r.url, r => (r.last_crawl ? Date.parse(r.last_crawl) : null), null]} row={r => <tr key={r.url} className="hover:bg-slate-50"><td className="px-3 py-2"><Path p={r.url} /></td><td className="px-3 py-2">{r.last_crawl ? new Date(r.last_crawl).toLocaleDateString('en-GB') : '—'}</td><td className={ACT_TD}><PageActions url={r.url} /></td></tr>}></Table></>)}
         </Section>
-      </div>
-      <Section title="Visitors arrive but do not engage or act" subtitle="How it works: pages Google sends many visitors to, where the visit is short or nothing is done (no key event). The ranking works, the page does not." part={none(j.engagement_gaps) ? j.engagement_gaps : { state: 'ok' }}>
-        <Table head={['Page', 'Organic visits', 'Engaged', 'Key events', 'Diagnosis and what to check', 'Actions']} empty="No busy organic page has a weak engagement or conversion." csv={{ name: 'pages-visited-but-not-engaging', head: ['Page address', 'Organic visits', 'Engaged visits (%)', 'Key events', 'Why', 'What to check'], row: r => [abs(r.path, d.website), r.organic_sessions, r.engagement_rate, r.key_events, r.why, r.fix] }} data={gaps} init={{ key: 1, dir: 'desc' }} by={[r => r.path, r => r.organic_sessions, r => r.engagement_rate, r => r.key_events, r => r.why, null]} row={r => <tr key={r.path} className="align-top hover:bg-slate-50"><td className="px-3 py-2.5"><Path p={r.path} site={d.website} /></td><td className="px-3 py-2.5 tabular-nums font-medium">{num(r.organic_sessions)}</td>
-          <td className="px-3 py-2.5 tabular-nums"><span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-12 rounded-full bg-slate-100 sm:block"><span className={`block h-1.5 rounded-full ${r.engagement_rate >= 60 ? 'bg-emerald-500' : r.engagement_rate >= 40 ? 'bg-amber-400' : 'bg-red-400'}`} style={{ width: `${Math.min(100, r.engagement_rate)}%` }} /></span>{r.engagement_rate}%</span></td>
-          <td className="px-3 py-2.5 tabular-nums"><span className={r.key_events ? '' : 'font-semibold text-red-600'}>{r.key_events}</span></td>
-          <td className="px-3 py-2.5 text-12.5"><div className="mb-0.5"><Badge tone="amber">{r.why}</Badge></div><div className="text-slate-600">{r.fix}</div></td>
-          <td className={ACT_TD}><PageActions url={r.path} /></td></tr>}></Table>
-      </Section>
     </div>
   );
 }
+
 
 /** Where each signal can be seen, and what the software shows instead. */
 const NA_HELP = (item) => {
@@ -530,6 +571,9 @@ const NA_HELP = (item) => {
 
 function NotAvailable({ d }) {
   const list = d.not_available || [];
+  const [open, setOpen] = useState(false);
+  if (!list.length) return null;
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className="flex w-full cursor-pointer items-center justify-between rounded-xl bg-white px-4 py-3 text-left ring-1 ring-slate-200 hover:bg-slate-50"><span className="text-13 font-semibold text-slate-800">{list.length} signals Google shows only in its own screens</span><span className="text-12.5 font-semibold text-indigo-700">Show where to find them</span></button>;
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3 rounded-xl bg-sky-50 px-4 py-3 ring-1 ring-inset ring-sky-200">
@@ -690,7 +734,9 @@ function AddAll({ list }) {
 
 function Insights({ b }) {
   const [qp] = useSearchParams();
-  const [tab, setTab] = useState(['search', 'files', 'speed', 'analytics', 'together', 'na'].includes(qp.get('tab')) ? qp.get('tab') : 'search');
+  const OLD = { search: 'overview', analytics: 'visitors', together: 'pages', speed: 'technical', na: 'overview' }; // the earlier tab names still open the right tab
+  const want = OLD[qp.get('tab')] || qp.get('tab');
+  const [tab, setTab] = useState(['overview', 'pages', 'searches', 'visitors', 'technical', 'files'].includes(want) ? want : 'overview');
   const [chk, setChk] = useState(null);
   const [added, setAdded] = useState(() => new Set());
   const [adding, setAdding] = useState('');
@@ -715,21 +761,27 @@ function Insights({ b }) {
       } catch (e) { setNote(`Could not add: ${e.message}`); } finally { setAdding(''); }
     },
   };
-  const tabs = [['search', 'Search Console'], ['files', 'Site files'], ['speed', 'Speed'], ['analytics', 'Analytics'], ['together', 'Together'], ['na', 'Not available']];
+  const tabs = [['overview', 'Overview'], ['pages', 'Pages'], ['searches', 'Searches'], ['visitors', 'Visitors'], ['technical', 'Technical'], ['files', 'Site files']];
   return (
     <Ctx.Provider value={ctx}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <Tabs label="Search and visitor insights" className="!mb-0 min-w-0 flex-1" tabs={tabs} value={tab} onChange={setTab} />
-          {tab !== 'files' && tab !== 'speed' && tab !== 'na' && <span className="ml-auto"><Freshness snap={snap} onRefresh={refresh} /></span>}
+          {tab !== 'files' && <span className="ml-auto"><Freshness snap={snap} onRefresh={refresh} /></span>}
         </div>
         {note && <p role="status" className="text-12.5 text-emerald-800 bg-emerald-50 rounded px-3 py-1.5">{note}</p>}
-        {tab === 'search' && <SearchConsole d={d} />}
-        {tab === 'files' && <SiteFiles b={b} />}
-        {tab === 'speed' && <Speed b={b} />}
-        {tab === 'analytics' && <Analytics d={d} />}
-        {tab === 'together' && <Together d={d} />}
-        {tab === 'na' && <NotAvailable d={d} />}
+        {tab === 'overview' && <div className="space-y-4">
+          <SearchConsole d={d} show="overview" />
+          <Analytics d={d} show="overview" />
+          <Together d={d} show="lead" />
+          <Together d={d} show="changes" />
+          <NotAvailable d={d} />
+        </div>}
+        {tab === 'pages' && <div className="space-y-4"><Analytics d={d} show="landing" /><SearchConsole d={d} show="pages" /><Together d={d} show="pages" /></div>}
+        {tab === 'searches' && <SearchConsole d={d} show="searches" />}
+        {tab === 'visitors' && <Analytics d={d} show="visitors" />}
+        {tab === 'technical' && <div className="space-y-4"><SearchConsole d={d} show="technical" /><Speed b={b} /></div>}
+        {tab === 'files' && <div className="space-y-4"><SearchConsole d={d} show="sitemaps" /><SiteFiles b={b} /></div>}
         <CheckModal s={chk} onClose={() => setChk(null)} />
       </div>
     </Ctx.Provider>

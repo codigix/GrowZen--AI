@@ -2,11 +2,10 @@ import { KeywordActs } from './TableBits';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { ArrowUp, ArrowDown, ExternalLink, Search, Inbox, Info, Sparkles, FileText, Download, AlertTriangle, ChevronLeft, ChevronRight, ScanSearch } from 'lucide-react';
+import { ArrowUp, ArrowDown, ExternalLink, Search, Inbox, Info, Sparkles, FileText, Download, ScanSearch } from 'lucide-react';
 import SearchPerfNav from './SearchPerfNav';
 import { SeoShell, Card, Badge, Button, ErrorNote, useModulePath, SkPage } from './SeoUi';
 import { useApi, fmt } from './seoApi';
-import { IntelBar } from './DomainIntel';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import Select from '../components/Select';
 
@@ -192,7 +191,7 @@ function Page({ b }) {
   return (
     <div className="space-y-4">
       <div className="ai-glass-card rounded px-5 py-3.5 flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1"><div className="text-16 font-semibold text-slate-900 flex items-center gap-2 flex-wrap">{d.domain}{d.internal != null && <Badge tone={d.internal ? 'violet' : 'gray'}>{d.internal ? 'Internal' : 'Client'}</Badge>}{d.mock && <Badge tone="amber"><AlertTriangle size={11} />Sample data: not real</Badge>}</div>
+        <div className="min-w-0 flex-1"><div className="text-16 font-semibold text-slate-900 flex items-center gap-2 flex-wrap">{d.domain}{d.internal != null && <Badge tone={d.internal ? 'violet' : 'gray'}>{d.internal ? 'Internal' : 'Client'}</Badge>}</div>
           <div className="text-12 text-slate-500">{b.name}</div></div>
         <Select className={sel} value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period for new and lost pages"><option value={30}>Last 30 days</option><option value={60}>Last 60 days</option><option value={90}>Last 90 days</option></Select>
       </div>

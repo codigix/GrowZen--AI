@@ -202,7 +202,10 @@ def test_old_audits_are_pruned_but_the_newest_stay():
     db.close()
 
 
-def test_diagnostics_are_for_admins_and_say_what_is_wrong(client):
+def test_diagnostics_are_for_admins_and_say_what_is_wrong(client, monkeypatch):
+    from app.config import get_settings
+    for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):  # "No AI model" is only reported with no AI key: the developer's own keys must not change that
+        monkeypatch.setattr(get_settings(), key, "")
     db = SessionLocal()
     for email, role in (("diag-admin@x.in", "admin"), ("diag-viewer@x.in", "viewer")):
         db.query(AppUser).filter_by(email=email).delete()

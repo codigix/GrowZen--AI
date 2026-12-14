@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Sparkles, Download, ExternalLink, ArrowUp, ArrowDown, ChevronDown, ChevronRight, MapPin, Search, LineChart } from 'lucide-react';
-import { Card, Button, Badge, ErrorNote, Stat, useAction, useToast, SkList } from './SeoUi';
+import { Card, Button, Badge, ErrorNote, useAction, useToast, SkList } from './SeoUi';
 import { api, useApi, fmtDate } from './seoApi';
 import Tip from './Tip';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';

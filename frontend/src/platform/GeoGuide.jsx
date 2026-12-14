@@ -17,7 +17,7 @@ function build(tab, { b, d, f }) {
   const weakest = [...f.perEngine].sort((a, z) => a.share - z.share)[0];
   const top = f.competitors[0];
   const start = [
-    !connected && S('Connect an AI engine', 'Add at least one engine key (OpenAI, Gemini, Perplexity, Claude or DeepSeek) so prompts can be asked for real.', null, null),
+    !connected && S('Connect an AI engine', 'Add at least one engine key (Gemini, Groq, NVIDIA or Claude) so prompts can be asked for real.', null, null),
     S('Add the questions customers ask', `Aim for 30 to 100 prompts, like “best ${String(b.primaryCategory || b.primary_category || 'business').toLowerCase()} near ${b.area || b.city || 'me'}”.`, T('prompts'), 'Add prompts'),
     S('Press “Run now”', 'Each prompt is asked to every connected engine. It takes about a minute.', null, null),
     S('Read the first results', 'See which engines name you, then follow the steps that appear here.', T('visibility'), 'Open AI Visibility'),
@@ -75,7 +75,7 @@ function build(tab, { b, d, f }) {
     ],
     audit: [
       S('Fix the weakest area first', 'The lowest bar in the summary moves the overall score the most.', null, null),
-      S('Work the open GEO fixes', 'Each fix in the list below is also a task in the growth plan.', '/plan/geo', 'Growth plan'),
+      S('Work the open GEO fixes', 'Each fix in the list below is also a task in the growth plan.', '/plan/ai', 'Growth plan'),
       S('Re-measure after changes', 'Run the AI check and Page X-Ray again, then compare the score.', null, null),
     ],
   };

@@ -36,7 +36,7 @@ def test_login_flow():
     assert c.get("/api/v1/businesses").status_code == 200
 
     made = c.post("/api/v1/users", json={"email": "editor@example.in", "name": "Ed", "password": "editor-pass-1"})
-    assert made.status_code == 201 and made.json()["role"] == "editor"
+    assert made.status_code == 201 and made.json()["role"] == "manager"  # the default role
     assert len(c.get("/api/v1/users").json()) == 2
 
     editor = TestClient(app)

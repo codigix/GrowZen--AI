@@ -22,7 +22,8 @@ def test_coverage_names_the_paragraphs_without_a_keyword():
 
 def test_validate_reports_how_many_paragraphs_have_no_keyword():
     w = svc.validate("Teeth Whitening Pune guide", "m" * 155, BODY, "teeth whitening pune", ["whitening cost"])
-    assert any(x.startswith("2 of 4 paragraphs have none of the keywords (paragraph 2, 4)") for x in w)
+    assert not any("paragraphs have none" in x for x in w)  # a paragraph without a keyword is normal: it is shown as information only, never as a warning
+    assert svc.paragraph_coverage(BODY, "teeth whitening pune", ["whitening cost"])["missing"] == [2, 4]  # the coverage itself is still counted
 
 
 def _fake(monkeypatch, answers):
@@ -87,4 +88,5 @@ def test_the_writer_is_told_to_put_a_keyword_in_every_paragraph(monkeypatch):
     monkeypatch.setattr(svc, "_json", lambda prompt, num_predict, timeout=None: {"title": "Teeth Whitening Pune: What To Know", "meta": "m" * 155, "faqs": []})
     monkeypatch.setattr(svc, "_write_paragraphs", lambda prompt, *a, **k: (streamed.append(prompt) or "A teeth whitening pune paragraph that is long enough to be kept as text here for the reader. " * 3))
     svc.write("teeth whitening pune", ["whitening cost"], [], Biz(name="Acme", city="Pune"), topic="teeth whitening", length="short")
-    assert streamed and all("Every paragraph must naturally contain at least one of these exact keyword phrases" in p and '"whitening cost"' in p and '"teeth whitening pune"' in p for p in streamed)
+    assert streamed and not any("Every paragraph must naturally contain" in p for p in streamed)  # the writer is not forced to put a keyword in every paragraph
+    assert all('"teeth whitening pune"' in p for p in streamed)  # it is still told the keywords to use

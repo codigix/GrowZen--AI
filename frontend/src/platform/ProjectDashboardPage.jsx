@@ -1,12 +1,14 @@
 import React from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { PlugZap, XCircle, Globe, MapPin, Phone, Navigation, MousePointerClick, Users, ListChecks, ArrowRight, ArrowUpRight, ArrowDownRight, Star, ScanSearch, FileText, TrendingUp, Link2, BarChart3, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { PlugZap, XCircle, Globe, MapPin, Phone, ListChecks, ArrowRight, ArrowUpRight, ArrowDownRight, Star, ScanSearch, FileText, TrendingUp, Link2, BarChart3, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { SeoShell, useSeoBusiness, Card, Badge, ScoreRing, scoreWord, SkStats, SkCard, Tabs } from './SeoUi';
 import { useApi, api, fmt } from './seoApi';
 import SiteAuditOverview from './SiteAuditOverview';
 import { useCountries } from './countries';
 import { decodeProjectId } from './projectUrl';
 import ProgressSection, { Attention } from './ProjectProgress';
+import { useAuditOverview } from './projectData';
+import { useProjectData, AreaGrid, ConnectionStrip, KeyFigures, AreaDetail } from './ProjectAreas';
 
 const AREA_LABEL = { technical: 'Technical SEO', onpage: 'On-page SEO', gbp: 'Google Business Profile', content: 'Content', speed: 'Site speed', geo: 'AI search (GEO)', aeo: 'Answer engines (AEO)', local: 'Local SEO', backlinks: 'Backlinks', reviews: 'Reviews' };
 const label = (k) => AREA_LABEL[k] || String(k).replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -81,7 +83,8 @@ function TargetMarket({ b }) {
   );
 }
 
-const TABS = [['overview', 'Overview'], ['progress', 'Progress'], ['audit', 'Site audit'], ['setup', 'Google and setup']];
+const TABS = [['overview', 'Overview'], ['seo', 'SEO'], ['gmb', 'Google profile'], ['backlinks', 'Backlinks'], ['ai', 'AI search'], ['sxo', 'SXO'], ['traffic', 'Search & traffic'], ['progress', 'Progress'], ['audit', 'Site audit'], ['setup', 'Setup']];
+const AREA_TABS = ['seo', 'gmb', 'backlinks', 'ai', 'sxo', 'traffic'];
 
 /** One screen at a time instead of one long page. */
 function TabBar({ tab, setTab }) {
@@ -91,7 +94,8 @@ function TabBar({ tab, setTab }) {
 }
 
 function ProjectDashboard({ b, tab, setTab }) {
-  const ov = useApi(`/businesses/${b.id}/overview`);
+  const P = useProjectData(b);
+  const ov = P.ov;
   const d = ov.data;
   if (ov.error) return <Card><p className="text-13 text-red-600">{ov.error.message}</p></Card>;
   if (!d) return <div className="space-y-4"><SkStats labels={['Overall score', 'Calls · 30 days', 'Directions · 30 days', 'Website clicks · 30 days']} /><SkCard title="Loading this project…"><div className="h-24" /></SkCard></div>;
@@ -128,7 +132,8 @@ function ProjectDashboard({ b, tab, setTab }) {
 
       <TabBar tab={tab} setTab={setTab} />
 
-      {tab === 'overview' && <div className="space-y-6"><Attention b={b} /><ProgressSection b={b} view="overview" /></div>}
+      {tab === 'overview' && <div className="space-y-6"><ConnectionStrip P={P} /><KeyFigures P={P} /><AreaGrid P={P} onTab={setTab} /><Attention b={b} /><ProgressSection b={b} view="overview" /></div>}
+      {AREA_TABS.includes(tab) && <AreaDetail P={P} area={tab} />}
       {tab === 'progress' && <ProgressSection b={b} view="progress" />}
       {tab === 'audit' && <AuditSection b={b} />}
 
@@ -206,7 +211,7 @@ function ProjectDashboard({ b, tab, setTab }) {
 /** The project's own site audit, in the same layout as the Website Audit page (Overview, Issues, Crawled Pages, Statistics, Compare Crawls, Progress, JS Impact). */
 function AuditSection({ b }) {
   const navigate = useNavigate();
-  const probe = useApi(`/businesses/${b.id}/audit-overview`);
+  const probe = useAuditOverview(b);
   const [starting, setStarting] = React.useState(false);
   const [note, setNote] = React.useState('');
   if (!probe.data && !probe.error) return <div className="ai-glass-card rounded p-6 text-13 text-slate-500">Loading the site audit…</div>;
@@ -244,7 +249,7 @@ export default function ProjectDashboardPage() {
     choose(want).then(ok => { if (!ok) navigate('/projects', { replace: true }); });
   }, [want, have, choose, navigate]);
   return (
-    <SeoShell title="Project dashboard" subtitle="This project's site audit, Google activity, connections and what to do next" hideSwitcher>
+    <SeoShell title="Project dashboard" subtitle="Everything about this project: SEO, Google profile, backlinks, AI search, SXO, traffic and what to do next" hideSwitcher>
       {(b) => (b && b.id === want ? (
         <ProjectDashboard key={b.id} b={b} tab={tab} setTab={setTab} />
       ) : null)}

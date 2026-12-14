@@ -1,8 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Mail, Plug, RefreshCw, X, MapPin, Loader2, CheckCircle2, XCircle, AlertTriangle, Clock, ShieldAlert, ShieldCheck, Ban, UserX, ExternalLink,
-  Copy, Check, Store, Search, PencilLine, Plus, Star, Globe, ChevronDown, ChevronRight, Info
-} from 'lucide-react';
+import { Mail, Plug, RefreshCw, X, MapPin, XCircle, AlertTriangle, Clock, ShieldAlert, ShieldCheck, Ban, UserX, ExternalLink, Copy, Check, Store, Search, PencilLine, Plus, Star, Globe, Info } from 'lucide-react';
 import { Card, Button, ErrorNote, useAction, refreshBusinesses, useDoubleConfirm, SkList } from './SeoUi';
 import { api, useApi, fmtDateTime } from './seoApi';
 
@@ -190,9 +187,10 @@ export function GoogleSignIn({ onOpenBusiness, toast, initialAccount }) {
   const conn = active.find(c => c.id === current) || active[0];
   const s = setup.data;
   const [ask, confirmNode] = useDoubleConfirm();
-  const connect = () => {
+  // `other` opens Google's account chooser; otherwise the account of the email the person is logged in with is used: connected at once when it already is, or opened in Google without the chooser.
+  const connect = (other = false) => {
     if (!s?.configured) { setShowSetup(true); return; }
-    run('connect', async () => { const { url } = await api('/connections/google/start'); window.location.href = url; });
+    run('connect', async () => { const { url } = await api(`/connections/google/start${other ? '?account=other' : ''}`); window.location.href = url; });
   };
   const sync = (c) => run(`s${c.id}`, async () => { const r = await api(`/connections/${c.id}/sync`, { method: 'POST' }); toast(`Synced ${r.synced} business${r.synced === 1 ? '' : 'es'} from Google`); conns.reload(true); await refreshBusinesses(); });
   const disconnect = (c) => ask({ what: `the Google account ${c.email}`, effect: 'Its businesses stay here but stop syncing with Google, and the stored access is deleted. You can connect it again later.', onConfirm: () => run(`d${c.id}`, async () => { await api(`/connections/${c.id}`, { method: 'DELETE' }); conns.reload(true); }) });
@@ -206,7 +204,10 @@ export function GoogleSignIn({ onOpenBusiness, toast, initialAccount }) {
           <div className="text-13 font-semibold text-slate-900">{active.length ? 'Your Google accounts' : 'Connect a Google account'}</div>
           <div className="text-12 text-slate-500">{active.length ? 'Pick the account that manages the profile, then add its businesses. Each one is synced and audited.' : 'Sign in with the Google account that owns or manages the Business Profile. Its businesses are listed here to add.'}</div>
         </div>
-        <Button size="sm" icon={Plug} busy={busy === 'connect'} onClick={connect}>{active.length ? 'Sign in another account' : 'Sign in with Google'}</Button>
+        <div className="flex items-center gap-2">
+          {!active.length && <Button size="sm" icon={Plug} busy={busy === 'connect'} onClick={() => connect(false)} title="Uses the Google account with the same email you are logged in with">Continue with my login email</Button>}
+          <Button size="sm" variant={active.length ? undefined : 'ghost'} icon={Plug} busy={busy === 'connect'} onClick={() => connect(true)}>{active.length ? 'Sign in another account' : 'Use another Google account'}</Button>
+        </div>
       </div>
       {showSetup && !s.configured && (
         <div className="mt-3 rounded bg-slate-50 ring-1 ring-inset ring-slate-200 px-4 py-3">

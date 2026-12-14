@@ -2,7 +2,7 @@
  * The six areas of search visibility, each its own hub page: what it is, the steps to work through, the pages that do the work, and how it touches the others.
  * A page may appear in more than one area (the Page X-Ray serves SEO, AEO, GEO and SXO alike): it is one page, with one health reading.
  */
-export const AREA_ORDER = ['seo', 'sxo', 'aeo', 'geo', 'gmb'];
+export const AREA_ORDER = ['seo', 'sxo', 'ai', 'gmb'];
 
 export const AREAS = {
   seo: {
@@ -89,6 +89,21 @@ export const AREAS = {
   },
 };
 
+// AI Search is one area: answer engines (AEO) and generative engines (GEO) read the same pages and the same saved AI answers. It is built from the two descriptions above, with the shared steps merged.
+const dedupe = (list, key) => list.filter((x, i) => list.findIndex(y => key(y) === key(x)) === i);
+AREAS.ai = {
+  name: 'AI Search', long: 'AI Search: answer engines and generative engines', ring: '#8b5cf6', soft: 'bg-violet-50 text-violet-700 ring-violet-200',
+  purpose: 'Be the direct answer and the cited source: featured snippets, voice and AI assistants (ChatGPT, Gemini, Perplexity, Google AI Overviews) pick pages that state a clear answer and can be trusted, and name the businesses behind them.',
+  question: 'Is there a clear answer on the site for each question customers ask, and do AI engines name the business and cite its pages?',
+  practice: dedupe([...AREAS.aeo.practice, ...AREAS.geo.practice], x => x[0]),
+  steps: [
+    { title: 'AI readiness', why: 'Structure and files that AI crawlers and answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AI checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers'], ['/gmb-profile/aeo', 'AEO', 'Your answer-readiness score'], ['/gmb-profile/geo', 'GEO', 'Your generative-readiness score']] },
+    { title: 'Research', why: 'Find the questions people ask and see how AI talks about you.', pages: [['/geo-optimization', 'Visibility Overview', 'How often you are named'], ['/ai-questions', 'Prompt Research', 'Questions and prompts'], ['/serp-xray', 'SERP X-Ray', 'Answer boxes on Google']] },
+    { title: 'Write the answers', why: 'A direct answer, then the detail, with facts and sources.', pages: [['/seo-brief', 'SEO Brief', 'Questions a page must answer'], ['/ai-content-generation/blog', 'Content Creation', 'FAQ and answer content']] },
+    { title: 'Monitor', why: 'See whether the answers are used and the pages cited.', pages: [['/geo-optimization/prompts', 'Prompt Tracking', 'Mentions over time'], ['/geo-optimization/sources', 'Cited Sources', 'Which pages are cited'], ['/search-insights', 'Search & Visitor Insights', 'Snippet and query data']] },
+  ],
+};
+
 /** How two areas help each other, in one sentence each way. The key is the two names in order. */
 const LINKS = {
   'seo|sxo': 'Rankings bring the visit; the page experience decides whether it turns into a customer. A page that ranks but disappoints loses its position.',
@@ -98,12 +113,13 @@ const LINKS = {
   'sxo|aeo': 'A direct answer at the top of the page satisfies the visitor faster, which is exactly what SXO measures.',
   'sxo|geo': 'Clear structure and honest content serve the visitor and the AI crawler at once.',
   'sxo|gmb': 'The profile sends visitors to the website: it must match what the profile promised.',
+  'seo|ai': 'Pages that rank well and answer a question clearly win featured snippets and are the pages AI engines cite: strong SEO is the base of being cited.',
+  'sxo|ai': 'A direct answer at the top of the page satisfies the visitor faster and gives the AI crawler clear structure: both serve the same page.',
+  'ai|gmb': 'Generative engines draw local answers from the Business Profile, reviews and listings, and questions on the profile feed voice answers.',
   'aeo|geo': 'AEO writes the short answer; GEO makes sure AI engines can find, trust and cite it.',
   'aeo|gmb': 'Questions and answers on the profile, and voice search for "near me", are answered from the same facts.',
   'geo|gmb': 'Generative engines draw local answers from the Business Profile, reviews and listings.',
 };
-export const relation = (a, b) => LINKS[`${a}|${b}`] || LINKS[`${b}|${a}`] || '';
-
 /** The health of an area: how many of its pages (counted once) have a reading, and how many are healthy. */
 export function areaHealth(area, items) {
   const seen = new Set();
@@ -119,10 +135,5 @@ export function areaHealth(area, items) {
   return { rows, read: read.length, total: rows.length, good, warn, bad, score };
 }
 
-/** The pages that appear in more than one area, with the other areas that use them. */
-export function sharedAreas(to, except) {
-  return AREA_ORDER.filter(k => k !== except && AREAS[k].steps.some(st => st.pages.some(p => p[0] === to)));
-}
-
 /** Which growth-plan areas (services/growth_plan.py) belong to each search area, so each area shows only its own targets and tasks and never another's. */
-export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], gmb: ['gmb'] };
+export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb'] };

@@ -433,7 +433,7 @@ class CompetitorRegisterIn(BaseModel):
     business_type: str = Field(min_length=1, max_length=160)
     location: str = Field(min_length=1, max_length=200)
     own_firm_name: str = Field(default="", max_length=255)
-    top_n: int = Field(default=10, ge=1, le=20)
+    top_n: int = Field(default=10, ge=1, le=60)
     business_id: int | None = Field(default=None, description="When set, found competitors are saved against this business (deduped by website)")
     services: list[str] = Field(default_factory=list, max_length=3, description="Primary services: each is searched too, so competitors that sell one of them are found")
     country: str | None = Field(default=None, max_length=2, description="Country code to search in (default: the project's market)")
@@ -446,6 +446,7 @@ class CompetitorManualIn(BaseModel):
     business_id: int
     url: str = Field(min_length=3, max_length=500)
     name: str = Field(default="", max_length=255)
+    found: dict | None = Field(default=None, description="What the Google Maps search showed about it (address, phone, rating, reviews, place id, point, rank): kept when it is chosen")
 
 
 class CompetitorCompareIn(BaseModel):

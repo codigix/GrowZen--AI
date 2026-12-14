@@ -1,10 +1,19 @@
 """What is not a competitor: the business's own website, and social, video, directory and link-in-bio pages (a competitor's Instagram is not a site to audit or compare)."""
+import re
 from typing import Any
 from urllib.parse import urlparse
 
 from . import intel
 
 LINK_HOSTS = {"linktr.ee", "linkin.bio", "beacons.ai", "bio.link", "carrd.co", "wa.me", "whatsapp.com", "bit.ly", "g.page", "goo.gl", "maps.app.goo.gl"}
+
+
+def clean_name(name: str | None) -> str:
+    """The business's own name from a Google Maps title that carries its keywords: "Digimarketerz | Best Digital Marketing" and "Matrix Bricks India - Digital Marketing Agency" both become
+    the first part, and a broken separator character (a lost dash, shown as a replacement mark) ends the name too. A hyphen inside a word (Coca-Cola) is kept."""
+    n = str(name or "").strip()
+    parts = [p.strip(" ,.-") for p in re.split(r"\s*[|\u2022\u00b7\ufffd]\s*|\s+[-\u2013\u2014]\s+|\s*\ufffd\s*", n) if p.strip(" ,.-")]
+    return (parts[0] if parts and len(parts[0]) >= 2 else n)[:90]
 
 
 def host_of(url: str | None) -> str:
@@ -58,9 +67,6 @@ def saved_competitor_domains(db: Any, business: Any, monitored_only: bool = Fals
     from ..backlinks.models import BiTrackedTarget
     from ..models import Competitor
     found: list[str] = []
-    rows = list(db.scalars(select(Competitor).where(Competitor.business_id == business.id).order_by(Competitor.id)))
-    host_of_ = lambda raw: (lambda h: h[4:] if h.startswith("www.") else h)((urlsplit(raw if "//" in raw else f"//{raw}").hostname or "").lower())  # noqa: E731
-    not_chosen = {host_of_((c.website or "").strip()) for c in rows if c.selected is False}  # found by the research or Maps but left out: they feed nothing
     rows = list(db.scalars(select(Competitor).where(Competitor.business_id == business.id).order_by(Competitor.id)))
     host_of_ = lambda raw: (lambda h: h[4:] if h.startswith("www.") else h)((urlsplit(raw if "//" in raw else f"//{raw}").hostname or "").lower())  # noqa: E731
     not_chosen = {host_of_((c.website or "").strip()) for c in rows if c.selected is False}  # found by the research or Maps but left out: they feed nothing

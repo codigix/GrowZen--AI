@@ -42,6 +42,11 @@ def clean():
         db.commit()
 
 
+def _row_count(job_id):
+    with SessionLocal() as s:  # closed again: a session left open keeps a pooled connection checked out
+        return s.query(DurableJob).filter_by(id=job_id).count()
+
+
 def settle():
     for _ in range(100):
         if engine.pool.checkedout() == 0:
@@ -123,7 +128,7 @@ def test_an_abandoned_job_is_taken_over_by_exactly_one_of_eight_processes_at_onc
     assert wait_for(lambda: len(RAN) >= 1)
     time.sleep(0.5)
     assert [k for k, _ in RAN] == ["crashed"]  # and it ran once
-    assert wait_for(lambda: SessionLocal().query(DurableJob).filter_by(id=jid).count() == 0)  # finished: the row is gone
+    assert wait_for(lambda: _row_count(jid) == 0)  # finished: the row is gone
 
 
 def test_a_job_cut_off_too_many_times_is_given_up_once_and_not_run():
@@ -413,7 +418,7 @@ def test_finding_competitors_holds_no_connection_while_google_answers(client, mo
     settle()
     r = client.post("/api/v1/competitors", json={"business_type": "Dentist", "location": "Pune", "own_firm_name": "Phase5 Five", "top_n": 5, "business_id": bid})
     assert r.status_code == 200, r.text
-    assert held == [0] and r.json()["count"] == 1 and r.json()["registered"]
+    assert held == [0] and r.json()["count"] == 1 and r.json()["summary"]["saved"] is False
 
 
 def test_gbp_analysis_reads_the_own_listing_beside_the_competitors(monkeypatch):

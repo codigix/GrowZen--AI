@@ -1,10 +1,7 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import {
-  AlertTriangle, Ban, Bot, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, ExternalLink, Globe, History as HistoryIcon, Layers, ListChecks, Loader2, Lock, MapPinned,
-  MessageSquare, RefreshCw, ShieldCheck, Sparkles, Store, Sun, Target, TrendingDown, TrendingUp, Users, Wrench, X, XCircle, FileText, SkipForward
-} from 'lucide-react';
+import { AlertTriangle, Ban, Bot, CalendarDays, Check, ChevronDown, ChevronUp, ExternalLink, Globe, History as HistoryIcon, Layers, ListChecks, Loader2, Lock, MapPinned, MessageSquare, RefreshCw, ShieldCheck, Sparkles, Store, Sun, Target, TrendingDown, TrendingUp, Users, Wrench, X, FileText, SkipForward } from 'lucide-react';
 import { SeoShell, Button, Drawer, useSeoBusiness, Tabs } from './SeoUi';
 import { api } from './seoApi';
 import Tip from './Tip';
@@ -40,12 +37,6 @@ const AREAS = {
 };
 const areaOf = (k, fallback) => ({ ...(AREAS[k] || { label: fallback || String(k || 'Other'), icon: Layers, chip: 'bg-slate-100 text-slate-600' }), ...(fallback && !AREAS[k] ? { label: fallback } : {}) });
 const AREA_ORDER = ['gmb', 'local', 'local_seo', 'seo', 'aeo', 'geo', 'chatgpt'];
-const byArea = (items) => {
-  const m = new Map();
-  for (const it of arr(items)) { const k = it.area || 'other'; if (!m.has(k)) m.set(k, []); m.get(k).push(it); }
-  return [...m.entries()].sort((a, b) => { const ia = AREA_ORDER.indexOf(a[0]), ib = AREA_ORDER.indexOf(b[0]); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
-};
-
 const TARGET_STATUS = {
   met: ['Met', 'bg-emerald-50 text-emerald-700 ring-emerald-200'], on_track: ['On track', 'bg-indigo-50 text-indigo-700 ring-indigo-200'], at_risk: ['At risk', 'bg-amber-50 text-amber-700 ring-amber-200'],
   missed: ['Missed', 'bg-red-50 text-red-700 ring-red-200'], blocked: ['Blocked', 'bg-slate-100 text-slate-600 ring-slate-200'], open: ['Open', 'bg-slate-50 text-slate-600 ring-slate-200']
@@ -186,51 +177,6 @@ function AreaPill({ k }) {
   return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-12 font-medium whitespace-nowrap ${meta.chip}`}><Icon size={13} aria-hidden="true" />{meta.label}</span>;
 }
 
-/** One row per target: what it measures, where it started, where it is, the goal, the progress and whether it is on track. */
-function TargetsTable({ items }) {
-  const groups = byArea(items);
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-13 min-w-[920px]">
-          <thead className="bg-slate-50 border-b border-slate-200"><tr>
-            <th className={TH}>Target</th><th className={`${TH} text-right`}>Baseline</th><th className={`${TH} text-right`}>Now</th><th className={`${TH} text-right`}>Goal</th>
-            <th className={`${TH} w-44`}><Tip text="How far Now has moved from Baseline towards Goal.">Progress</Tip></th><th className={TH}>Status</th><th className={TH}>Why this target</th></tr></thead>
-          <tbody>
-            {groups.map(([k, rows]) => (
-              <React.Fragment key={k}>
-                <tr className="bg-slate-50/70 border-y border-slate-200"><td colSpan={7} className="px-3 py-2"><AreaPill k={k} /> <span className="ml-2 text-12 text-slate-500">{rows.length} target{rows.length === 1 ? '' : 's'}</span></td></tr>
-                {rows.map(t => {
-                  const [label, cls] = TARGET_STATUS[t.status] || TARGET_STATUS.open;
-                  const pr = t.status === 'met' ? 100 : targetProgress(t);
-                  const f = t.feasibility || {};
-                  const note = [f.cap != null ? `Capped at ${typeof f.cap === 'number' ? f.cap : String(f.cap)}` : null, f.note].filter(Boolean).join(' · ');
-                  return (
-                    <tr key={t.id} className="align-top border-b border-slate-100 hover:bg-slate-50/60">
-                      <td className="px-3 py-3 min-w-[220px]"><div className="font-semibold text-slate-900 leading-snug">{t.label}</div><div className="text-11.5 text-slate-400 mt-0.5">{fmtDay(t.window_start)} – {fmtDay(t.window_end)}</div></td>
-                      <td className="px-3 py-3  tabular-nums text-slate-600 whitespace-nowrap">{fmtVal(t.baseline, t.unit)}</td>
-                      <td className="px-3 py-3  tabular-nums font-bold text-slate-900 whitespace-nowrap">{fmtVal(t.current, t.unit)}</td>
-                      <td className="px-3 py-3  tabular-nums font-semibold text-indigo-700 whitespace-nowrap">{fmtVal(t.target, t.unit)}{t.direction === 'down' ? <span className="block text-11 font-normal text-slate-400">lower is better</span> : t.direction === 'keep' ? <span className="block text-11 font-normal text-slate-400">keep it</span> : null}</td>
-                      <td className="px-3 py-3">
-                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={pr} aria-valuemin={0} aria-valuemax={100} aria-label={`${t.label}: ${pr}% of the way to the target`}>
-                          <div className={`h-full rounded-full ${t.status === 'met' ? 'bg-emerald-500' : t.status === 'at_risk' ? 'bg-amber-400' : t.status === 'missed' ? 'bg-red-400' : t.status === 'blocked' ? 'bg-slate-300' : 'bg-indigo-500'}`} style={{ width: `${Math.max(pr, pr > 0 ? 4 : 0)}%` }} />
-                        </div>
-                        <div className="text-11.5 text-slate-500 mt-1 tabular-nums">{pr}% of the way</div>
-                      </td>
-                      <td className="px-3 py-3"><Tip text={TARGET_TIP[t.status] || TARGET_TIP.open}><span className={`inline-block text-11.5 font-semibold rounded-full px-2.5 py-1 leading-none ring-1 ring-inset whitespace-nowrap ${cls}`}>{label}</span></Tip></td>
-                      <td className="px-3 py-3 text-12.5 text-slate-600 leading-relaxed max-w-[360px]">{t.why || <span className="text-slate-400">—</span>}{note && <span className="block text-11.5 text-slate-500 mt-1">{note}</span>}</td>
-                    </tr>
-                  );
-                })}
-              </React.Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
 /** One task: its row (what, area, who does it, time, due, status, what the live check says, buttons) and, when opened, its steps and the note box. */
 function TaskRow({ a, bid, onChanged }) {
   const [busy, setBusy] = useState('');
@@ -306,42 +252,6 @@ function TaskRow({ a, bid, onChanged }) {
         </tr>
       )}
     </>
-  );
-}
-
-/** The period's tasks as one table, with filters by status and area, sorted so what needs you comes first. */
-const TASK_VAL = (a, k) => (k === 'title' ? a.title : k === 'area' ? areaOf(a.area || 'other').label : k === 'who' ? (MODES[a.mode] || MODES.manual)[0] : k === 'due' ? a.due_on : k === 'status' ? (TASK_STATUS[a.status] || TASK_STATUS.todo)[0] : undefined);
-
-function TasksTable({ list, bid, onChanged }) {
-  const [filter, setFilter] = useState('all');
-  const [area, setArea] = useState('all');
-  const order = { todo: 0, failed: 1, unverified: 2, done: 3, blocked: 4, verified: 5, skipped: 6 };
-  const pred = TASK_FILTERS.find(f => f[0] === filter)[2];
-  const areas = [...new Set(list.map(a => a.area || 'other'))];
-  const base = list.filter(a => pred(a) && (area === 'all' || (a.area || 'other') === area)).sort((x, y) => (order[x.status] ?? 9) - (order[y.status] ?? 9) || String(x.due_on || '').localeCompare(String(y.due_on || '')));
-  const { sorted, sort, onSort } = useSorted(base, TASK_VAL);
-  const pager = usePager(sorted, { size: 25, resetKey: `${filter}|${area}|${sort?.key}|${sort?.dir}` });
-  const rows = pager.rows;
-  const pill = (on) => `h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-slate-100">
-        {TASK_FILTERS.map(([id, label, f]) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id} className={pill(filter === id)}>{label} <span className="opacity-70">{list.filter(f).length}</span></button>)}
-        {areas.length > 1 && <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />}
-        {areas.length > 1 && [['all', 'All areas'], ...areas.map(k => [k, areaOf(k).label])].map(([k, label]) => <button key={k} type="button" onClick={() => setArea(k)} aria-pressed={area === k} className={pill(area === k)}>{label}</button>)}
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-13 min-w-[940px]">
-          <thead className="bg-slate-50 border-b border-slate-200"><tr>
-            <SortTh id="title" sort={sort} onSort={onSort} className={TH}>Task</SortTh><SortTh id="area" sort={sort} onSort={onSort} className={TH}>Area</SortTh><SortTh id="who" sort={sort} onSort={onSort} className={TH}><Tip text="A person, the AI with your approval, or the software by itself.">Who does it</Tip></SortTh><SortTh id="due" sort={sort} onSort={onSort} className={TH}>Due · time</SortTh><SortTh id="status" sort={sort} onSort={onSort} className={TH}>Status</SortTh><th className={TH}><Tip text="What the live data says about this task. A task counts only when it confirms the fix.">Live check</Tip></th><th className={`${TH} text-right`}>Actions</th></tr></thead>
-          <tbody>
-            {rows.map(a => <TaskRow key={a.id} a={a} bid={bid} onChanged={onChanged} />)}
-            {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-13 text-slate-500">Nothing matches this filter.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <Pager p={pager} label="tasks" />
-    </div>
   );
 }
 
@@ -582,35 +492,30 @@ function ProjectsTable({ rows, onPick }) {
   );
 }
 
-function AllProjects({ open, onClose, onPick }) {
+/** The Growth Plan home: every project's presence and today's work, on one page. Picking a project opens its own plan. */
+function AllProjectsPage() {
+  const navigate = useNavigate();
+  const [, setBusiness] = useSeoBusiness();
   const [state, setState] = useState({ loading: true, rows: [], error: '' });
   useEffect(() => {
-    if (!open) return undefined;
     let live = true;
-    setState({ loading: true, rows: [], error: '' });
     api('/growth/overview').then(rows => { if (live) setState({ loading: false, rows: arr(rows), error: '' }); }).catch(e => { if (live) setState({ loading: false, rows: [], error: e.message || 'Could not load the projects.' }); });
     return () => { live = false; };
-  }, [open]);
-  return (
-    <Drawer open={open} onClose={onClose} title="All projects" subtitle="Presence strength and today's work across your projects" width="max-w-3xl">
-      {state.loading ? <div className="space-y-3"><Skeleton h="h-14" /><Skeleton h="h-14" /><Skeleton h="h-14" /></div>
-        : state.error ? <p className="text-13 text-red-700 bg-red-50 rounded-lg px-3 py-2">{state.error}</p>
-          : state.rows.length === 0 ? <p className="text-13 text-slate-500">No projects have a growth plan yet.</p> : (
-            <ProjectsTable rows={state.rows} onPick={onPick} />
-          )}
-    </Drawer>
-  );
+  }, []);
+  const pick = (id) => { setBusiness(id); navigate(`/growth?project=${id}`); };
+  return state.loading ? <div className="space-y-3"><Skeleton h="h-14" /><Skeleton h="h-14" /><Skeleton h="h-14" /></div>
+    : state.error ? <p className="text-13 text-red-700 bg-red-50 rounded-lg px-3 py-2">{state.error}</p>
+      : state.rows.length === 0 ? <p className="text-13 text-slate-500">No projects have a growth plan yet.</p> : <ProjectsTable rows={state.rows} onPick={pick} />;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the page
 function Growth({ b }) {
-  const [, setBusiness] = useSeoBusiness();
+  const navigate = useNavigate();
   const [g, setG] = useState(null);
   const [error, setError] = useState(null); // {status, message}
   const [refreshing, setRefreshing] = useState(false);
   const [secs, setSecs] = useState(0);
   const [tab, setTab] = useState(() => { const h = (typeof window !== 'undefined' ? window.location.hash : '').replace('#', ''); return TABS.some(t => t[0] === h) ? h : 'today'; });
-  const [all, setAll] = useState(false);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -666,7 +571,7 @@ function Growth({ b }) {
     <div className="space-y-6 min-w-0">
       {error && <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-13 text-red-800 flex items-center gap-3" role="alert"><AlertTriangle size={16} className="shrink-0" /><span className="flex-1">{error.message}</span><Button size="sm" onClick={() => { setError(null); load(); }}>Retry</Button></div>}
       {refreshing && <div className="rounded-xl bg-indigo-50 border border-indigo-100 px-4 py-3 text-13 text-indigo-900 flex items-center gap-3" role="status"><Loader2 size={16} className="animate-spin shrink-0" /><span>Measuring your profile, website and live page checks. This takes up to a minute. <b className="tabular-nums">{secs}s</b></span></div>}
-      <Hero g={g} onRefresh={refresh} refreshing={refreshing} secs={secs} onAll={() => setAll(true)} />
+      <Hero g={g} onRefresh={refresh} refreshing={refreshing} secs={secs} onAll={() => navigate('/growth')} />
 
       <StartCard bid={b.id} onDone={load} />
 
@@ -683,15 +588,37 @@ function Growth({ b }) {
         {tab === 'reality' && <Reality g={g} />}
         {tab === 'history' && <HistoryView g={g} />}
       </div>
-      <AllProjects open={all} onClose={() => setAll(false)} onPick={(id) => { setAll(false); setBusiness(id); }} />
     </div>
   );
 }
 
+/** The plan of the project in the address (?project=). It follows the project switcher: choosing another project in the header opens that project's plan. */
+function ProjectPlan({ b, pid }) {
+  const [, setSp] = useSearchParams();
+  const seen = useRef(false);
+  const here = String(b.id) === pid;
+  useEffect(() => {
+    if (here) seen.current = true;
+    else if (seen.current) setSp({ project: String(b.id) }, { replace: true });
+  }, [here, b.id, setSp]);
+  return here ? <Growth key={b.id} b={b} /> : <Skeleton h="h-40" />;
+}
+
 export default function GrowthPlanPage() {
+  const [sp] = useSearchParams();
+  const [, setBusiness] = useSeoBusiness();
+  const pid = sp.get('project');
+  useEffect(() => { if (pid) setBusiness(Number(pid)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!pid) {
+    return (
+      <SeoShell portfolio needsBusiness={false} title="Growth Plan" subtitle="Presence strength and today's work across all your projects. Open a project to see its plan.">
+        <AllProjectsPage />
+      </SeoShell>
+    );
+  }
   return (
     <SeoShell step="fix" title="Growth Plan" subtitle="Daily, weekly and monthly targets that raise your online presence, with every task checked against real data.">
-      {(b) => <Growth key={b.id} b={b} />}
+      {(b) => <ProjectPlan b={b} pid={pid} />}
     </SeoShell>
   );
 }

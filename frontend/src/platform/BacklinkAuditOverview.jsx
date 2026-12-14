@@ -3,11 +3,12 @@ import { Segmented } from './SeoUi';
 import ToxicityGauge from './ToxicityGauge';
 import { Link } from 'react-router-dom';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
-import { ResponsiveContainer, ComposedChart, BarChart, Bar, LineChart, Line, AreaChart, Area, LabelList, ReferenceLine, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, PieChart, Pie, Cell } from 'recharts';
+import { ResponsiveContainer, ComposedChart, Bar, Line, AreaChart, Area, LabelList, ReferenceLine, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, PieChart, Pie, Cell } from 'recharts';
 import Tip from './Tip';
 import AuditDomains from './BacklinkAuditDomains';
 import Breakdowns from './BacklinkAuditBreakdowns';
 import { useApi } from './seoApi';
+import { useBacklinkOverview } from './projectData';
 
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const kfmt = (n) => (n == null ? '—' : n >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : Number(n).toLocaleString('en-US'));
@@ -43,7 +44,7 @@ function BandTip({ active, payload, label, totals, hint }) {
 function Bars({ rows, onClick }) {
   const max = Math.max(1, ...rows.map(r => r.n));
   return (
-    <ul className="space-y-4">
+    <ul className="space-y-4 bg-white">
       {rows.map(r => (
         <li key={r.label}>
           <div className="flex items-center justify-between gap-3 text-14 text-slate-800">
@@ -59,7 +60,7 @@ function Bars({ rows, onClick }) {
 // ------------------------------------------------------------------------------------------------------------------------ the page
 export default function AuditOverview({ b, rep, go }) {
   const d = rep.data, t = d.summary;
-  const ov = useApi(`/businesses/${b.id}/backlink-hub/overview?months=0`);
+  const ov = useBacklinkOverview(b);
   const hist = useApi(`/businesses/${b.id}/backlink-hub/authority-history`);
   const [view, setView] = useState('toxicity');
   const [range, setRange] = useState(12);
@@ -117,7 +118,7 @@ export default function AuditOverview({ b, rep, go }) {
   const whiteLinks = linksOf(x => x.group === 'whitelist');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 bg-white">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className={`${widget} overflow-hidden p-5`} style={{ background: `linear-gradient(135deg, ${riskColor}14, transparent 55%)`, boxShadow: `inset 4px 0 0 ${riskColor}` }}>
           <div className="text-16 font-semibold text-slate-900">Overall Toxicity Score <span className="font-normal text-slate-500">({day(new Date().toISOString())})</span><Hint text="High when more than 10% of your backlinks come from toxic sites, Medium from 3% to 10%, Low below 3%." /></div>
@@ -143,20 +144,20 @@ export default function AuditOverview({ b, rep, go }) {
           {waiting > 0 && <button type="button" onClick={() => go('audit', 'toxic')} className="mt-3 text-13 font-semibold hover:underline cursor-pointer" style={{ color: riskColor }}>{waiting} toxic {waiting === 1 ? 'site needs' : 'sites need'} a decision: review {waiting === 1 ? 'it' : 'them'}</button>}
         </div>
         <div className="[&>div]:h-full">
-<ToxicityGauge share={t.toxic_share} risk={t.risk} color={riskColor} toxic={t.toxic_links} total={totalLinks} domains={t.domains_toxic} />
+          <ToxicityGauge share={t.toxic_share} risk={t.risk} color={riskColor} toxic={t.toxic_links} total={totalLinks} domains={t.domains_toxic} />
         </div>
       </div>
-        <div className={`${widget} grid divide-slate-200 sm:grid-cols-3 sm:divide-x`}>
-          {[['Referring Domains', d.totals.domains, `${t.domains_follow_share ?? 0}% follow`, [['New', t.domains_new, () => go('audit', 'new')], ['Broken', t.domains_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.domains_lost, () => go('lost', { sub: 'lost' })]], 'Different websites that link to you. New: first found in the last 30 days.'],
-            ['Analyzed Backlinks', d.totals.links, `${t.links_follow_share ?? 0}% follow`, [['New', t.links_new, () => go('lost', { sub: 'new' })], ['Broken', t.links_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.links_lost, () => go('lost', { sub: 'lost' })]], 'Live links our crawler has found and checked. Broken: the page they point to does not load.']].map(([label, n, f, items, hint]) => (
-            <div key={label} className="p-5"><div className="text-14 text-slate-700">{label}<Hint text={hint} /></div><div className="mt-1 flex items-baseline gap-2"><span className="text-28 font-bold tabular-nums text-sky-600">{fmt(n)}</span><span className="text-12 text-slate-500">{f}</span></div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200" title={f}><div className="h-full bg-emerald-500" style={{ width: `${parseFloat(f) || 0}%` }} /></div>
-              <ul className="mt-3 space-y-2">{items.map(([l, v, fn]) => <li key={l} className="flex items-center justify-between text-14 text-slate-800"><span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: l === 'New' ? '#10b981' : l === 'Broken' ? '#f97316' : '#ef4444' }} />{l}</span>{v ? <button type="button" onClick={fn} className={link}>{fmt(v)}</button> : <span className="tabular-nums text-slate-400">0</span>}</li>)}</ul></div>))}
-          <div className="p-5"><div className="text-14 text-slate-700">Authority Score<Hint text="Our own 0 to 100 score for your site, from the sites that link to it and their strength." /></div>
-            <div className="mt-1 flex items-center gap-2"><svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="#e2e8f0" strokeWidth="4" /><circle cx="18" cy="18" r="15" fill="none" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(Number(auth?.score ?? lastHist?.score ?? 0) / 100) * 94.2} 94.2`} transform="rotate(-90 18 18)" /></svg><span className="text-28 font-bold tabular-nums text-sky-600">{auth?.score ?? lastHist?.score ?? '—'}</span>{auth?.previous != null && auth?.score != null && auth.score !== auth.previous && <span className={`text-12 font-semibold ${auth.score > auth.previous ? 'text-emerald-600' : 'text-red-600'}`}>{auth.score > auth.previous ? '▲' : '▼'} {Math.abs(auth.score - auth.previous)}</span>}</div>
-            <div className="mt-2 h-20">{hist.data?.points?.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={hist.data.points.length > 1 ? hist.data.points : [...hist.data.points, ...hist.data.points]} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}><YAxis hide domain={['dataMin - 3', 'dataMax + 3']} /><RTooltip formatter={(v) => [v, 'Authority Score']} labelFormatter={(_, p) => day(p?.[0]?.payload?.date)} /><Area type="monotone" dataKey="score" stroke="#38bdf8" fill="#e0f2fe" strokeWidth={2} dot={hist.data.points.length < 8} isAnimationActive={false} /></AreaChart></ResponsiveContainer> : <div className="mt-8 border-t border-slate-200" />}</div>
-            <Link to="/backlinks/authority" className="mt-1 inline-block text-12.5 font-semibold text-sky-600 hover:underline">View trend</Link></div>
-        </div>
+      <div className={`${widget} grid divide-slate-200 sm:grid-cols-3 sm:divide-x`}>
+        {[['Referring Domains', d.totals.domains, `${t.domains_follow_share ?? 0}% follow`, [['New', t.domains_new, () => go('audit', 'new')], ['Broken', t.domains_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.domains_lost, () => go('lost', { sub: 'lost' })]], 'Different websites that link to you. New: first found in the last 30 days.'],
+        ['Analyzed Backlinks', d.totals.links, `${t.links_follow_share ?? 0}% follow`, [['New', t.links_new, () => go('lost', { sub: 'new' })], ['Broken', t.links_broken, () => go('lost', { sub: 'broken' })], ['Lost', t.links_lost, () => go('lost', { sub: 'lost' })]], 'Live links our crawler has found and checked. Broken: the page they point to does not load.']].map(([label, n, f, items, hint]) => (
+          <div key={label} className="p-5"><div className="text-14 text-slate-700">{label}<Hint text={hint} /></div><div className="mt-1 flex items-baseline gap-2"><span className="text-28 font-bold tabular-nums text-sky-600">{fmt(n)}</span><span className="text-12 text-slate-500">{f}</span></div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200" title={f}><div className="h-full bg-emerald-500" style={{ width: `${parseFloat(f) || 0}%` }} /></div>
+            <ul className="mt-3 space-y-2">{items.map(([l, v, fn]) => <li key={l} className="flex items-center justify-between text-14 text-slate-800"><span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: l === 'New' ? '#10b981' : l === 'Broken' ? '#f97316' : '#ef4444' }} />{l}</span>{v ? <button type="button" onClick={fn} className={link}>{fmt(v)}</button> : <span className="tabular-nums text-slate-400">0</span>}</li>)}</ul></div>))}
+        <div className="p-5"><div className="text-14 text-slate-700">Authority Score<Hint text="Our own 0 to 100 score for your site, from the sites that link to it and their strength." /></div>
+          <div className="mt-1 flex items-center gap-2"><svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="#e2e8f0" strokeWidth="4" /><circle cx="18" cy="18" r="15" fill="none" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${(Number(auth?.score ?? lastHist?.score ?? 0) / 100) * 94.2} 94.2`} transform="rotate(-90 18 18)" /></svg><span className="text-28 font-bold tabular-nums text-sky-600">{auth?.score ?? lastHist?.score ?? '—'}</span>{auth?.previous != null && auth?.score != null && auth.score !== auth.previous && <span className={`text-12 font-semibold ${auth.score > auth.previous ? 'text-emerald-600' : 'text-red-600'}`}>{auth.score > auth.previous ? '▲' : '▼'} {Math.abs(auth.score - auth.previous)}</span>}</div>
+          <div className="mt-2 h-20">{hist.data?.points?.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={hist.data.points.length > 1 ? hist.data.points : [...hist.data.points, ...hist.data.points]} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}><YAxis hide domain={['dataMin - 3', 'dataMax + 3']} /><RTooltip formatter={(v) => [v, 'Authority Score']} labelFormatter={(_, p) => day(p?.[0]?.payload?.date)} /><Area type="monotone" dataKey="score" stroke="#38bdf8" fill="#e0f2fe" strokeWidth={2} dot={hist.data.points.length < 8} isAnimationActive={false} /></AreaChart></ResponsiveContainer> : <div className="mt-8 border-t border-slate-200" />}</div>
+          <Link to="/backlinks/authority" className="mt-1 inline-block text-12.5 font-semibold text-sky-600 hover:underline">View trend</Link></div>
+      </div>
 
       <div className={`${widget} p-5`}>
         <div className="flex flex-wrap items-center justify-between gap-3">

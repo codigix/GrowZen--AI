@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Sparkles, CheckCircle2, AlertTriangle, Copy, RefreshCw, Plus, Layout, Megaphone, ArrowRight, FileText, Globe, Users, ListChecks, Link2, Send, ShieldCheck, Download, ChevronDown } from 'lucide-react';
+import { ExternalLink, Sparkles, CheckCircle2, AlertTriangle, Copy, RefreshCw, Plus, Layout, Megaphone, ArrowRight, FileText, Users, ListChecks, Link2, Send, ShieldCheck, Download, ChevronDown } from 'lucide-react';
 import { Card, Button, Badge, Stat, ErrorNote, useAction, useToast, SkList, inputCls } from './SeoUi';
 import { api, useApi, usePoll } from './seoApi';
 import Tip from './Tip';
@@ -14,7 +14,6 @@ const today = () => new Date().toISOString().slice(0, 10);
 const stem = (s) => String(s || 'site').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '') || 'site';
 const siteOf = (b) => stem(b?.website || b?.name);
 const fileStem = (s, max = 50) => String(s || '').toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'untitled';
-const numOrBlank = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? '' : Number(v));
 const looksHtml = (s) => /<\/?(p|h[1-6]|ul|ol|li|div|br|img|a|table|blockquote|strong|em|section|article)\b/i.test(s);
 const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unescHtml = (s) => String(s).replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
@@ -122,97 +121,6 @@ function StatTile({ icon: Icon, label, value, tone = 'slate' }) {
       <span className={`h-10 w-10 shrink-0 rounded-xl inline-flex items-center justify-center ${STAT_TONE[tone]}`}><Icon size={17} /></span>
       <div className="min-w-0"><div className="text-20 font-semibold text-slate-900 leading-none">{n0(value)}</div><div className="text-12 text-slate-500 mt-1 truncate">{label}</div></div>
     </div>
-  );
-}
-
-/** Step 1 and 2: the keywords this project tracks, then topics written for the ones you pick. */
-export function KeywordTopicPlanner({ b, onPick }) {
-  const base = `/businesses/${b.id}/blog-flow`;
-  const kws = useApi(`${base}/keywords`);
-  const memKey = `growzen.blogplan.${b.id}`;
-  const mem = (() => { try { return JSON.parse(localStorage.getItem(memKey) || 'null') || {}; } catch { return {}; } })();
-  const fromUrl = new URLSearchParams(window.location.search).get('keyword'); // sent from Keyword Mapping: that keyword is already ticked
-  const [picked, setPicked] = useState(fromUrl ? [fromUrl.toLowerCase()] : Array.isArray(mem.picked) ? mem.picked : []);
-  const [res, setRes] = useState(mem.res || null);
-  useEffect(() => { try { localStorage.setItem(memKey, JSON.stringify({ picked, res })); } catch { /* not remembered */ } }, [picked, res, memKey]);
-  const [busy, error, run] = useAction();
-  const [own, setOwn] = useState('');
-  const [q, setQ] = useState('');
-  const list = kws.data?.keywords || [];
-  const shown = q.trim() ? list.filter(k => k.keyword.toLowerCase().includes(q.trim().toLowerCase())) : list;
-  const toggle = (k) => setPicked(p => (p.includes(k) ? p.filter(x => x !== k) : p.length >= 4 ? p : [...p, k]));
-  const ask = () => run('topics', async () => setRes(await api(`${base}/topics`, { method: 'POST', body: { keywords: picked } })));
-  return (
-    <Card title="Start a new blog" subtitle="Pick the keywords it is for and choose a topic, or type your own topic. The article is written from them."
-      action={<Link to="/keyword-management/tracked"><Button size="sm">My Keywords</Button></Link>}>
-      <div className="mb-5 rounded-xl bg-slate-50 ring-1 ring-inset ring-slate-200 p-3.5">
-        <label className="block text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1.5" htmlFor="own-topic">I already know what to write about</label>
-        <div className="flex flex-wrap gap-2">
-          <input id="own-topic" value={own} onChange={e => setOwn(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && own.trim().length > 2) onPick({ title: own.trim(), selected: [], related: [] }); }} placeholder="For example: how much does a root canal cost in Pune" className={`${inputCls} flex-1 min-w-[260px]`} />
-          <Button variant="primary" icon={ArrowRight} disabled={own.trim().length < 3} onClick={() => onPick({ title: own.trim(), selected: [], related: [] })}>Write this blog</Button>
-        </div>
-      </div>
-      <p className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-2">Or choose from your keywords: tick up to 4</p>
-      {!kws.data && !kws.error && <SkList rows={3} />}
-      {kws.error && <ErrorNote>{kws.error.message}</ErrorNote>}
-      {kws.data && !list.length && <p className="text-13 text-slate-500">No keywords are tracked yet. Add them on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, then come back; or write from your own topic below.</p>}
-      {list.length > 0 && (
-        <div className="rounded-xl ring-1 ring-inset ring-slate-200 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${list.length} keywords`} aria-label="Search keywords" className={`${inputCls} !w-64`} />
-            <span className="text-12 text-slate-500">{shown.length === list.length ? `${list.length} keywords` : `${shown.length} of ${list.length}`}</span>
-            {picked.length > 0 && <button type="button" onClick={() => setPicked([])} className="ml-auto text-12 font-semibold text-indigo-600 hover:underline cursor-pointer">Clear {picked.length} selected</button>}
-          </div>
-          <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100" role="listbox" aria-multiselectable="true" aria-label="Keywords">
-            <div className="grid grid-cols-[28px_minmax(0,1fr)_90px_70px_70px] gap-3 px-3 py-1.5 text-11.5 uppercase tracking-wide text-slate-400 sticky top-0 bg-white">
-              <span /><span>Keyword</span><span className="text-right">Searches/mo</span><span className="text-right">Difficulty</span><span className="text-right">Rank</span>
-            </div>
-            {shown.map(k => {
-              const on = picked.includes(k.keyword);
-              const full = !on && picked.length >= 4;
-              return (
-                <button key={k.keyword} type="button" role="option" aria-selected={on} disabled={full} onClick={() => toggle(k.keyword)}
-                  className={`w-full grid grid-cols-[28px_minmax(0,1fr)_90px_70px_70px] items-center gap-3 px-3 py-2 text-left text-13 cursor-pointer ${on ? 'bg-indigo-50' : 'hover:bg-slate-50'} ${full ? 'opacity-40 cursor-not-allowed' : ''}`}>
-                  <span className={`h-[18px] w-[18px] rounded border inline-flex items-center justify-center text-white text-11 ${on ? 'bg-indigo-600 border-indigo-600' : 'border-slate-300 bg-white'}`}>{on ? '✓' : ''}</span>
-                  <span className="min-w-0"><span className="font-semibold text-slate-900 break-words">{k.keyword}</span>
-                    {k.for_blog && <span className="ml-2 text-11 rounded-full px-1.5 py-0.5 bg-emerald-50 text-emerald-700">meant for blogs</span>}
-                    {k.used > 0 && <span className="ml-2 text-11 rounded-full px-1.5 py-0.5 bg-amber-50 text-amber-700">used in {k.used} article{k.used > 1 ? 's' : ''}</span>}</span>
-                  <span className=" tabular-nums text-slate-700">{k.volume != null ? n0(k.volume) : <span className="text-slate-300">—</span>}</span>
-                  <span className=" tabular-nums text-slate-700">{k.difficulty != null ? k.difficulty : <span className="text-slate-300">—</span>}</span>
-                  <span className=" tabular-nums text-slate-700">{k.rank != null ? `#${k.rank}` : <span className="text-slate-300">—</span>}</span>
-                </button>
-              );
-            })}
-            {!shown.length && <p className="px-3 py-6 text-center text-13 text-slate-500">No keyword matches “{q}”.</p>}
-          </div>
-        </div>
-      )}
-      {list.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button variant="primary" icon={Sparkles} busy={busy === 'topics'} disabled={!picked.length} onClick={ask}>Suggest topics for {picked.length || 'the'} selected keyword{picked.length === 1 ? '' : 's'}</Button>
-          <span className="text-12 text-slate-500">{picked.length ? `${picked.length} of 4 selected` : 'Select at least one keyword.'}</span>
-        </div>
-      )}
-      <ErrorNote>{error}</ErrorNote>
-      {res && (
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <p className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-2">Pick a topic {res.method === 'ai' ? '(written by AI for your business)' : '(standard patterns: add an AI key for topics written for your business)'}</p>
-          {res.topics.length === 0 ? <p className="text-13 text-slate-500">Nothing new to suggest: every idea already has an article.</p> : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {res.topics.map((t, i) => (
-                <div key={i} className="rounded-lg ring-1 ring-inset ring-slate-200 p-3 grid gap-1.5 text-13">
-                  <div className="font-semibold text-slate-900">{t.title}</div>
-                  <div className="flex flex-wrap gap-1.5"><Badge tone="blue">{t.keyword}</Badge><Badge tone="gray">{t.intent}</Badge></div>
-                  <p className="text-slate-600">{t.angle}</p>
-                  <p className="text-slate-500"><span className="font-semibold">Why:</span> {t.why}</p>
-                  <div className="pt-1"><Button size="sm" variant="primary" onClick={() => onPick({ title: t.title, selected: [...new Set([t.keyword, ...picked])], related: [] })}>Write this blog</Button></div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
   );
 }
 

@@ -1,13 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  Search, Star, ArrowUp, ArrowDown, Plus, RefreshCw, KeyRound, ScanSearch, Swords, Sparkles, Link2, MapPin, Gauge, Layers, FileText, ExternalLink,
-  AlertTriangle, CheckCircle2, ChevronRight, Minus, TrendingUp, Trophy, Globe, HelpCircle, Lightbulb, Bot, Download, Loader2, X
-} from 'lucide-react';
-import { SeoShell, Card, Badge, Button, Modal, ErrorNote, ScoreRing, scoreLevel, useAction, useToast, useModulePath, Sk, SkStats, SkTable, SkCard, Tabs } from './SeoUi';
+import { Search, Star, ArrowUp, ArrowDown, Plus, RefreshCw, KeyRound, Sparkles, ExternalLink, AlertTriangle, ChevronRight, Lightbulb, Download, Loader2 } from 'lucide-react';
+import { SeoShell, Card, Button, Modal, ErrorNote, useAction, useToast, Tabs } from './SeoUi';
 import PlacePicker from './PlacePicker';
-import { api, useApi, fmt, fmtDateTime } from './seoApi';
-import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
+import { api, useApi, fmt } from './seoApi';
+import DataTable, { Pager, useSorted, SortTh } from './DataTable';
 import Select from '../components/Select';
 import Flag from './CountryFlag';
 
@@ -69,244 +66,12 @@ const Empty = ({ icon: Icon = Lightbulb, title, children, action }) => (
     <div className="text-15 font-semibold text-slate-900">{title}</div><p className="text-13 text-slate-500 mt-1">{children}</p>{action && <div className="mt-4">{action}</div>}</div></Card>
 );
 
-/** The latest competitor research of the project (Google Places and Search Console), shared by Keyword Gap and Compare Domains. */
-function useResearch(b, given = null) {
-  const d = useApi(given ? null : `/businesses/${b.id}/competitor-research`); // inside Competitor Research the result is handed over: no second request
-  if (given) return { loading: false, error: null, result: given, running: false };
-  const run = d.data?.run;
-  const done = run?.status === 'done' ? run : d.data?.last_done;
-  return { loading: !d.data && !d.error, error: d.error, result: done?.result || null, running: run && run.status !== 'done' && run.status !== 'failed' };
-}
-
-const NeedResearch = ({ path, what }) => (
-  <Empty icon={Swords} title="Run the competitor research first" action={<Link to={path('competitor-finder')} className="h-9 px-4 rounded inline-flex items-center text-13 font-semibold bg-indigo-500 text-white hover:bg-indigo-600">Open Competitor Research</Link>}>
-    {what} comes from the competitor research: it reads who ranks on Google for your keywords and what their sites do.
-  </Empty>
-);
-
-/* ── Organic Rankings ──────────────────────────────────────────────────── */
-
-const TRACK_VAL = (k, key) => (key === 'kw' ? k.keyword : key === 'rank' ? k.rank : key === 'vol' ? k.volume : key === 'intent' ? k.intent : key === 'page' ? k.target_url : key === 'checked' ? k.rank_checked_at : undefined);
-
-export function TrackedPositions({ b }) {
-  const kw = useApi(`/businesses/${b.id}/keywords`);
-  const [busy, error, run] = useAction();
-  const [toast, toastNode] = useToast();
-  const [filter, setFilter] = useState('all');
-  const [q, setQ] = useState('');
-  const [urls, setUrls] = useState({});
-  const rows = (kw.data?.keywords || []).filter(k => k.tracked);
-  const shown = rows.filter(k => (filter === 'all' || (filter === 'top3' ? k.rank && k.rank <= 3 : filter === 'top10' ? k.rank && k.rank <= 10 : filter === 'ranking' ? k.rank : !k.rank)) && (!q || k.keyword.includes(q.toLowerCase())))
-    .sort((a, c) => (a.rank || 999) - (c.rank || 999));
-  const { sorted, sort, onSort } = useSorted(shown, TRACK_VAL);
-  const pager = usePager(sorted, { size: 25, resetKey: `${filter}|${q}|${sort?.key}|${sort?.dir}` });
-  const ranked = rows.filter(k => k.rank);
-  const improved = ranked.filter(k => k.prev_rank && k.rank < k.prev_rank).length;
-  const dropped = ranked.filter(k => k.prev_rank && k.rank > k.prev_rank).length;
-  const check = () => run('check', async () => {
-    const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} });
-    setUrls(Object.fromEntries(r.results.filter(x => x.url).map(x => [x.keyword, x.url])));
-    kw.reload(true);
-    toast(r.message || `Read ${r.checked} keyword${r.checked === 1 ? '' : 's'} from Google Search Console`);
-  });
-  const chip = (id, label, n) => <button key={id} type="button" onClick={() => setFilter(id)} className={`h-8 px-3 rounded text-12 font-semibold cursor-pointer ${filter === id ? 'bg-indigo-500 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}`}>{label} <span className="opacity-70">{n}</span></button>;
-  if (!kw.data) return kw.error ? <ErrorNote>{kw.error.message}</ErrorNote> : <div className="space-y-4"><SkStats cols="grid-cols-2 xl:grid-cols-4" labels={["Tracked keywords", "Top 3", "Improved", "Dropped"]} /><SkCard title="Tracked keywords" pad={false}><SkTable headers={["Keyword", "Volume", "Position", "Change", "Page"]} rows={8} bare /></SkCard></div>;
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <Tile icon={KeyRound} label="Tracked keywords" value={rows.length} sub={`${ranked.length} in Google's top 20`} />
-        <Tile icon={Trophy} tone="emerald" label="Top 3" value={ranked.filter(k => k.rank <= 3).length} sub={`${ranked.filter(k => k.rank <= 10).length} in the top 10`} />
-        <Tile icon={TrendingUp} tone="sky" label="Improved" value={improved} sub="vs the check before" />
-        <Tile icon={ArrowDown} tone="red" label="Dropped" value={dropped} sub="vs the check before" />
-      </div>
-      <Card pad={false}>
-        <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
-          {chip('all', 'All', rows.length)}{chip('top3', 'Top 3', ranked.filter(k => k.rank <= 3).length)}{chip('top10', 'Top 10', ranked.filter(k => k.rank <= 10).length)}{chip('ranking', 'Ranking', ranked.length)}{chip('none', 'Not ranking', rows.length - ranked.length)}
-          <label className="relative ml-auto"><Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search keywords" className="h-8 pl-8 pr-3 text-13 rounded border border-slate-200 bg-white focus:border-indigo-400 outline-none" /></label>
-          <ExportBtn disabled={!sorted.length} onClick={() => downloadCsv(`tracked-keyword-positions-${b.name}`, ['Keyword', 'Position', 'Previous position', 'Searches per month', 'Intent', 'Ranking page', 'Checked'], sorted.map(k => [k.keyword, k.rank ?? '', k.prev_rank ?? '', k.volume ?? '', k.intent || '', urls[k.keyword] || k.target_url || '', k.rank_checked_at || '']))} />
-          <Button size="sm" variant="primary" icon={RefreshCw} busy={busy === 'check'} disabled={!rows.length} onClick={check}>Check positions now</Button>
-        </div>
-        {error && <div className="px-5 pt-3"><ErrorNote>{error}</ErrorNote></div>}
-        {!rows.length ? <p className="px-6 py-12 text-center text-13 text-slate-500">No tracked keywords yet. Add some in <Link to="/keyword-management" className="text-indigo-600 font-semibold hover:underline">Keyword Magic Tool</Link>.</p> : (
-          <Table pager={pager} head={<><Th id="kw" sort={sort} onSort={onSort}>Keyword</Th><Th id="rank" sort={sort} onSort={onSort} c="text-right">Position</Th><Th id="vol" sort={sort} onSort={onSort} first="desc" c="text-right">Volume</Th><Th id="intent" sort={sort} onSort={onSort}>Intent</Th><Th id="page" sort={sort} onSort={onSort}>Ranking page</Th><Th id="checked" sort={sort} onSort={onSort} first="desc">Checked</Th></>}>
-            {pager.rows.map(k => (
-              <tr key={k.id} className="hover:bg-slate-50">
-                <td className="px-4 py-2.5 font-semibold text-slate-900">{k.keyword}</td>
-                <td className="px-4 py-2.5 text-right whitespace-nowrap"><Pos value={k.rank} /> <Delta now={k.rank} before={k.prev_rank} /></td>
-                <td className="px-4 py-2.5  tabular-nums text-slate-600">{k.volume != null ? fmt(k.volume) : '—'}</td>
-                <td className="px-4 py-2.5"><Badge tone="gray">{k.intent || '—'}</Badge></td>
-                <td className="px-4 py-2.5 max-w-[260px] truncate">{(urls[k.keyword] || k.target_url) ? <a href={urls[k.keyword] || k.target_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline" title={urls[k.keyword] || k.target_url}>{(urls[k.keyword] || k.target_url).replace(/^https?:\/\/[^/]+/, '') || '/'}</a> : <span className="text-slate-400">—</span>}</td>
-                <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">{k.rank_checked_at || 'Never'}</td>
-              </tr>
-            ))}
-            {!shown.length && <tr><td colSpan={6} className="px-5 py-10 text-center text-slate-500">No keyword matches.</td></tr>}
-          </Table>
-        )}
-      </Card>
-      <p className="text-11.5 text-slate-400">Positions are Google Search Console's average position over the last 28 days. A keyword with no impressions shows as not ranking yet. Search volume comes from the Google Ads Keyword Planner.</p>
-      {toastNode}
-    </div>
-  );
-}
-
-/* ── Keyword Gap ───────────────────────────────────────────────────────── */
-
-const UNT_VAL = (k) => k;
-
-function UntappedTable({ list, busy, track, name }) {
-  const [q, setQ] = useState('');
-  const needle = q.trim().toLowerCase();
-  const kept = useMemo(() => (needle ? list.filter(k => k.toLowerCase().includes(needle)) : list), [list, needle]);
-  const { sorted, sort, onSort } = useSorted(kept, UNT_VAL);
-  const pager = usePager(sorted, { size: 25, resetKey: `${needle}|${sort?.key}|${sort?.dir}` });
-  return (
-    <Table pager={pager} bar={list.length > 0 ? <SearchBar q={q} setQ={setQ} placeholder="Search keywords" search={list.length > 10} onExport={() => downloadCsv(name, ['Keyword competitors’ pages target'], sorted.map(k => [k]))} /> : null} head={<><Th id="kw" sort={sort} onSort={onSort}>Keyword competitors’ pages target</Th><Th c="text-right"> </Th></>}>
-      {pager.rows.map(kwd => <tr key={kwd} className="hover:bg-slate-50"><td className="px-4 py-2.5 font-semibold text-slate-900">{kwd}</td><td className="px-4 py-2.5 text-right"><Button size="sm" icon={Plus} busy={busy === `t${kwd}`} onClick={() => track(kwd)}>Track</Button></td></tr>)}
-      {!pager.rows.length && <tr><td colSpan={2} className="px-5 py-10 text-center text-slate-500">{list.length ? 'No keyword matches.' : 'Nothing untapped.'}</td></tr>}
-    </Table>
-  );
-}
-
-const GAP_VAL = (x, k) => (k === 'kw' ? x.keyword : k === 'you' ? x.you : k === 'best' ? x.best : k.startsWith('c:') ? x.them[Number(k.slice(2))] : undefined);
-
-function GapTable({ list, comps, busy, track, name }) {
-  const [q, setQ] = useState('');
-  const needle = q.trim().toLowerCase();
-  const kept = useMemo(() => (needle ? list.filter(x => x.keyword.toLowerCase().includes(needle)) : list), [list, needle]);
-  const { sorted, sort, onSort } = useSorted(kept, GAP_VAL);
-  const pager = usePager(sorted, { size: 25, resetKey: `${needle}|${sort?.key}|${sort?.dir}` });
-  return (
-    <Table pager={pager} bar={list.length > 0 ? <SearchBar q={q} setQ={setQ} placeholder="Search keywords" search={list.length > 10} onExport={() => downloadCsv(name, ['Keyword', 'Your position', ...comps.map(c => `${c.domain} position`), 'Best competitor position'], sorted.map(x => [x.keyword, x.you ?? '', ...x.them.map(p => p ?? ''), x.best ?? '']))} /> : null} head={<><Th id="kw" sort={sort} onSort={onSort}>Keyword</Th><Th id="you" sort={sort} onSort={onSort} c="text-center">You</Th>{comps.map((c, i) => <Th key={c.domain} id={`c:${i}`} sort={sort} onSort={onSort} c="text-center" cls="normal-case max-w-[130px] truncate">{c.domain}</Th>)}<Th id="best" sort={sort} onSort={onSort} c="text-right">Best competitor</Th><Th c="text-right"> </Th></>}>
-      {pager.rows.map(x => (
-        <tr key={x.keyword} className="hover:bg-slate-50">
-          <td className="px-4 py-2.5 font-semibold text-slate-900">{x.keyword}</td>
-          <td className="px-4 py-2.5 text-center"><Pos value={x.you} /></td>
-          {x.them.map((p, i) => <td key={i} className="px-4 py-2.5 text-center"><Pos value={p} /></td>)}
-          <td className="px-4 py-2.5  tabular-nums text-slate-600">{x.best ? `#${x.best}` : '—'}</td>
-          <td className="px-4 py-2.5 text-right"><Button size="sm" icon={Plus} busy={busy === `t${x.keyword}`} onClick={() => track(x.keyword)}>Track</Button></td>
-        </tr>
-      ))}
-      {!pager.rows.length && <tr><td colSpan={comps.length + 4} className="px-5 py-10 text-center text-slate-500">{list.length ? 'No keyword matches.' : 'Nothing in this group.'}</td></tr>}
-    </Table>
-  );
-}
-
-export function KeywordGap({ b, result = null }) {
-  const path = useModulePath();
-  const r = useResearch(b, result);
-  const [tab, setTab] = useState('missing');
-  const [busy, error, run] = useAction();
-  const [toast, toastNode] = useToast();
-  const model = useMemo(() => {
-    if (!r.result) return null;
-    const comps = (r.result.local_competitors || []).filter(d => d.name).slice(0, 4).map(d => ({ ...d, domain: d.domain || d.name })); // the businesses Google Maps shows for these searches
-    const rows = r.result.keywords.map(k => {
-      const you = (r.result.you.local || {})[k] || null; // the business's place in Google Maps for this search
-      const them = comps.map(c => (c.positions || {})[k] || null);
-      const best = Math.min(...them.filter(Boolean), Infinity);
-      const state = !Number.isFinite(best) ? (you ? 'unique' : 'none') : !you ? 'missing' : you > best ? 'weak' : you < best ? 'strong' : 'shared';
-      return { keyword: k, you, them, best: Number.isFinite(best) ? best : null, state };
-    });
-    return { comps, rows, untapped: r.result.ideas.competitor_keywords.filter(k => !r.result.keywords.includes(k)) };
-  }, [r.result]);
-  if (r.loading) return <div className="space-y-4"><div className="flex gap-2">{[0, 1, 2].map(i => <Sk key={i} w="w-32" h="h-9" />)}</div><SkCard title="Keyword gap" subtitle="Keywords competitors' pages target that you don't" pad={false}><SkTable headers={["Keyword", "You", "Competitor", "Best competitor"]} rows={8} bare /></SkCard></div>;
-  if (!model) return <NeedResearch path={path} what="The keyword gap" />;
-  const count = (s) => model.rows.filter(x => x.state === s).length;
-  const tabs = [['missing', 'Missing', count('missing'), 'Competitors rank, you don’t'], ['weak', 'Weak', count('weak'), 'You rank below a competitor'], ['strong', 'Strong', count('strong'), 'You rank above every competitor'], ['shared', 'Shared', count('shared'), 'Same position'], ['untapped', 'Untapped', model.untapped.length, 'Keywords competitors’ pages target that you don’t track']];
-  const list = model.rows.filter(x => x.state === tab);
-  const track = (kwd) => run(`t${kwd}`, async () => { await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: [{ keyword: kwd }] }); toast(`“${kwd}” added to tracking`); });
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {tabs.map(([id, label, n, hint]) => <button key={id} type="button" title={hint} onClick={() => setTab(id)} className={`h-9 px-4 rounded text-13 font-semibold cursor-pointer inline-flex items-center gap-2 ${tab === id ? 'bg-indigo-500 text-white' : 'bg-white text-slate-600 shadow-card hover:bg-slate-50'}`}>{label}<span className={`px-1.5 rounded text-11.5 ${tab === id ? 'bg-white/20' : 'bg-slate-100'}`}>{n}</span></button>)}
-        <span className="ml-auto text-12 text-slate-400 self-center">Researched {fmtDateTime(r.result.analysed_at)}</span>
-      </div>
-      {error && <ErrorNote>{error}</ErrorNote>}
-      <Card pad={false}>
-        {tab === 'untapped' ? (
-          <UntappedTable list={model.untapped} busy={busy} track={track} name={`keyword-gap-untapped-${b.name}`} />
-        ) : (
-          <GapTable key={tab} list={list} comps={model.comps} busy={busy} track={track} name={`keyword-gap-${tab}-${b.name}`} />
-        )}
-      </Card>
-      <p className="text-11.5 text-slate-400">Positions are the places in Google Maps for each researched search (Google Places API). Google gives no data on other websites' organic rankings. Search volume is in Find Keywords.</p>
-      {toastNode}
-    </div>
-  );
-}
-
-/* ── Compare Domains ───────────────────────────────────────────────────── */
-
-export function CompareDomains({ b, result = null }) {
-  const path = useModulePath();
-  const r = useResearch(b, result);
-  if (r.loading) return <SkCard title="Side by side" subtitle="The best figure in each row is highlighted" pad={false}><SkTable headers={["Measure", "You", "Competitor 1", "Competitor 2", "Competitor 3"]} rows={6} bare /></SkCard>;
-  if (!r.result) return <NeedResearch path={path} what="The comparison" />;
-  const x = r.result;
-  const comps = x.profiles.slice(0, 4);
-  const you = { domain: x.business.domain || 'You', mine: true, visibility: x.summary.visibility, ranked: x.summary.keywords_ranked, top3: x.summary.keywords_top3, local: { best: Math.min(...Object.values(x.you.local), Infinity), rating: x.business.rating, reviews: x.business.reviews }, site: x.you.site, sources: x.you.link_sources, back: x.you.backlinks };
-  const cols = [you, ...comps.map(p => ({ domain: p.domain, visibility: p.visibility, ranked: Object.keys(p.positions).length, top3: Object.values(p.positions).filter(v => v <= 3).length, local: p.local, site: p.site, sources: p.link_sources, back: p.backlinks }))];
-  const rows = [
-    ['Google visibility', c => c.visibility, v => `${v}%`, 'high'], ['Keywords on page 1', c => c.ranked, v => `${v}/${x.keywords.length}`, 'high'], ['Keywords in the top 3', c => c.top3, v => v, 'high'],
-    ['Best Maps position', c => (c.local?.best && Number.isFinite(c.local.best) ? c.local.best : null), v => `#${v}`, 'low'], ['Google rating', c => c.local?.rating ?? null, v => `${Number(v).toFixed(1)}★`, 'high'], ['Reviews', c => c.local?.reviews ?? null, v => fmt(v), 'high'],
-    ['Words per page', c => (c.site?.scanned ? c.site.avg_words : null), v => fmt(v), 'high'], ['Service pages', c => (c.site?.scanned ? (c.site.services || []).length : null), v => v, 'high'], ['Area pages', c => (c.site?.scanned ? (c.site.location_pages || []).length : null), v => v, 'high'],
-    ['Has a blog', c => (c.site?.scanned ? (c.site.blog ? 1 : 0) : null), v => (v ? 'Yes' : 'No'), 'high'], ['Schema types', c => (c.site?.scanned ? (c.site.schema || []).length : null), v => v, 'high'], ['Listed on (sites)', c => (c.sources ? c.sources.length : null), v => v, 'high'],
-    ['Backlinks', c => c.back?.backlinks ?? null, v => fmt(v), 'high'], ['Referring domains', c => c.back?.referring_domains ?? null, v => fmt(v), 'high']
-  ].filter(([, get]) => cols.some(c => get(c) != null));
-  const top = Math.max(1, ...cols.map(c => c.visibility));
-  return (
-    <div className="space-y-4">
-      <Card title="Google visibility" subtitle="Expected share of clicks from your researched keywords" action={<span className="text-12 text-slate-400">Researched {fmtDateTime(x.analysed_at)}</span>}>
-        <ul className="space-y-2">{cols.map(c => <li key={c.domain} className="grid grid-cols-[minmax(0,180px)_1fr_48px] items-center gap-3"><span className={`text-13 truncate ${c.mine ? 'font-bold text-emerald-700' : 'text-slate-700'}`}>{c.domain}{c.mine ? ' (you)' : ''}</span><span className="h-2.5 rounded-full bg-slate-100 overflow-hidden"><span className={`block h-full rounded-full ${c.mine ? 'bg-emerald-500' : 'bg-indigo-500'}`} style={{ width: `${Math.max(c.visibility > 0 ? 2 : 0, (c.visibility / top) * 100)}%` }} /></span><span className="text-right text-12.5 font-semibold tabular-nums">{c.visibility}%</span></li>)}</ul>
-      </Card>
-      <Card pad={false} title="Side by side" subtitle="The best figure in each row is highlighted" action={<ExportBtn onClick={() => downloadCsv(`compare-domains-${b.name}`, ['Metric', ...cols.map(c => `${c.domain}${c.mine ? ' (you)' : ''}`)], rows.map(([label, get]) => [label, ...cols.map(c => { const v = get(c); return v == null ? '' : label === 'Has a blog' ? (v ? 'Yes' : 'No') : v; })]))} />}>
-        <div className="overflow-x-auto"><table className="w-full text-13 min-w-[640px]">
-          <thead className="bg-slate-50 text-11.5  tracking-wide text-slate-500"><tr><Th>Metric</Th>{cols.map(c => <Th key={c.domain} c="text-right" cls={`normal-case ${c.mine ? 'text-emerald-700' : ''}`}>{c.domain}{c.mine ? ' (you)' : ''}</Th>)}</tr></thead>
-          <tbody className="divide-y divide-slate-100">{rows.map(([label, get, fmtv, better]) => {
-            const vals = cols.map(get);
-            const nums = vals.filter(v => v != null);
-            const best = nums.length ? (better === 'low' ? Math.min(...nums) : Math.max(...nums)) : null;
-            return <tr key={label} className="hover:bg-slate-50"><td className="px-4 py-2.5 text-slate-600">{label}</td>{vals.map((v, i) => <td key={i} className={`px-4 py-2.5  tabular-nums ${v != null && v === best ? 'font-bold text-emerald-700 bg-emerald-50/60' : 'text-slate-900'}`}>{v == null ? <Minus size={12} className="inline text-slate-300" /> : fmtv(v)}</td>)}</tr>;
-          })}</tbody></table></div>
-      </Card>
-      <p className="text-11.5 text-slate-400">From the latest competitor research. A dash means that figure wasn't available for the site (for example, full backlink totals: Google has no API for them).</p>
-    </div>
-  );
-}
-
-/* ── Keyword Overview ──────────────────────────────────────────────────── */
-
-const COMP_TONE = { LOW: 'text-emerald-700 bg-emerald-50', MEDIUM: 'text-amber-700 bg-amber-50', HIGH: 'text-red-700 bg-red-50' };
 const money = (v) => (v == null ? '—' : Number(v).toFixed(2));
 const pct = (v) => (v == null ? null : `${v > 0 ? '+' : ''}${Number(v).toFixed(0)}%`);
-
-const IDEA_VAL = (i, k) => (k === 'kw' ? i.keyword : k === 'vol' ? i.volume : k === 'comp' ? ({ LOW: 1, MEDIUM: 2, HIGH: 3 })[i.competition] : k === 'cpc' ? i.cpc : undefined);
-
-function IdeasTable({ ideas, go, busy, track, isTracked, name }) {
-  const [q, setQ] = useState('');
-  const needle = q.trim().toLowerCase();
-  const kept = useMemo(() => (needle ? ideas.filter(i => i.keyword.toLowerCase().includes(needle)) : ideas), [ideas, needle]);
-  const { sorted, sort, onSort } = useSorted(kept, IDEA_VAL);
-  const pager = usePager(sorted, { size: 25, resetKey: `${needle}|${sort?.key}|${sort?.dir}` });
-  return (
-    <Table pager={pager} bar={ideas.length > 0 ? <SearchBar q={q} setQ={setQ} placeholder="Search ideas" search={ideas.length > 10} onExport={() => downloadCsv(name, ['Keyword', 'Searches per month', 'Competition', 'Top-of-page bid', 'Tracked'], sorted.map(i => [i.keyword, i.volume ?? '', i.competition && i.competition !== 'UNSPECIFIED' ? i.competition.toLowerCase() : '', i.cpc ?? '', isTracked(i.keyword) ? 'Yes' : 'No']))} /> : null} head={<><Th id="kw" sort={sort} onSort={onSort}>Keyword</Th><Th id="vol" sort={sort} onSort={onSort} first="desc" c="text-right">Searches / month</Th><Th id="comp" sort={sort} onSort={onSort}>Competition</Th><Th id="cpc" sort={sort} onSort={onSort} first="desc" c="text-right">Top-of-page bid</Th><Th c="text-right"> </Th></>}>
-      {pager.rows.map(i => (
-        <tr key={i.keyword} className="hover:bg-slate-50">
-          <td className="px-4 py-2.5"><button type="button" onClick={() => go(i.keyword)} className="font-semibold text-slate-900 hover:text-indigo-600 text-left cursor-pointer" title="Analyze this keyword">{i.keyword}</button></td>
-          <td className="px-4 py-2.5  tabular-nums">{i.volume != null ? fmt(i.volume) : '—'}</td>
-          <td className="px-4 py-2.5">{i.competition && i.competition !== 'UNSPECIFIED' ? <span className={`rounded-full px-2 py-0.5 text-12 font-semibold ${COMP_TONE[i.competition] || 'bg-slate-100 text-slate-600'}`}>{i.competition.toLowerCase()}</span> : <span className="text-slate-400">—</span>}</td>
-          <td className="px-4 py-2.5  tabular-nums">{money(i.cpc)}</td>
-          <td className="px-4 py-2.5 text-right">{isTracked(i.keyword) ? <Badge tone="green">Tracked</Badge> : <Button size="sm" icon={Plus} busy={busy === `t${i.keyword}`} onClick={() => track(i.keyword)}>Track</Button>}</td>
-        </tr>
-      ))}
-    </Table>
-  );
-}
 
 const kfmt = (n) => (n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : Number(n).toLocaleString('en-US'));
 const INR = (v) => (v == null ? '—' : `₹${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
 const INTENTS = ['informational', 'navigational', 'commercial', 'transactional', 'local'];
-const intentChips = (intent) => INTENTS.map(k => ({ k: k[0].toUpperCase() + k.slice(1), on: k === String(intent || '').toLowerCase() }));
 const difficultyText = (v) => (v == null ? '' : v < 15 ? 'Very easy to rank for. Good on-page SEO and a little content should be enough.' : v < 30 ? 'A fairly easy keyword. Strong content and a few quality links can rank.' : v < 50 ? 'Moderately competitive. Expect solid content and steady link building.' : v < 70 ? 'A competitive keyword. It takes strong content and consistent link building.' : 'The hardest keyword to compete for. It will take a lot of on-page SEO, link building and content promotion.');
 const difficultyWord = (v) => (v == null ? 'No data' : v < 15 ? 'Very easy' : v < 30 ? 'Easy' : v < 50 ? 'Medium' : v < 70 ? 'Challenging' : 'Very hard');
 const diffColor = (v) => (v == null ? '#94a3b8' : v < 15 ? '#059669' : v < 30 ? '#65a30d' : v < 50 ? '#d97706' : v < 70 ? '#ea580c' : '#dc2626'); // very easy, easy, medium, challenging, very hard
@@ -793,8 +558,6 @@ const page = (title, subtitle, Component) => function Page() {
 };
 
 export { DomainOverviewPage } from './DomainOverview';
-export const KeywordGapPage = page('Keyword Gap', "Searches where the Google Maps competitors show and you do not, and where you are weaker or stronger", KeywordGap);
-export const CompareDomainsPage = page('Compare Domains', "You and your top competitors side by side", CompareDomains);
 export const KeywordOverviewPage = page('Keyword Overview', "One keyword from the Google Keyword Planner: searches per month, trend, competition, cost per click and related ideas", KeywordOverview);
 
 export { KeywordOverview as KeywordOverviewBody };

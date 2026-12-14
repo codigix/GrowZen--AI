@@ -28,7 +28,8 @@ from .urls import is_noise_page, is_referral_only, normalize_url
 
 METRIC_TTL = timedelta(days=14)
 MAX_LINKS = 5000
-SITEWIDE_PAGES = 5  # a site linking from this many of its pages gives a domain-wide link
+SITEWIDE_PAGES = 5  # kept for the figure shown beside the tiles
+BOILERPLATE_PLACEMENTS = {"footer", "sidebar", "header", "nav", "navigation", "menu"}  # where a link sits on every page of its site
 STATUS_LABEL = {"NEW": "New", "LIVE": "Live", "RESTORED": "Restored", "CHANGED": "Live (changed)", "BROKEN_TARGET": "Live (target page broken)", "REDIRECTED_SOURCE": "Live (source redirects)",
                 "LOST_PENDING": "Maybe lost", "LOST_CONFIRMED": "Lost", "SOURCE_UNAVAILABLE": "Source unreachable", "UNKNOWN": "Unknown"}
 HOW = {  # what to do, by the kind of site a competitor's link comes from
@@ -349,13 +350,10 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     dup_hidden = len(all_out) - len(out)
     referral = [x for x in out if x["referral_only"]]  # directories, bookmarking sites and submission forms: referring domains, not backlinks
     out = [x for x in out if not x["referral_only"]]
-    # Link scope: a site that links to you from SITEWIDE_PAGES or more of its pages is giving a domain-wide link (usually in a header, footer or sidebar); fewer pages is a page-level link
-    pages_of: dict[str, set[str]] = {}
+    # Link scope: a domain-wide link is one the crawler found in a part of the page that repeats on every page of that site (footer, sidebar, header, menu).
+    # Many links from one site are NOT domain-wide by themselves: a blog platform (Medium, Telegra.ph, a Blogspot blog) holds one link per post, each its own page-level link.
     for x in out:
-        if x["is_live"]:
-            pages_of.setdefault(x["source_domain"], set()).add(x["source_url"])
-    for x in out:
-        x["scope"] = "domain" if len(pages_of.get(x["source_domain"], ())) >= SITEWIDE_PAGES else "page"
+        x["scope"] = "domain" if (x.get("placement") or "").lower() in BOILERPLATE_PLACEMENTS else "page"
     _mark_expired(db, [x for x in out if not x["is_live"]])  # links that ran out on sites that delete posts: Expired, not Lost
     facets = {"status": Counter("live" if x["is_live"] else "expired" if x.get("expired") else "lost" for x in out), "follow": Counter(x["follow"] for x in out if x["is_live"]), "category": Counter(x["category"]["key"] for x in out if x["is_live"]),
               "useful": Counter(x["useful"] for x in out if x["is_live"])}

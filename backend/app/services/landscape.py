@@ -8,7 +8,7 @@ Nothing here is invented: a figure is derived from what a check recorded. Two ch
 Positions are Google Search Console's average position, so "not ranking" means "no impressions on Google in the days read".
 """
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from statistics import mean, pstdev
 
 from ..models import KeywordRankLog
@@ -419,45 +419,3 @@ def organic_research(obs: list[Obs], meta: dict[str, dict], me: str, start: date
         "features": {"dates": [d.isoformat() for d in days], "trend": trend, "names": names, "linking": [{"feature": n, "keywords": yours[n]} for n in names],
                      "not_linking": [{"feature": n, "keywords": present[n] - yours[n]} for n in names], "changes": f_changes},
     }
-
-
-# Sample data (RANK_LANDSCAPE_MOCK, development only): generated checks run through the same code as real ones.
-def mock_obs(me: str, days: int, today: date) -> tuple[list[Obs], dict[str, dict]]:
-    from ..config import get_settings
-    from ..errors import DataUnavailable
-    cfg = get_settings()
-    if cfg.environment.lower() == "production" or not cfg.allow_sample_data:  # generated ranks are never shown as real: not in production, not without the explicit switch
-        raise DataUnavailable("Sample rank data is switched off. Rank checks read Google Search Console and the Google Places API.")
-    import random
-    rnd = random.Random(me)
-    topics = {
-        "trade compliance": ["trade compliance challenges", "trade compliance software", "ai trade compliance", "trade compliance training", "trade compliance checklist"],
-        "hs code classification": ["hs code classification software", "automated hts code classification", "hs code lookup tool", "what is hs code"],
-        "tariff": ["tariff management tool", "tariff software", "tariff classification software", "tariff impact calculator"],
-        "landed cost": ["landed cost calculation software", "landed cost calculator", "landed cost formula"],
-        "customs": ["customs management system", "customs software solution", "customs broker software"],
-    }
-    meta = {k: {"volume": rnd.choice([30, 70, 110, 260, 480, 1000, 2400]), "tag": t} for t, ks in topics.items() for k in ks}
-    rivals = [f"sample-rival-{n}.com" for n in ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")]
-    features = ["Featured snippet", "People also ask", "Videos", "Images", "Related searches", "Local pack", "Knowledge panel", "Top stories"]
-    out: list[Obs] = []
-    for k in meta:
-        base = rnd.uniform(5, 24)
-        slope = rnd.uniform(0.0, 0.22)
-        prone = rnd.random() < 0.3  # two of the site's pages compete for this keyword
-        kf = rnd.sample(features, rnd.randint(1, 4))
-        pages = [f"https://{me}/blog/{k.replace(' ', '-')}", f"https://{me}/products/{k.split()[0]}-software"]
-        field_ = rnd.sample(rivals, 6)  # who usually appears for this keyword
-        for i in range(days + 1):
-            d = today - timedelta(days=days - i)
-            raw = base - slope * i + rnd.uniform(-2.0, 2.0)
-            rank = None if raw > 10.4 else max(1, round(raw))
-            order = [r for r in rnd.sample(field_, 5) if rnd.random() < 0.9]
-            serp, pos = [], 1
-            for r in order:
-                if rank == pos:
-                    pos += 1
-                serp.append({"d": r, "p": pos})
-                pos += 1
-            out.append(Obs(k, d, rank, pages[0] if rank else None, (pages if prone else pages[:1]) if rank else [], serp, kf, rnd.sample(kf, 1) if rank and rank <= 3 and rnd.random() < 0.4 else []))
-    return out, meta

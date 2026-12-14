@@ -33,7 +33,8 @@ class Spy:
         self.query_threads: list[int] = []
 
     def attach(self):
-        self._listener = lambda conn, cur, stmt, *a: self.statement_threads.add(threading.get_ident())
+        # provider_cache keeps its saved answers through a session of its own (opened and closed inside each call), so a worker may use it: only the request's session must stay on its thread
+        self._listener = lambda conn, cur, stmt, *a: None if "provider_cache" in stmt else self.statement_threads.add(threading.get_ident())
         event.listen(engine, "before_cursor_execute", self._listener)
 
     def detach(self):
@@ -51,6 +52,10 @@ class FakeSearchConsole:
 
 @pytest.fixture()
 def spy(monkeypatch):
+    from sqlalchemy import text
+    with SessionLocal() as clean:  # an answer kept by an earlier test would mean the faked Search Console is never asked
+        clean.execute(text("delete from provider_cache where kind like 'bl_gsc%'"))
+        clean.commit()
     s = Spy()
 
     def search_console(db, b, host):

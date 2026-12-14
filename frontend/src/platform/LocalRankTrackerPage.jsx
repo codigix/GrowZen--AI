@@ -351,7 +351,7 @@ function Page({ b }) {
   return (
     <div className="pos-theme space-y-6 min-w-0" style={{ contain: 'inline-size' }}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link to="/tracking-overview" className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline"><ArrowLeft size={14} />All projects</Link>
+        <Link to="/projects" className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline"><ArrowLeft size={14} />All projects</Link>
         <span className="text-slate-300" aria-hidden="true">/</span>
         <span className="text-14 font-semibold text-slate-900">{b.name}</span>
         {b.website && <span className="text-13 text-slate-500 truncate max-w-[280px]">{String(b.website).replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>}

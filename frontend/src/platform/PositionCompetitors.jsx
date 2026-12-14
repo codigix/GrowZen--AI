@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ResponsiveContainer, ScatterChart, Scatter, BarChart, Bar, Cell, ReferenceLine, XAxis, YAxis, ZAxis, CartesianGrid, Tooltip } from 'recharts';
 import { ExternalLink, Plus, Check, Settings2, Info } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Card, Badge, Button, useAction, useModulePath } from './SeoUi';
+import { Card, Badge, useAction, useModulePath } from './SeoUi';
 import { api } from './seoApi';
 import { AXIS, PALETTE, Chg, Empty, Filter } from './PositionUi';
 import Select from '../components/Select';

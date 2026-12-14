@@ -6,6 +6,7 @@ import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tool
 import { Card, Badge, ErrorNote, SkList, Segmented } from './SeoUi';
 import { useApi, fmt } from './seoApi';
 import { downloadCsv, usePager, Pager } from './DataTable';
+import { useBacklinkOverview } from './projectData';
 
 const AXIS = { fontSize: 11, fill: '#64748b' };
 const COUNTRY_CC = { India: 'IN', 'United Kingdom': 'GB', 'United States': 'US', Germany: 'DE', France: 'FR', Australia: 'AU', Canada: 'CA', 'United Arab Emirates': 'AE', Singapore: 'SG', Italy: 'IT', Spain: 'ES', Netherlands: 'NL', Brazil: 'BR', Russia: 'RU', Japan: 'JP', China: 'CN', Pakistan: 'PK', Bangladesh: 'BD', Indonesia: 'ID', Turkey: 'TR', Mexico: 'MX', 'South Africa': 'ZA', Nigeria: 'NG', Kenya: 'KE', Malaysia: 'MY', Philippines: 'PH', Poland: 'PL', Sweden: 'SE', Switzerland: 'CH' };
@@ -25,7 +26,7 @@ function Head({ b, title, subtitle, children }) {
 }
 
 function useOv(b) {
-  const r = useApi(`/businesses/${b.id}/backlink-hub/overview?months=0`);
+  const r = useBacklinkOverview(b);
   return r;
 }
 const Gate = ({ r, children }) => (r.error ? <Card><ErrorNote>{r.error.message}</ErrorNote></Card> : !r.data ? <SkList rows={5} /> : r.data.state === 'no_target' ? <Card><p className="py-8 text-center text-13 text-slate-500">Add the project's website first, so there is a site to read the links of.</p></Card> : children);

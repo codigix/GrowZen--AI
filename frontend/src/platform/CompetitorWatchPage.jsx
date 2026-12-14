@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Loader2, FilePlus2, Pencil, FileX2, ExternalLink, ArrowRight, Star, Plus, FileText, Columns3, Link2, UserMinus, Download } from 'lucide-react';
+import { Play, Loader2, FilePlus2, Pencil, FileX2, ExternalLink, Star, FileText, Columns3, Link2, UserMinus, Download } from 'lucide-react';
 import { SeoShell, Card, Badge, Button, ErrorNote, useAction, useToast, SkList, SkCard } from './SeoUi';
 import { api, useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
 import { Act, Head } from './TableBits';

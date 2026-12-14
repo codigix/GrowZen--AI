@@ -1,16 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataTable, { downloadCsv } from './DataTable';
 import { Link } from 'react-router-dom';
-import {
-  Sparkles, Check, ChevronRight, Globe, ShieldCheck, AlertTriangle, RefreshCw,
-  FileText, MapPin, Instagram, Facebook, Linkedin, Copy, Plus, CalendarDays,
-  Flame, TrendingUp, TrendingDown, Search, Clock, ArrowUpRight, CheckCircle2, Lock, Sliders,
-  Send, ExternalLink, Link2, Share2, Layers, Award, Tag, BarChart3, Code, Eye, Download, Megaphone
-} from 'lucide-react';
-import {
-  SeoShell, Card, Tabs, Badge, StatusPill, Button, Field, inputCls, areaCls,
-  useToast, useAction, useUrlTab, useDoubleConfirm, ErrorNote
-} from './SeoUi';
+import { Sparkles, Check, ChevronRight, Globe, ShieldCheck, AlertTriangle, RefreshCw, FileText, Plus, CalendarDays, TrendingUp, TrendingDown, Search, Clock, ArrowUpRight, CheckCircle2, Send, ExternalLink, Layers, Code, Eye, Download, Megaphone } from 'lucide-react';
+import { SeoShell, Card, Tabs, Badge, Button, Field, inputCls, areaCls, useToast, useAction, useUrlTab, useDoubleConfirm, ErrorNote } from './SeoUi';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from 'recharts';
 import { api, fmt, useApi, usePoll } from './seoApi';
 import SitePublishPanel, { postStatusOf, canDeletePost, useDeleteWebsitePost } from './SitePublishPanel';
@@ -23,7 +15,7 @@ import HtmlSitePanel from './HtmlSitePanel';
 import RegenerateContent, { SeoField, AiFieldButton } from './RegenerateContent';
 import { PUB_STATUS, PublishingCalendar, ScheduleModal, cancelSchedule, retrySchedule, scheduleText } from './ArticleScheduling';
 import PostedBlogs from './PostedBlogs';
-import { KeywordTopicPlanner, LayoutCheckCard, ResumeCard, ArticleDownloads } from './BlogFlow';
+import { LayoutCheckCard, ResumeCard, ArticleDownloads } from './BlogFlow';
 import PromoteBlogs from './PromoteBlogs';
 import { slugify, highlightHtml, splitKeywords, crumb, MARK_STYLE, paragraphCoverage, brandOf } from './keywordHighlight';
 import Select from '../components/Select';

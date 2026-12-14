@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Country } from './CountryFlag';
 import { Link, useNavigate } from 'react-router-dom';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowDown, ArrowRight, ArrowUp, Check, CheckCircle2, XCircle, ChevronDown, ExternalLink, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, CheckCircle2, XCircle, ExternalLink, Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { Button, ErrorNote, useAction, useToast, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import PlacePicker from './PlacePicker';
@@ -212,7 +212,7 @@ export default function KeywordPosition({ b, keyword }) {
         <>
           {tab === 'Overview' && (
             <>
-              <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+              <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
                 {st ? (
                   <>
                     <div className={`px-5 py-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b ${TONE[st.status] || TONE.unchecked}`}>

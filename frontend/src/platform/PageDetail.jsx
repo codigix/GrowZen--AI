@@ -26,7 +26,7 @@ function Verdict({ tone, title, text, children }) {
 
 /** A labelled list of facts, one per line, like the tables in Search Console. */
 const Facts = ({ title, rows }) => (
-  <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+  <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
     <div className="px-4 py-2 bg-slate-50 text-12 font-semibold uppercase tracking-wide text-slate-500">{title}</div>
     <dl className="divide-y divide-slate-100">
       {rows.filter(r => r[2] !== false).map(([k, v, , hint]) => (
@@ -83,7 +83,7 @@ function GoogleView({ d }) {
         ['Page you declared as canonical', <A key="u" href={g.user_canonical} />], ['Canonical Google chose', g.google_canonical ? <span key="g"><A href={g.google_canonical} />{sameCanon && <Badge tone="green"> same</Badge>}</span> : 'Not shown'],
       ]} />
       {(g.sitemaps.length > 0 || g.referring.length > 0) && <Facts title="Discovery" rows={[['Sitemaps', g.sitemaps.length ? g.sitemaps.map(s => <div key={s}><A href={s} /></div>) : '—'], ['Referring pages', g.referring.length ? g.referring.map(s => <div key={s}><A href={s} /></div>) : '—']]} />}
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+      <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
         <div className="px-4 py-2 bg-slate-50 text-12 font-semibold uppercase tracking-wide text-slate-500">Enhancements &amp; experience</div>
         <div className="px-4 py-3 text-13 space-y-3">
           {g.mobile && g.mobile.verdict && g.mobile.verdict !== 'VERDICT_UNSPECIFIED' && <div><b>Mobile usability:</b> {nice(g.mobile.verdict)}{g.mobile.issues.map((i, k) => <div key={k} className="text-amber-800 text-12.5">• {i.message || nice(i.type)}</div>)}</div>}
@@ -111,15 +111,15 @@ function LiveView({ d, onRetest, busy }) {
         {(l.check?.reasons || []).map((r, i) => <p key={i} className={`text-12.5 mt-1.5 ${r.level === 'blocked' ? 'text-rose-800' : 'text-amber-900'}`}>• {r.text}</p>)}
         <div className="mt-3"><Button size="sm" icon={busy ? Loader2 : RefreshCw} disabled={busy} onClick={onRetest}>Test again</Button></div>
       </Verdict>
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+      <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
         <div className="px-4 pt-2 flex items-center gap-2 border-b border-slate-100"><span className="text-12 font-semibold uppercase tracking-wide text-slate-500 mr-2">Tested page</span>
           <Tabs value={tab} onChange={setTab} tabs={[{ id: 'info', label: 'More info' }, { id: 'html', label: 'HTML' }]} /></div>
         {tab === 'info' ? (
           <dl className="divide-y divide-slate-100">
             {[['HTTP status', l.status], ['Final address', <A key="f" href={l.final_url} />], ['Redirects', l.redirects.length ? l.redirects.map(r => <div key={r}>{r}</div>) : 'None'], ['Load time', `${l.ms} ms`], ['Size', `${(l.bytes / 1024).toFixed(1)} KB`],
-              ['Content type', l.content_type], ['X-Robots-Tag header', l.x_robots || 'None'], ['Robots meta tag', l.robots_meta || 'None'], ['Canonical tag', <A key="c" href={l.canonical} />], ['Language', l.lang],
-              ['Title', l.title], ['Meta description', l.description], ['Main heading (H1)', l.h1.length ? l.h1.join(' | ') : 'None found'], ['Structured data', l.schema_types.length ? l.schema_types.join(', ') : 'None found'],
-              ['Open Graph', Object.keys(l.og).length ? Object.entries(l.og).map(([k, x]) => <div key={k}><span className="text-slate-500">{k}:</span> {x}</div>) : 'None'], ['Words readable without JavaScript', l.check?.words ?? '—']].map(([k, val]) => (
+            ['Content type', l.content_type], ['X-Robots-Tag header', l.x_robots || 'None'], ['Robots meta tag', l.robots_meta || 'None'], ['Canonical tag', <A key="c" href={l.canonical} />], ['Language', l.lang],
+            ['Title', l.title], ['Meta description', l.description], ['Main heading (H1)', l.h1.length ? l.h1.join(' | ') : 'None found'], ['Structured data', l.schema_types.length ? l.schema_types.join(', ') : 'None found'],
+            ['Open Graph', Object.keys(l.og).length ? Object.entries(l.og).map(([k, x]) => <div key={k}><span className="text-slate-500">{k}:</span> {x}</div>) : 'None'], ['Words readable without JavaScript', l.check?.words ?? '—']].map(([k, val]) => (
               <div key={k} className="px-4 py-2 grid grid-cols-[190px_1fr] gap-3 text-13"><dt className="text-slate-500">{k}</dt><dd className="text-slate-900 break-words min-w-0">{val ?? '—'}</dd></div>))}
           </dl>
         ) : (

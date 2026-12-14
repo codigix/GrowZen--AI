@@ -66,6 +66,10 @@ def test_the_whole_workflow(client, monkeypatch):
     assert r.status_code == 200 and {x["name"] for x in r.json()["competitors"]} == {"A Rentals", "B Rentals", "No Site"}
     assert client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "not a domain"}).status_code == 400
     assert client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "https://asha.example"}).status_code == 400  # your own site
+    assert client.get("/api/v1/competitors", params={"business_id": bid}).json() == []  # finding saved nothing
+    for x in r.json()["competitors"]:  # the owner chooses these two
+        if x.get("website"):
+            client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": x["website"], "name": x["name"], "found": {"rating": x.get("rating") or 4}})
     again = client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "https://A.example/about"})  # the same domain as a found one
     saved = client.get("/api/v1/competitors", params={"business_id": bid}).json()
     assert sorted(c["domain"] for c in saved if c["domain"]) == ["a.example", "b.example"] and again.json()["domain"] == "a.example"
@@ -137,7 +141,6 @@ def test_missing_keys_and_a_provider_that_is_down_are_reported_not_hidden(client
 def test_a_large_keyword_set_stays_fast_and_is_capped(client, monkeypatch):
     bid = _project(client)
     monkeypatch.setattr(service, "find_competitors", lambda *a, **k: _found())
-    client.post("/api/v1/competitors", json={"business_type": "clothing rental", "location": "Pune", "business_id": bid})
     monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws: {})
     from app.db import SessionLocal
     from app.competitors import hygiene

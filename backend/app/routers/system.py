@@ -37,12 +37,12 @@ def status(_: User = Depends(current_user)):
         "places_key": bool(s.google_places_api_key or s.google_api_key),
         "search_console": True,  # read per project through its linked Google account (see Integrations)
         "google_ads": s.google_ads_enabled,
-        # Where rank grids come from: the Google Places API, or sample data.
-        "rank_source": "google_places" if (s.google_places_api_key or s.google_api_key) else ("sample" if s.allow_sample_data else "unavailable"),
+        # Where rank grids come from: the Google Places API.
+        "rank_source": "google_places" if (s.google_places_api_key or s.google_api_key) else "unavailable",
         "intake_imap": s.imap_enabled,
         "intake_webhook": bool(s.intake_webhook_token),
         "smtp": bool(s.smtp_host and s.smtp_from),
-        "geo_engines": [n for n, k in [("ChatGPT", s.openai_api_key), ("Gemini", s.gemini_api_key), ("Perplexity", s.perplexity_api_key), ("Claude", s.anthropic_api_key), ("DeepSeek", s.deepseek_api_key)] if k],
+        "geo_engines": [n for n, k in [("Gemini", s.gemini_api_key), ("Groq", s.groq_api_key), ("NVIDIA", s.nvidia_api_key), ("Claude", s.anthropic_api_key)] if k],
         "scheduler": s.scheduler_enabled,
         "google_trends": s.google_trends_enabled,
     }

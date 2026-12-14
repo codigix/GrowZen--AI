@@ -2,7 +2,7 @@ import { useCrumb } from './crumbs';
 import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Play, Copy, Check, ExternalLink, Link2, ShieldCheck, Trash2, Clock3, Pencil, Download } from 'lucide-react';
-import { SeoShell, Card, Tabs, Stat, StatusPill, Badge, Button, SourceTag, ErrorNote, SERIES, useToast, useAction, useUrlTab, useDoubleConfirm, inputCls, SkTable, SkList } from './SeoUi';
+import { SeoShell, Card, Tabs, StatusPill, Button, SourceTag, ErrorNote, useToast, useAction, useUrlTab, useDoubleConfirm, inputCls, SkTable } from './SeoUi';
 import { api, useApi, usePoll, fmtDateTime } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import { Segments } from './StatBits';

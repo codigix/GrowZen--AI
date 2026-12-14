@@ -165,7 +165,7 @@ export default function LoginPage({ onSignedIn }) {
           <div className="flex items-center gap-6 pt-2 text-xs text-slate-500 font-medium">
             <div className="flex items-center gap-2">
               <CheckCircle2 size={15} className="text-emerald-700" />
-              <span>DeepSeek & Gemini AI logic</span>
+              <span>Gemini AI logic</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 size={15} className="text-cyan-700" />

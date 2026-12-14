@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from .. import access
 from ..auth import User, current_user
 from ..competitors import intel
-from ..config import get_settings
 from ..db import get_db, release_connection
 from ..deps import get_business
 from ..services.durable import durable
@@ -343,9 +342,6 @@ def position_landscape(days: int = 30, b: Business = Depends(get_business), db: 
     start = date.fromordinal(today.toordinal() - days)
     tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
     base = {"domain": me or None, "days": days, "tracked": len(tracked), "rank_ready": _rank_ready(db, b)}
-    if get_settings().rank_landscape_mock_on and me:
-        obs, meta = landscape_svc.mock_obs(me, days, today)
-        return {**base, **landscape_svc.landscape(obs, meta, me, start, today), "mock": True}
     if not me:
         return {**base, "state": "no_website"}
     if not tracked:
@@ -391,9 +387,6 @@ def organic_research(days: int = 30, b: Business = Depends(get_business), db: Se
     start = date.fromordinal(today.toordinal() - days)
     tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
     base = {"domain": me or None, "days": days, "tracked": len(tracked), "rank_ready": _rank_ready(db, b)}
-    if get_settings().rank_landscape_mock_on and me:
-        obs, meta = landscape_svc.mock_obs(me, days, today)
-        return {**base, **landscape_svc.organic_research(obs, meta, me, start, today), "mock": True}
     if not me:
         return {**base, "state": "no_website"}
     if not tracked:
@@ -920,15 +913,12 @@ def top_pages_report(days: int = 30, b: Business = Depends(get_business), db: Se
     index = {"pages": sec("pages"), "indexed": sec("indexed_pages"), "history": sec("history")}
     tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
     meta = {k.keyword: {"volume": k.volume, "intent": k.intent, "difficulty": k.difficulty, "cpc": k.cpc} for k in tracked}
-    if get_settings().rank_landscape_mock_on:
-        obs, meta = landscape_svc.mock_obs(me, days, today)
-    else:
-        obs = landscape_svc.from_logs([r for r in db.scalars(select(KeywordRankLog).where(KeywordRankLog.business_id == b.id, KeywordRankLog.day >= start)) if r.keyword in meta])
+    obs = landscape_svc.from_logs([r for r in db.scalars(select(KeywordRankLog).where(KeywordRankLog.business_id == b.id, KeywordRankLog.day >= start)) if r.keyword in meta])
     results = list(db.scalars(select(GeoResult).where(GeoResult.business_id == b.id).order_by(GeoResult.created_at.desc()).limit(2000)))
     geo_rows = [{"prompt_id": g.prompt_id, "engine": g.engine, "urls": g.cited_urls or [], "day": g.created_at.date().isoformat() if g.created_at else None} for g in results]
     out = top_pages_svc.build(crawl["pages"], obs, meta, geo_rows, index, me, start, today, db.query(GeoPrompt).filter(GeoPrompt.business_id == b.id).count())
     return {**base, "state": "ok", "intel_state": payload.get("state"), "internal": payload.get("internal"), "country_name": payload.get("country_name"), "markets": payload.get("markets"),
-            "audited_at": crawl.get("audited_at"), "crawling": _crawl_running(db, b), "rank_ready": _rank_ready(db, b), "mock": bool(payload.get("mock")) or get_settings().rank_landscape_mock_on, "geo_source": results[0].data_source if results else None, **out}
+            "audited_at": crawl.get("audited_at"), "crawling": _crawl_running(db, b), "rank_ready": _rank_ready(db, b), "geo_source": results[0].data_source if results else None, **out}
 
 
 def _ai_search(db: Session, b: Business, host: str) -> dict:

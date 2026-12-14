@@ -34,7 +34,7 @@ def world(client, monkeypatch):
                  link("https://old.net/p", f"https://{ME}/", status="lost", active=False)],
             RIVAL: [link("https://healthblog.com/best-clinics", f"https://{RIVAL}/", anchor="Rival Clinic"), link("https://citydirectory.in/clinics/rival", f"https://{RIVAL}/", anchor="Rival Clinic"),
                     link("https://wellness-news.in/story", f"https://{RIVAL}/", anchor="best clinic near me")]}
-    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, limit=100, offset=0: {"domain": domain, "status": "ok", "backlinks": data.get(domain, [])[offset:offset + limit]})
+    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, page=1, page_size=100: (lambda rs: {"domain": domain, "status": "ok", "backlinks": rs[(page - 1) * page_size: page * page_size], "total_pages": max(1, -(-len(rs) // page_size))})(data.get(domain, [])))
     bid = client.post("/api/v1/businesses", json={"name": "Hub Clinic", "website": f"https://www.{ME}/"}).json()["id"]
     assert client.post(f"/api/v1/businesses/{bid}/backlink-intel/targets", json={"domain": RIVAL, "is_competitor": True}).status_code == 201
     db = SessionLocal()
@@ -325,7 +325,7 @@ def test_likes_follow_and_tag_pages_and_repeated_anchors_are_not_counted_as_back
     rows = ([link("https://blog.example/likes", f"https://{me}/", anchor=a) for a in ("Alpha", "Beta", "Gamma")]
             + [link("https://blog.example/tagged/seo", f"https://{me}/", anchor="Alpha")]
             + [link("https://blog.example/post", f"https://{me}/", anchor=a) for a in ("Alpha clinic", "Beta clinic")])
-    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, limit=100, offset=0: {"domain": domain, "status": "ok", "backlinks": rows[offset:offset + limit]})
+    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, page=1, page_size=100: (lambda rs: {"domain": domain, "status": "ok", "backlinks": rs[(page - 1) * page_size: page * page_size], "total_pages": max(1, -(-len(rs) // page_size))})(rows))
     bid = client.post("/api/v1/businesses", json={"name": "Multi Anchor", "website": f"https://www.{me}/"}).json()["id"]
     db = SessionLocal()
     try:

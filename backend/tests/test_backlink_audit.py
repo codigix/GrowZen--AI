@@ -1,4 +1,6 @@
 """The Backlink Audit: referring domains with toxic markers, the decision lists (review, whitelist, remove, disavow), the disavow file, target pages, and the links found and lost."""
+from datetime import datetime, timedelta
+
 import pytest
 
 from app.backlinks import audit, crawler_sync
@@ -9,9 +11,10 @@ from app.services import crawler_client as cc
 ME = "audit-clinic.in"
 
 
-def link(src, dest, anchor="Audit Clinic", status="verified", active=True, rel=None):
-    return {"source_url": src, "destination_url": dest, "anchor_text": anchor, "rel": rel, "link_status": status, "verification_status": status,
-            "first_seen": "2026-11-06 11:25:06", "last_verified": "2026-11-13 12:00:00", "is_active": active}
+def link(src, dest, anchor="Audit Clinic", status="verified", active=True, rel=None, placement=None):
+    return {"placement": placement, "source_url": src, "destination_url": dest, "anchor_text": anchor, "rel": rel, "link_status": status, "verification_status": status,
+            "first_seen": (datetime.now() - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"),  # inside the 30-day "new" window whatever day the test runs
+            "last_verified": (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"), "is_active": active}
 
 
 @pytest.fixture(autouse=True)
@@ -20,15 +23,26 @@ def _no_real_data_service(monkeypatch):
     monkeypatch.setattr(bc, "dfs_configured", lambda: False)
 
 
+@pytest.fixture(autouse=True)
+def _ai_is_stubbed(monkeypatch):
+    """No real AI provider is called (that took minutes and hit rate limits): the code takes its own fallback, the rule-based scores and the template drafts."""
+    from app.services import ai
+
+    def unavailable(*a, **k):
+        raise ai.AiUnavailable("stubbed in tests")
+    monkeypatch.setattr(ai, "complete", unavailable)
+    monkeypatch.setattr(ai, "complete_json", unavailable)
+
+
 @pytest.fixture()
 def world(client, monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "crawler_url", "https://c.example")
     monkeypatch.setattr(s, "crawler_api_key", "k")
-    many = [link(f"https://footer-site.xyz/p{i}", f"https://{ME}/", anchor="buy cheap backlinks") for i in range(6)]  # one site linking from 6 pages: sitewide
+    many = [link(f"https://footer-site.xyz/p{i}", f"https://{ME}/", anchor="buy cheap backlinks", placement="FOOTER") for i in range(6)]  # one site linking from 6 pages, from its footer: sitewide
     data = {ME: [link("https://healthblog.com/best-clinics", f"https://{ME}/"), link("https://listings.in/dir/hub", f"https://{ME}/", rel="nofollow", anchor=""),
                  link("https://old.net/p", f"https://{ME}/", status="lost", active=False), *many]}
-    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, limit=100, offset=0: {"domain": domain, "status": "ok", "backlinks": data.get(domain, [])[offset:offset + limit]})
+    monkeypatch.setattr(cc, "backlinks", lambda domain, include_removed=False, page=1, page_size=100: (lambda rs: {"domain": domain, "status": "ok", "backlinks": rs[(page - 1) * page_size: page * page_size], "total_pages": max(1, -(-len(rs) // page_size))})(data.get(domain, [])))
     bid = client.post("/api/v1/businesses", json={"name": "Audit Clinic", "website": f"https://www.{ME}/"}).json()["id"]
     db = SessionLocal()
     try:
@@ -231,13 +245,16 @@ def test_links_can_be_filtered_by_exact_anchor_and_anchor_type(client, world):
 def test_domain_series_counts_new_and_lost_domains_by_week(client, world):
     base = f"/api/v1/businesses/{world}/backlink-hub/domains-series"
     d = client.get(base, params={"days": 0}).json()
-    assert d["state"] == "ok" and d["weeks"][0]["week"] <= "2026-11-02"
+    from datetime import date, timedelta
+    monday = lambda days_ago: (date.today() - timedelta(days=days_ago) - timedelta(days=(date.today() - timedelta(days=days_ago)).weekday())).isoformat()  # noqa: E731
+    found_week, lost_week = monday(10), monday(3)  # the sample links were first found 10 days ago and last seen 3 days ago
+    assert d["state"] == "ok" and d["weeks"][0]["week"] <= found_week
     by = {w["week"]: w for w in d["weeks"]}
     assert all(datetime_monday for datetime_monday in [True])  # weeks are listed one after another
     weeks = [w["week"] for w in d["weeks"]]
     assert weeks == sorted(weeks) and len(weeks) == len(set(weeks))
-    assert by["2026-11-02"]["new"] >= 3  # healthblog.com, listings.in, footer-site.xyz and old.net were first found on 6 Nov (the week of Monday 2 Nov)
-    assert by["2026-11-09"]["lost"] >= 1  # old.net: its only link was last seen on 13 Nov
+    assert by[found_week]["new"] >= 3  # healthblog.com, listings.in, footer-site.xyz and old.net were all first found 10 days ago
+    assert by[lost_week]["lost"] >= 1  # old.net: its only link was last seen 3 days ago
     assert d["total_new"] >= 4 and d["total_lost"] >= 1
     short = client.get(base, params={"days": 30}).json()
     assert len(short["weeks"]) <= 6 and client.get(base, params={"days": -1}).status_code == 422
@@ -538,6 +555,7 @@ def test_blocked_and_javascript_pages_are_read_properly(client, world, monkeypat
     r = bc.check_one("https://spa.example/a", tgt)
     assert r["state"] == "working" and r.get("rendered") is True, r
     # 3. a site that keeps refusing: undecided, and the row says what to do
+    monkeypatch.setattr(renderer, "available", lambda: False)  # no Chrome here: a refused page stays undecided (step 2 had switched the stub on)
     monkeypatch.setattr(bc, "_fetch", lambda url: (403, "", url, 5, None))
     r = bc.check_one("https://blocked.example/a", tgt)
     assert r["state"] == "unconfirmed" and r["block"] == "refused" and "page source" in r["error"], r

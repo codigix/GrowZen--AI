@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ExternalLink, Gauge, Globe, Info, Link2, Loader2, Search, Swords, TrendingUp, ArrowLeft } from 'lucide-react';
+import { ExternalLink, Globe, Info, Search, ArrowLeft } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ScatterChart, Scatter, ZAxis } from 'recharts';
 import { SeoShell, Card, Badge, Button, ErrorNote, Tabs, Segmented } from './SeoUi';
 import DataTable from './DataTable';

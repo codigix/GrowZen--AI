@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, Calendar, Check, CheckCircle2, Clock, Image as ImageIcon, Loader2, MessageSquare, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, Search, Star, Undo2, Upload, User, X, XCircle } from 'lucide-react';
-import { SeoShell, Button } from './SeoUi';
+import { AlertTriangle, Calendar, Check, CheckCircle2, Clock, Image as ImageIcon, Loader2, MessageSquare, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, Search, Star, Undo2, Upload, User, XCircle } from 'lucide-react';
+import { Button } from './SeoUi';
 import Select from '../components/Select';
 import { api, useApi, SEO_API } from './seoApi';
 import DataTable from './DataTable';
@@ -14,8 +13,6 @@ const Card = ({ children, className = '' }) => <section className={`bg-white rou
 const Chip = ({ children, cls = 'bg-slate-100 text-slate-700' }) => <span className={`inline-flex items-center gap-1 text-12 rounded-full px-2.5 py-1 leading-none font-medium whitespace-nowrap ${cls}`}>{children}</span>;
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 const KIND = { keyword_add: ['Keyword', 'bg-sky-50 text-sky-700', Search], gbp_post: ['Google post', 'bg-indigo-50 text-indigo-700', Calendar], review_reply: ['Review reply', 'bg-amber-50 text-amber-700', MessageSquare], profile_edit: ['Profile rewrite', 'bg-violet-50 text-violet-700', User], gbp_photo: ['Photo', 'bg-emerald-50 text-emerald-700', ImageIcon] };
-const SHOTS = ['Storefront from the street, in daylight, with the whole sign visible', 'The inside: a wide shot from the entrance', 'Your best 5 products or pieces of work, each well lit', 'The team at work (with their permission)', 'Before and after, if it applies', 'The opening-hours sign and the street number'];
-
 export function ItemCard({ it, bid, onChanged }) {
   const [text, setText] = useState(it.text || it.changes?.description || '');
   const [at, setAt] = useState(toInput(it.publish_at));

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Download, History, Loader2, Minus, ScanSearch, Trash2, TrendingDown, TrendingUp, Cpu, AlertTriangle } from 'lucide-react';
-import { Button, Card, useDoubleConfirm } from './SeoUi';
+import { Button, useDoubleConfirm } from './SeoUi';
 import { api } from './seoApi';
 import { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 

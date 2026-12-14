@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, RefreshCw, Copy, Check, ArrowRight, Loader2, Mail, Download, PenLine } from 'lucide-react';
+import { Sparkles, RefreshCw, Copy, Check, ArrowRight, Mail } from 'lucide-react';
 import { Card, Button, ErrorNote, useAction, Sk, SkList, SkLines } from './SeoUi';
 import { api } from './seoApi';
-import { pathOf, SEVERITY_TONE } from './siteUtils';
+import { SEVERITY_TONE } from './siteUtils';
 
 /**
  * AI on the audit report: the audit in plain words with the top 3 actions and a message for the client
@@ -74,48 +74,3 @@ export function AuditSummary({ report, ps, pages, issues, onTab }) {
 /** Pages whose title or meta description needs work (same thresholds as the backend). */
 const needs = (kind, p) => p.status < 400 && !p.noindex && (kind === 'title' ? (!p.title_length || p.title_length < 25 || p.title_length > 60) : !p.meta_description_length);
 
-export function PageRewrites({ pages, subject }) {
-  const [res, setRes] = useState(null);
-  const [busy, error, run] = useAction();
-  const count = { title: pages.filter(p => needs('title', p)).length, meta: pages.filter(p => needs('meta', p)).length };
-  const business = { name: subject?.name || '', category: subject?.primary_category || '', area: subject?.area || '', city: subject?.city || '', phone: subject?.phone || '' };
-  const rewrite = (kind) => run(kind, async () => setRes(await api('/copilot/rewrite-pages', {
-    method: 'POST', body: {
-      kind, business,
-      pages: pages.map(p => ({ url: p.url, title: p.title, h1: p.h1, meta_description: p.meta_description, status: p.status, noindex: p.noindex }))
-    }
-  })));
-  const csv = () => {
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Page', 'Current', 'New'], ...res.rows.map(r => [r.url, r.before, r.after])].map(l => l.map(esc).join(','));
-    const href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
-    Object.assign(document.createElement('a'), { href, download: `${res.kind === 'title' ? 'titles' : 'meta-descriptions'}.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(href), 1000);
-  };
-  const label = res?.kind === 'title' ? 'title' : 'meta description';
-  return (
-    <Card title={<span className="inline-flex items-center gap-2"><PenLine size={15} className="text-violet-600" /> Rewrite in one go {res && <Badge ai={res.source === 'ai'} />}</span>}
-      subtitle="New titles and meta descriptions for every page that fails the check, ready to paste into the site.">
-      <div className="flex flex-wrap gap-2">
-        <Button variant={count.title ? 'primary' : 'secondary'} icon={Sparkles} busy={busy === 'title'} disabled={!count.title} onClick={() => rewrite('title')}>Rewrite {count.title} title{count.title === 1 ? '' : 's'}</Button>
-        <Button variant={count.meta ? 'primary' : 'secondary'} icon={Sparkles} busy={busy === 'meta'} disabled={!count.meta} onClick={() => rewrite('meta')}>Write {count.meta} meta description{count.meta === 1 ? '' : 's'}</Button>
-        {!count.title && !count.meta && <span className="text-12.5 text-emerald-700 self-center">Every page's title and meta description passes.</span>}
-      </div>
-      <ErrorNote>{error}</ErrorNote>
-      {res && (
-        <div className="mt-4">
-          <div className="flex items-center justify-between gap-2 mb-2"><span className="text-12 text-slate-500">{res.rows.length} new {label}{res.rows.length === 1 ? '' : 's'}</span>{res.rows.length > 0 && <Button size="sm" variant="ghost" icon={Download} onClick={csv}>CSV</Button>}</div>
-          <div className="rounded ring-1 ring-inset ring-slate-200 divide-y divide-slate-100">
-            {res.rows.map(r => (
-              <div key={r.url} className="px-3.5 py-2.5">
-                <div className="flex items-center justify-between gap-2"><span className=" text-12 font-semibold text-slate-900 truncate">{pathOf(r.url)}</span><CopyButton text={r.after} /></div>
-                {r.before && <div className="text-12 text-slate-400 line-through decoration-slate-300 break-words">{r.before}</div>}
-                <div className="text-12.5 text-slate-900 break-words">{r.after} <span className="text-11 text-slate-400 tabular-nums">({r.after.length})</span>{r.source === 'ai' && <span className="ml-1 text-10 font-bold text-violet-600">AI</span>}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </Card>
-  );
-}

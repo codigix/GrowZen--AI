@@ -8,7 +8,6 @@ import { api } from './seoApi';
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const INTENT_WORD = intentOf;
 const IntentTag = ({ value, keyword }) => { const v = value || INTENT_WORD(keyword); return <span className="inline-flex items-center gap-1.5"><IntentChip value={v} /><span className="text-12 capitalize text-slate-600">{v}</span></span>; };
-const FORM = { base: 'Keyword', near: 'Near me', area: 'In an area' };
 // the kinds of suggestion, in the order they are offered
 const KINDS = [['wording', 'Wordings'], ['near', 'Near me'], ['location', 'In a place'], ['service', 'With your services'], ['trend', 'Rising'], ['questions', 'What people type'], ['buying', 'Buying words'], ['related', 'Related'], ['mine', 'Your own']];
 const KIND_LABEL = Object.fromEntries(KINDS);

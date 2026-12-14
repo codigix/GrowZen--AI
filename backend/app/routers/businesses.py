@@ -48,7 +48,17 @@ def analytics(weeks: int = 12, db: Session = Depends(get_db), user: User = Depen
 @router.get("/site-audit")
 def site_audit_table(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Every project's site health broken into crawlability, HTTPS, performance, markups, Core Web Vitals and more."""
-    return site_health.table(db, my_business_ids(db, user))
+    rows_ = site_health.table(db, my_business_ids(db, user))
+    # Domain Rating of every project's own site, as last read (Moz): nothing is bought here, a project with no reading yet shows a dash.
+    from ..backlinks.models import BiDomainMetric
+    doms = {(r.get("domain") or "").lower(): r for r in rows_ if r.get("domain")}
+    found: dict[str, BiDomainMetric] = {}
+    for m in db.scalars(select(BiDomainMetric).where(BiDomainMetric.domain.in_(list(doms) or [""]), BiDomainMetric.da.is_not(None)).order_by(BiDomainMetric.fetched_at.asc().nulls_first())):
+        found[m.domain] = m
+    for d, r in doms.items():
+        m = found.get(d) or found.get(d.removeprefix("www."))
+        r["domain_rating"] = {"da": m.da, "rd": m.linking_domains, "spam": m.spam_score, "at": m.fetched_at.isoformat() if m.fetched_at else None} if m else None
+    return rows_
 
 
 @router.get("/rank-tracking")

@@ -44,9 +44,19 @@ def _runs(db: Session, b: Business, limit: int = 12) -> list[PageXRayRun]:
     home = _home(b)
     if not home:
         return []
-    rows = db.scalars(select(PageXRayRun).where(PageXRayRun.business_id == b.id).order_by(PageXRayRun.created_at.desc(), PageXRayRun.id.desc()).limit(80))
-    out = [r for r in rows if _key(r.url) == _key(home) and (r.report or {}).get("scores")]
-    return out[:limit]
+    memo = db.info.get("xray_runs")  # set by overview(): the six areas of one page share one read instead of six
+    if memo is not None and (b.id, limit) in memo:
+        return memo[(b.id, limit)]
+    # The report of a run is large (the database may be far away): read only which runs are the homepage's, then the reports of the newest few.
+    heads = db.execute(select(PageXRayRun.id, PageXRayRun.url).where(PageXRayRun.business_id == b.id).order_by(PageXRayRun.created_at.desc(), PageXRayRun.id.desc()).limit(80)).all()
+    ids = [i for i, u in heads if _key(u) == _key(home)]
+    out: list[PageXRayRun] = []
+    if ids:
+        by_id = {r.id: r for r in db.scalars(select(PageXRayRun).where(PageXRayRun.id.in_(ids[: limit * 2])))}
+        out = [by_id[i] for i in ids[: limit * 2] if i in by_id and (by_id[i].report or {}).get("scores")][:limit]
+    if memo is not None:
+        memo[(b.id, limit)] = out
+    return out
 
 
 def _scores(report: dict[str, Any] | None, area: str) -> dict[str, Any] | None:
@@ -140,6 +150,7 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
     """Every area on one page: each area's score and counts, and one list of all the changes to make (each tagged with its area)."""
     listing = growth_issues.listing(db, b)
     areas, open_all, closed_all = [], [], []
+    db.info["xray_runs"] = {}
     for key in AREAS:
         p = plan(db, b, key, listing)
         for i in p["open"]:
@@ -148,6 +159,7 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
             closed_all.append({**i, "area": key, "area_label": p["label"]})
         areas.append({"key": key, "label": p["label"], "about": p["about"], "scored": p["scored"], "score": p["score"], "history": p["history"], "counts": p["counts"], "open_total": p["open_total"],
                       "closed_total": len(p["closed"]), "potential": p["potential"], "gained": p["gained"]})
+    db.info.pop('xray_runs', None)
     open_all = _merge_same(open_all)
     order = {k: i for i, k in enumerate(AREAS)}
     open_all.sort(key=lambda i: (ORDER.get(i["severity"], 9), order[i["area"]], -(i["points"] or 0)))

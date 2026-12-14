@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Loader2, CheckCircle2, AlertTriangle, Sparkles, Monitor, Smartphone, Eye, EyeOff, Upload } from 'lucide-react';
 import { Button, inputCls } from './SeoUi';
 import { api } from './seoApi';
-import { imagesHtml, contentImageSrc } from './ContentImageUploader';
+import { imagesHtml } from './ContentImageUploader';
 
 /**
  * Smart image plan (Images & Analysis step only). Reads the whole article (words, H2 sections, paragraphs), works out how

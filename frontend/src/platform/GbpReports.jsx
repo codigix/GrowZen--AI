@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { Download, Mail, Sparkles, Printer, Link2, Copy, ExternalLink, RefreshCw, Power, Phone, Navigation, MousePointerClick, Eye, Star, TrendingUp, TrendingDown, Minus, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Card, Button, Modal, Field, ErrorNote, inputCls, useAction, SkList } from './SeoUi';
 import { api, useApi } from './seoApi';

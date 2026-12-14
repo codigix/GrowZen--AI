@@ -65,7 +65,7 @@ ADS_SCOPE = "https://www.googleapis.com/auth/adwords"
 ALL_SCOPES = f"{SCOPES} https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly {ADS_SCOPE} https://www.googleapis.com/auth/gmail.send"
 
 
-def auth_url(user_id: str, purpose: str = "gbp", front: str | None = None) -> str:
+def auth_url(user_id: str, purpose: str = "gbp", front: str | None = None, login_hint: str | None = None) -> str:
     s = get_settings()
     if not s.google_oauth_enabled:
         raise GbpError("Google sign-in is not set up: add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.")
@@ -73,7 +73,18 @@ def auth_url(user_id: str, purpose: str = "gbp", front: str | None = None) -> st
         raise GbpError("Add TOKEN_ENCRYPTION_KEY to the backend settings first: it encrypts the stored Google access.")
     state = jwt.encode({"sub": user_id, "purpose": purpose, "front": front or "", "nonce": secrets.token_urlsafe(8), "exp": int(time.time()) + 600}, _state_secret(), algorithm="HS256")
     scope = ALL_SCOPES  # every sign-in asks for everything (the consent screen is verified for all of it), whatever page started it
-    return f"{AUTH_URL}?{urlencode({'client_id': s.google_client_id, 'redirect_uri': _redirect_uri(), 'response_type': 'code', 'scope': scope, 'access_type': 'offline', 'prompt': 'select_account consent', 'include_granted_scopes': 'true', 'state': state})}"
+    params = {"client_id": s.google_client_id, "redirect_uri": _redirect_uri(), "response_type": "code", "scope": scope, "access_type": "offline", "include_granted_scopes": "true", "state": state}
+    if login_hint:  # the person is already signed in with this email: Google goes straight to that account (no account chooser), they only approve access
+        params |= {"login_hint": login_hint, "prompt": "consent"}
+    else:
+        params["prompt"] = "select_account consent"
+    return f"{AUTH_URL}?{urlencode(params)}"
+
+
+def has_access(conn: GoogleConnection | None, purpose: str = "gbp") -> bool:
+    """True when the stored Google account is active, can refresh its access and already holds the permission this purpose needs."""
+    need = "webmasters.readonly" if purpose == "gsc" else "business.manage"
+    return bool(conn and conn.status == "active" and conn.refresh_token_enc and need in (conn.scopes or ""))
 
 
 def read_purpose(state: str) -> str:

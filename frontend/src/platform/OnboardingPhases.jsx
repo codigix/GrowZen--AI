@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import FixLink from './FixLink';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Copy, CheckCircle2, ChevronDown, ChevronRight, Circle, ExternalLink, RefreshCw, Lock } from 'lucide-react';
+import { ArrowRight, Copy, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, RefreshCw, Lock } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, useAction, useToast } from './SeoUi';
 import { api, useApi } from './seoApi';
 
@@ -21,27 +20,6 @@ function PhaseTab({ n, p, on, onPick }) {
         {done ? 'Done' : empty ? 'Nothing found yet' : `${p.open} to do`}{cur && <span className="ml-1.5 text-indigo-700 font-semibold">· work here now</span>}{p.status === 'next' && <span className="ml-1.5 inline-flex items-center gap-1 text-slate-400"><Lock size={11} />after phase {n - 1}</span>}
       </div>
     </button>
-  );
-}
-
-/** One page of the website and what to change on it. */
-function PageRow({ pg }) {
-  return (
-    <div className="rounded-lg ring-1 ring-inset ring-slate-200 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <a href={pg.url} target="_blank" rel="noreferrer" className="text-13 font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1 break-all">{pg.path}<ExternalLink size={11} className="shrink-0" /></a>
-        <Badge tone="gray">{pg.changes.length} change{pg.changes.length === 1 ? '' : 's'}</Badge>
-      </div>
-      <ul className="mt-2 grid gap-2">
-        {pg.changes.map((c, i) => { const [l, t] = LEVEL[c.level] || LEVEL.warning; return (
-          <li key={i} className="flex gap-2 text-13">
-            <span className="mt-0.5 shrink-0"><Badge tone={t}>{l}</Badge></span>
-            <span className="min-w-0"><span className="font-semibold text-slate-900">{c.title}</span>
-              {c.detail && <span className="block text-12 text-slate-500 break-words">{c.detail}</span>}
-              <span className="block text-12.5 text-slate-600">{c.fix}</span></span>
-          </li>); })}
-      </ul>
-    </div>
   );
 }
 

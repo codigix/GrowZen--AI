@@ -2,6 +2,8 @@
 Each runs without an AI key (rules) and with one (a fake AI here)."""
 from datetime import date, datetime, timedelta, timezone
 
+import pytest
+
 from app.db import SessionLocal
 from app.models import AgentTask, Audit, Business, InsightDay, Keyword, Review
 from app.services import agent, ai, copilot, crawler
@@ -72,7 +74,18 @@ def test_old_tasks_get_drafts_when_listed(client):
     assert listed and listed[0]["detail"]["draft"]["changes"][0]["label"] == "Meta description" and listed[0]["detail"]["risk"] == "low"
 
 
-def test_alerts_from_rules(client):
+@pytest.fixture(autouse=True)
+def _no_ai_keys(monkeypatch):
+    """These tests describe the rule-based behaviour: the developer's own AI keys must not switch the AI on."""
+    from app.config import get_settings
+    for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):
+        monkeypatch.setattr(get_settings(), key, "")
+
+
+def test_alerts_from_rules(client, monkeypatch):
+    from app.config import get_settings
+    for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):  # rule-based alerts are only used with no AI key: the developer's own keys must not change that
+        monkeypatch.setattr(get_settings(), key, "")
     bid = seed_business("Alert Dental")
     db = SessionLocal()
     today = date.today()
@@ -110,7 +123,10 @@ def test_briefing_rules_then_ai_and_cached(client, monkeypatch):
     copilot._cache.clear()
 
 
-def test_bulk_reports_and_status(client):
+def test_bulk_reports_and_status(client, monkeypatch):
+    from app.config import get_settings
+    for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):  # the developer's own AI keys must not change what the test sees
+        monkeypatch.setattr(get_settings(), key, "")
     # The report lists the first 50 active businesses by name; "000 " keeps this one in that list however many
     # businesses earlier test files left in the shared test database.
     seed_business("000 Report Dental")
@@ -121,7 +137,7 @@ def test_bulk_reports_and_status(client):
     rep = next(x for x in r["reports"] if x["business"] == "Aaa Report Dental")
     assert r["ai"] is False and rep["summary"] and rep["pdf"].startswith(f"/businesses/{rep['business_id']}/report.pdf")
     s = client.get("/api/v1/copilot/status").json()
-    assert s["ai"] is False and "deepseek" in s["providers"]
+    assert s["ai"] is False and "groq" in s["providers"]
 
 
 def test_faq_drafts_use_only_profile_facts(client, monkeypatch):

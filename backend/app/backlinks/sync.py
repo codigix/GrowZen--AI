@@ -75,6 +75,10 @@ def after_competitors_saved(db: Session, b: Business) -> None:
             own = _domain_of(b.website)
             rows = db.execute(select(BiTrackedTarget.domain, BiTrackedTarget.is_competitor).where(BiTrackedTarget.business_id == b.id, BiTrackedTarget.monitoring_enabled.is_(True))).all()
             comps = [d for d, c in rows if c]
+            for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)):  # found competitors too, chosen or not: the crawler starts collecting their links at once
+                d = _domain_of(c.website)
+                if d and d != own and d not in comps and not hygiene.skip_reason(b, c.website):
+                    comps.append(d)
             own = own or next((d for d, c in rows if not c), None)
             if own:
                 crawler_sync.register_domains([own])
@@ -104,6 +108,16 @@ def remove_competitor(db: Session, b: Business, competitor: str) -> dict:
     for t in targets:
         db.delete(t)
     out["tracked_removed"] = len(targets)
+    # everything else kept about this competitor for the project: what was read from its site, its keywords, the watch history and its audits
+    from sqlalchemy import or_  # noqa: PLC0415
+    from ..models import Audit, CompetitorAnalysisRun, CompetitorKeyword  # noqa: PLC0415
+    from .models import WatchEvent, WatchPage  # noqa: PLC0415
+    gone: dict[str, int] = {}
+    for label, model in (("keywords", CompetitorKeyword), ("analysis_runs", CompetitorAnalysisRun), ("watch_pages", WatchPage), ("watch_events", WatchEvent)):
+        gone[label] = db.execute(sa_delete(model).where(model.business_id == b.id, or_(model.domain == host, model.domain == f"www.{host}"))).rowcount or 0
+    ids = [c.id for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if _domain_of(c.website) == host]
+    gone["audits"] = db.execute(sa_delete(Audit).where(Audit.competitor_id.in_(ids))).rowcount if ids else 0
+    out["data_removed"] = gone
     db.flush()
     others = [t for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id != b.id)) if _domain_of(t.domain) == host]
     own_tracked = own == host

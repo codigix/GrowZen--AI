@@ -40,8 +40,8 @@ def _linked_projects(db: Session) -> int:
 
 def registry(s: Settings, db: Session) -> list[dict[str, Any]]:
     linked = _linked_projects(db)
-    ai_on = bool(s.deepseek_api_key or s.openai_api_key or s.gemini_api_key or s.llamacpp_base_url)
-    engines = [n for n, k in (("ChatGPT", s.openai_api_key), ("Gemini", s.gemini_api_key), ("Perplexity", s.perplexity_api_key), ("Claude", s.anthropic_api_key), ("DeepSeek", s.deepseek_api_key)) if k]
+    ai_on = bool(s.gemini_api_key or s.groq_api_key or s.nvidia_api_key or s.anthropic_api_key or s.openai_api_key or s.llamacpp_base_url)
+    engines = [n for n, k in (("Gemini", s.gemini_api_key), ("Groq", s.groq_api_key), ("NVIDIA", s.nvidia_api_key), ("Claude", s.anthropic_api_key)) if k]
 
     def src(key: str, name: str, kind: str, provides: str, pages: list[dict[str, str]], on: bool, how: str, note: str = "") -> dict[str, Any]:
         return {"key": key, "name": name, "kind": kind, "provides": provides, "pages": pages, "on": bool(on), "how": how, "note": note}
@@ -70,11 +70,10 @@ def registry(s: Settings, db: Session) -> list[dict[str, Any]]:
         src("osm", "OpenStreetMap (Photon, Nominatim)", "Open data", "Business-name and address suggestions while onboarding.", _pages("onboarding"), s.osm_lookup_enabled, "No key; can be switched off."),
         src("indexnow", "IndexNow", "Open data", "Tells search engines a page was added or changed (Bing and others).", _pages("indexing"), True, "A key file on the project's website."),
         src("ai", "AI writing models", "AI", "Drafts: posts, review replies, profile text, articles, summaries and suggestions. Nothing is published without approval.", _pages("posts", "reviews", "blog", "automation", "reports", "kwfind", "growth"),
-            ai_on, f"AI_PROVIDER = {s.ai_provider} (DeepSeek, OpenAI, Gemini or a local model)."),
+            ai_on, f"AI_PROVIDER = {s.ai_provider} (Gemini, Groq, NVIDIA, Claude, OpenAI or a local model)."),
         src("engines", "AI answer engines", "AI", "Whether ChatGPT, Gemini, Perplexity, Claude and others name the business when asked, and which pages they cite.", _pages("geo"), bool(engines),
             "An API key per engine on the server.", f"On: {', '.join(engines)}" if engines else "No engine key set"),
         src("mail", "Email (SMTP and IMAP)", "System", "Sends reports and alerts; reads the onboarding mailbox.", _pages("reports", "onboarding"), bool(s.smtp_host and s.smtp_from) or s.imap_enabled, "SMTP_* and INTAKE_IMAP_* on the server."),
         src("calc", "Calculated by the software", "Software", "Scores, trends, month-by-month changes, health and strength checks worked out from the data above. Never an outside figure.", _pages("overview", "project", "reports", "growth", "audit", "localseo"), True, "Built in."),
         src("manual", "Entered by you", "Software", "What a person typed or approved: services, descriptions, listing links, replies, posts and settings.", _pages("profile", "posts", "reviews", "citations", "settings"), True, "Built in."),
-        src("sample", "Sample data", "Software", "Made-up numbers shown only where a real source is not connected, and always labelled as sample.", _pages("mapgrid"), bool(s.allow_sample_data), "ALLOW_SAMPLE_DATA on the server."),
     ]

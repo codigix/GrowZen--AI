@@ -96,11 +96,12 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
 
-    # AI: OpenAI-compatible provider (deepseek | openai | gemini)
-    ai_provider: str = "deepseek"  # deepseek | openai | gemini | llamacpp (a local llama.cpp server: LLAMACPP_BASE_URL)
+    # AI: OpenAI-compatible provider (gemini | groq | nvidia | openai | claude)
+    ai_provider: str = "gemini"  # gemini | groq | nvidia | openai | claude | llamacpp (a local llama.cpp server: LLAMACPP_BASE_URL)
     llamacpp_base_url: str = "http://localhost:8080/v1"
     llamacpp_model: str = "local"
-    deepseek_api_key: str = ""
+    groq_api_key: str = ""  # Groq (console.groq.com), OpenAI-compatible: an AI engine for the GEO tracker
+    nvidia_api_key: str = ""  # NVIDIA NIM (build.nvidia.com), OpenAI-compatible: one more AI engine for the GEO tracker
     openai_api_key: str = ""
     gemini_api_key: str = ""
     # Blog article generation (AI Blog Studio): local Ollama, same settings as the auto-blogger project.
@@ -158,11 +159,6 @@ class Settings(BaseSettings):
     apify_key_9: str = ""
     apify_key_10: str = ""  # APIFY_KEY_1 .. APIFY_KEY_10: more accounts; when one is out of credit or limit the next is used
 
-    # Development only: the same for the Position Tracking landscape (generated rank checks).
-    rank_landscape_mock: bool = False
-    # TESTS AND DEMOS ONLY (ALLOW_SAMPLE_DATA=true): lets the data providers fall back to generated sample numbers when a key is missing. Off by default: with it off,
-    # a missing key means "not available" (HTTP 503 / a failed audit with the reason), never invented rankings, keywords, backlinks, listings or AI mentions.
-    allow_sample_data: bool = False
     competitor_watch_max: int = 8  # most competitors a project can choose for the weekly watch (COMPETITOR_WATCH_MAX): each one is visited every week
 
     # Our own sites (comma separated domains): these businesses are "internal", all others are clients. See services/domain_checks.py.
@@ -253,9 +249,6 @@ class Settings(BaseSettings):
     def intake_sender_list(self) -> list[str]:
         return self._csv(self.intake_allowed_senders)
 
-    @property
-    def rank_landscape_mock_on(self) -> bool:
-        return self.rank_landscape_mock and self.allow_sample_data and self.environment.lower() != "production"
 
     @property
     def internal_domain_list(self) -> list[str]:

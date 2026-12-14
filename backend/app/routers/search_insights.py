@@ -33,6 +33,8 @@ def refresh(kind: str = "all", b: Business = Depends(get_business), db: Session 
     kinds = list(search_insights.TTL) if kind == "all" else [kind] if kind in search_insights.TTL else []
     if not kinds:
         raise HTTPException(422, "kind must be insights, files, speed or all")
+    from .. import access  # noqa: PLC0415
+    access.forget()  # a refresh must look at Google again, not at the remembered "not verified" answer
     return {k: search_insights.snapshot(db, user, b, k, refresh=True)["refreshing"] for k in kinds}
 
 

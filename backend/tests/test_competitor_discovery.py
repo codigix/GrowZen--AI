@@ -15,7 +15,8 @@ def _p(name, site, pid, addr="MG Road"):
 def test_services_are_searched_too_and_merged_by_place(client, monkeypatch):
     bid = _project(client)
     seen = []
-    def fake(q, place, own, top_n, region="IN", language="en"):
+    def fake(q, place, own, top_n, region="IN", language="en", stats=None):
+        if stats is not None: stats["requests"] = stats.get("requests", 0) + 1
         seen.append((q, place, region, language))
         return {"clothing rental": [_p("A Rentals", "https://www.a.example/", "p1"), _p("B Rentals", "https://b.example", "p2")],
                 "saree rental": [_p("A Rentals", "https://a.example", "p1"), _p("C Sarees", "https://c.example", "p3")]}[q]
@@ -28,11 +29,11 @@ def test_services_are_searched_too_and_merged_by_place(client, monkeypatch):
     assert {c["name"] for c in out["competitors"]} == {"A Rentals", "B Rentals", "C Sarees"}
     assert next(c for c in out["competitors"] if c["name"] == "C Sarees")["found_by"] == "saree rental"
     saved = client.get("/api/v1/competitors", params={"business_id": bid}).json()
-    assert sorted(c["domain"] for c in saved) == ["a.example", "b.example", "c.example"]
-    assert all(c["discovery"] == ["google_places"] for c in saved)
-    # again, with www / trailing slash spelled differently: still one row per domain
-    client.post("/api/v1/competitors", json={"business_type": "clothing rental", "location": "Pune", "business_id": bid, "services": ["saree rental"]})
-    assert len(client.get("/api/v1/competitors", params={"business_id": bid}).json()) == 3
+    assert saved == []  # finding saves nothing: only the ones chosen are kept
+    # choosing, with www / trailing slash spelled differently: still one row per domain
+    for u in ("https://www.a.example/", "https://a.example"):
+        client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": u, "name": "A Rentals"})
+    assert len(client.get("/api/v1/competitors", params={"business_id": bid}).json()) == 1
 
 
 def test_radius_uses_a_map_point_and_keeps_only_places_inside(client, monkeypatch):
@@ -40,7 +41,8 @@ def test_radius_uses_a_map_point_and_keeps_only_places_inside(client, monkeypatc
     from app.competitors import intel_router
     monkeypatch.setattr(intel_router, "_centre", lambda b, loc: (18.52, 73.85))
     got = {}
-    def fake_search(q, region="IN", lat=None, lng=None, radius_m=5000.0, page_size=20, language="en", restrict=False):
+    def fake_search(q, region="IN", lat=None, lng=None, radius_m=5000.0, page_size=20, language="en", restrict=False, want=None, stats=None):
+        if stats is not None: stats["requests"] = stats.get("requests", 0) + 1
         got.update(q=q, lat=lat, lng=lng, radius_m=radius_m, restrict=restrict, language=language)
         return [{"position": 1, "title": "Near Rentals", "rating": 4.4, "ratingCount": 10, "distance_m": 900, "category": "Rental", "address": "FC Road", "website": "https://near.example", "phoneNumber": "", "cid": "p9", "maps_link": "x"}]
     monkeypatch.setattr(service, "places_search", fake_search)

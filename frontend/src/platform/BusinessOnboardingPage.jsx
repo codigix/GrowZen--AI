@@ -1,17 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Flag from './CountryFlag';
 import { useNavigate } from 'react-router-dom';
-import {
-  Search, Globe, Mail, MapPin, Phone, Building2, Star, ExternalLink, CheckCircle2, XCircle, AlertTriangle, ArrowRight, ArrowLeft,
-  Sparkles, Loader2, Plus, X, Rocket, Clock, Cpu, Store, Gauge, Link2, PenLine, ShieldCheck, Check, Tags, Layers,
-  ChevronDown, ChevronUp
-} from 'lucide-react';
+import { Search, Globe, MapPin, Phone, Building2, Star, ExternalLink, CheckCircle2, XCircle, AlertTriangle, ArrowRight, ArrowLeft, Sparkles, Loader2, Plus, X, Rocket, Clock, Cpu, Store, Gauge, Link2, PenLine, ShieldCheck, Check, Tags, Layers, ChevronDown, ChevronUp } from 'lucide-react';
 import { SeoShell, Card, Badge, Button, Field, inputCls, areaCls, ErrorNote, useAction, useBusinesses, refreshBusinesses, useSeoBusiness, useModulePath, SkLines, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import LocationMap from './LocationMap';
 import { useAssist, AssistantPanel, FieldBadge, FieldFix, Suggestion, profileGaps, outsideFixes } from './OnboardingAssistant';
 import ActionPlan from './OnboardingPlan';
-import { useCountries, countryInfo, countryFlag, phoneOk, LAST_COUNTRY_KEY } from './countries';
+import { useCountries, countryInfo, phoneOk, LAST_COUNTRY_KEY } from './countries';
 
 /**
  * Onboard a new client in three steps.
@@ -1292,7 +1288,7 @@ function ReviewStep({ form, setForm, source, plans, existing, onBack, onNext, on
                   </div>{err('modules')}
                 </Field>
               </div>
-              
+
               <div data-field="goals" className={box('goals')}>
                 <Field label="Business goals *" hint="What should SEO bring?">
                   <div className="flex flex-wrap gap-2">{['Phone calls', 'Bookings and appointments', 'Leads and enquiries', 'Online sales', 'Local visibility', 'Brand awareness'].map(g => {
@@ -1813,7 +1809,7 @@ function QuickConfirm({ form, setForm, source, plans, existing, onBack, onNext, 
         <AnalysisFields form={form} setForm={setForm} err={err} />
       </Card>
 
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+      <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
         <button type="button" onClick={() => setMore(m => !m)} aria-expanded={more} className="w-full px-4 py-3 flex items-center gap-2 text-left cursor-pointer hover:bg-slate-50">
           <Layers size={16} className="text-slate-400" /><span className="flex-1"><span className="text-14 font-semibold text-slate-800">More options</span><span className="text-12.5 text-slate-500"> · services, where your customers are, Facebook and Instagram, plan. All optional.</span></span>
           {more ? <ChevronUp size={16} className="text-slate-400" /> : <ChevronDown size={16} className="text-slate-400" />}
@@ -1915,7 +1911,7 @@ export default function BusinessOnboardingPage() {
   const reset = () => { setStep('find'); setSources(NO_SOURCES); setSource(null); setForm(EMPTY); setFollowUps([]); setQuery({ website: '', email: '', name: '', bizName: '', city: '', country: query.country || 'IN', target_scope: 'local', target_countries: [], target_areas: [], social_accounts: { facebook: '', instagram: '', meta_business_id: '' } }); };
 
   return (
-    <SeoShell step="details" title="Business Onboarding" subtitle="Add a business in two quick steps. We find it on Google, you check the details, and the AI starts the audits and the plan." hideSwitcher needsBusiness={false}>
+    <SeoShell portfolio title="Business Onboarding" subtitle="Add a business in two quick steps. We find it on Google, you check the details, and the AI starts the audits and the plan." hideSwitcher needsBusiness={false}>
       <Stepper step={step} />
       {step === 'find' && !advanced && <QuickFind query={query} setQuery={setQuery} sources={sources} setSources={setSources} busy={finding} onContinue={() => continueQuick(false)} onManual={() => continueQuick(true)}
         onAdvanced={() => setAdvanced(true)} onOpenExisting={(id) => { choose(id).then(ok => ok && navigate(path('gmb-profile'))); }} />}

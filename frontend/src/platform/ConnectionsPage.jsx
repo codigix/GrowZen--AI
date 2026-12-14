@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
-import { Plug, CheckCircle2, ShieldCheck, Loader2, Mail } from 'lucide-react';
-import { SeoShell, Card, Tabs, StatusPill, Badge, useToast, SkList } from './SeoUi';
+import { Plug, CheckCircle2, ShieldCheck, Mail } from 'lucide-react';
+import { SeoShell, Card, Tabs, StatusPill, Badge, useToast, SkList, useBusinesses } from './SeoUi';
+import EngineConnect from './EngineConnect';
 import { useApi, fmtDateTime, SEO_API } from './seoApi';
 import { PLANS } from './plans';
 
 // What each backend setting switches on (names match backend/.env).
 const SOURCES = [
-  ['ai', 'AI (extraction, replies, posts, reports)', 'DEEPSEEK_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY + AI_PROVIDER', s => s.ai.configured, s => s.ai.provider],
+  ['ai', 'AI (extraction, replies, posts, reports)', 'GEMINI_API_KEY / GROQ_API_KEY / NVIDIA_API_KEY / ANTHROPIC_API_KEY + AI_PROVIDER', s => s.ai.configured, s => s.ai.provider],
   ['google_oauth', 'Google sign-in for Business Profiles', 'GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (Business Profile API approved)', s => s.google_oauth],
   ['pagespeed', 'PageSpeed Insights (technical SEO)', 'PAGESPEED_API_KEY', s => s.pagespeed_key],
   ['imap', 'Onboarding mailbox (IMAP)', 'INTAKE_IMAP_HOST / USER / PASSWORD', s => s.intake_imap],
   ['webhook', 'Onboarding webhook (mail-forwarding services)', 'INTAKE_WEBHOOK_TOKEN', s => s.intake_webhook],
   ['smtp', 'Email out (reports, “missing details” replies)', 'SMTP_HOST + SMTP_FROM', s => s.smtp],
-  ['geo', 'AI engines for the GEO tracker', 'OPENAI / GEMINI / PERPLEXITY / ANTHROPIC / DEEPSEEK keys', s => s.geo_engines.length > 0, s => s.geo_engines.join(', ')],
+  ['geo', 'AI engines for the GEO tracker', 'GEMINI / GROQ / NVIDIA / ANTHROPIC keys', s => s.geo_engines.length > 0, s => s.geo_engines.join(', ')],
   ['scheduler', 'Background scheduler (automatic jobs)', 'SCHEDULER_ENABLED=true (one instance only)', s => s.scheduler]
 ];
 
@@ -25,6 +26,8 @@ function Connections() {
   return (
     <>
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'connections', label: 'Data sources' }, { id: 'google', label: 'Google accounts' }, { id: 'plans', label: 'Plans' }, { id: 'rules', label: 'Safety rules' }]} />
+
+      {tab === 'connections' && <div className="mb-4"><AiPlatforms /></div>}
 
       {tab === 'connections' && (
         <Card title="What the SEO backend is connected to" subtitle={`Set in backend/.env · API ${SEO_API}`}>
@@ -97,9 +100,17 @@ function Connections() {
   );
 }
 
+function AiPlatforms() {
+  const { list } = useBusinesses();
+  const b = list?.[0];
+  const geo = useApi(b ? `/businesses/${b.id}/geo` : null);
+  if (!b) return <Card title="Connect AI platforms"><div className="text-13 text-slate-500">Create a project first: AI platforms are tested through a project.</div></Card>;
+  return <EngineConnect b={b} engines={geo.data?.engines} onChange={() => geo.reload?.(true)} />;
+}
+
 export default function ConnectionsPage() {
   return (
-    <SeoShell title="Connections & plans" subtitle="What the SEO backend is connected to, Google accounts, plans and safety rules" hideSwitcher needsBusiness={false}>
+    <SeoShell title="Connections & plans" subtitle="What the SEO backend is connected to, Google accounts, plans and safety rules" hideSwitcher portfolio needsBusiness={false}>
       <Connections />
     </SeoShell>
   );

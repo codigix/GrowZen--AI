@@ -54,14 +54,20 @@ def _state_of(item: dict) -> str:
     return st if st in ("LIVE", "RESTORED") else "NEW"
 
 
+_PLACEMENT = {"CONTENT": "main", "FOOTER": "footer", "SIDEBAR": "sidebar", "HEADER": "header", "NAV": "nav", "MENU": "menu", "UNKNOWN": "unknown"}
+
+
 def save_link(db: Session, item: dict, now: datetime, instance: int = 0) -> tuple[Backlink, bool]:
     """Save one link of the crawler's answer. Returns (backlink, created). `instance` tells apart several links from one page to the same page of the site (different anchors)."""
     rels = _rels(item.get("rel"))
     state = _state_of(item)
+    place = _PLACEMENT.get(str(item.get("placement") or "").upper())  # where on the page the crawler found the link (footer and sidebar links are the domain-wide ones)
     rec = LinkRecord(source_url=item["source_url"], target_url=item["destination_url"], anchor_text=item.get("anchor_text"), rel_attributes=rels,
                      link_type="nofollow" if "nofollow" in rels else "dofollow", first_seen=_when(item.get("first_seen")),
-                     last_seen=_when(item.get("last_verified")), is_lost=state.startswith("LOST"), instance=instance)
+                     last_seen=_when(item.get("last_verified")), is_lost=state.startswith("LOST"), instance=instance, placement=place)
     bl, created = upsert_imported_link(db, rec, SOURCE, "internal", now)
+    if place and bl.placement != place:
+        bl.placement = place
     if item.get("anchor_text") is not None:
         bl.anchor_text = item["anchor_text"]  # the crawler read the page: its anchor is the one that is there now
         bl.anchor_hash = text_hash(item["anchor_text"])
@@ -181,16 +187,17 @@ def run_cycle(db: Session, business_id: int, **_ignored) -> dict:
         for domain in mine:
             try:
                 r = sync_domain(db, domain, started)
-            except cc.CrawlerError as exc:  # the crawler is down or refused: say so, keep what is saved
+            except cc.CrawlerError as exc:  # the crawler refused this domain (for instance one it has not been told about yet): say so, keep what is saved, and go on with the others
                 stats["errors"] += 1
-                stats["error"] = str(exc)
-                break
+                stats["error"] = stats["error"] or f"{domain}: {str(exc)[:200]}"
+                log.warning("Crawler sync of %s failed: %s", domain, exc)
+                continue
             stats["domains"] += 1
             stats["seeded"] += 1 if r.get("seeded") else 0
             stats["links_read"] += r["read"]
             stats["new_backlinks_all"] += r["created"]
             stats["new_backlinks"] += r["created"]  # links to any domain this business tracks, as the local bot counted them
-        if biz is not None and not stats["error"]:
+        if biz is not None and stats["domains"]:
             try:
                 stats["handoff"] = tasks.after_run(db, biz, stats, since=prior_run)
             except Exception:  # scoring or task creation must never fail the sync

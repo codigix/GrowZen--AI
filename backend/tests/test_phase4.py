@@ -187,10 +187,11 @@ def test_a_second_rank_check_for_the_same_project_is_refused_while_the_first_run
     t = threading.Thread(target=first)
     t.start()
     assert started.wait(5)
+    threading.Timer(0.3, gate.set).start()  # the first check ends a moment after the second one starts waiting for it
     second = client.post(f"/api/v1/businesses/{project}/seo/check-ranks", json={})
-    gate.set()
     t.join(10)
-    assert second.status_code == 409 and "already running" in second.json()["detail"] and out["first"] == 200
+    # a second click is not an error: it waits for the running check and answers that the positions were just read by it
+    assert second.status_code == 200 and second.json()["already_running"] is True and out["first"] == 200
     assert client.post(f"/api/v1/businesses/{project}/seo/check-ranks", json={}).status_code == 200  # free again
 
 

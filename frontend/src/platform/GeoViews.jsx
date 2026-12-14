@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { Eye, Megaphone, Link2, PieChart, Layers, Users, ArrowRight, CheckCircle2, XCircle, TrendingUp, TrendingDown, Sparkles } from 'lucide-react';
 import { Card, Badge, Meter } from './SeoUi';
-import { useApi } from './seoApi';
 import DataTable from './DataTable';
+import { useFixPlan } from './projectData';
 
 export const COLORS = ['#10b981', '#6366f1', '#f59e0b', '#0ea5e9', '#ec4899', '#8b5cf6'];
 export const hostOf = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/, '').split('/')[0].toLowerCase();
@@ -158,48 +158,6 @@ export function Actions({ items }) {
   );
 }
 
-/** Per-engine table + the trend: the "AI Visibility" page. */
-export function VisibilityTab({ f }) {
-  const cols = [
-    { id: 'engine', header: 'AI engine', value: r => r.engine, cell: r => <span className="font-semibold text-slate-900">{r.engine}</span>, className: 'px-3 py-2.5' },
-    { id: 'share', header: 'Visibility', right: true, first: 'desc', value: r => r.share, cell: r => <span className="inline-flex items-center gap-2"><span className="hidden h-1.5 w-20 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-500" style={{ width: `${r.share}%` }} /></span><b className="tabular-nums">{r.share}%</b></span>, className: 'px-3 py-2.5' },
-    { id: 'mentions', header: 'Named in', right: true, value: r => r.mentions, cell: r => <span className="tabular-nums">{r.mentions} of {r.answers}</span>, className: 'px-3 py-2.5' },
-  ];
-  return (
-    <div className="space-y-4">
-      <Card title="Visibility by AI engine" subtitle="How often each engine names you when customers ask" pad={false}>
-        {f.perEngine.length ? <DataTable bare rows={f.perEngine} rowKey={r => r.engine} columns={cols} pageSize={10} sizes={[10]} columnsMenu={false} serial={false} minWidth={420} label="engines" /> : <div className="p-8 text-center text-13 text-slate-500">Not checked yet. Press “Run now”.</div>}
-      </Card>
-      <Card title="Visibility over time" subtitle="Weekly share of answers that name you">
-        {f.hist.length > 1 ? (
-          <div className="h-64"><ResponsiveContainer width="100%" height="100%"><AreaChart data={f.hist.map(h => ({ ...h, at: when(h.week) }))} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-            <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 4" vertical={false} /><XAxis dataKey="at" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} /><YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} width={42} />
-            <Tooltip formatter={(v, n, p) => [`${v}% (${p.payload.checks} answers)`, 'Visibility']} /><Area type="monotone" dataKey="share" stroke="#6366f1" strokeWidth={2} fill="#6366f1" fillOpacity={0.12} dot={{ r: 3 }} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
-        ) : <div className="py-8 text-center text-13 text-slate-500">The line draws after a second week of checks.</div>}
-      </Card>
-    </div>
-  );
-}
-
-/** Every stored answer that named the brand. */
-export function MentionsTab({ f, prompts }) {
-  const name = useMemo(() => Object.fromEntries(prompts.map(p => [p.id, p.prompt])), [prompts]);
-  const rows = f.named.map(r => ({ ...r, text: name[r.prompt_id] || '' }));
-  const cols = [
-    { id: 'prompt', header: 'Prompt', value: r => r.text, cell: r => <div className="min-w-[220px] max-w-[360px] font-medium text-slate-900">{r.text}</div>, className: 'px-3 py-2.5' },
-    { id: 'engine', header: 'Engine', value: r => r.engine, cell: r => r.engine, className: 'px-3 py-2.5 whitespace-nowrap' },
-    { id: 'pos', header: 'Position', right: true, value: r => r.position ?? 99, cell: r => (r.position ? `#${r.position}` : '—'), className: 'px-3 py-2.5 tabular-nums' },
-    { id: 'sent', header: 'Tone', value: r => r.sentiment || '', cell: r => (r.sentiment ? <Badge tone={r.sentiment === 'positive' ? 'green' : r.sentiment === 'negative' ? 'red' : 'gray'}>{r.sentiment}</Badge> : <span className="text-slate-300">—</span>), className: 'px-3 py-2.5' },
-    { id: 'ex', header: 'What the AI said', value: r => r.answer_excerpt || '', cell: r => <div className="line-clamp-2 min-w-[240px] max-w-[420px] text-12.5 text-slate-600">{r.answer_excerpt || '—'}</div>, className: 'px-3 py-2.5' },
-    { id: 'at', header: 'Checked', value: r => r.created_at || '', cell: r => when(r.created_at), className: 'px-3 py-2.5 whitespace-nowrap' },
-  ];
-  return (
-    <Card title={`Brand mentions (${rows.length})`} subtitle="Answers where an AI engine named your business" pad={false}>
-      {rows.length ? <DataTable bare rows={rows} rowKey={r => r.id} columns={cols} pageSize={10} sizes={[10, 25, 50]} search searchPlaceholder="Search mentions" columnsMenu={false} serial={false} exportName="ai-brand-mentions" label="mentions" minWidth={760} /> : <div className="p-8 text-center text-13 text-slate-500">No AI engine has named the business yet. Press “Run now”, then work through the recommendations.</div>}
-    </Card>
-  );
-}
-
 /** Competitors the AI names, how often. */
 export function CompetitorsTab({ b, f }) {
   const total = Math.max(1, f.results.length);
@@ -227,7 +185,7 @@ export function RecommendationsTab({ fix }) {
 
 /** GEO fixes from the fix plan (real findings), most serious first. */
 export function useGeoFixes(b) {
-  const r = useApi(`/businesses/${b.id}/fix-plan`);
+  const r = useFixPlan(b);
   const order = ['critical', 'serious', 'warning', 'info'];
   return useMemo(() => (r.data?.open || []).filter(x => x.area === 'geo').sort((a, z) => order.indexOf(a.severity) - order.indexOf(z.severity)), [r.data]); // eslint-disable-line react-hooks/exhaustive-deps
 }

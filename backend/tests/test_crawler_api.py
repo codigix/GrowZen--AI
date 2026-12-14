@@ -10,7 +10,7 @@ BACKLINKS = {"domain": "a.com", "status": "ok", "total_backlinks": 4, "verified_
 @pytest.fixture()
 def fake(monkeypatch):
     monkeypatch.setattr(cc, "backlinks", lambda d, **kw: BACKLINKS | {"domain": d})
-    monkeypatch.setattr(cc, "referring_domains", lambda d: {"referring_domains": [{"domain": "x.com", "backlinks": 3}]})
+    monkeypatch.setattr(cc, "referring_domains", lambda d, **kw: {"referring_domains": [{"domain": "x.com", "backlinks": 3}]})
     monkeypatch.setattr(cc, "anchors", lambda d: {"anchors": [{"anchor_text": "A", "count": 3}]})
     monkeypatch.setattr(cc, "history", lambda d, n=200: {"events": [{"event": "new"}]})
     monkeypatch.setattr(cc, "global_status", lambda: {"paused": False, "workers": [{"name": "crawler", "healthy": True, "secret": "x"}], "discovered_domains": 5})
@@ -73,7 +73,7 @@ def test_competitor_gap_lists_competitors_and_narrows_to_one(client, monkeypatch
     monkeypatch.setattr(get_settings(), "crawler_api_key", "k")
     asked = []
     monkeypatch.setattr(cc, "business_competitors", lambda d: {"competitors": [{"competitor_domain": "rival-a.com", "discovery_status": "completed", "known_backlinks": 4}, {"competitor_domain": "rival-b.com", "discovery_status": "discovering"}]})
-    monkeypatch.setattr(cc, "backlink_gap", lambda d, c=None, limit=200: asked.append((d, c)) or {"summary": {"gap_domains": 1}, "opportunities": [], "source_page_gap": []})
+    monkeypatch.setattr(cc, "backlink_gap", lambda d, c=None, limit=200, cursor=None: asked.append((d, c)) or {"summary": {"gap_domains": 1}, "opportunities": [], "source_page_gap": []})
     bid = client.post("/api/v1/businesses", json={"name": "Gap Co", "website": "https://www.gap-co.in/"}).json()["id"]
     r = client.get(f"/api/v1/businesses/{bid}/backlink-intel/crawler/gap")
     assert r.status_code == 200, r.text
@@ -91,8 +91,8 @@ def test_competitor_gap_still_works_when_the_crawlers_competitor_list_fails(clie
     def broken(d):
         raise cc.CrawlerError("The backlink crawler answered 500: Internal Server Error")
     monkeypatch.setattr(cc, "business_competitors", broken)
-    monkeypatch.setattr(cc, "backlink_gap", lambda d, c=None, limit=200: {"competitors": [".edu.in", "rival-a.com"], "coverage": {"discovery_status": {"rival-a.com": "completed"}}, "summary": {"gap_domains": 2}, "opportunities": [], "source_page_gap": []})
+    monkeypatch.setattr(cc, "backlink_gap", lambda d, c=None, limit=200, cursor=None: {"competitors": [{"domain": ".edu.in"}, {"domain": "rival-a.com", "sync_status": "completed"}], "coverage": {"discovery_status": {"rival-a.com": "completed"}}, "summary": {"gap_domains": 2}, "opportunities": [], "source_page_gap": []})
     bid = client.post("/api/v1/businesses", json={"name": "Gap Co", "website": "https://www.gap-co.in/"}).json()["id"]
-    r = client.get(f"/api/v1/businesses/{bid}/backlink-intel/crawler/gap")
+    r = client.get(f"/api/v1/businesses/{bid}/backlink-intel/crawler/gap?refresh=true")
     assert r.status_code == 200, r.text
     assert [c["domain"] for c in r.json()["competitors_available"]] == ["rival-a.com"] and r.json()["gap"]["summary"]["gap_domains"] == 2

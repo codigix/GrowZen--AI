@@ -204,6 +204,7 @@ def search_console_block(db: Session, b: Business) -> tuple[dict[str, Any], dict
     queries, pages = fq.result(), fp.result()
     out: dict[str, Any] = {"state": "ok", "account": msg, "property": site, "period": {"start": start.isoformat(), "end": end.isoformat(), "days": DAYS}}
     top_pages = [p["key"] for p in sorted(pages or [], key=lambda p: -p["clicks"])[:5]] or [f"https://{host}/"]
+    out["page_keywords"] = _page_keywords(sc, site, start, end)
     out["overview"] = _part(overview, sc, site, start, end, queries, pages)
     out["untracked"] = _part(lambda: untracked_queries(db, b, queries)) if queries is not None else {"state": "error", "message": "Search Console did not return the queries."}
     out["low_ctr_pages"] = {"state": "ok", "rows": low_ctr(pages, "page")} if pages is not None else {"state": "error", "message": "Search Console did not return the pages."}
@@ -212,6 +213,25 @@ def search_console_block(db: Session, b: Business) -> tuple[dict[str, Any], dict
     out["sitemaps"] = _part(sitemap_health, sc, site)
     out["rich_results"] = _part(rich_results, sc, site, top_pages)
     return out, {"pages": pages or [], "queries": queries or [], "sc": sc, "site": site}
+
+
+def _page_keywords(sc: gsc.SearchConsole, site: str, start: date, end: date) -> dict[str, Any]:
+    """For each page, how many different searches showed it in the period, and in the period before."""
+    p_end = start - timedelta(days=1)
+    p_start = p_end - timedelta(days=DAYS - 1)
+    out: dict[str, dict[str, int]] = {}
+    for key, (s_, e_) in (("now", (start, end)), ("prev", (p_start, p_end))):
+        try:
+            rows = sc.query(site, gsc._body(s_, e_, ["page", "query"], 5000))
+        except Exception as exc:  # noqa: BLE001
+            log.info("Search Console page keywords (%s) failed: %s", key, exc)
+            continue
+        seen: dict[str, set[str]] = {}
+        for r in rows:
+            seen.setdefault(path_of(r["keys"][0]), set()).add(r["keys"][1])
+        for path, qs in seen.items():
+            out.setdefault(path, {"now": 0, "prev": 0})[key] = len(qs)
+    return out
 
 
 def _safe_rows(sc, site, start, end, dim):
@@ -279,10 +299,16 @@ def analytics_block(db: Session, user: Any, b: Business) -> tuple[dict[str, Any]
     start = end - timedelta(days=DAYS - 1)
     run = lambda body: ga.run(prop, body)  # noqa: E731
     metrics = ["sessions", "engagementRate", "bounceRate", "userEngagementDuration", "keyEvents"]
+    p_end = start - timedelta(days=1)
+    p_start = p_end - timedelta(days=DAYS - 1)
+    more = ["activeUsers", "newUsers", "engagedSessions"]
+    tot_m = ["activeUsers", "newUsers", "sessions", "engagedSessions", "engagementRate", "userEngagementDuration", "keyEvents", "screenPageViews", "bounceRate"]
     jobs = {
-        "totals": lambda: run(_ga_body(start, end, ["activeUsers", "sessions", "engagementRate", "userEngagementDuration", "keyEvents", "screenPageViews", "bounceRate"], [], 1)),
+        "totals": lambda: run(_ga_body(start, end, tot_m, [], 1)),
+        "totals_prev": lambda: run(_ga_body(p_start, p_end, tot_m, [], 1)),
+        "landing_prev": lambda: run(_ga_body(p_start, p_end, metrics + more, ["landingPage"], 250, True, "sessions")),
         "series": lambda: run(_ga_body(start, end, ["sessions", "activeUsers", "keyEvents"], ["date"], 400)),
-        "landing": lambda: run(_ga_body(start, end, metrics, ["landingPage"], 250, True, "sessions")),
+        "landing": lambda: run(_ga_body(start, end, metrics + more, ["landingPage"], 250, True, "sessions")),
         "channels": lambda: run(_ga_body(start, end, ["sessions", "keyEvents"], ["landingPage", "sessionDefaultChannelGroup"], 400, False, "sessions")),
         "events": lambda: run(_ga_body(start, end, ["eventCount", "keyEvents"], ["eventName"], 100, False, "eventCount")),
         "devices": lambda: run(_ga_body(start, end, metrics, ["deviceCategory"], 10, False, "sessions")),
@@ -304,7 +330,17 @@ def analytics_block(db: Session, user: Any, b: Business) -> tuple[dict[str, Any]
         return {"sessions": s, "engagement_rate": round((r.get("engagementRate") or 0) * 100, 1), "bounce_rate": round((r.get("bounceRate") or 0) * 100, 1),
                 "avg_engagement_seconds": round((r.get("userEngagementDuration") or 0) / s, 1) if s else 0, "key_events": r.get("keyEvents") or 0,
                 "conversion_rate": round((r.get("keyEvents") or 0) * 100 / s, 1) if s else 0}
-    landing = [{"path": path_of(r["landingPage"]), **eng(r)} for r in got["landing"] if r.get("landingPage") not in (None, "(not set)")]
+    def vol(r: dict[str, Any]) -> dict[str, Any]:
+        s = r.get("sessions") or 0
+        return {"users": r.get("activeUsers") or 0, "new_users": r.get("newUsers") or 0, "sessions": s, "engaged_sessions": r.get("engagedSessions") or 0,
+                "engagement_rate": round((r.get("engagementRate") or 0) * 100, 1), "avg_engagement_seconds": round((r.get("userEngagementDuration") or 0) / s, 1) if s else 0, "key_events": r.get("keyEvents") or 0}
+    before: dict[str, Any] = {}
+    for r in got.get("landing_prev") or []:
+        if r.get("landingPage") not in (None, "(not set)"):
+            k = path_of(r["landingPage"])
+            before[k] = vol(r) if k not in before else before[k]
+    landing = [{"path": path_of(r["landingPage"]), **eng(r), **{k: v for k, v in vol(r).items() if k in ("users", "new_users", "engaged_sessions")}, "previous": before.get(path_of(r["landingPage"]))}
+               for r in got["landing"] if r.get("landingPage") not in (None, "(not set)")]
     by_page: dict[str, dict[str, Any]] = {}
     for r in got["channels"]:
         p = by_page.setdefault(path_of(r["landingPage"]), {"path": path_of(r["landingPage"]), "total": 0, "channels": {}})
@@ -321,13 +357,14 @@ def analytics_block(db: Session, user: Any, b: Business) -> tuple[dict[str, Any]
     events = [{"event": r["eventName"], "count": r["eventCount"], "key_event": bool(r["keyEvents"]), "standard": r["eventName"] in STANDARD_EVENTS} for r in got["events"]]
     tr = (got["totals"] or [{}])[0]
     ts = tr.get("sessions") or 0
-    totals = {"users": tr.get("activeUsers") or 0, "sessions": ts, "engagement_rate": round((tr.get("engagementRate") or 0) * 100, 1),
+    pr = (got.get("totals_prev") or [{}])[0] if got.get("totals_prev") else {}
+    totals = {"users": tr.get("activeUsers") or 0, "new_users": tr.get("newUsers") or 0, "engaged_sessions": tr.get("engagedSessions") or 0, "previous": vol(pr) if pr else None, "sessions": ts, "engagement_rate": round((tr.get("engagementRate") or 0) * 100, 1),
               "avg_engagement_seconds": round((tr.get("userEngagementDuration") or 0) / ts, 1) if ts else 0, "key_events": tr.get("keyEvents") or 0,
               "page_views": tr.get("screenPageViews") or 0, "pages_per_session": round((tr.get("screenPageViews") or 0) / ts, 2) if ts else 0, "bounce_rate": round((tr.get("bounceRate") or 0) * 100, 1)}
     day = lambda s_: datetime.strptime(s_, "%Y%m%d").date().isoformat()  # noqa: E731
     series = sorted(({"date": day(r["date"]), "sessions": r["sessions"], "users": r["activeUsers"], "key_events": r["keyEvents"]} for r in got["series"]), key=lambda x: x["date"])
     out = {"state": "ok", "totals": totals, "series": series, "property": prop, "property_name": props[0].get("name"), "period": {"start": start.isoformat(), "end": end.isoformat(), "days": DAYS}, "errors": errors,
-           "by_channel": sorted(by_channel.values(), key=lambda c: -c["sessions"]), "event_counts": {r["eventName"]: r["eventCount"] for r in got["events"]}, "landing_pages": {"rows": landing[:25]}, "landing_channels": {"rows": channels},
+           "by_channel": sorted(by_channel.values(), key=lambda c: -c["sessions"]), "event_counts": {r["eventName"]: r["eventCount"] for r in got["events"]}, "landing_pages": {"rows": landing[:60]}, "landing_channels": {"rows": channels},
            "events": {"key": [e for e in events if e["key_event"]], "other": [e for e in events if not e["key_event"] and not e["standard"]][:12],
                       "message": None if any(e["key_event"] for e in events) else "No key events are marked in this property: mark the ones that matter (form sent, call click, booking) as key events in Analytics, then conversions show here."},
            "devices": {"rows": [{"device": r["deviceCategory"], **eng(r)} for r in got["devices"]]},

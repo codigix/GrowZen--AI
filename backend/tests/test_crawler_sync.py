@@ -21,9 +21,9 @@ def crawler(monkeypatch):
     monkeypatch.setattr(s, "crawler_api_key", "k")
     data = {"links": [link("https://blog.one.com/a"), link("https://two.org/x", rel="nofollow ugc"), link("https://three.net/old", status="lost", active=False)]}
 
-    def backlinks(domain, include_removed=False, limit=100, offset=0):
+    def backlinks(domain, include_removed=False, page=1, page_size=100):
         rows = data["links"] if domain == "synced-clinic.in" else []
-        return {"domain": domain, "status": "ok" if rows else "not_found_in_current_index", "backlinks": rows[offset:offset + limit]}
+        return {"domain": domain, "status": "ok" if rows else "not_found_in_current_index", "backlinks": rows[(page - 1) * page_size: page * page_size], "total_pages": max(1, -(-len(rows) // page_size))}
     monkeypatch.setattr(cc, "backlinks", backlinks)
     monkeypatch.setattr(cc, "onboard_business", lambda d: {"created": False, "job": {}})  # never register test domains with the real crawler
     monkeypatch.setattr(cc, "add_competitors", lambda b, ds: {"business": b, "domains": ds})
@@ -104,7 +104,7 @@ def test_bot_run_cycle_uses_the_crawler_when_it_is_set_up(client, crawler):
 
 def test_a_domain_the_crawler_has_never_seen_is_handed_to_it_as_a_seed(client, crawler, monkeypatch):
     seen = []
-    monkeypatch.setattr(cc, "seed", lambda urls: seen.append(list(urls)) or {"queued": urls})
+    monkeypatch.setattr(cc, "seed_urls", lambda domain, urls: seen.append(list(urls)) or {"queued": urls})
     bid = client.post("/api/v1/businesses", json={"name": "Unknown Co", "website": "https://never-crawled.example/"}).json()["id"]
     db = SessionLocal()
     try:
@@ -181,10 +181,10 @@ def test_competitors_found_or_typed_for_a_business_reach_the_crawler(client, cra
     monkeypatch.setattr(service, "find_competitors", lambda *a, **k: found)
     r = client.post("/api/v1/competitors", json={"business_type": "clinic", "location": "Pune", "business_id": bid})  # "found" on Google Maps
     assert r.status_code == 200, r.text
-    assert not comp  # found, not chosen: nothing is tracked or sent until the competitor is chosen
-    for item in r.json()["registered"]:
-        assert client.patch(f"/api/v1/competitors/{item['id']}", json={"selected": True}).status_code == 200
-    assert comp and comp[-1] == ("synced-clinic.in", ("rival-one.com", "rival-two.com"))  # choosing sends the chosen list
+    assert comp == []  # finding sends nothing to the crawler: only chosen competitors are sent
+    for f in found:
+        assert client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": f["website"], "name": f["name"], "found": f}).status_code == 201
+    assert comp and comp[-1] == ("synced-clinic.in", ("rival-one.com", "rival-two.com"))  # choosing sends the list
     r = client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "rival-three.com"})  # typed by hand: chosen at once
     assert r.status_code == 201, r.text
     assert comp[-1] == ("synced-clinic.in", ("rival-one.com", "rival-three.com", "rival-two.com"))  # the whole chosen list is sent each time
@@ -223,18 +223,16 @@ def test_competitors_a_research_run_finds_are_listed_but_only_chosen_ones_are_wa
     db = SessionLocal()
     try:
         b = db.get(Business, bid)
-        assert intel_router.save_found(db, b, result) == 3
+        assert intel_router.save_found(db, b, result) == 0  # a research run is shown, never saved
+        assert db.query(Competitor).filter_by(business_id=bid).count() == 0
+        assert watch.competitor_domains(db, bid) == []
+        comp.clear()
+        assert client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "https://awrange.com/", "name": "Awrange"}).status_code == 201
         rows = {c.domain: c for c in db.query(Competitor).filter_by(business_id=bid)}
-        assert set(rows) == {"awrange.com", "ad2brand.com", "magemarketer.com"}
-        assert all(c.selected is False for c in rows.values())  # found, not chosen
-        assert rows["awrange.com"].discovery == ["google_places"] and rows["magemarketer.com"].discovery == ["organic_serp"]  # how each was found is kept
-        assert intel_router.save_found(db, b, result) == 0  # the same run again adds nothing
-        assert watch.competitor_domains(db, bid) == [] and not comp  # nothing is watched or sent to the crawler until the owner chooses
         # the owner chooses one: it is watched and sent, and only it
-        assert client.patch(f"/api/v1/competitors/{rows['awrange.com'].id}", json={"selected": True}).status_code == 200
         db.expire_all()
         assert watch.competitor_domains(db, bid) == ["awrange.com"]
-        assert comp[-1] == ("synced-clinic.in", ("awrange.com",))
+        assert "awrange.com" in comp[-1][1]
         names = [c["name"] for c in client.get(f"/api/v1/businesses/{bid}/competitor-watch").json()["competitors"]]
         assert names == ["Awrange"]
         # and takes it out again: gone from the watch

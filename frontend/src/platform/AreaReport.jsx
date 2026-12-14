@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { CheckCircle2, ExternalLink, ShieldAlert, Target, TrendingUp } from 'lucide-react';
+import { CheckCircle2, ExternalLink, ShieldAlert, Target } from 'lucide-react';
 import { Card, Badge, Segmented } from './SeoUi';
-import { useApi } from './seoApi';
 import DataTable from './DataTable';
+import { useFixPlan } from './projectData';
 
 /** Which parts of the fix plan belong to each area. The fix plan scores and lists real findings from page checks, the audit and the profile. */
-const FIX_AREAS = { seo: ['seo', 'local'], aeo: ['aeo'], geo: ['geo'], gmb: ['gmb', 'local'], sxo: ['seo'] };
+const FIX_AREAS = { seo: ['seo', 'local'], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb', 'local'], sxo: ['seo'] };
 /** SXO has no checks of its own: it reads the website findings that decide the visitor's experience (speed, mobile, images, broken pages, readability). */
 const SXO_RE = /speed|perf|vital|lcp|cls|mobile|viewport|image|alt|redirect|broken|404|heading|h1|readab|title|description|link/i;
 const SEV = { critical: ['red', 'Critical'], serious: ['red', 'Serious'], warning: ['amber', 'Warning'], info: ['gray', 'Note'] };
@@ -20,7 +20,7 @@ const Stat = ({ label, value, sub, tone = 'text-slate-900' }) => (
 
 /** One area's own numbers: how far it has come, what is still wrong, what has been fixed. Every figure is read from the fix plan; nothing is invented. */
 export default function AreaReport({ b, area, color, name }) {
-  const r = useApi(`/businesses/${b.id}/fix-plan`);
+  const r = useFixPlan(b);
   const [show, setShow] = useState('open');
   const mine = FIX_AREAS[area] || [];
   const d = r.data;

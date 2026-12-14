@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, ChevronsUpDown, Download, ExternalLink, ListFilter, Search, Settings2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, ChevronUp, ChevronsUpDown, Download, ExternalLink, Search, Settings2 } from 'lucide-react';
 import { Head } from './TableBits';
 import Select from '../components/Select';
 
@@ -65,43 +65,6 @@ function shapeOf(rows, c) {
   const counts = new Map();
   for (const v of seen) { const k = String(v); counts.set(k, (counts.get(k) || 0) + 1); }
   return counts.size >= 2 && counts.size <= 12 ? { kind: 'list', options: [...counts.entries()].sort((a, b) => b[1] - a[1]) } : null;
-}
-
-/** The small filter button in a column heading: a range (from / to) for numbers, ticks for a few words. */
-function HeaderFilter({ c, shape, value, onChange }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [open]);
-  const on = shape.kind === 'range' ? (value?.min !== '' && value?.min != null) || (value?.max !== '' && value?.max != null) : (value?.in || []).length > 0;
-  const name = typeof c.header === 'string' ? c.header : c.label || c.id;
-  return (
-    <span ref={box} className="relative inline-block align-middle">
-      <button type="button" aria-label={`Filter ${name}`} aria-expanded={open} title={`Filter by ${name}`} onClick={() => setOpen(o => !o)} className={`ml-0.5 p-0.5 rounded cursor-pointer ${on ? 'text-indigo-600 bg-indigo-50' : 'text-slate-300 hover:text-slate-600'}`}><ListFilter size={12} /></button>
-      {open && (
-        <div role="dialog" aria-label={`Filter ${name}`} className="absolute left-0 top-full mt-1 z-30 w-52 rounded-lg bg-white shadow-lg ring-1 ring-slate-200 p-2.5 normal-case font-normal text-13 text-slate-700 cursor-default">
-          {shape.kind === 'range' ? (
-            <div className="space-y-2">
-              <div className="text-12 text-slate-500">{name}: {shape.lo.toLocaleString('en-US')} to {shape.hi.toLocaleString('en-US')}</div>
-              <div className="flex items-center gap-1.5">
-                <input type="number" inputMode="decimal" placeholder="From" aria-label={`${name} from`} value={value?.min ?? ''} onChange={e => onChange({ ...(value || {}), min: e.target.value })} className="h-8 w-full rounded-md border border-slate-200 px-2 text-13" />
-                <input type="number" inputMode="decimal" placeholder="To" aria-label={`${name} to`} value={value?.max ?? ''} onChange={e => onChange({ ...(value || {}), max: e.target.value })} className="h-8 w-full rounded-md border border-slate-200 px-2 text-13" />
-              </div>
-            </div>
-          ) : (
-            <div className="max-h-56 overflow-y-auto space-y-0.5">
-              {shape.options.map(([v, n]) => <label key={v} className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" checked={(value?.in || []).includes(v)} onChange={() => { const cur = new Set(value?.in || []); cur.has(v) ? cur.delete(v) : cur.add(v); onChange({ in: [...cur] }); }} /><span className="flex-1 truncate">{v}</span><span className="text-12 text-slate-400 tabular-nums">{n}</span></label>)}
-            </div>
-          )}
-          <div className="mt-2 pt-2 border-t border-slate-100 flex justify-end"><button type="button" onClick={() => onChange(null)} disabled={!on} className="text-12.5 font-semibold text-indigo-700 hover:underline disabled:text-slate-300 disabled:no-underline cursor-pointer">Clear</button></div>
-        </div>
-      )}
-    </span>
-  );
 }
 
 /** Pages of a list. The page goes back to 1 when `resetKey` changes (a filter, a search) and never points past the end. */
@@ -309,7 +272,7 @@ export default function DataTable({
   const box = (
     <>
       {bar && (
-        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+        <div className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">
           {search && <label className="relative"><Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className="h-8 w-56 pl-8 pr-2 text-13 rounded-md border border-slate-200 bg-white focus:border-indigo-400 outline-none" /></label>}
           {collapseFilters && (filters.length > 0 || filtersExtra) && <button type="button" aria-expanded={showF} onClick={() => setShowF(v => !v)} className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-md border text-12.5 font-semibold cursor-pointer ${showF || Object.values(fv).some(Boolean) ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>Filters{Object.values(fv).filter(Boolean).length ? ` (${Object.values(fv).filter(Boolean).length})` : ''}<ChevronDown size={13} className={showF ? 'rotate-180' : ''} /></button>}
           {!collapseFilters && filterEls}
@@ -357,5 +320,5 @@ export default function DataTable({
       <Pager p={pager} sizes={sizes} label={label} />
     </>
   );
-  return bare ? box : <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">{box}</div>;
+  return bare ? box : <div className="bg-white ring-1 ring-slate-200 overflow-hidden">{box}</div>;
 }

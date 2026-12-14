@@ -106,10 +106,10 @@ def test_full_article_keeps_the_seo_title_h1(client, art, monkeypatch):
     monkeypatch.setattr(svc, "write", fake_write)
     r = _post(client, bid, aid, part="full").json()
     assert r["body"].startswith("<h1>Software Engineer: Role, Skills and Career Path</h1>") and "Fresh intro." in r["body"] and r["body"].count("ld+json") == 1
-    # a title just regenerated in the editor (not saved yet) leads the new article: the writer plans around it, it is the H1
+    # a title just regenerated in the editor (not saved yet): the writer plans around it, while the article keeps its own H1 (the blog title is separate from the SEO title)
     r = _post(client, bid, aid, part="full", title="Software Engineer Guide: Duties, Skills and Growth", meta_description="New promise.",
               keyword="software engineer", secondary_keywords=["software engineer salary"]).json()
-    assert r["body"].startswith("<h1>Software Engineer Guide: Duties, Skills and Growth</h1>")
+    assert r["body"].startswith("<h1>Software Engineer: Role, Skills and Career Path</h1>")
     assert seen["title_hint"] == "Software Engineer Guide: Duties, Skills and Growth" and seen["meta_hint"] == "New promise." and seen["secondary"] == ["software engineer salary"]
 
 

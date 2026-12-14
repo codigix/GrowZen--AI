@@ -1,48 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Plus, Check, Minus, Trash2, Info, Copy } from 'lucide-react';
-import { SeoShell, Card, Tabs, Stat, Badge, Button, inputCls, Meter, SourceTag, ErrorNote, SERIES, useToast, useAction, useDoubleConfirm, SkStats, SkTable, SkCard, useUrlTab } from './SeoUi';
-import { api, useApi, usePoll, fmtDateTime } from './seoApi';
-import { usePager, Pager, useSorted, SortTh } from './DataTable';
+import { Play, Info, Copy } from 'lucide-react';
+import { SeoShell, Card, Tabs, Button, SourceTag, ErrorNote, useToast, useAction, useDoubleConfirm, SkStats, SkTable, SkCard, useUrlTab } from './SeoUi';
+import { api, usePoll } from './seoApi';
 import GeoGuide from './GeoGuide';
 import { GeoDashboard, RecommendationsTab, useGeoFacts, useGeoFixes } from './GeoViews';
 import { VisibilityPage, PromptsPage, MentionsPage, CitationsPage, CompetitorsPage, ContentPage, EntityPage, AuditPage } from './GeoPages';
+import { useGeoData } from './projectData';
 
-/** The prompts and, for each AI engine, whether the business was named: sortable by prompt or by how it ranked in an engine, searchable and paged. */
-function PromptsTable({ prompts, engines, byPrompt, onDelete }) {
-  const [q, setQ] = useState('');
-  const kept = useMemo(() => { const n = q.trim().toLowerCase(); return n ? prompts.filter(p => String(p.prompt).toLowerCase().includes(n)) : prompts; }, [prompts, q]);
-  const valueOf = useMemo(() => (p, key) => {
-    if (key === 'prompt') return p.prompt;
-    const r = byPrompt[p.id]?.[key.slice(2)];
-    return r && r.mentioned ? (r.position ?? 0) : null;
-  }, [byPrompt]);
-  const { sorted, sort, onSort } = useSorted(kept, valueOf);
-  const pager = usePager(sorted, { size: 25, resetKey: q });
-  return (
-    <>
-      {prompts.length > 10 && <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search prompts" aria-label="Search prompts" className="mb-3 h-8 w-full max-w-xs px-3 text-13 rounded-md border border-gray-200 bg-white focus:border-indigo-400 outline-none" />}
-      <div className="overflow-x-auto">
-        <table className="w-full text-13">
-          <thead className="text-12 text-gray-500 border-b border-gray-200"><tr><SortTh id="prompt" sort={sort} onSort={onSort} className="p-2">Prompt</SortTh>{engines.map(e => <SortTh key={e} id={`e:${e}`} sort={sort} onSort={onSort} className="p-2 whitespace-nowrap text-center">{e}</SortTh>)}<th className="p-2" /></tr></thead>
-          <tbody className="divide-y divide-gray-100">
-            {pager.rows.map(p => (
-              <tr key={p.id}>
-                <td className="p-2 text-gray-900 min-w-[220px]">{p.prompt}</td>
-                {engines.map(e => { const r = byPrompt[p.id]?.[e]; return <td key={e} className="p-2 text-center" title={r?.answer_excerpt || ''}>{!r ? <span className="text-gray-300 text-11">—</span> : r.mentioned ? <span className="inline-flex items-center gap-0.5 text-success"><Check size={14} /><span className="text-11">#{r.position}</span></span> : <Minus size={14} className="inline text-gray-300" aria-label="Not named" />}</td>; })}
-                <td className="p-2 text-right"><button onClick={() => onDelete(p.id)} className="text-gray-400 hover:text-red-600 cursor-pointer" aria-label="Delete prompt"><Trash2 size={14} /></button></td>
-              </tr>
-            ))}
-            {!pager.rows.length && <tr><td colSpan={engines.length + 2} className="p-6 text-center text-gray-500">No prompt matches.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      <Pager p={pager} label="prompts" />
-    </>
-  );
-}
-
-function Geo({ b, tab, setTab }) {
-  const geo = useApi(`/businesses/${b.id}/geo`);
+function Geo({ b, tab, setTab, bare }) {
+  const geo = useGeoData(b);
   const fix = useGeoFixes(b);
   const [prompt, setPrompt] = useState('');
   const [waiting, setWaiting] = useState(null); // results count when a run started
@@ -53,6 +19,11 @@ function Geo({ b, tab, setTab }) {
   const results = useMemo(() => d?.results || [], [d]);
   usePoll(() => geo.reload(true), waiting !== null, 4000);
   useEffect(() => { if (waiting !== null && results.length && results.some(r => r.created_at > waiting)) { setWaiting(null); toast('AI engines checked'); } }, [waiting, results, toast]);
+  useEffect(() => { // a run that stores nothing (no engine answered) must not leave the page "Checking…" for ever
+    if (waiting === null) return undefined;
+    const id = setTimeout(() => { setWaiting(null); toast('No new answers arrived. Check the AI engine keys in Data Sources, then run again.'); }, 5 * 60 * 1000);
+    return () => clearTimeout(id);
+  }, [waiting, toast]);
   const engines = useMemo(() => [...new Set(results.map(r => r.engine))], [results]);
   const byPrompt = useMemo(() => {
     const m = {};
@@ -71,21 +42,21 @@ function Geo({ b, tab, setTab }) {
   const runNow = () => run('run', async () => { await api(`/businesses/${b.id}/geo/run`, { method: 'POST' }); setWaiting(new Date(Date.now() - 2000).toISOString()); toast('Asking the AI engines… this takes a minute'); });
   const llms = `# ${b.name}\n> ${b.primaryCategory || 'Business'} in ${[b.area, b.city].filter(Boolean).join(', ')}.\n\n## Services\n${(b.services || []).filter(s => s.name).map(s => `- ${s.name}${s.price ? `: ${s.price}` : ''}`).join('\n') || '- [add services]'}\n\n## Contact\n- Phone: ${b.phone || '[add]'}\n- Address: ${b.address || 'Service-area business'}\n- Website: ${b.website || '[add]'}`;
 
-  if (!d) return geo.error ? <ErrorNote>{geo.error.message}</ErrorNote> : <div className="space-y-4"><SkStats cols="grid-cols-2 lg:grid-cols-6" labels={["AI share of voice", "OpenAI", "Gemini", "Perplexity", "Claude", "DeepSeek"]} /><SkCard title="Prompts" subtitle="Questions real customers ask. Aim for 30–100."><SkTable headers={["Prompt", "OpenAI", "Gemini", "Perplexity", "Claude"]} rows={6} bare /></SkCard></div>;
+  if (!d) return geo.error ? <ErrorNote>{geo.error.message}</ErrorNote> : <div className="space-y-4"><SkStats cols="grid-cols-2 lg:grid-cols-5" labels={["AI share of voice", "Gemini", "Groq", "NVIDIA", "Claude"]} /><SkCard title="Prompts" subtitle="Questions real customers ask. Aim for 30–100."><SkTable headers={["Prompt", "Gemini", "Groq", "NVIDIA", "Claude"]} rows={6} bare /></SkCard></div>;
   const sov = d.share_of_voice;
   return (
     <>
       {confirmNode}
       <div className="mb-4 flex flex-wrap items-center gap-2 p-3 bg-blue-50/60 border border-blue-100 rounded text-12 text-gray-700">
         <Info size={14} className="text-blue-600 shrink-0" />
-        <span className="flex-1">Each prompt is asked to every connected AI engine (OpenAI, Gemini, Perplexity, Claude, DeepSeek). API answers can differ from logged-in apps: read as a trend.</span>
+        <span className="flex-1">Each prompt is asked to every connected AI engine (Gemini, Groq, NVIDIA, Claude). API answers can differ from logged-in apps: read as a trend.</span>
         <SourceTag source={sov.data_source} />
         <Button variant="primary" icon={Play} busy={busy === 'run' || waiting !== null} onClick={runNow}>{waiting !== null ? 'Checking…' : 'Run now'}</Button>
       </div>
       <ErrorNote>{error}</ErrorNote>
       {tab === 'overview' && <GeoDashboard b={b} d={d} f={f} fix={fix} go={setTab} />}
       {tab === 'visibility' && <VisibilityPage d={d} f={f} />}
-      {tab === 'prompts' && <PromptsPage b={b} d={d} f={f} add={add} del={del} busy={busy} prompt={prompt} setPrompt={setPrompt} />}
+      {tab === 'prompts' && <PromptsPage b={b} d={d} f={f} add={add} del={del} busy={busy} prompt={prompt} setPrompt={setPrompt} checking={waiting !== null} />}
       {tab === 'mentions' && <MentionsPage d={d} f={f} />}
       {tab === 'sources' && <CitationsPage b={b} d={d} f={f} />}
       {tab === 'competitors' && <CompetitorsPage b={b} f={f} />}
@@ -94,7 +65,7 @@ function Geo({ b, tab, setTab }) {
       {tab === 'audit' && <AuditPage b={b} d={d} f={f} fix={fix} />}
       {tab === 'recommendations' && <RecommendationsTab fix={fix} />}
 
-      {!['files', 'recommendations'].includes(tab) && <div className="mt-4"><GeoGuide tab={tab} b={b} d={d} f={f} /></div>}
+      {!bare && !['files', 'recommendations'].includes(tab) && <div className="mt-4"><GeoGuide tab={tab} b={b} d={d} f={f} /></div>}
 
       {tab === 'files' && (
         <Card title="llms.txt" subtitle="Optional summary file for AI crawlers, built from the profile (cheap; adoption unproven)" action={<Button size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(llms).then(() => toast('Copied'))}>Copy</Button>}>
@@ -105,6 +76,11 @@ function Geo({ b, tab, setTab }) {
       {toastNode}
     </>
   );
+}
+
+/** One AI-area page: the same saved AI answers as the GEO dashboard, but only the one view, under its own title (no GEO dashboard around it). */
+export function AiView({ view, title, subtitle }) {
+  return <SeoShell title={title} subtitle={subtitle}>{(b) => <Geo key={b.id} b={b} tab={view} setTab={() => {}} bare />}</SeoShell>;
 }
 
 export default function GeoTrackerPage() {

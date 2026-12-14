@@ -87,8 +87,13 @@ def upsert_imported_link(db: Session, rec: LinkRecord, source: str, license_clas
             bl.rel_attributes = sorted(rec.rel_attributes or bl.rel_attributes or [])
         if rec.first_seen and (bl.first_seen_at is None or _aware(rec.first_seen) < _aware(bl.first_seen_at)):
             bl.first_seen_at = rec.first_seen
-    db.add(BacklinkObservation(backlink_id=bl.id, observation_type="import", observed_at=rec.last_seen or now, anchor_text=rec.anchor_text,
-                               rel_attributes=sorted(rec.rel_attributes or []), link_found=not rec.is_lost, verification_method=source))
+    # One observation per change, not one per import: the same link re-read every sync used to add a row each time (about 140 rows per link).
+    seen = db.execute(select(BacklinkObservation.anchor_text, BacklinkObservation.link_found, BacklinkObservation.rel_attributes).where(
+        BacklinkObservation.backlink_id == bl.id, BacklinkObservation.observation_type == "import").order_by(BacklinkObservation.observed_at.desc(), BacklinkObservation.id.desc()).limit(1)).first()
+    rels = sorted(rec.rel_attributes or [])
+    if seen is None or (seen.anchor_text, seen.link_found, sorted(seen.rel_attributes or [])) != (rec.anchor_text, not rec.is_lost, rels):
+        db.add(BacklinkObservation(backlink_id=bl.id, observation_type="import", observed_at=rec.last_seen or now, anchor_text=rec.anchor_text,
+                                   rel_attributes=rels, link_found=not rec.is_lost, verification_method=source))
     prov = db.scalar(select(BacklinkProvenance).where(BacklinkProvenance.backlink_id == bl.id, BacklinkProvenance.source == source))
     if prov is None:
         db.add(BacklinkProvenance(backlink_id=bl.id, source=source, provider_record_id=rec.record_id, provider_observed_at=rec.last_seen, imported_at=now,

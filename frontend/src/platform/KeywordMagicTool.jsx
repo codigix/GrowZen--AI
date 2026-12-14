@@ -193,7 +193,7 @@ function Body({ b }) {
                 </li>))}</ul>
             </aside>
 
-            <section className="min-w-0 rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+            <section className="min-w-0 bg-white ring-1 ring-slate-200 overflow-hidden">
               <div className="px-4 py-3 space-y-3 border-b border-slate-100">
                 <div className="flex flex-wrap items-center gap-3">
                   <Seg value={type} onChange={setType} options={[['all', 'All'], ['questions', 'Questions']]} />

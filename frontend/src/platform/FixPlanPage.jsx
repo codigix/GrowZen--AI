@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import FixLink from './FixLink';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import MergedFindings from './MergedFindings';
 import AuditImprovements from './AuditImprovements';
 import FixDrawer from './FixDrawer';
 import { ArrowRight, CheckCircle2, Clock, RefreshCw, TrendingUp, ExternalLink, Download } from 'lucide-react';
-import { SeoShell, Card, Button, Badge, ScoreRing, ErrorNote, SkList, useAction, useToast, Segmented } from './SeoUi';
-import { api, useApi } from './seoApi';
+import { SeoShell, Card, Button, Badge, ErrorNote, SkList, useAction, useToast, Segmented } from './SeoUi';
+import { api } from './seoApi';
 import Tip from './Tip';
 import OnboardingPhases from './OnboardingPhases';
 import { usePager, Pager, useSorted, SortTh, downloadCsv, downloadFile } from './DataTable';
+import { useFixPlan } from './projectData';
 
 const SEV = { critical: ['Critical', 'red'], serious: ['Serious', 'amber'], warning: ['Warning', 'blue'], info: ['Notice', 'gray'] };
 const STATUS = { todo: ['To do', 'gray'], done: ['Marked done: not confirmed', 'amber'], unverified: ['Check still fails', 'red'], failed: ['Check failed', 'red'], blocked: ['Blocked', 'gray'], verified: ['Confirmed', 'green'] };
@@ -105,7 +106,7 @@ function FixTable({ rows: all, tab, names, onOpen, toolbar }) {
 }
 
 function Body({ b, defaultArea = 'all' }) {
-  const r = useApi(`/businesses/${b.id}/fix-plan`);
+  const r = useFixPlan(b);
   const [params, setParams] = useSearchParams();
   const area = params.get('area') || defaultArea;
   const [tab, setTab] = useState('open');
