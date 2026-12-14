@@ -110,6 +110,8 @@ def suggest(db: Session, q: str, near: str = "", session: str = "", country: str
     if places_enabled():
         try:
             google = _google(text, session, country)
+            if not google:  # nothing inside the chosen country: the business may be in another one, so look worldwide
+                google = _google(text, session, "")
         except (httpx.HTTPError, DiscoveryError, ValueError) as exc:
             out["notes"].append(f"Google Maps suggestions unavailable: {exc}")
     out["suggestions"] += google
@@ -127,12 +129,14 @@ _google_client = httpx.Client(timeout=5, limits=httpx.Limits(max_keepalive_conne
 
 
 def _google(text: str, session: str = "", country: str = "IN") -> list[dict[str, Any]]:
-    key = ("gplaces", countries.gl(country), text.lower())
+    key = ("gplaces", countries.gl(country) if country else "", text.lower())
     return _cached(key, 300, lambda: _google_fetch(text, session, country))
 
 
 def _google_fetch(text: str, session: str = "", country: str = "IN") -> list[dict[str, Any]]:
-    body: dict[str, Any] = {"input": text, "includedRegionCodes": [countries.gl(country)]}
+    body: dict[str, Any] = {"input": text}
+    if country:  # "" = anywhere: used when nothing was found inside the chosen country
+        body["includedRegionCodes"] = [countries.gl(country)]
     if session:
         body["sessionToken"] = session  # with the Place Details call that follows, billed as one session
     r = _google_client.post(f"{PLACES}/places:autocomplete", json=body, headers={"X-Goog-Api-Key": places_key()})
