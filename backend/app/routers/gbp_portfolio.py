@@ -1,16 +1,19 @@
 """One page for every project: what is connected to Google, what was posted, photographed, replied to and updated, and how the profile performed.
 
-GET /gbp/portfolio   one row per project the signed-in user may open, with totals. Everything comes from what is stored for the project (Google data is brought in by each project's sync):
-                     nothing here calls Google, so the page is quick however many projects there are.
+GET /gbp/portfolio          one row per project the signed-in user may open, with totals. Everything comes from what is stored for the project (Google data is brought in by each project's sync):
+                            nothing here calls Google, so the page is quick however many projects there are.
+POST /gbp/portfolio/refresh reads every connected project from Google now (a project synced in the last `max_age` minutes is skipped), so the page shows live figures.
 """
 from datetime import date, datetime, timedelta, timezone
+
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import User, current_user
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..deps import only_mine
 from ..models import ActivityLog, AgentTask, Business, InsightDay, Post, Review
 
@@ -89,3 +92,35 @@ def portfolio(db: Session = Depends(get_db), user: User = Depends(current_user))
         "actions": [sum(r["insights"]["now"][k] for r in rows for k in ("calls", "directions", "website_clicks")), sum(r["insights"]["before"][k] for r in rows for k in ("calls", "directions", "website_clicks"))],
     }
     return {"totals": tot, "projects": rows, "generated_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _sync_one(bid: int) -> dict:
+    from ..services import gbp
+    db = SessionLocal()
+    try:
+        b = db.get(Business, bid)
+        try:
+            gbp.sync_business(db, b)
+            return {"id": bid, "ok": True}
+        except Exception as exc:  # one project's Google error must not stop the others
+            db.rollback()
+            return {"id": bid, "ok": False, "error": str(exc)[:200]}
+    finally:
+        db.close()
+
+
+@router.post("/portfolio/refresh")
+def refresh(max_age: int = 0, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    now = datetime.now(timezone.utc)
+    due = []
+    for b in db.scalars(only_mine(select(Business).where(Business.status != "paused"), user)):
+        if not (b.gbp_location and b.gbp_account and b.connection_id and b.connection is not None and b.connection.status == "active"):
+            continue
+        last = b.connection.last_sync_at
+        if max_age and last and now - (last if last.tzinfo else last.replace(tzinfo=timezone.utc)) < timedelta(minutes=max_age):
+            continue
+        due.append(b.id)
+    db.close()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_sync_one, due[:40]))
+    return {"synced": sum(1 for r in results if r["ok"]), "failed": [r for r in results if not r["ok"]], "at": now.isoformat()}

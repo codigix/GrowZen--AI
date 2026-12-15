@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Star, ArrowRight, CheckCircle2, PlugZap, AlertTriangle, RefreshCw, Eye, MousePointerClick, MessageSquare, FileText, Image as ImageIcon, Pencil, Layers } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, Segmented } from './SeoUi';
-import { useApi } from './seoApi';
+import { api, useApi } from './seoApi';
 import DataTable from './DataTable';
 import { Spark, Delta } from './StatBits';
 import { BusinessAvatar } from './GbpWorkspace';
@@ -25,7 +25,19 @@ function Tile({ icon: Icon, label, value, color, sub, delta }) {
 export default function GbpPortfolio({ onOpen }) {
   const data = useApi('/gbp/portfolio');
   const [only, setOnly] = useState('all');
+  const [live, setLive] = useState({ busy: false, failed: [], at: null });
   const d = data.data;
+  // Live figures: the connected projects are read from Google now (those synced in the last 10 minutes are skipped), then the page reloads. The button forces it.
+  const syncNow = async (force) => {
+    setLive(s => ({ ...s, busy: true }));
+    try {
+      const r = await api(`/gbp/portfolio/refresh?max_age=${force ? 0 : 10}`, { method: 'POST' });
+      setLive({ busy: false, failed: r.failed || [], at: r.at });
+    } catch (e) { setLive({ busy: false, failed: [{ id: 0, error: e.message }], at: null }); }
+    data.reload(true);
+  };
+  const first = useRef(false);
+  useEffect(() => { if (!first.current) { first.current = true; syncNow(false); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const t = d?.totals;
   const rows = useMemo(() => (d?.projects || []).filter(p => only === 'all' || (only === 'attention' ? p.attention.length : only === 'connected' ? p.google.linked : !p.google.linked)), [d, only]);
 
@@ -34,9 +46,11 @@ export default function GbpPortfolio({ onOpen }) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 mr-auto"><h2 className="text-18 font-semibold text-slate-900">All projects</h2><p className="text-12 text-slate-500">Everything managed from this software and what Google shows, for every project. Open a project for its own overview and monthly progress.</p></div>
         {d && <span className="text-12 text-slate-400">Updated {ago(d.generated_at)}</span>}
-        <Button size="sm" icon={RefreshCw} onClick={() => data.reload(true)}>Refresh</Button>
+        {live.busy && <span className="text-12 text-indigo-600">Reading Google…</span>}
+        <Button size="sm" icon={RefreshCw} disabled={live.busy} onClick={() => syncNow(true)}>Refresh from Google</Button>
       </div>
       <ErrorNote>{data.error?.message}</ErrorNote>
+      {live.failed.length > 0 && <div role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-12.5 text-amber-800 ring-1 ring-amber-200">Google could not be read for {live.failed.length} project{live.failed.length === 1 ? '' : 's'}; their figures are from the last successful sync. {live.failed[0].error}</div>}
 
       {!d ? <Card><SkList rows={5} /></Card> : (
         <>

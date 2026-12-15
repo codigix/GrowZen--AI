@@ -50,7 +50,10 @@ def _page(p: IndexPage, pend: set[int]) -> dict[str, Any]:
 def overview(status: str = "all", q: str = "", limit: int = 300, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     st = indexing.setting(db, b)
     db.commit()
-    rows = list(db.scalars(select(IndexPage).where(IndexPage.business_id == b.id).order_by(IndexPage.first_seen_at.desc(), IndexPage.id.desc())))
+    every = list(db.scalars(select(IndexPage).where(IndexPage.business_id == b.id).order_by(IndexPage.first_seen_at.desc(), IndexPage.id.desc())))
+    rows = [p for p in every if indexing.needs_index(p.url)]  # the counts and the list cover only the pages that should be indexed
+    excluded = [p for p in every if not indexing.needs_index(p.url)]  # thank-you pages, header/footer parts, carts, archives, files: listed on their own with the status Excluded
+    hidden = len(excluded)
     pend = {p.id for p in indexing.pending(db, b)}
     counts = {"total": len(rows), "in_sitemap": sum(1 for p in rows if p.in_sitemap), "indexed": sum(1 for p in rows if p.g_state == "indexed"),
               "not_indexed": sum(1 for p in rows if p.g_state in ("not_indexed", "blocked")), "unchecked": sum(1 for p in rows if not p.g_state), "tech_unchecked": sum(1 for p in rows if not p.tech), "tech_ok": sum(1 for p in rows if (p.tech or {}).get("verdict") == "indexable"),
@@ -66,9 +69,12 @@ def overview(status: str = "all", q: str = "", limit: int = 300, b: Business = D
         return {"all": True, "new": bool(p.first_seen_at and indexing._aware(p.first_seen_at) > indexing._now() - timedelta(days=7)), "pending": p.id in pend, "indexed": p.g_state == "indexed",
                 "not_indexed": p.g_state in ("not_indexed", "blocked"), "tech_problem": (p.tech or {}).get("verdict") in ("risky", "blocked"), "unchecked": not p.g_state, "skipped": bool(p.skip_reason)}.get(status, True)
 
-    shown = [_page(p, pend) for p in rows if keep(p)][: max(1, min(limit, 1000))]
+    if status == "excluded":
+        shown = [{**_page(p, set()), "excluded": indexing.exclude_reason(p.url)} for p in excluded if not needle or needle in p.url.lower()][: max(1, min(limit, 1000))]
+    else:
+        shown = [_page(p, pend) for p in rows if keep(p)][: max(1, min(limit, 1000))]
     key = st.indexnow_key
-    return {"auto": st.auto, "host": indexing.host_of(b), "counts": counts, "history": history, "pages": shown, "shown": len(shown),
+    return {"hidden": hidden, "auto": st.auto, "host": indexing.host_of(b), "counts": counts, "history": history, "pages": shown, "shown": len(shown),
             "key": {"name": f"{key}.txt" if key else None, "url": indexing.key_location(b, key) if key and b.website else None, "verified_at": _iso(st.key_verified_at), "ready": bool(st.key_verified_at)},
             "engines": indexing.ENGINES, "last_scan": {"at": _iso(st.last_scan_at), **(st.last_scan or {})}}
 

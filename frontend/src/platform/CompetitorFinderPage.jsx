@@ -531,7 +531,23 @@ function ProfileModal({ c, r, onClose, onAudit, onCompare, auditMap }) {
         {c.website && <a href={c.website} target="_blank" rel="noreferrer" className="mr-auto inline-flex items-center gap-1 text-12.5 font-semibold text-indigo-700 hover:underline"><ExternalLink size={13} /> Visit site</a>}
         {p && <Button icon={Download} onClick={() => downloadFile(`competitor-profile-${slugOf(c.name)}-${today()}.md`, [`# Competitor profile: ${c.name}`, '', c.website || c.host || '', '', `- Google visibility: ${p.visibility}%`, `- Keywords on page 1: ${Object.keys(p.positions).length} of ${r.keywords.length}`, p.local ? `- Google Maps: best position #${p.local.best}, rating ${p.local.rating ?? 'n/a'} (${p.local.reviews ?? 0} reviews)` : '- Google Maps: not in the results', site.scanned ? `- Words per page: ${site.avg_words}` : '- Its site could not be read', '', '## Their strategy', '', ...p.strategy.map(x => `- ${x}`), '', '## Rankings', '', ...r.keywords.map(k => `- ${k}: ${p.positions[k] ? `#${p.positions[k]}` : 'not in the results'}`), '', '## Service pages', '', ...((site.services || []).length ? site.services.map(x => `- ${x}`) : ['- None found.']), '', '## Listed or linked on', '', ...(p.link_sources.length ? p.link_sources.map(x => `- ${baseSite(x.domain)}: ${x.url}`) : ['- None found.']), ''].join('\n'), 'text/markdown')}>Download profile</Button>}
       </>}>
-      {c && !p && <p className="text-13 text-slate-600">This business was found on Google Maps but did not appear in the research results, so there is no ranking data yet. Run the research again to include it.</p>}
+      {c && !p && (() => {
+        const m = c.maps || {}, g = c.reg || {};
+        const rows = [
+          ['Address', m.address || g.address], ['Phone', m.phoneNumber || m.phone || g.phone], ['Category', m.category],
+          ['Google rating', (m.rating ?? g.rating) != null ? `★ ${m.rating ?? g.rating}${(m.reviews ?? g.reviews) != null ? ` (${m.reviews ?? g.reviews} reviews)` : ''}` : null],
+          ['Google Maps rank', (g.maps_rank ?? m.rank) ? `#${g.maps_rank ?? m.rank}${(g.found_for ?? m.found_for) > 1 ? ` · shown for ${g.found_for ?? m.found_for} of your searches` : ''}` : null],
+          ['Shown for', (g.found_by || m.found_by_all || []).join(', ') || null],
+          ['Distance', m.distance_m != null ? (m.distance_m < 1000 ? `${m.distance_m} m` : `${(m.distance_m / 1000).toFixed(1)} km`) : null],
+          ['Match to your business', m.relevance?.score != null ? `${m.relevance.score}/100 (${m.relevance.label_text || m.relevance.label})` : null],
+        ].filter(r => r[1]);
+        return (
+          <div className="space-y-3">
+            {rows.length ? <dl className="grid grid-cols-[170px_1fr] gap-x-4 gap-y-2 text-13">{rows.map(([k, v]) => <React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd className="text-slate-900 min-w-0 break-words">{v}</dd></React.Fragment>)}</dl> : <p className="text-13 text-slate-600">Google Maps gave no details for this business.</p>}
+            <p className="text-12.5 text-slate-500">Ranking data (keywords it ranks for, visibility) comes from a research run, and this business was not in the last one. {c.reg ? 'Run the research again to include it.' : 'Tick it as a competitor, then run the research to include it.'}</p>
+            {m.maps_link && <a href={m.maps_link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-12.5 font-semibold text-indigo-700 hover:underline"><MapPin size={13} /> Open on Google Maps</a>}
+          </div>);
+      })()}
       {c && p && (
         <div className="max-h-[68vh] overflow-y-auto pr-1">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-5">

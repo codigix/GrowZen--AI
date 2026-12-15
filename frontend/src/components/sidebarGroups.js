@@ -104,7 +104,7 @@ const link = (to, label) => ({ to, label });
  *  but pressing it opens that section, and the page is never shown as belonging to this one. */
 const go = (to, label, section) => ({ to, label, elsewhere: section });
 
-export const SIDEBAR_SECTIONS = [
+const RAW_SECTIONS = [
   { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), link('/quick-audit', 'Quick Audit'), page('/onboarding')] }] },
   {
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
@@ -220,3 +220,14 @@ export const SIDEBAR_SECTIONS = [
   { id: 'apps', label: 'Apps', title: 'App Center', icon: LayoutGrid, groups: [{ items: [soon('apps-store'), soon('apps-mine')] }] },
   { id: 'settings', label: 'Settings', title: 'Settings', icon: Settings, groups: [{ items: [link('/data-sources', 'Data Source Map'), page('/users')] }] }
 ];
+
+// Priority: pages that work come before "Soon" placeholders, inside every group, groups with a working page before groups of placeholders only,
+// and sections with a working page before sections that are all placeholders. The order the pages were written in is kept otherwise.
+const isSoon = (i) => i.badge === 'Soon';
+const liveFirst = (list, isLive) => list.map((x, n) => [x, n]).sort((a, b) => (isLive(b[0]) ? 1 : 0) - (isLive(a[0]) ? 1 : 0) || a[1] - b[1]).map(([x]) => x);
+// The rail, most important first: the daily tools, then reporting, then the newer or smaller areas, then what is still being built.
+const RAIL = ['home', 'seo', 'GMB', 'ai', 'Blogs', 'traffic', 'reports', 'sxo', 'chatgpt', 'social', 'ad', 'aipr', 'apps', 'settings'];
+const railAt = (s) => { const n = RAIL.indexOf(s.id); return n < 0 ? RAIL.length : n; };
+export const SIDEBAR_SECTIONS = RAW_SECTIONS
+  .map(sec => ({ ...sec, groups: liveFirst(sec.groups.map(g => ({ ...g, items: liveFirst(g.items, i => !isSoon(i)) })), g => g.items.some(i => !isSoon(i))) }))
+  .sort((a, b) => railAt(a) - railAt(b));

@@ -122,8 +122,8 @@ def _count(db: Session, model, *where) -> int:
 
 
 def _competitors(db: Session, b: Business) -> dict[str, Any] | None:
-    n = _count(db, Competitor, Competitor.business_id == b.id)
-    return {"tone": "warn", "label": "None added", "tip": "No competitor is saved yet: add them to compare."} if not n else {"tone": "good", "label": f"{n} saved", "tip": f"{n} competitor{'' if n == 1 else 's'} saved."}
+    n = _count(db, Competitor, Competitor.business_id == b.id, Competitor.selected.isnot(False))  # only the chosen ones: found-but-not-chosen rows are not "saved"
+    return {"tone": "warn", "label": "None added", "tip": "No competitor is chosen yet: tick the ones to compare."} if not n else {"tone": "good", "label": f"{n} saved", "tip": f"{n} competitor{'' if n == 1 else 's'} saved."}
 
 
 def _competitor_keywords(db: Session, b: Business) -> dict[str, Any] | None:

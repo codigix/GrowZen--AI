@@ -38,6 +38,35 @@ function Body({ b }) {
   const [sel, setSel] = useState(() => new Set());
   const [menu, setMenu] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [past, setPast] = useState(false); // add the keywords already worked on, with the page each one belongs to
+  const [pastText, setPastText] = useState('');
+  // One line per keyword: keyword, then (in any order, split by comma, tab or |) the page address and the year it started. Example: seo company pune, https://site.com/seo, 2022
+  const parsePast = (text) => {
+    const seen = new Set(), out = [];
+    for (const line of text.split('\n')) {
+      const parts = line.split(/\t|\||,(?=\s*(?:https?:|www\.|\/|\d{4}\s*$))/).map(s => s.trim()).filter(Boolean);
+      let kw = '', url = '', since = '';
+      for (const p of parts) {
+        if (/^(https?:\/\/|www\.|\/)\S*$/i.test(p) || /^[a-z0-9-]+(\.[a-z0-9-]+)+\/\S*$/i.test(p)) url = url || p;
+        else if (/^(19|20)\d{2}$/.test(p)) since = since || p;
+        else kw = kw || p.toLowerCase().replace(/\s+/g, ' ');
+      }
+      if (!kw || seen.has(kw)) continue;
+      seen.add(kw);
+      if (url && !/^https?:\/\//i.test(url)) url = url.startsWith('/') ? `${(b.website || '').replace(/\/$/, '')}${url}` : `https://${url}`;
+      out.push({ keyword: kw.slice(0, 255), ...(url ? { target_url: url, role: 'primary' } : {}), since });
+    }
+    return out.slice(0, 300);
+  };
+  const pastList = useMemo(() => parsePast(pastText), [pastText]); // eslint-disable-line react-hooks/exhaustive-deps
+  const savePast = () => run('past', async () => {
+    const body = pastList.map(({ since, ...k }) => ({ ...k, tracked: true, source: { kind: 'existing', label: 'Already used', ...(since ? { since } : {}), at: new Date().toISOString() } }));
+    const res = await api(`/businesses/${b.id}/keywords`, { method: 'POST', body, timeout: 120000 });
+    setPast(false); setPastText('');
+    await r.reload(true);
+    toast(`${res.added} keyword${res.added === 1 ? '' : 's'} added${res.existing?.length ? `, ${res.existing.length} already saved (page and details updated)` : ''}. Reading their positions from Google…`);
+    check();
+  });
   const [typed, setTyped] = useState('');
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
@@ -90,7 +119,7 @@ function Body({ b }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start gap-3">
         <p className="text-14 text-slate-600 flex-1 min-w-[260px]">Manage your saved keywords and track their performance. Add keywords from any keyword tool; each one is prepared first so it has a role and a priority.</p>
-        <div className="flex gap-2"><Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Save keywords</Button><Button icon={Download} disabled={!rows.length} onClick={() => exportRows(sel.size ? rows.filter(x => sel.has(x.id)) : rows)}>Export</Button></div>
+        <div className="flex gap-2"><Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Save keywords</Button><Button icon={Plus} onClick={() => setPast(true)} title="Add the keywords you already worked on in the past, with the page each one belongs to, and track how they perform">Add my existing keywords</Button><Button icon={Download} disabled={!rows.length} onClick={() => exportRows(sel.size ? rows.filter(x => sel.has(x.id)) : rows)}>Export</Button></div>
       </div>
 
       <Tabs label="Saved keywords" className="!mb-0" value={tab} onChange={setTab} tabs={[['All', all.length], ['My List', lists['My List']], ['Blog Ideas', lists['Blog Ideas']], ['Competitors', lists.Competitors]].map(([k, n]) => ({ id: k, label: k, count: n || 0 }))} />
@@ -124,7 +153,7 @@ function Body({ b }) {
                   <td className="pl-4 py-3"><input type="checkbox" aria-label={`Select ${x.keyword}`} checked={sel.has(x.id)} onChange={() => toggle(x.id)} className="accent-indigo-600" /></td>
                   <td className="p-2 ">
                     <Link to={`/keyword-management/magic?q=${encodeURIComponent(x.keyword)}`} className="font-medium text-blue-700 hover:underline" title="Open this keyword in the Keyword Magic Tool">{x.keyword}</Link>
-                    <div className="mt-0.5 flex flex-wrap gap-1.5">{x.role && <span className={`px-1.5 rounded text-11 font-semibold ${x.role === 'primary' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>{x.role === 'primary' ? 'Primary' : 'Secondary'}</span>}{x.priority === 'High' && <span className="px-1.5 rounded text-11 font-semibold bg-rose-50 text-rose-700">High priority</span>}{x.topic && <span className="text-11 text-slate-400 self-center capitalize">{x.topic}</span>}</div>
+                    <div className="mt-0.5 flex flex-wrap gap-1.5">{x.role && <span className={`px-1.5 rounded text-11 font-semibold ${x.role === 'primary' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>{x.role === 'primary' ? 'Primary' : 'Secondary'}</span>}{x.existing && <span className="px-1.5 rounded text-11 font-semibold bg-amber-50 text-amber-700" title="Added by hand: a keyword you already worked on">Existing{x.since ? ` · since ${x.since}` : ''}</span>}{x.priority === 'High' && <span className="px-1.5 rounded text-11 font-semibold bg-rose-50 text-rose-700">High priority</span>}{x.topic && <span className="text-11 text-slate-400 self-center capitalize">{x.topic}</span>}</div>
                   </td>
                   <td className="px-3 py-3"><span className={`px-2.5 py-0.5 rounded-md text-12 font-medium whitespace-nowrap ${LIST[x.list]}`}>{x.list}</span></td>
                   <td className="px-3 py-3  tabular-nums font-medium">{kfmt(x.volume)}</td>
@@ -171,6 +200,12 @@ function Body({ b }) {
       <Modal open={adding} onClose={() => setAdding(false)} title="Save keywords" width="max-w-md" footer={<><Button onClick={() => setAdding(false)}>Cancel</Button><Button variant="primary" disabled={!typed.trim()} onClick={startSave}>Prepare and save</Button></>}>
         <p className="text-13 text-slate-600 mb-2">Type keywords, one per line (up to 12). They open in Prepare Keywords first, where each gets its wordings, a role and a priority. To find keywords, use <Link className="text-indigo-600 underline" to="/keyword-management/workspace">Find Keywords</Link> or the <Link className="text-indigo-600 underline" to="/keyword-management/magic">Keyword Magic Tool</Link>.</p>
         <textarea value={typed} onChange={e => setTyped(e.target.value)} rows={5} aria-label="Keywords to save" className="ai-glass-input w-full p-3 text-13 rounded" placeholder={'digital marketing\nseo services'} />
+      </Modal>
+      <Modal open={past} onClose={() => setPast(false)} title="Add my existing keywords" width="max-w-2xl" footer={<><Button onClick={() => setPast(false)}>Cancel</Button><Button variant="primary" busy={busy === 'past'} disabled={!pastList.length} onClick={savePast}>{pastList.length ? `Add ${pastList.length} keyword${pastList.length === 1 ? '' : 's'} and track them` : 'Add and track'}</Button></>}>
+        <p className="text-13 text-slate-600 mb-2">Paste the keywords you have already worked on, one per line. After each keyword you can add the page it belongs to and the year you started on it, separated by a comma, a tab or <b>|</b>. Only the keyword is needed.</p>
+        <textarea value={pastText} onChange={e => setPastText(e.target.value)} rows={9} aria-label="Existing keywords" className="ai-glass-input w-full p-3 text-13 rounded font-mono" placeholder={'seo company in pune, https://example.com/seo-services, 2022\ndigital marketing agency | /digital-marketing | 2021\nlocal seo'} />
+        {pastList.length > 0 && <div className="mt-3 max-h-40 overflow-auto rounded-lg ring-1 ring-slate-200 text-12.5"><table className="w-full"><thead className="bg-slate-50 text-slate-500"><tr><th className="px-3 py-1.5 text-left font-semibold">Keyword</th><th className="px-3 py-1.5 text-left font-semibold">Page</th><th className="px-3 py-1.5 text-left font-semibold">Since</th></tr></thead><tbody className="divide-y divide-slate-100">{pastList.slice(0, 50).map(k => <tr key={k.keyword}><td className="px-3 py-1 text-slate-900">{k.keyword}</td><td className="px-3 py-1 text-slate-600 truncate max-w-[260px]">{k.target_url || <span className="text-slate-400">no page yet</span>}</td><td className="px-3 py-1 text-slate-600">{k.since || '—'}</td></tr>)}</tbody></table></div>}
+        <p className="mt-2 text-12 text-slate-500">They are tracked at once: each keyword's position comes from Google Search Console (last 28 days), and the page you give is the one measured. Keywords already saved keep their data and just get the page.</p>
       </Modal>
       {error && <ErrorNote>{error}</ErrorNote>}
       {toastNode}

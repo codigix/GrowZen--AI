@@ -107,6 +107,39 @@ def verify_key(db: Session, b: Business) -> tuple[bool, str]:
     return True, "The key file is in place: new pages can be sent to the search engines."
 
 
+# ------------------------------------------------------------------------------------------------------------------------ which pages need indexing
+import re as _re
+from urllib.parse import urlsplit as _urlsplit
+
+_RULES = [  # (reason shown as the status, what the address looks like)
+    ("Thank-you page: internal use, not for Google", _re.compile(r"(^|/)([a-z0-9-]*-)?thank-?you(-[a-z0-9-]*)?(/|$)|(^|/)(thanks|order-received|order-confirmation|payment-(success|failed|cancelled))(/|$)", _re.I)),
+    ("Header or footer part: internal use, not a page", _re.compile(r"(^|/)(header|footer|mega-?menu|menu|navbar|sidebar|popup|elementor-hf|elementor_library|e-landing-page|template|templates|wp-block|reusable-blocks?|cta-banner)(-[a-z0-9-]*)?(/|$)", _re.I)),
+    ("Account, cart or login: private, not for Google", _re.compile(r"(^|/)(cart|basket|checkout|my-account|account|login|log-in|signin|sign-in|register|signup|logout|wishlist|compare)(/|$)", _re.I)),
+    ("Archive, list or feed: duplicates other pages", _re.compile(r"(^|/)(tag|tags|category|categories|author|authors|feed|comments|search|attachment|print|amp|embed)(/|$)|/page/\d+/?$|/feed/?$", _re.I)),
+    ("System address: not a page", _re.compile(r"(^|/)(wp-json|wp-admin|wp-content|wp-includes|cdn-cgi|tel|mailto)(/|$)", _re.I)),
+    ("A file, not a page", _re.compile(r"\.(pdf|jpe?g|png|gif|webp|svg|ico|css|js|json|xml|txt|zip|rar|mp4|mp3|woff2?|ttf|docx?|xlsx?|pptx?)$", _re.I)),
+]
+
+
+def exclude_reason(url: str) -> str | None:
+    """Why a page does not need to be in Google (its status is then "Excluded"), or None when it should be indexed. Thank-you pages, header and footer parts, carts and logins are for
+    internal use; archives and addresses with a query string (filters, sessions, tracking) only repeat other pages; files are not pages."""
+    try:
+        s = _urlsplit(url)
+    except ValueError:
+        return "Not a valid address"
+    if s.query or s.fragment:
+        return "Filter or tracking address: repeats another page"
+    for reason, rx in _RULES:
+        if rx.search(s.path):
+            return reason
+    return None
+
+
+def needs_index(url: str) -> bool:
+    return exclude_reason(url) is None
+
+
 # ------------------------------------------------------------------------------------------------------------------------ finding the pages
 def scan(db: Session, b: Business, max_pages: int = MAX_PAGES) -> dict[str, Any]:
     """Read the sitemap, add the pages not seen before, notice the ones whose lastmod moved, and mark what Google already shows in search."""
@@ -177,7 +210,7 @@ def pending(db: Session, b: Business) -> list[IndexPage]:
     """Pages to send: never sent, or changed since they were sent. Pages that were found unfit (noindex, an error) wait until they change."""
     out = []
     for p in db.scalars(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.in_sitemap.is_(True)).order_by(IndexPage.first_seen_at.desc())):
-        if p.skip_reason:
+        if p.skip_reason or not needs_index(p.url):
             continue
         sent, ch = _aware(p.submitted_at), _aware(p.changed_at)
         if sent is None or (ch and ch > sent):
@@ -271,7 +304,7 @@ def check_page(url: str, robots=None) -> dict[str, Any]:
 def check_pages(db: Session, b: Business, urls: list[str] | None = None, limit: int = TECH_BATCH, force: bool = False) -> dict[str, Any]:
     """Run the check on the pages never checked, changed since, or last checked over 3 days ago (or the given addresses). Returns the counts by verdict."""
     now = _now()
-    rows = list(db.scalars(select(IndexPage).where(IndexPage.business_id == b.id)))
+    rows = [p for p in db.scalars(select(IndexPage).where(IndexPage.business_id == b.id)) if needs_index(p.url)]  # excluded pages are never checked
     if urls is not None:
         want = set(urls)
         todo = [p for p in rows if p.url in want]
@@ -325,7 +358,7 @@ def submit(db: Session, b: Business, urls: list[str] | None = None, limit: int =
     if not st.key_verified_at:
         raise IndexingError("Put the key file on your site first (and press Check): the search engines accept pages only from a site that shows the key.")
     if urls:
-        rows = list(db.scalars(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.url.in_(urls))))
+        rows = [p for p in db.scalars(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.url.in_(urls))) if needs_index(p.url)]
     else:
         rows = pending(db, b)
     rows = rows[:limit]
@@ -626,7 +659,7 @@ def inspect(db: Session, b: Business, urls: list[str] | None = None, limit: int 
         raise IndexingError(msg)
     rows = list(db.scalars(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.url.in_(urls)))) if urls else sorted(
         db.scalars(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.in_sitemap.is_(True))), key=lambda p: (p.g_checked_at is not None, _aware(p.g_checked_at) or _now()))
-    rows = rows[:limit]
+    rows = [p for p in rows if needs_index(p.url)][:limit]
     done = {"indexed": 0, "not_indexed": 0, "blocked": 0, "unknown": 0}
     error = None
 

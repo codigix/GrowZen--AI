@@ -8,7 +8,7 @@ import { Card, Badge, Button, ErrorNote, Modal, SkList, Segmented } from './SeoU
 import StatTip from './StatTip';
 import Tip from './Tip';
 import { api, useApi, fmt } from './seoApi';
-import { downloadCsv, usePager, Pager, useSorted, SortTh } from './DataTable';
+import { downloadCsv, downloadFile, usePager, Pager, useSorted, SortTh } from './DataTable';
 import Select from '../components/Select';
 import { useBacklinkOverview } from './projectData';
 
@@ -842,7 +842,9 @@ export function PagesTab({ b }) {
               { label: 'Backlinks in all', value: totalLinks, sub: linked ? `${Math.round(totalLinks / linked * 10) / 10} per linked page` : '' },
             ]} />
             {lostValue > 0 && <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-4 py-2.5 text-13 text-amber-800 ring-1 ring-amber-200"><Info size={15} className="mt-0.5 shrink-0" /><span><b>{lostValue} page{lostValue === 1 ? '' : 's'} that do not load still have backlinks.</b> The value of those links is lost. Redirect each one to a working page.</span></div>}
-            <Card pad={false} title="Indexed pages" subtitle={`${fmt(rows.length)}${view !== 'all' ? ` of ${fmt(all.length)}` : ''} pages of your website. Read now from each page.`}>
+            <Card pad={false} title="Indexed pages" subtitle={`${fmt(rows.length)}${view !== 'all' ? ` of ${fmt(all.length)}` : ''} pages of your website. Read now from each page.`}
+              action={<button type="button" disabled={!rows.length} onClick={() => downloadFile(`backlink-pages-${(b.website || b.name || 'site').replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '')}-${view}-${new Date().toISOString().slice(0, 10)}.txt`, `${rows.map(x => x.url).join('\n')}\n`)}
+                title="Download the pages shown (the filter above applies) as a text file, one address per line" className="h-8 px-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-12.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"><Download size={13} />TXT</button>}>
               <SimpleTable name="backlink-pages" empty="No pages found yet. Run the Website Audit, or wait for the crawler to find links." rows={rows} searchOf={x => `${x.url} ${x.title || ''}`}
                 bar={<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Pages">{[['all', 'All', all.length], ['linked', 'With backlinks', linked], ['orphan', 'No backlinks', orphan], ['broken', 'Broken', d.broken]].map(([k, l, n]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={`rounded-full px-2.5 py-1 text-12.5 cursor-pointer ring-1 ring-inset ${view === k ? 'bg-indigo-50 font-semibold text-indigo-700 ring-indigo-300' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className="tabular-nums text-slate-400">{n}</span></button>)}</div>}
                 columns={[{ h: 'Title and URL', cell: x => <div className="max-w-[460px]">{x.title && <div className="truncate font-medium text-slate-900" title={x.title}>{x.title}</div>}<a href={x.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-indigo-700 hover:underline" title={x.url}><span className="truncate">{x.url}</span><ExternalLink size={11} className="shrink-0 text-slate-400" /></a></div>, csv: x => x.url },

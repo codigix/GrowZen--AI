@@ -110,19 +110,21 @@ export default function BusinessUnderstanding({ b }) {
   if (!open && !editing) {
     return (
       <Card className="p-0" pad={false}>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
-          <div className="min-w-0"><div className="flex items-center gap-2 text-14 font-semibold text-slate-900"><Sparkles size={15} className="text-indigo-600" />Business understanding</div><div className="text-11.5 text-slate-500">{built}</div></div>
-          <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 text-13">
-            <span className="text-slate-700"><span className="text-11 font-semibold uppercase tracking-wide text-slate-500">Kind </span><b className="capitalize text-slate-900">{brief.business_type || brief.business_model || '—'}</b></span>
-            {brief.market && <span className="inline-flex items-center gap-1 text-slate-700"><MapPin size={12} className="text-slate-400" /><b className="max-w-[18rem] truncate text-slate-900" title={brief.market}>{brief.market}</b></span>}
-            <span className="inline-flex flex-wrap items-center gap-1" title="What it sells"><Target size={12} className="text-slate-400" />{chips(brief.offerings, 'bg-slate-100 text-slate-700', 4)}</span>
-            <span className="inline-flex flex-wrap items-center gap-1" title="Words customers search with"><Search size={12} className="text-slate-400" />{chips(brief.customer_search_terms, 'bg-indigo-50 text-indigo-700', 4)}</span>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+          <div className="min-w-0 mr-auto"><div className="flex items-center gap-2 text-14 font-semibold text-slate-900"><Sparkles size={15} className="text-indigo-600" />Business understanding</div><div className="text-11.5 text-slate-500">{built}</div></div>
+          <div className="flex flex-wrap items-center gap-1.5">
             {Object.entries(sc).slice(0, 4).map(([k, v]) => <Badge key={k} tone={tone(v)}>{k === 'onpage' ? 'On-page' : k === 'gbp' ? 'Profile' : k.charAt(0).toUpperCase() + k.slice(1)} {v}</Badge>)}
-            <Button size="sm" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>{toggle}{action}
           </div>
+          <div className="flex items-center gap-2"><Button size="sm" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>{toggle}{action}</div>
         </div>
+        <dl className="grid gap-x-6 gap-y-2.5 border-t border-slate-100 px-4 py-3 text-13 sm:grid-cols-[110px_1fr] items-start">
+          <dt className="text-11 font-semibold uppercase tracking-wide text-slate-500 pt-0.5">Business</dt>
+          <dd className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-900"><b className="capitalize">{brief.business_type || brief.business_model || '—'}</b>{brief.market && <span className="inline-flex items-center gap-1 text-slate-700"><MapPin size={12} className="text-slate-400" />{brief.market}</span>}</dd>
+          <dt className="text-11 font-semibold uppercase tracking-wide text-slate-500 pt-0.5">What it sells</dt>
+          <dd className="flex flex-wrap items-center gap-1.5">{chips(brief.offerings, 'bg-slate-100 text-slate-700', 6)}</dd>
+          <dt className="text-11 font-semibold uppercase tracking-wide text-slate-500 pt-0.5">Customers search</dt>
+          <dd className="flex flex-wrap items-center gap-1.5">{chips(brief.customer_search_terms, 'bg-indigo-50 text-indigo-700', 6)}</dd>
+        </dl>
         {err && <p className="px-4 pb-3 text-13 text-red-600" role="alert">{err}</p>}
       </Card>
     );

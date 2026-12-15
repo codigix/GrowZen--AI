@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RefreshCw, Send, Search as SearchIcon, ShieldCheck, Download, CheckCircle2, AlertTriangle, ExternalLink, Play, Eye } from 'lucide-react';
+import { RefreshCw, Send, Search as SearchIcon, ShieldCheck, Download, CheckCircle2, AlertTriangle, ExternalLink, Play, Eye, Loader2 } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast, SkList } from './SeoUi';
 import { Act, OpenAct } from './TableBits';
 import PageDetail from './PageDetail';
@@ -12,7 +12,7 @@ const when = (iso) => { if (!iso) return '—'; const t = new Date(iso); return 
 const TH = 'px-3 py-2.5 text-left font-medium whitespace-nowrap';
 const STATE = { indexed: ['Indexed', 'green'], not_indexed: ['Not indexed', 'amber'], blocked: ['Blocked', 'red'], unknown: ['Unknown', 'gray'] };
 const TECH = { indexable: ['Can be indexed', 'green'], risky: ['Risky', 'amber'], blocked: ['Blocked', 'red'] };
-const FILTERS = [['all', 'Every page'], ['tech_problem', 'Blocked or risky: may not be indexed'], ['new', 'New this week'], ['pending', 'Waiting to be sent'], ['indexed', 'Indexed in Google'], ['not_indexed', 'Not indexed in Google'], ['unchecked', 'Not checked yet'], ['skipped', 'Not sent: a problem']];
+const FILTERS = [['all', 'Every page'], ['tech_problem', 'Blocked or risky: may not be indexed'], ['new', 'New this week'], ['pending', 'Waiting to be sent'], ['indexed', 'Indexed in Google'], ['not_indexed', 'Not indexed in Google'], ['unchecked', 'Not checked yet'], ['skipped', 'Not sent: a problem'], ['excluded', 'Excluded: no need to index']];
 
 const PAGE_VALUE = (p, k) => (k === 'page' ? p.path : k === 'tech' ? p.tech?.verdict ?? null : k === 'google' ? p.g_state ?? null : k === 'crawl' ? (p.g_last_crawl ? Date.parse(p.g_last_crawl) : null) : (p.submitted_at ? Date.parse(p.submitted_at) : null));
 
@@ -28,12 +28,12 @@ function IndexTable({ pages, d, gs, busy, goGoogle, onDetails, total, resetKey }
           <thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500 sticky top-0 z-10 shadow-[0_1px_0_#e2e8f0]"><tr><th scope="col" className={`${TH} w-12`}>#</th>{[['page', 'Page'], ['tech', 'Can it be indexed?'], ['google', 'In Google'], ['crawl', 'Last crawled by Google'], ['sent', 'Sent to other engines']].map(([k, l]) => <SortTh key={k} id={k} sort={sort} onSort={onSort} className={TH.replace(' text-left', '').replace(' font-medium', '')}>{l}</SortTh>)}<th className={`${TH} text-right`}>Actions</th></tr></thead>
           <tbody className="divide-y divide-slate-100">
             {pager.rows.map((p, i) => {
-              const [lab, tone] = STATE[p.g_state] || ['Not checked', 'gray']; return (
+              const [lab, tone] = p.excluded ? ['Excluded', 'gray'] : (STATE[p.g_state] || ['Not checked', 'gray']); return (
                 <tr key={p.id} className="align-middle hover:bg-indigo-50/40 even:bg-slate-50/40">
                   <td className="pl-4 pr-2 py-2 text-12 text-slate-400 tabular-nums">{pager.from + i + 1}</td>
                   <td className="px-3 py-1.5"><div className="font-medium text-slate-900 truncate" title={p.url}>{p.path}</div><div className="text-11.5 text-slate-500 flex items-center gap-1.5">{when(p.first_seen)}{p.is_new && <Badge tone="blue">New</Badge>}{p.changed_at && <Badge tone="amber">Changed</Badge>}{!p.in_sitemap && <span className="text-slate-400">not in the sitemap now</span>}</div></td>
                   <td className="px-3 py-1.5">{p.tech ? <><Badge tone={(TECH[p.tech.verdict] || ['', 'gray'])[1]}>{(TECH[p.tech.verdict] || ['Not checked'])[0]}</Badge>{p.tech.reasons.length > 0 && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={p.tech.reasons.map(r => r.text).join('\n')}>{p.tech.reasons[0].text}{p.tech.reasons.length > 1 ? ` (+${p.tech.reasons.length - 1} more)` : ''}</div>}</> : <Badge tone="gray">Not checked</Badge>}</td>
-                  <td className="px-3 py-1.5"><Badge tone={tone}>{lab}</Badge>{!p.g_state && gs && gs.state !== 'ok' && <div className="text-11.5 text-amber-800 mt-0.5">Connect Search Console to ask Google</div>}{p.g_reason && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={[p.g_reason, p.g_advice].filter(Boolean).join('\n\n')}>{p.g_reason}</div>}{p.g_checked_at && <div className="text-11 text-slate-400">checked {when(p.g_checked_at)}</div>}</td>
+                  <td className="px-3 py-1.5"><Badge tone={tone}>{lab}</Badge>{p.excluded && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={p.excluded}>{p.excluded}</div>}{!p.excluded && !p.g_state && gs && gs.state !== 'ok' && <div className="text-11.5 text-amber-800 mt-0.5">Connect Search Console to ask Google</div>}{p.g_reason && <div className="text-11.5 text-slate-600 mt-0.5 truncate cursor-help" title={[p.g_reason, p.g_advice].filter(Boolean).join('\n\n')}>{p.g_reason}</div>}{p.g_checked_at && <div className="text-11 text-slate-400">checked {when(p.g_checked_at)}</div>}</td>
                   <td className="px-3 py-1.5 whitespace-nowrap text-slate-600">{when(p.g_last_crawl)}</td>
                   <td className="px-3 py-1.5">{p.skip_reason ? <span className="text-amber-800 inline-flex gap-1"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{p.skip_reason}</span> : p.submitted_at ? <span className="text-emerald-700 inline-flex gap-1"><CheckCircle2 size={13} className="mt-0.5 shrink-0" />Sent {when(p.submitted_at)}</span> : p.pending ? <span className="text-indigo-700">Waiting to be sent</span> : <span className="text-slate-300">—</span>}</td>
                   <td className="px-3 py-1.5 whitespace-nowrap text-right"><span className="inline-flex gap-1.5">
@@ -75,7 +75,7 @@ function Indexing({ b }) {
     api(`/businesses/${b.id}/indexing/check`, { method: 'POST', body: {}, timeout: 170000 }).then(() => o.reload(true)).catch(() => { /* the button below does the same, with the error shown */ });
   }, [o.data?.counts?.tech_unchecked, o.data?.counts?.total]); // eslint-disable-line react-hooks/exhaustive-deps
   if (o.error) return <Card><ErrorNote>{o.error.message}</ErrorNote></Card>;
-  if (!d) return <SkList rows={6} />;
+  if (!d) return <Card><div className="flex items-center gap-2 px-5 py-8 text-13 text-slate-500" role="status"><Loader2 size={16} className="animate-spin text-indigo-500" />Loading the pages of this site…</div></Card>;
   const c = d.counts;
   const act = (key, path, body, then) => run(key, async () => { const r = await api(`/businesses/${b.id}/indexing${path}`, { method: 'POST', body: body || {}, timeout: 170000 }); await o.reload(true); then?.(r); });
   const scan = () => act('scan', '/scan', null, r => toast(`${r.found} pages in the sitemap: ${r.new} new, ${r.changed} changed${r.seen_in_google ? `, ${r.seen_in_google} already shown in Google` : ''}`));
@@ -189,7 +189,7 @@ function Indexing({ b }) {
         <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-1.5">
           <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Filter" className="h-[30px] w-44 rounded-lg border border-slate-300 bg-white px-2.5 text-12">{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
           <div className="relative"><SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a page" aria-label="Find a page" className="h-[30px] w-40 rounded-lg border border-slate-300 pl-8 pr-3 text-12" /></div>
-          <span className="text-12 text-slate-500">{d.shown} of {c.total} pages</span>
+          <span className="text-12 text-slate-500" title="Only pages that should be in Google are listed. Tag and category archives, page 2/3 lists, filters and tracking links, carts, logins, search results, feeds and files are left out.">{d.shown} of {c.total} pages{d.hidden ? <> · <button type="button" className="text-indigo-600 hover:underline cursor-pointer" onClick={() => setStatus('excluded')}>{d.hidden} excluded</button></> : ''}</span>
           <span className="flex-1" />
           <Button size="sm" icon={RefreshCw} busy={busy === 'scan'} onClick={scan}>Read sitemap</Button>
           <Button size="sm" icon={ShieldCheck} busy={busy === 'tech'} onClick={() => techCheck()} title="Load each page like a crawler and check what could stop indexing">Check pages</Button>
