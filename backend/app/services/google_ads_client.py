@@ -105,6 +105,19 @@ def _build_metrics(idea, include_monthly: bool) -> dict:
     return result
 
 
+_MONTH_NAMES = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"]
+
+
+def history_range(months: int, today=None) -> tuple[tuple[int, int], tuple[int, int]]:
+    """((start year, month), (end year, month)) for `months` complete months ending last month. Google keeps 4 years, so at most 48."""
+    from datetime import date
+    today = today or date.today()
+    months = max(1, min(int(months), 48))
+    end = today.year * 12 + (today.month - 1) - 1  # last month, as a month count
+    start = end - (months - 1)
+    return (start // 12, start % 12 + 1), (end // 12, end % 12 + 1)
+
+
 def keyword_ideas(
     seed_keywords: list[str],
     *,
@@ -113,8 +126,10 @@ def keyword_ideas(
     language: str = DEFAULT_LANGUAGE,
     geo_target: str | list[str] = DEFAULT_GEO_TARGET,
     page_url: str | None = None,
+    history_months: int | None = None,
 ) -> list[dict]:
-    """Keyword ideas + metrics for one or more seed keywords, via the Keyword Planner (GenerateKeywordIdeas). With `page_url`, Google reads that page and suggests the searches it is about."""
+    """Keyword ideas + metrics for one or more seed keywords, via the Keyword Planner (GenerateKeywordIdeas). With `page_url`, Google reads that page and suggests the searches it is about.
+    `history_months` asks for that many months of monthly history, ending last month (Google's default, when it is not given, is the last 12)."""
     GoogleAdsException = _ads_exception()
 
     client, customer_id = _client()
@@ -126,6 +141,12 @@ def keyword_ideas(
     request.geo_target_constants.extend([geo_target] if isinstance(geo_target, str) else list(geo_target))  # one location, or several: Google adds them together
     request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH_AND_PARTNERS
     request.historical_metrics_options.include_average_cpc = True
+    if history_months:
+        (sy, sm), (ey, em) = history_range(history_months)
+        months = client.enums.MonthOfYearEnum
+        rng = request.historical_metrics_options.year_month_range
+        rng.start.year, rng.start.month = sy, getattr(months, _MONTH_NAMES[sm - 1])
+        rng.end.year, rng.end.month = ey, getattr(months, _MONTH_NAMES[em - 1])
     if page_url and seed_keywords:
         request.keyword_and_url_seed.url = page_url
         request.keyword_and_url_seed.keywords.extend(seed_keywords)

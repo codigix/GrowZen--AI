@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import DataTable, { downloadCsv } from './DataTable';
+import DataTable, { downloadCsv, IntentPill, KdDot } from './DataTable';
 import { Link } from 'react-router-dom';
 import { Sparkles, Check, ChevronRight, Globe, ShieldCheck, AlertTriangle, RefreshCw, FileText, Plus, CalendarDays, TrendingUp, TrendingDown, Search, Clock, ArrowUpRight, CheckCircle2, Send, ExternalLink, Layers, Code, Eye, Download, Megaphone } from 'lucide-react';
 import { SeoShell, Card, Tabs, Badge, Button, Field, inputCls, areaCls, useToast, useAction, useUrlTab, useDoubleConfirm, ErrorNote } from './SeoUi';
@@ -83,23 +83,31 @@ const norm = (t) => ` ${(String(t).toLowerCase().match(/\w+/g) || []).join(' ')}
 const countIn = (text, kw) => { const k = norm(kw); return k.trim() ? norm(text).split(k).length - 1 : 0; };
 
 const ratio = (g) => (/^\+\d+%$/.test(g || '') ? parseInt(g, 10) : null);
-const intentOf = (kw, b) => {
-  const k = kw.toLowerCase();
-  const place = [b.city, b.area].filter(Boolean).map(p => p.toLowerCase());
-  if (/near me/.test(k) || place.some(p => k.includes(p))) return 'Local';
-  if (/\b(cost|price|book|appointment|insurance|buy|best)\b/.test(k)) return 'Transactional';
-  return 'Informational';
-};
-
 /**
- * 1. Trending Topics Discovery Module: Google Ads Keyword Planner ideas, top by volume and rising by 3-month change
- *    (same API as Keyword Intelligence → Google Planner)
+ * 1. Trending Topics Discovery Module: Google Ads Keyword Planner ideas, validated by GET /keyword-planner/topics (spam removed, duplicates merged,
+ *    relevance to the seed and the business, growth from 3-month averages, a confidence for each trend, intent, paid competition and CPC).
+ *    Top = most searched, Rising = grew most. SEO difficulty is checked on request and kept (the same store the other keyword screens use).
  */
 // Countries the Keyword Planner lookup supports (same list as the backend's GEO_TARGETS).
 const KP_COUNTRIES = { IN: 'India', US: 'United States', GB: 'United Kingdom', AU: 'Australia', CA: 'Canada', AE: 'UAE', SG: 'Singapore', DE: 'Germany', FR: 'France', NZ: 'New Zealand', ZA: 'South Africa', SA: 'Saudi Arabia', NG: 'Nigeria', KE: 'Kenya', PK: 'Pakistan', BD: 'Bangladesh', LK: 'Sri Lanka', MY: 'Malaysia', PH: 'Philippines' };
 // Rough spelling closeness (shared letter pairs) for the "Did you mean" hint.
 const bigrams = (s) => { const t = s.toLowerCase().replace(/\s+/g, ' '); const m = new Map(); for (let i = 0; i < t.length - 1; i++) m.set(t.slice(i, i + 2), (m.get(t.slice(i, i + 2)) || 0) + 1); return m; };
 const similarity = (a, c) => { const x = bigrams(a), y = bigrams(c); let hit = 0, tot = 0; x.forEach((n, k) => { hit += Math.min(n, y.get(k) || 0); tot += n; }); y.forEach(n => { tot += n; }); return tot ? (2 * hit) / tot : 0; };
+const INTENT_LABEL = { informational: 'Informational', commercial: 'Commercial', transactional: 'Transactional', navigational: 'Navigational', local: 'Local' };
+const CONF = { high: ['High', 'green'], medium: ['Medium', 'amber'], low: ['Low', 'gray'] };
+const CONF_RANK = { high: 2, medium: 1, low: 0 };
+const CONF_REASON = {
+  no_volume: 'No searches recorded',
+  low_volume: 'Few searches a month, so percentages swing a lot',
+  insufficient_history: 'Not enough monthly history to compare',
+  possible_rounding: 'The change is within one of Keyword Planner’s rounding steps'
+};
+const COMP = { LOW: ['Low', 'green'], MEDIUM: ['Medium', 'amber'], HIGH: ['High', 'red'] };
+const SPAM_LABEL = { gambling: 'gambling spam', adult: 'adult spam', piracy: 'piracy spam', spam_code: 'spam site name' };
+const rupees = (v) => (v ? `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : null); // Planner bids are in the Ads account's currency (₹), as on Keyword Research
+const kwKey = (k) => String(k || '').toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+// One rule for the trend everywhere (summary badge and the Change column): within ±10% is stable, and a percentage is shown rounded, 0 without a sign.
+const trendOf = (v) => (v == null ? null : Math.round(v) >= 10 ? 'rising' : Math.round(v) <= -10 ? 'declining' : 'stable');
 
 function TrendingTopicsTab({ b, onSelectTopic }) {
   const [selected, setSelected] = useState({});  // keyword -> { keyword, rising }
@@ -112,38 +120,89 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
   });
   const [typed, setTyped] = useState('');
   const tracked = useApi(`/businesses/${b.id}/keywords`);
-  const seeds = useMemo(
-    () => [...new Set([...(tracked.data?.keywords || []).map(k => k.keyword), ...(b.seeds || [])])].slice(0, 6),
+  const rawSeeds = useMemo(
+    () => [...new Set([...(tracked.data?.keywords || []).map(k => k.keyword), ...(b.seeds || [])].map(s => String(s || '').trim()).filter(Boolean))].slice(0, 24),
     [tracked.data, b.seeds]
   );
-  const [picked, setPicked] = useState('');
-  const seed = picked || seeds[0] || '';
-  const doSearch = () => { const q = typed.trim().toLowerCase(); if (q) setPicked(q); };
-  // Google Ads Keyword Planner: keyword ideas for the seed with monthly volume, 3-month change and 12-month history.
-  const [country, setCountry] = useState(String(b.country || 'IN').toUpperCase()); // search location (Keyword Planner geo target)
-  const [range, setRange] = useState(12); // months the numbers cover: 12 = Planner's own average and 3-month change; 6 / 3 are worked out from the monthly figures
-  const trend = useApi(seed ? `/keyword-planner/metrics?keyword=${encodeURIComponent(seed)}&limit=50&include_monthly=true&country=${country}` : null);
-  const noData = trend.error?.status === 404; // Planner has no ideas for this seed: an empty result, not a failure
-  const ideas = (!noData && trend.data?.keywords) || [];
-  const seedIdea = ideas.find(r => r.keyword.toLowerCase() === String(trend.data?.seed_keyword || '').toLowerCase());
 
-  const pctLabel = (v) => (v == null ? null : `${v >= 0 ? '+' : '-'}${Math.abs(Math.round(v))}%`);
-  // Numbers for the chosen period. 12 months keeps Planner's own figures; 6 / 3 months use only the last months of the monthly history.
+  // "Topics for" chips: spam, and keywords unrelated to the business, are held back. Read-only: the tracked keywords themselves are never changed.
+  const seedsKey = rawSeeds.join('\n');
+  const [screen, setScreen] = useState({ key: null, verdict: {} });
+  const [showHiddenSeeds, setShowHiddenSeeds] = useState(false);
+  useEffect(() => {
+    if (tracked.loading && !tracked.data) return; // wait for the tracked keywords, or the first chip would change under the search
+    if (!rawSeeds.length) { setScreen({ key: seedsKey, verdict: {} }); return undefined; }
+    let live = true;
+    api('/keyword-planner/screen', { method: 'POST', body: { keywords: rawSeeds, business_id: b.id } })
+      .then(r => { if (live) setScreen({ key: seedsKey, verdict: Object.fromEntries((r.keywords || []).map(v => [v.keyword, v])) }); })
+      .catch(() => { if (live) setScreen({ key: seedsKey, verdict: {} }); }); // screening unavailable: the chips show as before
+    return () => { live = false; };
+  }, [seedsKey, b.id, tracked.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const screened = screen.key === seedsKey;
+  const verdict = screened ? screen.verdict : {};
+  const goodSeeds = rawSeeds.filter(s => !verdict[s]?.hidden);
+  const baseSeeds = goodSeeds.length ? goodSeeds : rawSeeds.filter(s => !verdict[s]?.spam); // no chip matched the business: only spam is held back
+  const heldSeeds = rawSeeds.filter(s => !baseSeeds.includes(s));
+  const seeds = baseSeeds.slice(0, 6);
+  const seedTitle = (s) => (verdict[s]?.spam ? `Hidden: looks like ${SPAM_LABEL[verdict[s].reason] || 'spam'}` : verdict[s]?.hidden ? `Hidden: ${verdict[s].business_basis || 'not related to this business'}` : undefined);
+
+  const [picked, setPicked] = useState('');
+  const seed = picked || (screened ? seeds[0] || '' : '');
+  const doSearch = () => { const q = typed.trim().toLowerCase(); if (q) setPicked(q); };
+  const [country, setCountry] = useState(String(b.country || 'IN').toUpperCase()); // search location (Keyword Planner geo target)
+  const [range, setRange] = useState(12); // months the average covers; the change is always the last 3 months against the 3 before
+  const [showLow, setShowLow] = useState(false); // low-confidence trends (few searches, short history) stay out of Rising until asked for
+  const [showWeak, setShowWeak] = useState(false); // ideas unrelated to the seed and the business stay out until asked for
+  const places = [b.city, b.area].filter(Boolean).join(',');
+  const trend = useApi(seed ? `/keyword-planner/topics?keyword=${encodeURIComponent(seed)}&limit=50&country=${country}&business_id=${b.id}${places ? `&places=${encodeURIComponent(places)}` : ''}` : null);
+  const noData = trend.error?.status === 404; // Planner has no ideas for this seed: an empty result, not a failure
+  const all = useMemo(() => (!noData && trend.data?.keywords) || [], [noData, trend.data]);
+  const ideas = useMemo(() => (showWeak ? all : all.filter(r => !r.hidden_by_default)), [all, showWeak]);
+  const weakCount = all.filter(r => r.hidden_by_default).length;
+  const seedIdea = all.find(r => kwKey(r.keyword) === kwKey(trend.data?.seed_keyword));
+
+  // SEO difficulty: worked out from the live Google results only when asked (one keyword, or the selected ones), and kept per country.
+  const [kd, setKd] = useState({}); // `${country}|${keyword}` -> { state: 'loading' | 'done' | 'error', score }
+  const kdBusy = useRef(new Set()); // lookups under way: a second click never sends the same keyword again
+  useEffect(() => { // scores already checked for this business arrive with the topics and are shown without a new lookup
+    const kept = {};
+    all.forEach(r => { if (r.seo_difficulty?.score != null) kept[`${trend.data?.country || country}|${kwKey(r.keyword)}`] = { state: 'done', score: r.seo_difficulty.score }; });
+    if (Object.keys(kept).length) setKd(m => ({ ...kept, ...Object.fromEntries(Object.entries(m).filter(([, v]) => v.state !== 'error')) }));
+  }, [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kdOf = (k) => kd[`${country}|${kwKey(k)}`];
+  const checkKd = async (keywords) => {
+    const c = country;
+    const want = [...new Set(keywords.map(kwKey))].filter(k => !kdBusy.current.has(`${c}|${k}`) && kd[`${c}|${k}`]?.state !== 'done');
+    if (!want.length) return;
+    want.forEach(k => kdBusy.current.add(`${c}|${k}`));
+    setKd(m => ({ ...m, ...Object.fromEntries(want.map(k => [`${c}|${k}`, { state: 'loading' }])) }));
+    for (let i = 0; i < want.length; i += 6) { // the batch endpoint takes 6 at a time
+      const chunk = want.slice(i, i + 6);
+      let results = [];
+      try { results = (await api(`/businesses/${b.id}/seo/keyword-difficulty/batch`, { method: 'POST', body: { keywords: chunk, country: c }, timeout: 240000 })).results || []; } catch { /* each keyword shows Unavailable with a retry */ }
+      const byKw = Object.fromEntries(results.map(r => [kwKey(r.keyword), r]));
+      setKd(m => ({ ...m, ...Object.fromEntries(chunk.map(k => [`${c}|${k}`, byKw[k]?.score != null ? { state: 'done', score: byKw[k].score } : { state: 'error' }])) }));
+      chunk.forEach(k => kdBusy.current.delete(`${c}|${k}`));
+    }
+  };
+
+  const pctLabel = (v) => { if (v == null) return null; const n = Math.round(v); return n === 0 ? '0%' : `${n > 0 ? '+' : '−'}${Math.abs(n)}%`; };
+  // Average for the chosen period: 12 months is the last year's average; 6 / 3 use only those last months of the monthly history.
   const periodAvg = (r) => {
-    const v = (r.monthly_search_volumes || []).slice(-range);
-    return range === 12 || !v.length ? r.avg_monthly_searches : Math.round(v.reduce((s, m) => s + (m.monthly_searches || 0), 0) / v.length);
+    const v = (r.monthly_search_volumes || []).slice(-range).map(m => m.monthly_searches);
+    return range === 12 || v.length < range || v.some(x => x == null) ? r.avg_monthly_searches : Math.round(v.reduce((s, x) => s + x, 0) / v.length);
   };
-  const periodChange = (r) => {
-    const v = r.monthly_search_volumes || [];
-    if (range === 12 || v.length < 2) return r.three_month_change;
-    const old = v[Math.max(0, v.length - 1 - range)].monthly_searches;
-    return old ? Math.round(((v[v.length - 1].monthly_searches - old) / old) * 10000) / 100 : null;
-  };
-  const changeMonths = range === 12 ? 3 : range;
-  const toTopic = (r, category) => ({ id: `${category}-${r.keyword}`, title: r.keyword, category, velocity: pctLabel(periodChange(r)), score: periodAvg(r), competition: r.competition, intent: intentOf(r.keyword, b), source: 'Google Keyword Planner' });
-  // Top = most-searched ideas; Rising = ideas whose searches grew most over the period.
-  const topQueries = useMemo(() => [...ideas].sort((a, c) => (periodAvg(c) || 0) - (periodAvg(a) || 0)).slice(0, 20).map(r => toTopic(r, 'top')), [ideas, b, range]); // eslint-disable-line react-hooks/exhaustive-deps
-  const risingQueries = useMemo(() => ideas.filter(r => (periodChange(r) ?? 0) > 0).sort((a, c) => periodChange(c) - periodChange(a)).slice(0, 20).map(r => toTopic(r, 'rising')), [ideas, b, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toTopic = (r, category) => ({
+    id: `${category}-${r.keyword}`, title: r.keyword, category, velocity: pctLabel(r.growth_3m), score: periodAvg(r), competition: r.paid_competition,
+    intent: INTENT_LABEL[r.intent] || r.intent, source: 'Google Keyword Planner',
+    change: r.growth_3m, yoy: r.growth_yoy, confidence: r.confidence, reasons: r.confidence_reasons || [], intentBasis: r.intent_basis, cpcLow: r.cpc_low, cpcHigh: r.cpc_high,
+    rawIntent: r.intent, volume: r.avg_monthly_searches
+  });
+  // Top = most-searched ideas; Rising = ideas whose 3-month average grew most (low-confidence ones only when asked for).
+  const topQueries = useMemo(() => [...ideas].sort((a, c) => (periodAvg(c) || 0) - (periodAvg(a) || 0)).slice(0, 20).map(r => toTopic(r, 'top')), [ideas, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const growing = ideas.filter(r => r.growth_3m != null && r.growth_3m > 0);
+  const lowRising = growing.filter(r => !r.rising_eligible).length;
+  const risingQueries = useMemo(() => growing.filter(r => showLow || r.rising_eligible).sort((a, c) => c.growth_3m - a.growth_3m).slice(0, 20).map(r => toTopic(r, 'rising')), [ideas, range, showLow]); // eslint-disable-line react-hooks/exhaustive-deps
   const topics = [...risingQueries, ...topQueries];
 
   // Opening the writer: the topic becomes the first target keyword; the Keyword Planner ideas feed the keyword generator.
@@ -154,41 +213,140 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
     openWriter(topics.find(t => t.title === first) || { title: first }, rest);
   };
 
+  // Save to My Keywords: the same save as the other keyword screens (POST /keywords). Only keywords not saved yet are sent, so a saved keyword's
+  // own details are never changed; the list of chips is not reloaded, so the table stays on this search.
+  const [savedNow, setSavedNow] = useState({}); // kwKey -> true, saved from this page
+  const [saving, setSaving] = useState({});     // kwKey -> true while its save runs
+  const [saveNote, setSaveNote] = useState(null); // { ok, text }
+  const savedKeys = useMemo(() => new Set((tracked.data?.keywords || []).map(k => kwKey(k.keyword))), [tracked.data]);
+  const isSaved = (title) => savedKeys.has(kwKey(title)) || Boolean(savedNow[kwKey(title)]);
+  const saveKeywords = async (list) => {
+    const todo = [...new Map(list.filter(t => t?.title && !isSaved(t.title) && !saving[kwKey(t.title)]).map(t => [kwKey(t.title), t])).values()];
+    if (!todo.length) { setSaveNote({ ok: true, text: 'Already in My Keywords.' }); return; }
+    const keys = todo.map(t => kwKey(t.title));
+    setSaving(m => ({ ...m, ...Object.fromEntries(keys.map(k => [k, true])) }));
+    try {
+      const r = await api(`/businesses/${b.id}/keywords`, { method: 'POST', timeout: 120000, body: todo.map(t => ({
+        keyword: t.title, volume: t.volume ?? null, intent: t.rawIntent || null, uses: ['blog'],
+        source: { kind: 'topic_finder', label: `Topic Finder: ${seed}`, detail: 'Google Keyword Planner idea', at: new Date().toISOString().slice(0, 10) }
+      })) });
+      setSavedNow(m => ({ ...m, ...Object.fromEntries(keys.map(k => [k, true])) }));
+      const n = r?.added ?? todo.length;
+      setSaveNote({ ok: true, text: `${n} keyword${n === 1 ? '' : 's'} saved to My Keywords${todo.length > n ? ` (${todo.length - n} already there)` : ''}.` });
+    } catch (e) {
+      setSaveNote({ ok: false, text: `Not saved: ${e.message || e}` });
+    } finally {
+      setSaving(m => { const n = { ...m }; keys.forEach(k => delete n[k]); return n; });
+    }
+  };
+
+  // Keyword clusters of the ideas shown (validated: no spam, nothing unrelated to the business, duplicates merged), each one article's keyword set.
+  const clusterInput = useMemo(() => {
+    const seen = new Set();
+    return ideas.filter(r => (showLow || r.confidence !== 'low') && !seen.has(kwKey(r.keyword)) && seen.add(kwKey(r.keyword)))
+      .slice(0, 200).map(r => ({ keyword: r.keyword, volume: r.avg_monthly_searches ?? null }));
+  }, [ideas, showLow]);
+  const clusterSig = clusterInput.map(r => kwKey(r.keyword)).join('|');
+  const [clusterRes, setClusterRes] = useState({ sig: null, data: null, error: null });
+  useEffect(() => {
+    if (!clusterInput.length) { setClusterRes({ sig: clusterSig, data: { clusters: [] }, error: null }); return undefined; }
+    let live = true;
+    api(`/businesses/${b.id}/blog-flow/clusters`, { method: 'POST', body: { keywords: clusterInput } })
+      .then(r => { if (live) setClusterRes({ sig: clusterSig, data: r, error: null }); })
+      .catch(e => { if (live) setClusterRes({ sig: clusterSig, data: null, error: e.message || String(e) }); });
+    return () => { live = false; };
+  }, [clusterSig, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clusterReady = clusterRes.sig === clusterSig;
+  const realClusters = (clusterReady && clusterRes.data?.clusters || []).filter(c => c.size > 1);
+  const [allClusters, setAllClusters] = useState(false);
+  const writeCluster = (c) => onSelectTopic({ title: c.primary.keyword, category: 'cluster', intent: INTENT_LABEL[c.intent] || c.intent, source: 'Keyword cluster', related: relatedAll, selected: c.keywords.slice(1), cluster: c });
 
   const MON = { JANUARY: 'Jan', FEBRUARY: 'Feb', MARCH: 'Mar', APRIL: 'Apr', MAY: 'May', JUNE: 'Jun', JULY: 'Jul', AUGUST: 'Aug', SEPTEMBER: 'Sep', OCTOBER: 'Oct', NOVEMBER: 'Nov', DECEMBER: 'Dec' };
   const hist = seedIdea?.monthly_search_volumes || [];
   const pts = hist.map(m => ({ date: `${MON[m.month] || String(m.month).slice(0, 3)} '${String(m.year).slice(2)}`, value: m.monthly_searches || 0 }));
-  const ch = seedIdea ? periodChange(seedIdea) : null;
-  const classification = ch == null ? null : ch >= 10 ? 'rising' : ch <= -10 ? 'declining' : 'stable';
-  const pctOf = (t) => (t.velocity === 'Breakout' ? 9999 : /^[+-]\d+%$/.test(t.velocity || '') ? parseInt(t.velocity, 10) : null);
-  const COMP = { LOW: ['Low', 'green'], MEDIUM: ['Medium', 'amber'], HIGH: ['High', 'red'] };
+  const ch = seedIdea?.growth_3m ?? null;
+  const classification = trendOf(ch);
+  const reasonsText = (rs) => (rs || []).map(r => CONF_REASON[r] || r).join('; ');
   const tableFor = (rows, id) => (
-    <DataTable bare rows={rows} rowKey={x => x.id} pageSize={10} sizes={[10, 20, 50]} exportName={`${id}-queries-${siteStem(b)}`} label="queries" searchPlaceholder="Search queries" minWidth={520} columnsMenu={false}
-      rowClass={x => (selected[x.title] ? 'bg-indigo-50/60' : 'hover:bg-slate-50')}
-      empty="Nothing found."
+    <DataTable bare rows={rows} rowKey={x => x.id} pageSize={10} sizes={[10, 20, 50]} exportName={`${id}-queries-${siteStem(b)}`} label="queries" searchPlaceholder="Search queries" minWidth={760} columnsMenu={false}
+      initialSort={id === 'rising' ? { key: 'change', dir: 'desc' } : { key: 'searches', dir: 'desc' }}
+      rowClass={x => (selected[x.title] ? 'bg-indigo-50' : 'bg-white hover:bg-slate-50')} // solid backgrounds: the sticky Query cell takes its row's colour
+      empty={id === 'rising' && lowRising && !showLow
+        ? <span>No rising queries with reliable data. <button type="button" onClick={() => setShowLow(true)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Show {lowRising} low-confidence</button></span>
+        : 'Nothing found.'}
       filters={[
         { id: 'intent', label: 'Intent', options: [...new Set(rows.map(x => x.intent).filter(Boolean))].sort().map(x => [x, x]), test: (x, v) => x.intent === v },
-        { id: 'change', label: 'Change', options: [['up', 'Growing'], ['30', 'Over +30%']], test: (x, v) => { const c = pctOf(x); return v === 'up' ? c != null && c > 0 : c != null && c >= 30; } },
-        { id: 'comp', label: 'Competition', options: [['LOW', 'Low'], ['MEDIUM', 'Medium'], ['HIGH', 'High']], test: (x, v) => x.competition === v }
+        { id: 'change', label: 'Change', options: [['up', 'Growing'], ['30', 'Over +30%']], test: (x, v) => (v === 'up' ? x.change != null && x.change > 0 : x.change != null && x.change >= 30) },
+        { id: 'conf', label: 'Confidence', options: [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']].filter(([v]) => rows.some(x => x.confidence === v)), test: (x, v) => x.confidence === v },
+        { id: 'comp', label: 'Paid competition', options: [['LOW', 'Low'], ['MEDIUM', 'Medium'], ['HIGH', 'High']], test: (x, v) => x.competition === v }
       ].filter(f => f.options.length > 1)}
       columns={[
         {
           id: 'pick', label: 'Select', csv: false, className: 'pl-4 pr-1 py-2 w-8', thClass: 'pl-4 pr-1 py-2.5 w-8', header: <span className="sr-only">Select</span>,
-          cell: x => <input type="checkbox" className="w-4 rounded text-indigo-600 focus:ring-0 cursor-pointer" checked={Boolean(selected[x.title])} onChange={() => toggle(x)} aria-label={`Select ${x.title}`} title="Select to write an article (up to 10)" />
+          cell: x => <input type="checkbox" className="w-4 rounded text-indigo-600 focus:ring-0 cursor-pointer" checked={Boolean(selected[x.title])} onChange={() => toggle(x)} aria-label={`Select ${x.title}`} title="Select to write an article or check SEO difficulty (up to 10)" />
         },
-        { id: 'query', header: 'Query', value: x => x.title, className: 'px-2 py-2 text-slate-800' },
-        { id: 'searches', header: 'Searches / mo', right: true, first: 'desc', value: x => x.score ?? null, className: 'px-2 py-2  tabular-nums text-slate-600', cell: x => (x.score != null ? fmt(x.score) : <span className="text-slate-300">—</span>) },
+        { id: 'query', header: 'Query', value: x => x.title, className: 'px-3 py-2 text-slate-800 sticky left-0 z-[1] bg-inherit min-w-[190px] max-w-[260px] shadow-[inset_-1px_0_0_rgb(241_245_249)]', thClass: 'px-3 py-2 sticky left-0 z-[2] bg-slate-50' },
+        { id: 'searches', header: 'Searches / mo', right: true, first: 'desc', value: x => x.score ?? null, className: 'px-2 py-2 tabular-nums text-slate-600 whitespace-nowrap', cell: x => (x.score != null ? fmt(x.score) : <span className="text-slate-300">—</span>) },
         {
-          id: 'change', header: 'Change', csv: false, right: true, first: 'desc', value: x => pctOf(x), className: 'px-2 py-2 text-right whitespace-nowrap',
-          cell: x => { const c = pctOf(x); return x.velocity === 'Breakout' ? <Badge tone="blue">Breakout</Badge> : c != null ? <span className={`inline-flex items-center gap-0.5 text-12 font-semibold tabular-nums ${c >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{c >= 0 ? <TrendingUp size={11} /> : <TrendingDown size={11} />}{Math.abs(c)}%</span> : <span className="text-slate-300">—</span>; }
+          id: 'change', header: 'Change', csv: false, right: true, first: 'desc', value: x => (x.change == null ? null : Math.round(x.change)), className: 'px-2 py-2 text-right whitespace-nowrap',
+          tip: { what: 'Average searches of the last 3 months against the 3 months before (within ±10% counts as stable)', from: 'Google Keyword Planner monthly figures' },
+          cell: x => {
+            if (x.change == null) return <span className="text-slate-300" title="Not enough monthly history to compare">—</span>;
+            const t = trendOf(x.change);
+            return <span title={`${t === 'stable' ? 'Stable' : t === 'rising' ? 'Rising' : 'Declining'} · year on year: ${x.yoy != null ? pctLabel(x.yoy) : 'not enough history'}`} className={`inline-flex items-center gap-0.5 text-12 font-semibold tabular-nums ${t === 'rising' ? 'text-emerald-700' : t === 'declining' ? 'text-red-600' : 'text-slate-500'}`}>{t === 'rising' ? <TrendingUp size={11} /> : t === 'declining' ? <TrendingDown size={11} /> : null}{pctLabel(x.change)}</span>;
+          }
         },
-        { id: 'comp', header: 'Competition', csv: false, value: x => ({ LOW: 0, MEDIUM: 1, HIGH: 2 })[x.competition] ?? null, className: 'px-2 py-2', cell: x => (COMP[x.competition] ? <Badge tone={COMP[x.competition][1]}>{COMP[x.competition][0]}</Badge> : <span className="text-slate-300">—</span>) },
-        { id: 'x_intent', header: 'Intent', hide: true, value: x => x.intent || '' }, // not shown, but part of the CSV so the file has the same facts as the filters
-        { id: 'x_change', header: 'Change over 3 months (%)', hide: true, value: x => (x.velocity === 'Breakout' ? 'Breakout' : pctOf(x) ?? '') },
-        { id: 'x_comp', header: 'Competition', hide: true, value: x => (COMP[x.competition] ? COMP[x.competition][0] : '') },
-        { id: 'draft', header: 'Action', right: true, className: 'px-3 py-2  whitespace-nowrap', thClass: 'px-3 py-2.5', cell: x => <button type="button" onClick={() => openWriter(x)} title="Create the brief and a draft for this query" className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">Write it</button> }
+        {
+          id: 'conf', header: 'Confidence', csv: false, first: 'desc', value: x => CONF_RANK[x.confidence] ?? null, className: 'px-2 py-2 whitespace-nowrap',
+          tip: { what: 'How far the change can be trusted', why: 'Small volumes, short history and Keyword Planner’s rounding steps make percentages unreliable' },
+          cell: x => (CONF[x.confidence] ? <span title={reasonsText(x.reasons) || 'Enough searches and history; the change is larger than Planner’s rounding'}><Badge tone={CONF[x.confidence][1]}>{CONF[x.confidence][0]}</Badge></span> : <span className="text-slate-300">—</span>)
+        },
+        // id is not "intent": DataTable draws a column with that id as a one-letter chip; here the full word shows, with the rule that decided it on hover
+        { id: 'search_intent', header: 'Intent', value: x => x.intent || null, className: 'px-2 py-2 whitespace-nowrap', cell: x => (x.intent ? <span title={x.intentBasis ? `${x.intent}: ${x.intentBasis}` : x.intent}><IntentPill value={x.intent} /></span> : <span className="text-slate-300">—</span>) },
+        {
+          id: 'comp', header: 'Paid competition (Ads)', csv: false, value: x => ({ LOW: 0, MEDIUM: 1, HIGH: 2 })[x.competition] ?? null, className: 'px-2 py-2 whitespace-nowrap',
+          tip: { what: 'How many advertisers bid on this search in Google Ads', why: 'It is not how hard it is to rank organically: see SEO difficulty', from: 'Google Keyword Planner' },
+          cell: x => (COMP[x.competition] ? <Badge tone={COMP[x.competition][1]}>{COMP[x.competition][0]}</Badge> : <span className="text-slate-300">—</span>)
+        },
+        {
+          id: 'cpc', header: 'CPC (Ads)', csv: false, right: true, first: 'desc', value: x => x.cpcHigh || null, className: 'px-2 py-2 tabular-nums text-12 text-slate-600 whitespace-nowrap',
+          tip: { what: 'Top-of-page bid range advertisers pay per click', from: 'Google Keyword Planner' },
+          cell: x => (x.cpcHigh ? `${rupees(x.cpcLow) || '₹0'} – ${rupees(x.cpcHigh)}` : <span className="text-slate-300">—</span>)
+        },
+        {
+          id: 'seo_difficulty', header: 'SEO difficulty', right: true, first: 'asc', value: x => kdOf(x.title)?.score ?? null, className: 'px-2 py-2 text-right whitespace-nowrap',
+          tip: { what: 'How hard it is to reach the first page organically (0–100)', from: 'The live Google top 10 and the authority of those sites; checked on request and kept' },
+          cell: x => {
+            const k = kdOf(x.title);
+            if (k?.state === 'done') return <KdDot value={k.score} />; // the same look as the other keyword screens
+            if (k?.state === 'loading') return <span className="inline-flex items-center gap-1 text-12 text-slate-500"><RefreshCw size={11} className="animate-spin" />Checking…</span>;
+            if (k?.state === 'error') return <button type="button" onClick={() => checkKd([x.title])} title="The difficulty lookup did not answer. Try again." className="text-12 text-amber-700 hover:underline cursor-pointer">Unavailable · retry</button>;
+            return <button type="button" onClick={() => checkKd([x.title])} title="Read the live Google results to work out the SEO difficulty" className="text-12 font-semibold text-slate-600 hover:text-indigo-700 hover:underline cursor-pointer">Check</button>;
+          }
+        },
+        { id: 'x_change', header: 'Change over 3 months (%)', hide: true, value: x => (x.change == null ? '' : x.change) },
+        { id: 'x_yoy', header: 'Change year on year (%)', hide: true, value: x => (x.yoy == null ? '' : x.yoy) },
+        { id: 'x_conf', header: 'Confidence', hide: true, value: x => (CONF[x.confidence] ? CONF[x.confidence][0] : '') },
+        { id: 'x_conf_why', header: 'Confidence notes', hide: true, value: x => reasonsText(x.reasons) },
+        { id: 'x_comp', header: 'Paid competition (Ads)', hide: true, value: x => (COMP[x.competition] ? COMP[x.competition][0] : '') },
+        { id: 'x_cpc_low', header: 'CPC low (₹)', hide: true, value: x => x.cpcLow ?? '' },
+        { id: 'x_cpc_high', header: 'CPC high (₹)', hide: true, value: x => x.cpcHigh ?? '' },
+        { id: 'draft', header: 'Action', right: true, csv: false, className: 'px-3 py-2  whitespace-nowrap', thClass: 'px-3 py-2.5', cell: x => (
+          <span className="inline-flex items-center gap-3">
+            {isSaved(x.title)
+              ? <span className="text-12 font-semibold text-emerald-700" title="In My Keywords">Saved</span>
+              : saving[kwKey(x.title)]
+                ? <span className="inline-flex items-center gap-1 text-12 text-slate-500"><RefreshCw size={11} className="animate-spin" />Saving…</span>
+                : <button type="button" onClick={() => saveKeywords([x])} title="Save this query to My Keywords" className="text-12 font-semibold text-slate-600 hover:text-indigo-700 hover:underline cursor-pointer">Save</button>}
+            <button type="button" onClick={() => openWriter(x)} title="Create the brief and a draft for this query" className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">Write it</button>
+          </span>
+        ) }
       ]} />
   );
+  const d = trend.data;
+  const spamCount = d?.rejected?.length || 0;
+  const selectedKd = Object.keys(selected).filter(k => kdOf(k)?.state !== 'done');
+  const selectedUnsaved = Object.keys(selected).filter(k => !isSaved(k));
   return (
     <div className="space-y-3">
       {/* One toolbar: search, the seed keywords, and where the numbers come from */}
@@ -198,7 +356,15 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
             <input type="text" placeholder="A keyword to find topics for (e.g. wedding dress rental)" aria-label="Keyword to find topics for" value={typed} onChange={e => setTyped(e.target.value)} className="w-full h-9 pl-9 pr-3 text-13 bg-white ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-indigo-500 rounded-lg outline-none" /></label>
           <Button type="submit" variant="primary" icon={Search} disabled={!typed.trim()}>Search</Button>
         </form>
-        {seeds.length > 0 && <div className="flex flex-wrap items-center gap-1.5 text-12"><span className="text-slate-500">Topics for</span>{seeds.map(x => <button key={x} type="button" onClick={() => setPicked(x)} aria-pressed={x === seed} className={`h-7 px-2.5 rounded-full font-semibold cursor-pointer ring-1 ring-inset ${x === seed ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-600 ring-slate-300 hover:bg-slate-50'}`}>{x}</button>)}</div>}
+        {(seeds.length > 0 || heldSeeds.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-12"><span className="text-slate-500">Topics for</span>
+            {[...seeds, ...(showHiddenSeeds ? heldSeeds.slice(0, 12) : [])].map(x => {
+              const held = !seeds.includes(x);
+              return <button key={x} type="button" onClick={() => setPicked(x)} aria-pressed={x === seed} title={seedTitle(x)} className={`h-7 px-2.5 rounded-full font-semibold cursor-pointer ring-1 ring-inset ${x === seed ? 'bg-indigo-600 text-white ring-indigo-600' : held ? 'bg-slate-50 text-slate-400 ring-slate-200 border-dashed line-through decoration-slate-300' : 'bg-white text-slate-600 ring-slate-300 hover:bg-slate-50'}`}>{x}</button>;
+            })}
+            {heldSeeds.length > 0 && <button type="button" onClick={() => setShowHiddenSeeds(v => !v)} title="Spam, or keywords with no word in common with this business. Your tracked keywords are not changed." className="h-7 px-2 text-11.5 font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer">{showHiddenSeeds ? 'Hide hidden' : `Show hidden (${heldSeeds.length})`}</button>}
+          </div>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-2 text-12 text-slate-600">
           <label className="inline-flex items-center gap-1.5">Location
             <Select value={country} onChange={e => setCountry(e.target.value)} aria-label="Search location" className="h-8 rounded-lg ring-1 ring-inset ring-slate-300 bg-white px-2 text-12">
@@ -210,6 +376,9 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
               <option value={3}>Last 3 months</option><option value={6}>Last 6 months</option><option value={12}>Last 12 months</option>
             </Select>
           </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer" title="Trends with few searches, short history or a change within Keyword Planner's rounding are left out of Rising queries unless this is on">
+            <input type="checkbox" checked={showLow} onChange={e => setShowLow(e.target.checked)} className="w-3.5 rounded text-indigo-600 focus:ring-0 cursor-pointer" />Show low-confidence
+          </label>
           <span className="inline-flex items-center gap-1.5 text-11.5 text-slate-500" title="Google Keyword Planner reports monthly figures, not weekly or daily"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />Google Keyword Planner · monthly data</span>
         </div>
       </div>
@@ -219,12 +388,15 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
           <span className="text-indigo-900 font-semibold">{pickedCount} selected{pickedCount >= 10 ? ' (the most)' : ''} · starts with “{Object.keys(selected)[0]}”{pickedCount > 1 ? `, also: ${Object.keys(selected).slice(1).join(', ')}` : ''}</span>
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => setSelected({})}>Clear</Button>
+            <Button size="sm" onClick={() => checkKd(Object.keys(selected))} disabled={!selectedKd.length} title={selectedKd.length ? 'Read the live Google results for the selected queries' : 'SEO difficulty is already shown for all the selected queries'}>Check SEO difficulty{selectedKd.length ? ` (${selectedKd.length})` : ''}</Button>
+            <Button size="sm" icon={Plus} onClick={() => saveKeywords(Object.keys(selected).map(k => topics.find(t => t.title === k) || { title: k }))} disabled={!selectedUnsaved.length || selectedUnsaved.every(k => saving[kwKey(k)])} title={selectedUnsaved.length ? 'Save the selected queries to My Keywords' : 'All the selected queries are already in My Keywords'}>Save to My Keywords{selectedUnsaved.length ? ` (${selectedUnsaved.length})` : ''}</Button>
             <Button size="sm" variant="ai" icon={Sparkles} onClick={createFromSelection}>Write an article</Button>
           </div>
         </div>
       )}
+      {saveNote && <div role="status" className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-12 ${saveNote.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}><span>{saveNote.text}{saveNote.ok && <> <Link to="/keyword-management/tracked" className="font-semibold underline">Open My Keywords</Link></>}</span><button type="button" onClick={() => setSaveNote(null)} aria-label="Close" className="cursor-pointer px-1 text-slate-500 hover:text-slate-800">×</button></div>}
 
-      {!trend.loading && seed && ideas.length <= 2 && (() => {
+      {!trend.loading && seed && d && !noData && all.length <= 2 && (() => {
         const close = seeds.filter(x => x.toLowerCase() !== seed.toLowerCase() && similarity(x, seed) >= 0.6).slice(0, 3);
         return (
           <div className="px-3 py-2 rounded-xl bg-amber-50 ring-1 ring-amber-200 text-12.5 text-amber-900">
@@ -236,14 +408,19 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
 
       {trend.error && !noData && !trend.loading && <ErrorNote>Google Keyword Planner is not answering right now ({trend.error.message}). Try again in a minute.</ErrorNote>}
 
-      {trend.data && !noData && !trend.loading && (
+      {d && !noData && !trend.loading && (
         <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4 grid grid-cols-1 md:grid-cols-[minmax(220px,300px)_minmax(0,1fr)] gap-x-6 gap-y-3 items-center">
           <div>
-            <div className="flex items-center gap-2 text-14 font-semibold text-slate-900">“{trend.data.seed_keyword}”{classification && <span className={`text-11.5 font-semibold capitalize px-2 py-0.5 rounded-full ${classification === 'rising' ? 'bg-emerald-50 text-emerald-700' : classification === 'declining' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{classification}</span>}</div>
+            <div className="flex items-center gap-2 text-14 font-semibold text-slate-900">“{d.seed_keyword}”{classification && <span className={`text-11.5 font-semibold capitalize px-2 py-0.5 rounded-full ${classification === 'rising' ? 'bg-emerald-50 text-emerald-700' : classification === 'declining' ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'}`}>{classification}</span>}</div>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-12">
-              {[['Latest month', pts.length ? fmt(pts[pts.length - 1].value) : null], ['Average a month', seedIdea ? fmt(periodAvg(seedIdea)) : null], [`${changeMonths}-month change`, pctLabel(ch)], ['Topics found', relatedAll.length]].map(([l, v]) => (
-                <div key={l}><dt className="text-slate-500">{l}</dt><dd className="text-16 font-semibold tabular-nums text-slate-900">{v ?? '—'}</dd></div>))}
+              {[['Latest month', pts.length ? fmt(pts[pts.length - 1].value) : null], ['Average a month', seedIdea ? fmt(periodAvg(seedIdea)) : null],
+                ['3-month change', pctLabel(ch), seedIdea?.growth_3m_note || (seedIdea?.recent_3m_avg != null ? `Average of the last 3 months ${fmt(Math.round(seedIdea.recent_3m_avg))} against ${fmt(Math.round(seedIdea.previous_3m_avg))} in the 3 before` : null)],
+                ['Year on year', pctLabel(seedIdea?.growth_yoy), seedIdea?.growth_yoy_note || (seedIdea?.year_ago_3m_avg != null ? `Average of the last 3 months ${fmt(Math.round(seedIdea.recent_3m_avg))} against ${fmt(Math.round(seedIdea.year_ago_3m_avg))} in the same months a year earlier` : null)],
+                ['Trend confidence', seedIdea && CONF[seedIdea.confidence] ? CONF[seedIdea.confidence][0] : null, reasonsText(seedIdea?.confidence_reasons)], ['Topics found', relatedAll.length]].map(([l, v, why]) => (
+                <div key={l} title={why || undefined}><dt className="text-slate-500">{l}</dt><dd className="text-16 font-semibold tabular-nums text-slate-900">{v ?? '—'}</dd></div>))}
             </dl>
+            {seedIdea?.confidence_reasons?.length > 0 && <p className="mt-2 text-11.5 text-slate-500"><span className="font-semibold text-slate-600">Why {CONF[seedIdea.confidence]?.[0].toLowerCase()} confidence:</span> {reasonsText(seedIdea.confidence_reasons)}.</p>}
+            {(seedIdea?.growth_3m_note || seedIdea?.growth_yoy_note) && <p className="mt-1 text-11.5 text-slate-500">{[seedIdea.growth_3m_note && `3-month change: ${seedIdea.growth_3m_note}`, seedIdea.growth_yoy_note && `Year on year: ${seedIdea.growth_yoy_note}`].filter(Boolean).join(' · ')}.</p>}
           </div>
           {pts.length > 1 ? (
             <div className="h-36 min-w-0">
@@ -260,18 +437,47 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
         </div>
       )}
 
+      {d && !noData && !trend.loading && (spamCount > 0 || d.duplicates_merged > 0 || weakCount > 0 || d.history_note) && (
+        <p className="px-1 text-12 text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <ShieldCheck size={13} className="text-emerald-600" />
+          <span>Checked {d.from_planner} Keyword Planner ideas</span>
+          {spamCount > 0 && <span title={d.rejected.map(r => `${r.keyword} (${SPAM_LABEL[r.reason] || r.reason})`).join('\n')}>· {spamCount} spam removed</span>}
+          {d.duplicates_merged > 0 && <span>· {d.duplicates_merged} duplicate{d.duplicates_merged > 1 ? 's' : ''} merged</span>}
+          {weakCount > 0 && <span>· {weakCount} less related {showWeak ? 'shown' : 'hidden'} <button type="button" onClick={() => setShowWeak(v => !v)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">{showWeak ? 'Hide' : 'Show'}</button></span>}
+          {d.history_note && <span className="text-amber-700">· {d.history_note}</span>}
+        </p>
+      )}
+
       {trend.error && !noData ? (
         <div className="py-10 text-center text-13 text-red-600">{trend.error.message}</div>
+      ) : !seed && !screened ? (
+        <div className="py-10 text-center text-13 text-slate-500">Loading this business’s keywords…</div>
       ) : !seed ? (
         <div className="py-10 text-center text-13 text-slate-500">Add a primary category, a service or a tracked keyword to this business to load topics.</div>
       ) : trend.loading ? (
-        <div className="py-10 text-center text-13 text-slate-500">Fetching Google Keyword Planner ideas for “{seed}”…</div>
+        <div className="py-10 text-center text-13 text-slate-500">Fetching and checking Google Keyword Planner ideas for “{seed}”…</div>
       ) : !topics.length ? (
-        <div className="py-10 text-center text-13 text-slate-500">No topics found for “{seed}”.</div>
+        <div className="py-10 text-center text-13 text-slate-500">
+          No topics found for “{seed}”.
+          {weakCount > 0 && !showWeak && <> <button type="button" onClick={() => setShowWeak(true)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Show {weakCount} less related</button></>}
+        </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
+        <div className="grid grid-cols-1 gap-3 items-start">{/* one under the other: each table gets the full width, so every column shows without a sideways scroll */}
           <Card pad={false} title={`Top queries (${topQueries.length})`} subtitle="Most searched, by average searches a month">{tableFor(topQueries, 'top')}</Card>
-          <Card pad={false} title={`Rising queries (${risingQueries.length})`} subtitle={`Searches grew most in the last ${changeMonths} months`}>{tableFor(risingQueries, 'rising')}</Card>
+          <Card pad={false} title={`Rising queries (${risingQueries.length})`} subtitle={`Last 3 months against the 3 before${!showLow && lowRising ? ` · ${lowRising} low-confidence hidden` : ''}`}>{tableFor(risingQueries, 'rising')}</Card>
+          <Card title={`Keyword clusters${clusterReady && clusterRes.data ? ` (${realClusters.length})` : ''}`} subtitle="Ideas grouped by topic and search intent: write one article for a whole cluster, with its primary, secondary and long-tail keywords">
+            <div data-testid="topic-clusters">
+              {!clusterReady && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Grouping the ideas…</div>}
+              {clusterReady && clusterRes.error && <ErrorNote>{clusterRes.error}</ErrorNote>}
+              {clusterReady && clusterRes.data && !realClusters.length && <p className="text-12 text-slate-500">These ideas don't form groups: write them one at a time with Write it.</p>}
+              {realClusters.length > 0 && (
+                <div className="space-y-2.5">
+                  {(allClusters ? realClusters : realClusters.slice(0, 4)).map(c => <ClusterCard key={c.id} cluster={c} onUse={writeCluster} actionLabel="Write this cluster" />)}
+                  {realClusters.length > 4 && <button type="button" onClick={() => setAllClusters(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{allClusters ? 'Show fewer' : `Show all ${realClusters.length} clusters`}</button>}
+                </div>
+              )}
+            </div>
+          </Card>
         </div>
       )}
     </div>
@@ -632,7 +838,7 @@ function BlogStudioTab({ b, activeTopic, openId, setOpenId, onPickTopic, onSched
       {/* on "Keywords & topic" the Topic & Intent form is always shown */}
       {openId && !article
         ? <div className="py-10 text-center text-[13px] text-slate-500">Loading the article…</div>
-        : <BlogWriterTab key={article ? `a${article.id}` : `t${activeTopic?.title || ''}`} b={b} selectedTopic={activeTopic} selectedArticle={article} pendingArticle={pendingArticle} pendingLength={pendingLength} startedAt={pending?.created_at} onGenerate={generate} generating={Boolean(pendingId)}
+        : <BlogWriterTab key={article ? `a${article.id}` : `t${activeTopic?.title || ''}${activeTopic?.cluster ? `#${activeTopic.cluster.id}` : ''}`} b={b} selectedTopic={activeTopic} selectedArticle={article} pendingArticle={pendingArticle} pendingLength={pendingLength} startedAt={pending?.created_at} onGenerate={generate} generating={Boolean(pendingId)}
           onSaved={() => { full.reload(true); list.reload(true); }} onScheduled={onScheduled} toast={toast} />}
 
       {done && <LayoutCheckCard b={b} article={article} />}
@@ -693,73 +899,141 @@ function DuplicateNotice({ b, article, title, image }) {
   );
 }
 
-/** The keywords this project saved (My Keywords), on the Topic & Intent step: tick some and add them to this blog's keywords. */
-function SavedKeywordPicker({ b, inUse, onAdd }) {
-  const kws = useApi(`/businesses/${b.id}/blog-flow/keywords`);
+/** The secondary keywords without blanks, without the primary keyword and without repeats (case and spacing ignored), in their order. */
+const uniqueKeywords = (primary, list) => {
+  const seen = new Set([kwKey(primary)]);
+  return (list || []).map(k => String(k || '').trim()).filter(k => { const key = kwKey(k); if (!key || seen.has(key)) return false; seen.add(key); return true; });
+};
+
+/** The screening verdict under a keyword input of the writer: spam (blocks the next step) or not related to this business (a warning). */
+function KwFlag({ flag }) {
+  if (flag === 'spam') return <div className="mt-0.5 text-[11px] font-semibold text-rose-700">Spam keyword: remove it. It can't be used for an article.</div>;
+  return null; // "not related to this business" is not shown in the writer
+}
+
+/** One keyword of a cluster: searches, intent, confidence and SEO difficulty ("Not checked" when it was never worked out: never a made-up 0). */
+function ClusterKeyword({ k, role }) {
+  const conf = CONF[k.confidence];
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 text-12.5">
+      <span className={`min-w-0 flex-1 ${role === 'primary' ? 'font-semibold text-slate-900' : 'text-slate-700'}`}>{k.keyword}{k.variants?.length > 0 && <span className="ml-1.5 text-11 text-slate-400" title={`Same search, merged: ${k.variants.join(', ')}`}>+{k.variants.length} variant{k.variants.length > 1 ? 's' : ''}</span>}</span>
+      <span className="w-16 text-right tabular-nums text-slate-600">{k.volume != null ? fmt(k.volume) : '—'}</span>
+      <span className="w-24" title={k.intent_basis || undefined}>{k.intent ? <IntentPill value={k.intent} /> : null}</span>
+      <span className="w-16" title={conf ? (k.confidence_reasons?.length ? k.confidence_reasons.map(r => CONF_REASON[r] || r).join('; ') : 'Enough searches a month') : undefined}>{conf ? <Badge tone={conf[1]}>{conf[0]}</Badge> : null}</span>
+      <span className="w-20 text-right" title="SEO difficulty (0–100), from a real check of the Google results">{k.seo_difficulty != null ? <KdDot value={k.seo_difficulty} /> : <span className="text-11 text-slate-400">Not checked</span>}</span>
+    </li>
+  );
+}
+
+/** A keyword cluster: one primary keyword, its secondary and long-tail keywords; "use" sends the whole cluster to the writer. */
+function ClusterCard({ cluster, onUse, actionLabel = 'Use this cluster', busy = false }) {
+  const group = (label, list, role) => list.length > 0 && (
+    <div><div className="text-11 font-semibold uppercase tracking-wider text-slate-400">{label} ({list.length})</div><ul className="divide-y divide-slate-100">{list.map(k => <ClusterKeyword key={k.keyword} k={k} role={role} />)}</ul></div>
+  );
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-13.5 font-bold text-slate-900">{cluster.name}</span>
+        <IntentPill value={cluster.intent} />
+        <span className="text-12 text-slate-500 tabular-nums">{fmt(cluster.total_volume)} searches / mo · {cluster.keywords.length} keyword{cluster.keywords.length > 1 ? 's' : ''}</span>
+        {onUse && <Button size="sm" variant="primary" icon={Sparkles} className="ml-auto" busy={busy} onClick={() => onUse(cluster)}>{actionLabel}</Button>}
+      </div>
+      {group('Primary', [cluster.primary], 'primary')}
+      {group('Secondary', cluster.secondary, 'secondary')}
+      {group('Long-tail', cluster.long_tail, 'long')}
+      {cluster.left_out?.length > 0 && <p className="text-11.5 text-slate-500" title={cluster.left_out.join(', ')}>{cluster.left_out.length} more related keyword{cluster.left_out.length > 1 ? 's' : ''} left out: the writer works best with up to 10.</p>}
+    </div>
+  );
+}
+
+/** The keywords this project saved (My Keywords), on the Topic & Intent step: tick some and add them to this blog's keywords, or use a whole cluster.
+ *  Validated by the server (GET blog-flow/keyword-clusters): spam and keywords unrelated to the business are hidden and can't be picked (the saved
+ *  keywords themselves are not changed); SEO difficulty is shown only where it was really checked. */
+function SavedKeywordPicker({ b, inUse, onAdd, onUseCluster }) {
+  const kws = useApi(`/businesses/${b.id}/blog-flow/keyword-clusters`);
   const [picked, setPicked] = useState([]);
   const [q, setQ] = useState('');
   const [onlyBlog, setOnlyBlog] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const [view, setView] = useState('keywords'); // keywords | clusters
   const [sort, setSort] = useState({ key: 'volume', dir: 'desc' });
   const [all, setAll] = useState(false); // false: the first 8 rows
-  const list = kws.data?.keywords || [];
+  const every = kws.data?.keywords || [];
+  const hiddenCount = every.filter(k => !k.selectable).length;
+  const list = showHidden ? every : every.filter(k => k.selectable);
+  const clusters = kws.data?.clusters || [];
   const used = new Set(inUse.map(k => String(k || '').trim().toLowerCase()).filter(Boolean));
   const isUsed = (k) => used.has(k.keyword.toLowerCase());
   const toggle = (k) => setPicked(p => (p.includes(k) ? p.filter(x => x !== k) : [...p, k]));
-  const add = () => { onAdd(list.filter(k => picked.includes(k.keyword))); setPicked([]); };
+  const add = () => { onAdd(every.filter(k => k.selectable && picked.includes(k.keyword))); setPicked([]); };
   const needle = q.trim().toLowerCase();
+  const val = (r, key) => (key === 'keyword' ? r.keyword : key === 'volume' ? r.volume : key === 'difficulty' ? r.seo_difficulty : key === 'confidence' ? CONF_RANK[r.confidence] : key === 'intent' ? r.intent : r.rank);
   const rows = list.filter(k => (!needle || k.keyword.toLowerCase().includes(needle)) && (!onlyBlog || k.for_blog))
-    .sort((x, y) => { const g = (r) => (sort.key === 'keyword' ? r.keyword : sort.key === 'volume' ? r.volume : sort.key === 'difficulty' ? r.difficulty : r.rank); const a1 = g(x), b1 = g(y); if (a1 == null) return 1; if (b1 == null) return -1; const o = typeof a1 === 'string' ? a1.localeCompare(b1) : a1 - b1; return sort.dir === 'asc' ? o : -o; });
+    .sort((x, y) => { const a1 = val(x, sort.key), b1 = val(y, sort.key); if (a1 == null) return 1; if (b1 == null) return -1; const o = typeof a1 === 'string' ? a1.localeCompare(b1) : a1 - b1; return sort.dir === 'asc' ? o : -o; });
   const shown = all ? rows : rows.slice(0, 8);
-  const free = shown.filter(k => !isUsed(k));
+  const free = shown.filter(k => !isUsed(k) && k.selectable);
   const sortBy = (key, first = 'desc') => setSort(st => ({ key, dir: st.key === key ? (st.dir === 'asc' ? 'desc' : 'asc') : first }));
-  const Th = ({ id, children, right, first }) => <th scope="col" className={`px-3 py-2 text-12 font-semibold ${right ? 'text-right' : 'text-left'}`}><button type="button" onClick={() => sortBy(id, first)} className="cursor-pointer hover:text-slate-900">{children}{sort.key === id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>;
+  const Th = ({ id, children, right, first }) => <th scope="col" className={`px-3 py-2 text-12 font-semibold whitespace-nowrap ${right ? 'text-right' : 'text-left'}`}><button type="button" onClick={() => sortBy(id, first)} className="cursor-pointer hover:text-slate-900">{children}{sort.key === id ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>;
   const maxVol = Math.max(1, ...list.map(k => k.volume || 0));
-  const kd = (v) => (v == null ? <span className="text-slate-300">—</span> : <span className={`inline-block min-w-[2rem] rounded-md px-1.5 py-0.5 text-center text-12 font-semibold tabular-nums ${v < 30 ? 'bg-emerald-50 text-emerald-700' : v < 60 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`} title={v < 30 ? 'Easy to rank for' : v < 60 ? 'Possible' : 'Hard to rank for'}>{v}</span>);
+  const tab = (id, label) => <button type="button" aria-pressed={view === id} onClick={() => setView(id)} className={`h-8 px-3 text-12 font-semibold cursor-pointer ${view === id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{label}</button>;
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2"><span className="text-14 font-bold text-slate-900">My saved keywords</span>{list.length > 0 && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-11 font-semibold tabular-nums text-slate-600">{list.length}</span>}</div>
-          <div className="mt-0.5 text-12 text-slate-500">Tick the keywords this blog is for, then add them. The first one ticked becomes the primary keyword. Easy ones with real searches win fastest.</div>
+          <div className="mt-0.5 text-12 text-slate-500">{view === 'clusters'
+            ? 'Related keywords grouped by topic and search intent: one primary keyword, its secondary and long-tail keywords. Use a cluster to write one article for all of them.'
+            : 'Tick the keywords this blog is for, then add them. The first one ticked becomes the primary keyword. Easy ones with real searches win fastest.'}</div>
         </div>
-        {list.length > 0 && (
+        {list.length > 0 && view === 'keywords' && (
           <div className="flex shrink-0 items-center gap-2">
             {picked.length > 0 && <><span className="text-12 font-semibold tabular-nums text-indigo-700">{picked.length} ticked</span><button type="button" onClick={() => setPicked([])} className="cursor-pointer text-12 font-semibold text-slate-500 hover:underline">Clear</button></>}
             <Button size="sm" variant="primary" icon={Plus} disabled={!picked.length} onClick={add}>Add to this blog</Button>
           </div>
         )}
       </div>
-      {!kws.data && !kws.error && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Loading your keywords…</div>}
+      {!kws.data && !kws.error && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Loading and checking your keywords…</div>}
       {kws.error && <ErrorNote>{kws.error.message}</ErrorNote>}
-      {kws.data && !list.length && <p className="text-12 text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
-      {list.length > 0 && (<>
+      {kws.data && !every.length && <p className="text-12 text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
+      {every.length > 0 && (<>
         <div className="flex flex-wrap items-center gap-2">
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search my keywords" aria-label="Search my keywords" className="h-8 w-48 rounded-lg px-3 text-13 ring-1 ring-inset ring-slate-300 outline-none focus:ring-2 focus:ring-indigo-500" />
-          <button type="button" aria-pressed={onlyBlog} onClick={() => setOnlyBlog(v => !v)} className={`h-8 cursor-pointer rounded-full px-3 text-12 font-semibold ring-1 ring-inset ${onlyBlog ? 'bg-emerald-600 text-white ring-emerald-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>Meant for blogs {list.filter(k => k.for_blog).length}</button>
-          <span className="ml-auto text-12 text-slate-500">{rows.length} shown</span>
-          <CsvLink rows={rows} name={`saved-keywords-${siteStem(b)}`} />
+          <span className="inline-flex overflow-hidden rounded-lg ring-1 ring-inset ring-slate-300">{tab('keywords', 'Keywords')}{tab('clusters', `Clusters ${clusters.length}`)}</span>
+          {view === 'keywords' && <>
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search my keywords" aria-label="Search my keywords" className="h-8 w-48 rounded-lg px-3 text-13 ring-1 ring-inset ring-slate-300 outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button type="button" aria-pressed={onlyBlog} onClick={() => setOnlyBlog(v => !v)} className={`h-8 cursor-pointer rounded-full px-3 text-12 font-semibold ring-1 ring-inset ${onlyBlog ? 'bg-emerald-600 text-white ring-emerald-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>Meant for blogs {list.filter(k => k.for_blog).length}</button>
+          </>}
+          {hiddenCount > 0 && <button type="button" aria-pressed={showHidden} onClick={() => setShowHidden(v => !v)} title="Spam, or keywords with no word in common with this business. They stay saved; they just can't be used for an article." className="h-8 cursor-pointer px-2 text-12 font-semibold text-slate-500 hover:text-indigo-700">{showHidden ? 'Hide flagged' : `Show hidden (${hiddenCount})`}</button>}
+          {view === 'keywords' && <><span className="ml-auto text-12 text-slate-500">{rows.length} shown</span><CsvLink rows={rows} name={`saved-keywords-${siteStem(b)}`} /></>}
         </div>
-        <div className="overflow-x-auto rounded-lg ring-1 ring-inset ring-slate-200">
-          <table className="w-full min-w-[520px] text-13">
-            <thead className="bg-slate-50 text-slate-500"><tr>
-              <th scope="col" className="w-9 py-2 pl-3 pr-1"><input type="checkbox" aria-label="Select all shown" checked={free.length > 0 && free.every(k => picked.includes(k.keyword))} onChange={() => { const f = free.map(k => k.keyword); const every = f.every(k => picked.includes(k)); setPicked(pk => (every ? pk.filter(k => !f.includes(k)) : [...new Set([...pk, ...f])])); }} className="accent-indigo-600" /></th>
-              <Th id="keyword" first="asc">Keyword</Th><Th id="volume" right>Searches / mo</Th><Th id="difficulty" right first="asc">Difficulty</Th><Th id="rank" right first="asc">Your rank</Th>
-            </tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {shown.map(k => { const u = isUsed(k), on = picked.includes(k.keyword); return (
-                <tr key={k.keyword} className={on ? 'bg-indigo-50' : u ? 'opacity-50' : 'hover:bg-slate-50'}>
-                  <td className="py-2 pl-3 pr-1"><input type="checkbox" disabled={u} checked={on || u} onChange={() => toggle(k.keyword)} aria-label={`Pick ${k.keyword}`} className="accent-indigo-600" /></td>
-                  <td className="px-3 py-2"><span className="font-semibold text-slate-900">{k.keyword}</span>
-                    <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">{u && <span className="rounded-full bg-indigo-50 px-1.5 py-0.5 text-11 text-indigo-700">added</span>}{k.for_blog && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-11 text-emerald-700">meant for blogs</span>}{k.used > 0 && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-11 text-amber-700">used in {k.used} article{k.used > 1 ? 's' : ''}</span>}</span></td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700"><span className="inline-flex items-center justify-end gap-2"><span className="hidden h-1.5 w-16 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${Math.max(k.volume ? 3 : 0, ((k.volume || 0) / maxVol) * 100)}%` }} /></span>{k.volume != null ? fmt(k.volume) : <span className="text-slate-300">—</span>}</span></td>
-                  <td className="px-3 py-2 text-right">{kd(k.difficulty)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-slate-700">{k.rank != null ? <span className={k.rank <= 10 ? 'font-semibold text-emerald-700' : ''}>#{k.rank}</span> : <span className="text-slate-300">not ranking</span>}</td>
-                </tr>); })}
-              {!shown.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">No keyword matches.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-        {rows.length > 8 && <button type="button" onClick={() => setAll(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
+        {view === 'clusters' ? (
+          clusters.length
+            ? <div className="space-y-2.5">{clusters.map(c => <ClusterCard key={c.id} cluster={c} onUse={onUseCluster} actionLabel="Use this cluster" />)}</div>
+            : <p className="text-12 text-slate-500">No keyword can be used for an article yet.</p>
+        ) : (<>
+          <div className="overflow-x-auto rounded-lg ring-1 ring-inset ring-slate-200">
+            <table className="w-full min-w-[640px] text-13">
+              <thead className="bg-slate-50 text-slate-500"><tr>
+                <th scope="col" className="w-9 py-2 pl-3 pr-1"><input type="checkbox" aria-label="Select all shown" checked={free.length > 0 && free.every(k => picked.includes(k.keyword))} onChange={() => { const f = free.map(k => k.keyword); const everyOn = f.every(k => picked.includes(k)); setPicked(pk => (everyOn ? pk.filter(k => !f.includes(k)) : [...new Set([...pk, ...f])])); }} className="accent-indigo-600" /></th>
+                <Th id="keyword" first="asc">Keyword</Th><Th id="volume" right>Searches / mo</Th><Th id="intent" first="asc">Intent</Th><Th id="confidence">Confidence</Th><Th id="difficulty" right first="asc">SEO difficulty</Th><Th id="rank" right first="asc">Your rank</Th>
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {shown.map(k => { const u = isUsed(k), on = picked.includes(k.keyword), off = !k.selectable; const conf = CONF[k.confidence]; return (
+                  <tr key={k.keyword} className={on ? 'bg-indigo-50' : u || off ? 'opacity-50' : 'hover:bg-slate-50'}>
+                    <td className="py-2 pl-3 pr-1"><input type="checkbox" disabled={u || off} checked={on || u} onChange={() => toggle(k.keyword)} aria-label={`Pick ${k.keyword}`} title={off ? `Can't be used: ${k.hidden_reason}` : undefined} className="accent-indigo-600" /></td>
+                    <td className="px-3 py-2"><span className={`font-semibold ${off ? 'text-slate-500 line-through decoration-slate-300' : 'text-slate-900'}`}>{k.keyword}</span>
+                      <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">{off && <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-11 text-rose-700" title={k.hidden_reason}>{k.spam ? 'spam' : 'not related to this business'}</span>}{u && <span className="rounded-full bg-indigo-50 px-1.5 py-0.5 text-11 text-indigo-700">added</span>}{k.for_blog && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-11 text-emerald-700">meant for blogs</span>}{k.used > 0 && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-11 text-amber-700">used in {k.used} article{k.used > 1 ? 's' : ''}</span>}</span></td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-700"><span className="inline-flex items-center justify-end gap-2"><span className="hidden h-1.5 w-16 rounded-full bg-slate-100 sm:block"><span className="block h-1.5 rounded-full bg-indigo-400" style={{ width: `${Math.max(k.volume ? 3 : 0, ((k.volume || 0) / maxVol) * 100)}%` }} /></span>{k.volume != null ? fmt(k.volume) : <span className="text-slate-300">—</span>}</span></td>
+                    <td className="px-3 py-2 whitespace-nowrap" title={k.intent_basis || undefined}>{k.intent ? <IntentPill value={k.intent} /> : <span className="text-slate-300">—</span>}</td>
+                    <td className="px-3 py-2" title={k.confidence_reasons?.length ? k.confidence_reasons.map(r => CONF_REASON[r] || r).join('; ') : 'Enough searches a month'}>{conf ? <Badge tone={conf[1]}>{conf[0]}</Badge> : null}</td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap">{k.seo_difficulty != null ? <KdDot value={k.seo_difficulty} /> : <span className="text-11.5 text-slate-400" title="SEO difficulty has not been worked out for this keyword yet (Topic Finder or Keyword tools: Check)">Not checked</span>}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-700">{k.rank != null ? <span className={k.rank <= 10 ? 'font-semibold text-emerald-700' : ''}>#{k.rank}</span> : <span className="text-slate-300">not ranking</span>}</td>
+                  </tr>); })}
+                {!shown.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-slate-500">No keyword matches.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {rows.length > 8 && <button type="button" onClick={() => setAll(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
+        </>)}
       </>)}
     </div>
   );
@@ -769,7 +1043,7 @@ function SavedKeywordPicker({ b, inUse, onAdd }) {
 function CsvLink({ rows, name }) {
   const go = () => {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const csv = ['Keyword,Searches per month,Difficulty,Rank', ...rows.map(r => [r.keyword, r.volume, r.difficulty, r.rank].map(esc).join(','))].join('\n');
+    const csv = ['Keyword,Searches per month,Intent,Confidence,SEO difficulty,Rank,Usable for articles', ...rows.map(r => [r.keyword, r.volume, r.intent, CONF[r.confidence]?.[0], r.seo_difficulty ?? 'Not checked', r.rank, r.selectable === false ? `No: ${r.hidden_reason}` : 'Yes'].map(esc).join(','))].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${name}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
   return <button type="button" onClick={go} className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-12 font-semibold text-slate-700 hover:bg-slate-50">Export</button>;
@@ -780,12 +1054,17 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   const urlTopic = React.useMemo(() => (selectedArticle || selectedTopic ? '' : (() => { const q = new URLSearchParams(window.location.search); return (q.get('topic') || q.get('keyword') || '').slice(0, 200); })()), []); // a keyword sent from My Keywords, Keyword Mapping or the usage grid (?keyword= or ?topic=): the writer opens with it ready
   const [kw, setKw] = useState(selectedArticle ? selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);  // the primary keyword
   const [topicText, setTopicText] = useState(selectedArticle ? selectedArticle.topic || selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);
-  const [secondaryList, setSecondaryList] = useState(selectedArticle ? selectedArticle.secondary_keywords || [] : selectedTopic?.selected || []);
-  const [kwReady, setKwReady] = useState(Boolean(selectedArticle));  // the full blog is only started once there is a keyword set
+  const [secondaryList, setSecondaryList] = useState(selectedArticle ? selectedArticle.secondary_keywords || [] : selectedTopic?.cluster ? selectedTopic.cluster.keywords.slice(1) : selectedTopic?.selected || []);
+  // A validated keyword cluster (Topic Finder or My saved keywords) is used as it is: its primary, then its secondary and long-tail keywords.
+  const [cluster, setCluster] = useState(selectedArticle ? null : selectedTopic?.cluster || null);
+  const longTail = useMemo(() => new Set((cluster?.long_tail || []).map(k => kwKey(k.keyword))), [cluster]);
+  const [kwReady, setKwReady] = useState(Boolean(selectedArticle || selectedTopic?.cluster));  // the full blog is only started once there is a keyword set
   const [kwBusy, setKwBusy] = useState(false);
   const [kwError, setKwError] = useState('');
-  const [kwNote, setKwNote] = useState('');
-  const [kwVolumes, setKwVolumes] = useState({}); // keyword -> avg monthly searches (Google Keyword Planner)
+  const clusterNote = (c) => `From the validated keyword cluster “${c.name}”: 1 primary, ${c.secondary.length} secondary and ${c.long_tail.length} long-tail keyword${c.long_tail.length === 1 ? '' : 's'}${c.primary.variants?.length ? ' (duplicates merged)' : ''}. Edit, add or remove them below.`;
+  const [kwNote, setKwNote] = useState(selectedTopic?.cluster && !selectedArticle ? clusterNote(selectedTopic.cluster) : '');
+  const clusterVolumes = (c) => Object.fromEntries([c.primary, ...c.secondary, ...c.long_tail].filter(k => k.volume != null).map(k => [kwKey(k.keyword), k.volume]));
+  const [kwVolumes, setKwVolumes] = useState(() => (selectedTopic?.cluster && !selectedArticle ? clusterVolumes(selectedTopic.cluster) : {})); // keyword -> avg monthly searches (Google Keyword Planner)
   const volOf = (k) => kwVolumes[String(k || '').trim().toLowerCase()];
   const VolTag = ({ k }) => {
     const v = volOf(k);
@@ -796,7 +1075,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       </span>
     );
   };
-  const [intent, setIntent] = useState('');
+  const [intent, setIntent] = useState(selectedTopic?.cluster && !selectedArticle ? selectedTopic.cluster.intent || '' : '');
   const [related, setRelated] = useState(selectedTopic?.related || []);
   const bench = null; // Google gives no list of other sites' rankings, so there is no top-results benchmark
 
@@ -924,7 +1203,61 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   };
   // Auto-generate once when a topic arrives from the Radar (the ref stops React StrictMode's double effect from sending two requests).
   const autoKw = useRef(false);
-  useEffect(() => { if (selectedTopic && !selectedArticle && !autoKw.current) { autoKw.current = true; suggestKeywords(false); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // (not for a keyword cluster: it already is the validated keyword set, and Claude would replace its secondary keywords)
+  useEffect(() => { if (selectedTopic && !selectedTopic.cluster && !selectedArticle && !autoKw.current) { autoKw.current = true; suggestKeywords(false); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A whole cluster for this article: its primary keyword, then its secondary and long-tail keywords (no duplicates), as they are.
+  const applyCluster = (c) => {
+    kwSeq.current++; // a keyword request still running must not overwrite the cluster
+    setKwBusy(false); setKwError('');
+    setCluster(c);
+    setKw(c.primary.keyword);
+    if (!topicText.trim()) setTopicText(c.primary.keyword);
+    setSecondaryList(uniqueKeywords(c.primary.keyword, c.keywords.slice(1)));
+    setIntent(c.intent || '');
+    setKwVolumes(v => ({ ...v, ...clusterVolumes(c) }));
+    setKwNote(clusterNote(c));
+    setKwReady(true);
+    toast(`Cluster “${c.name}” is now this blog's keywords`);
+  };
+
+  // Every keyword of this article is checked (Phase 1 screening) once typing pauses: spam blocks the next step, off-topic ones get a warning.
+  const [screened, setScreened] = useState({}); // kwKey -> { spam, reason, hidden }
+  const kwList = [kw.trim(), ...secondaryList.map(k => k.trim())].filter(Boolean);
+  const kwSig = kwList.map(kwKey).join('|');
+  useEffect(() => {
+    if (!onGenerate || !kwReady || !kwList.length) return undefined;
+    const todo = [...new Set(kwList.map(kwKey))].filter(k => !(k in screened));
+    if (!todo.length) return undefined;
+    const t = setTimeout(() => {
+      api('/keyword-planner/screen', { method: 'POST', body: { keywords: todo, business_id: b.id } })
+        .then(r => setScreened(s => ({ ...s, ...Object.fromEntries((r.keywords || []).map(x => [kwKey(x.keyword), x])) })))
+        .catch(() => { /* the check is advisory: writing still works without it */ });
+    }, 500);
+    return () => clearTimeout(t);
+  }, [kwSig, kwReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flagOf = (k) => { const s = screened[kwKey(k)]; return !s ? null : s.spam ? 'spam' : s.hidden ? 'off-topic' : null; };
+  const spamKeywords = kwList.filter(k => flagOf(k) === 'spam');
+  // Secondary keywords unrelated to this business are taken out of the list (not shown, not sent to the writer). The primary keyword is kept.
+  useEffect(() => {
+    if (!onGenerate || selectedArticle) return;
+    setSecondaryList(l => { const keep = l.filter(k => !k.trim() || flagOf(k) !== 'off-topic'); return keep.length === l.length ? l : keep; });
+  }, [screened]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dupIndex = useMemo(() => { const seen = new Set([kwKey(kw)]); return secondaryList.map(k => { const key = kwKey(k); if (!key) return false; if (seen.has(key)) return true; seen.add(key); return false; }); }, [kw, secondaryList]);
+
+  // Existing articles this one would compete with (same primary keyword, shared keywords or a near-identical topic): a warning, never a block.
+  const [overlaps, setOverlaps] = useState([]);
+  const overlapSig = `${kwKey(kw)}#${uniqueKeywords(kw, secondaryList).map(kwKey).join('|')}#${kwKey(topicText)}`;
+  useEffect(() => {
+    if (!onGenerate || !kwReady || !kw.trim()) { setOverlaps([]); return undefined; }
+    let live = true;
+    const t = setTimeout(() => {
+      api(`/businesses/${b.id}/blog-flow/overlap`, { method: 'POST', body: { primary: kw.trim(), secondary: uniqueKeywords(kw, secondaryList).slice(0, 30), topic: topicText.trim() || null, exclude_article_id: selectedArticle?.id || null } })
+        .then(r => { if (live) setOverlaps(r.matches || []); })
+        .catch(() => { if (live) setOverlaps([]); });
+    }, 700);
+    return () => { live = false; clearTimeout(t); };
+  }, [overlapSig, kwReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // saved keywords (My Keywords) picked on this step: the first fills the primary keyword (and the topic) when empty, the rest become secondary
   const [showSaved, setShowSaved] = useState(true);
@@ -933,7 +1266,8 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
     kwSeq.current++; // a keyword request still running must not overwrite what was just added
     setKwBusy(false);
     setKwVolumes(v => ({ ...v, ...Object.fromEntries(items.filter(k => k.volume != null).map(k => [k.keyword.toLowerCase(), k.volume])) }));
-    const words = items.map(k => k.keyword);
+    const words = items.filter(k => k.selectable !== false).map(k => k.keyword); // flagged keywords (spam, off-topic) are never added
+    if (!words.length) return;
     if (!topicText.trim()) setTopicText(words[0]);
     let rest = words;
     if (!kw.trim()) { setKw(words[0]); rest = words.slice(1); }
@@ -952,7 +1286,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   const suggestTitles = async () => {
     setTitleBusy(true); setTitleError('');
     try {
-      const r = await api(`/businesses/${b.id}/articles/titles`, { method: 'POST', body: { topic: topicText.trim() || kw.trim(), primary: kw.trim(), secondary: secondaryList.map(k => k.trim()).filter(Boolean), avoid: titleOptions } });
+      const r = await api(`/businesses/${b.id}/articles/titles`, { method: 'POST', body: { topic: topicText.trim() || kw.trim(), primary: kw.trim(), secondary: uniqueKeywords(kw, secondaryList), avoid: titleOptions } });
       setTitleOptions(r.titles || []);
       if (!pickedTitle.trim() && r.titles?.length) setPickedTitle(r.titles[0]);
     } catch (e) { setTitleError(`${e.message || e} You can type your own title below.`); }
@@ -979,7 +1313,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   // Research & brief (the SEO workflow): after the title, the research stages run and the user confirms the brief; the article is written from it.
   const [briefStage, setBriefStage] = useState(false);
   const workflowInput = () => ({
-    title: pickedBlogTitle.trim() || pickedTitle.trim(), primary: kw.trim(), secondary: secondaryList.map(k => k.trim()).filter(Boolean),
+    title: pickedBlogTitle.trim() || pickedTitle.trim(), primary: kw.trim(), secondary: uniqueKeywords(kw, secondaryList),
     topic: topicText.trim() || kw.trim(), intent: intent || '', length: articleLength, audience: '', instructions: ''
   });
 
@@ -1001,7 +1335,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   };
 
   const generateBlog = (workflow) => {
-    const keywords = [kw, ...secondaryList].map(k => k.trim().toLowerCase()).filter(Boolean);
+    const keywords = [kw.trim(), ...uniqueKeywords(kw, secondaryList)].map(k => k.toLowerCase()).filter(Boolean); // primary first, then each secondary once
     setGenBusy(true); setGenError('');
     // once writing starts, go on to the Write step (AI Draft) and show it from the top
     return onGenerate({ topic: topicText.trim() || kw.trim(), keywords, length: articleLength, title: pickedTitle.trim(), blog_title: pickedBlogTitle.trim() || undefined, workflow: workflow && workflow.brief ? workflow : undefined })
@@ -1370,7 +1704,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                   <input className={inputCls} placeholder="e.g. social media marketing" value={topicText} onChange={e => setTopicText(e.target.value)} />
                 </Field>
               </div>
-              {onGenerate && showSaved && <SavedKeywordPicker b={b} inUse={[kw, ...secondaryList]} onAdd={addSaved} />}
+              {onGenerate && showSaved && <SavedKeywordPicker b={b} inUse={[kw, ...secondaryList]} onAdd={addSaved} onUseCluster={applyCluster} />}
             </div>
             <aside className="space-y-3" aria-label="This article">
               {onGenerate && (
@@ -1393,16 +1727,21 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                           <input className={inputCls} value={kw} onChange={e => setKw(e.target.value)} />
                           <VolTag k={kw} />
                         </div>
+                        <KwFlag flag={flagOf(kw)} />
                         {slugify(kw) && <div className="mt-1 text-[11.5px] text-slate-500 break-all">The article's web address ends with <span className="font-mono font-semibold text-slate-700">/{slugify(kw)}</span> (you can change it after the article is written).</div>}
                       </Field>
                       <div>
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Secondary keywords <span className="normal-case tracking-normal font-normal text-slate-400">({secondaryList.filter(k => k.trim()).length}, 5 to 10 works best; edit, add or remove)</span></div>
                         <div className="grid grid-cols-1 gap-2">
                           {secondaryList.map((k, i) => (
-                            <div key={i} className="flex items-center gap-1.5">
-                              <input className={inputCls} value={k} onChange={e => setSecondaryList(l => l.map((x, j) => (j === i ? e.target.value : x)))} />
+                            <div key={i}>
+                            <div className="flex items-center gap-1.5">
+                              <input className={inputCls} value={k} aria-label={`Secondary keyword ${i + 1}`} onChange={e => setSecondaryList(l => l.map((x, j) => (j === i ? e.target.value : x)))} />
+                              {longTail.has(kwKey(k)) && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600" title="Long-tail keyword of the cluster">long-tail</span>}
                               <VolTag k={k} />
                               <button type="button" title="Remove" className="h-9 w-9 shrink-0 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer" onClick={() => setSecondaryList(l => l.filter((_, j) => j !== i))}>×</button>
+                            </div>
+                            {dupIndex[i] ? <div className="mt-0.5 text-[11px] text-amber-700">Duplicate: already in this article's keywords, it is sent only once.</div> : <KwFlag flag={flagOf(k)} />}
                             </div>
                           ))}
                         </div>
@@ -1428,7 +1767,17 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
               )}
               {onGenerate && (
                 <div className="space-y-1.5">
-                  <Button variant="ai" icon={Sparkles} className="w-full justify-center" busy={genBusy} disabled={!kwReady || kwBusy || !kw.trim() || generating} onClick={openTitleStep}>Next: Choose SEO Title</Button>
+                  {kwReady && overlaps.length > 0 && (
+                    <div role="status" data-testid="overlap-warning" className={`rounded-xl border p-3 text-[11.5px] ${overlaps.some(m => m.level === 'high') ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>
+                      <div className="font-bold">{overlaps.some(m => m.level === 'high') ? 'A similar article already exists' : 'Articles on a related topic exist'}</div>
+                      <ul className="mt-1 space-y-1">
+                        {overlaps.slice(0, 4).map(m => <li key={m.article_id}><span className="font-semibold">“{m.title}”</span> <span className="text-slate-500">({m.publishing_status || m.status}): {m.reason}</span></li>)}
+                      </ul>
+                      <div className="mt-1 text-slate-600">Two articles on the same keyword compete with each other in Google. Consider updating the existing one, or pick a different primary keyword. You can still continue.</div>
+                    </div>
+                  )}
+                  {kwReady && spamKeywords.length > 0 && <div role="alert" className="text-[11.5px] font-semibold text-rose-700">Remove the spam keyword{spamKeywords.length > 1 ? 's' : ''} first: {spamKeywords.join(', ')}.</div>}
+                  <Button variant="ai" icon={Sparkles} className="w-full justify-center" busy={genBusy} disabled={!kwReady || kwBusy || !kw.trim() || generating || spamKeywords.length > 0} onClick={openTitleStep}>Next: Choose SEO Title</Button>
                   {generating && <div className="text-[11.5px] text-amber-700 font-semibold">An article is being written; wait for it to finish.</div>}
                   {!kwReady && !kwBusy && <div className="text-[11.5px] text-amber-700">Generate the keywords first.</div>}
                   <div className="text-[11.5px] text-slate-500">Next you choose the SEO title; then a complete blog (meta description, introduction, H2/H3 sections, FAQs, conclusion) is written with the keywords above and opened for review.</div>

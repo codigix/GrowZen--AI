@@ -33,6 +33,52 @@ def keywords(b: Business = Depends(get_business), db: Session = Depends(get_db))
     return {"keywords": flow.keyword_pool(db, b)}
 
 
+@router.get("/keyword-clusters")
+def keyword_clusters(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """My saved keywords, validated (spam and off-topic ones flagged, not deleted; intent; confidence; SEO difficulty only where it was really
+    checked) and grouped into clusters with a primary, secondary and long-tail keywords. Read only."""
+    from ..services import keyword_clusters as kc
+    pool = flow.keyword_pool(db, b)
+    for r in pool:
+        r.pop("difficulty", None)  # Keyword.difficulty can hold Google Ads' paid competition index: never shown as SEO difficulty
+    rows = kc.validate(pool, kc.business_vocab(db, b), kc.verified_difficulty(db, b.id, [r["keyword"] for r in pool]), kc.places_of(b))
+    out = kc.cluster(rows)
+    return {"keywords": rows, "hidden": sum(1 for r in rows if not r["selectable"]), **out}
+
+
+class ClusterRowIn(BaseModel):
+    keyword: str = Field(min_length=1, max_length=200)
+    volume: int | None = None
+
+
+class ClustersIn(BaseModel):
+    keywords: list[ClusterRowIn] = Field(min_length=1, max_length=200)
+
+
+@router.post("/clusters")
+def clusters(body: ClustersIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Clusters for keywords chosen elsewhere (the Topic Finder's validated ideas), with the same validation as the saved keywords. Read only."""
+    from ..services import keyword_clusters as kc
+    raw = [{"keyword": k.keyword.strip(), "volume": k.volume} for k in body.keywords if k.keyword.strip()]
+    rows = kc.validate(raw, kc.business_vocab(db, b), kc.verified_difficulty(db, b.id, [r["keyword"] for r in raw]), kc.places_of(b))
+    return {"keywords": rows, **kc.cluster(rows)}
+
+
+class OverlapIn(BaseModel):
+    primary: str = Field(min_length=1, max_length=200)
+    secondary: list[str] = Field(default_factory=list, max_length=30)
+    topic: str | None = Field(default=None, max_length=300)
+    exclude_article_id: int | None = None
+
+
+@router.post("/overlap")
+def article_overlap(body: OverlapIn, b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """Articles of this project that a new article on these keywords would compete with (same primary keyword, shared keywords or a very similar
+    topic), checked before writing. Read only: it never blocks or changes anything."""
+    from ..services import keyword_clusters as kc
+    return {"matches": kc.overlap(db, b, body.primary, body.secondary, body.topic, body.exclude_article_id)}
+
+
 class TopicsIn(BaseModel):
     keywords: list[str] = Field(min_length=1, max_length=6)
 
