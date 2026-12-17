@@ -611,7 +611,7 @@ function ArticlesList({ b, articles, reload, openId, onOpen, toast = () => { } }
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500" title={(x.stats.steps || []).map(st => `${st.step}: ${mins(st.seconds)}, ${st.calls} call${st.calls === 1 ? '' : 's'}`).join('\n')}>
                     <span className="inline-flex items-center gap-1"><FileText size={12} /> {fmt(x.stats.words)} words</span>
                     <span className="inline-flex items-center gap-1"><Layers size={12} /> {ARTICLE_LENGTHS.find(l => l.id === x.stats.length)?.label || 'Standard'}</span>
-                    <span className="inline-flex items-center gap-1"><Clock size={12} /> written in {mins(x.stats.total_seconds)}</span>
+                    {Number.isFinite(x.stats.total_seconds) && <span className="inline-flex items-center gap-1"><Clock size={12} /> written in {mins(x.stats.total_seconds)}</span>}
                     <span className="inline-flex items-center gap-1"><Sparkles size={12} /> {x.stats.ollama_calls || x.stats.calls || 1} Claude AI calls</span>
                   </div>
                 )}
@@ -716,11 +716,30 @@ function GeneratedArticlesTab({ b, openId, onOpen, onWrite, onShowPosted, toast 
   }
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {[['todo', `Not posted yet ${everything.length - live.length}`], ['all', `All ${everything.length}`]].map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setView(k)} className={`h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ${view === k ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}
-        {live.length > 0 && <span className="text-12.5 text-slate-600 ml-1">{live.length} blog{live.length === 1 ? ' is' : 's are'} live on your website: <button type="button" onClick={onShowPosted} className="font-semibold text-indigo-600 hover:underline cursor-pointer">see Posted Blogs</button></span>}
-      </div>
+      {/* what to show: tiles with counts (the same look as Posted Blogs); live blogs are opened in Posted Blogs */}
+      <Card title="Written, not posted" subtitle="Blogs written in GrowZen that are not live on your website yet: review them, then schedule or publish."
+        action={<Button size="sm" variant="primary" icon={Sparkles} onClick={onWrite}>Write a new blog</Button>}>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="written-tiles">
+          {[
+            ['todo', 'Not posted yet', everything.length - live.length, FileText, 'bg-amber-50 text-amber-700'],
+            ['all', 'All articles', everything.length, Layers, 'bg-indigo-50 text-indigo-700'],
+            ['posted', 'Live on my website', live.length, Globe, 'bg-emerald-50 text-emerald-700'],
+          ].map(([k, label, count, Icon, tone]) => {
+            const on = view === k;
+            return (
+              <button key={k} type="button" aria-pressed={k === 'posted' ? undefined : on} onClick={() => (k === 'posted' ? onShowPosted() : setView(k))}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left cursor-pointer transition-all ${on ? 'border-indigo-500 ring-1 ring-indigo-500 bg-indigo-50/40 shadow-sm' : 'border-slate-200 bg-white hover:border-indigo-300'}`}>
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${tone}`}><Icon size={17} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[20px] font-bold leading-6 text-slate-900 tabular-nums">{count}</span>
+                  <span className={`block text-[12px] font-semibold truncate ${on ? 'text-indigo-700' : 'text-slate-600'}`}>{label}</span>
+                </span>
+                {k === 'posted' && <span className="text-[11.5px] font-semibold text-indigo-600 inline-flex items-center gap-0.5 shrink-0">Posted Blogs <ChevronRight size={13} /></span>}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
       {articles.length === 0 ? (
         <Card title="Generated articles"><div className="py-8 text-center"><p className="text-[13px] text-slate-600">Everything you wrote is already posted. Write a new one, or open Posted Blogs.</p><div className="mt-3"><Button variant="primary" icon={Sparkles} onClick={onWrite}>Write an article</Button></div></div></Card>
       ) : <ArticlesList b={b} articles={articles} reload={list.reload} openId={openId} onOpen={onOpen} toast={toast} />}

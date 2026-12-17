@@ -496,6 +496,41 @@ def test_a_wordpress_site_lists_its_own_posts_with_titles_even_when_they_are_not
     assert r["source"] == "wordpress" and [x["title"] for x in r["blogs"]] == ["What Digital Marketing Do? A Simple Guide"]  # the home page is never a blog
 
 
+def test_a_connected_react_site_lists_its_posts_from_its_own_blog_list_and_they_keep_their_titles(client, monkeypatch):
+    """A React.js site draws its blog page with JavaScript and its sitemap may hold no posts: its own blog list is read instead.
+    Drafts are left out, posts already in the list too, and "Add" keeps the title from that list (the page's HTML only has the site-wide title)."""
+    from app.models import ReactSiteConnection
+    from app.routers import articles as ar
+    from app.services import react_site as rs, sitemap
+    bid = client.post("/api/v1/businesses", json={"name": "React Co", "website": "https://shop.example/"}).json()["id"]
+    with SessionLocal() as db:
+        db.add(ReactSiteConnection(business_id=bid, website_url="https://shop.example", api_base_url="https://shop.example", publish_endpoint="/api/blogs", status="connected"))
+        db.commit()
+    monkeypatch.setattr(rs, "list_posts", lambda conn: [
+        {"id": 1, "slug": "wedding-lehenga-on-rent", "title": "Wedding Lehenga on Rent", "status": "published", "created_at": "2026-11-02T10:00:00Z"},
+        {"id": 2, "slug": "draft-one", "title": "Not yet", "status": "draft"},
+        {"id": 3, "slug": "bridal-trends-2024", "title": "Bridal Trends 2024", "url": "https://shop.example/blog/bridal-trends-2024"},
+    ])
+    monkeypatch.setattr(ar, "_wordpress_posts", lambda w: (_ for _ in ()).throw(AssertionError("WordPress is not asked when the React site answers")))
+    monkeypatch.setattr(sitemap, "discover_site_entries", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the sitemap is not read either")))
+    base = f"/api/v1/businesses/{bid}/articles"
+    r = client.get(f"{base}/site-blogs").json()
+    assert r["source"] == "react" and [(x["title"], x["url"], x["lastmod"]) for x in r["blogs"]] == [
+        ("Wedding Lehenga on Rent", "https://shop.example/blog/wedding-lehenga-on-rent", "2026-11-02"), ("Bridal Trends 2024", "https://shop.example/blog/bridal-trends-2024", None)]
+
+    class Client:  # the page's HTML only has the site-wide title: it must not be used
+        def get(self, url):
+            return type("P", (), {"status_code": 200, "text": "<html><head><title>Clothing Rental in Pune | shop</title></head><body><div id='root'></div></body></html>"})()
+
+        def close(self):
+            pass
+    monkeypatch.setattr("app.services.net.site_client", lambda t=10: Client())
+    url = "https://shop.example/blog/wedding-lehenga-on-rent"
+    assert client.post(f"{base}/existing/bulk", json={"urls": [url], "titles": {url: "Wedding Lehenga on Rent"}}).json() == {"added": 1, "skipped": 0}
+    assert [a["title"] for a in client.get(base).json()["articles"]] == ["Wedding Lehenga on Rent"]
+    assert [x["title"] for x in client.get(f"{base}/site-blogs").json()["blogs"]] == ["Bridal Trends 2024"]  # the added one is no longer "found"
+
+
 def test_a_site_with_a_sitemap_of_posts_takes_everything_in_it(client, monkeypatch):
     from app.routers import articles as ar
     from app.services import sitemap

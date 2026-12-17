@@ -200,9 +200,13 @@ def blogs_on_the_website(b: Business = Depends(get_business), db: Session = Depe
     if not b.website:
         raise HTTPException(409, "Add the project's website first.")
     have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).where(Article.business_id == b.id)) if x.wp_status != "deleted" and (x.wp_url or x.react_url)}
+    # 0. a connected React.js website lists its own posts (its blog page is drawn by JavaScript and its sitemap may hold no posts);
     # 1. a WordPress site says exactly which pages are posts, with their titles and dates; 2. else the sitemap of posts (post-sitemap.xml, blog-sitemap.xml...); 3. else addresses that look like a blog
-    found = _wordpress_posts(b.website)
-    source = "wordpress"
+    found = _react_posts(db, b)
+    source = "react"
+    if not found:
+        found = _wordpress_posts(b.website)
+        source = "wordpress"
     if not found:
         try:
             everything = sitemap.discover_site_entries(b.website, 400)
@@ -224,6 +228,36 @@ def blogs_on_the_website(b: Business = Depends(get_business), db: Session = Depe
                     found.append({"url": url, "lastmod": lastmod, "title": parts[-1].replace("-", " ").replace("_", " ").strip().capitalize()})
     out = [x for x in found if urlsplit(x["url"]).path.strip("/") and _norm_url(x["url"]) not in have]
     return {"blogs": out[:200], "found": len(out), "source": source}
+
+
+def _react_posts(db: Session, b: Business) -> list[dict]:
+    """The posts of the connected React.js website, from its own blog list (read only): address, title and date of each published one.
+    The address is the one publishing gives a post: the post's own url, else the blog page + its slug. Empty when no React website is connected or it cannot be read."""
+    from ..models import ReactSiteConnection
+    from ..services import react_site as rs
+    conn = db.scalar(select(ReactSiteConnection).where(ReactSiteConnection.business_id == b.id))
+    if not conn or conn.status != "connected":
+        return []
+    try:
+        rows = rs.list_posts(conn)
+    except Exception:  # noqa: BLE001 - a website that cannot be read falls back to WordPress / the sitemap
+        return []
+    blog = (conn.blog_url or "").rstrip("/") or rs.normalize_base(conn.website_url or conn.api_base_url or b.website or "") + "/blog"
+    out: list[dict] = []
+    for x in rows:
+        status = str(x.get("status") or "publish").lower()
+        if status not in ("publish", "published", "active", "live", "1", "true"):
+            continue  # drafts and scheduled posts are not on the website yet
+        url = next((str(x[k]) for k in ("url", "link", "permalink") if str(x.get(k) or "").startswith("http")), "")
+        slug = str(x.get("slug") or "").strip("/")
+        if not url and slug:
+            url = f"{blog}/{slug}"
+        if not url:
+            continue
+        date = next((str(x[k])[:10] for k in ("published_at", "updated_at", "created_at", "date") if x.get(k)), None)
+        title = str(x.get("title") or x.get("name") or slug.replace("-", " ").capitalize()).strip()
+        out.append({"url": url, "lastmod": date, "title": title})
+    return out
 
 
 def _wordpress_posts(website: str | None) -> list[dict]:
@@ -910,6 +944,9 @@ def sync_from_website(b: Business = Depends(get_business), db: Session = Depends
 
 class BulkIn(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=40)
+    # the title "Found on my website" already knows for an address (a React.js site's own list): used as is, because such a site's
+    # page is drawn by JavaScript and its HTML only holds the site-wide title
+    titles: dict[str, str] | None = None
 
 
 @router.post("/existing/bulk", status_code=201)
@@ -928,15 +965,16 @@ def add_existing_bulk(body: BulkIn, b: Business = Depends(get_business), db: Ses
             if p.scheme not in ("http", "https") or (p.hostname or "").lower().removeprefix("www.") != site or _norm_url(url) in have:
                 skipped.append(url)
                 continue
-            title = ""
-            try:
-                r = client.get(url)
-                if r.status_code < 400:
-                    soup = BeautifulSoup(r.text, "html.parser")
-                    h1 = soup.find("h1")
-                    title = ((h1.get_text(" ", strip=True) if h1 else "") or (soup.title.string if soup.title and soup.title.string else "")).strip()
-            except Exception:  # noqa: BLE001 - the address is still listed, with its words as the title
-                title = ""
+            title = " ".join(str((body.titles or {}).get(url) or "").split())[:255]  # known already: the page is not read
+            if not title:
+                try:
+                    r = client.get(url)
+                    if r.status_code < 400:
+                        soup = BeautifulSoup(r.text, "html.parser")
+                        h1 = soup.find("h1")
+                        title = ((h1.get_text(" ", strip=True) if h1 else "") or (soup.title.string if soup.title and soup.title.string else "")).strip()
+                except Exception:  # noqa: BLE001 - the address is still listed, with its words as the title
+                    title = ""
             slug = p.path.rstrip("/").rsplit("/", 1)[-1]
             title = (title or slug.replace("-", " ").capitalize() or url)[:255]
             a = Article(business_id=b.id, keyword=title, title=title, status="completed", body="", wp_url=url, wp_status="publish", publish_method="existing", slug=slug or None, generated_at=datetime.now(timezone.utc))
