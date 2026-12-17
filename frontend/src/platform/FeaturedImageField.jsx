@@ -44,7 +44,7 @@ const dimensions = (src) => new Promise((resolve) => {
  * Changes are saved straight away and reported through onChange(featuredOf(updatedArticle)); the rest of the
  * article editor (title, meta, body) is not reloaded, so unsaved text edits are never lost.
  */
-export default function FeaturedImageField({ b, article, value, onChange, toast }) {
+export default function FeaturedImageField({ b, article, value, onChange, toast, hideTitle = false }) {  // hideTitle: inside a card that already says "Featured image"
   const fileRef = useRef(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -133,8 +133,8 @@ export default function FeaturedImageField({ b, article, value, onChange, toast 
   return (
     <div className="space-y-2">
       <div>
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">Featured image</div>
-        <div className="text-[11px] text-slate-500">Shown on your blog listing card and at the top of the post. {FORMATS_TEXT}, up to {MAX_MB} MB; converted to optimized WebP automatically. 1200 × 630 px or larger works best.</div>
+        {!hideTitle && <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">Featured image</div>}
+        <div className="text-[11px] text-slate-500">{hideTitle ? '' : 'Shown on your blog listing card and at the top of the post. '}{FORMATS_TEXT}, up to {MAX_MB} MB; converted to optimized WebP automatically. 1200 × 630 px or larger works best.</div>
       </div>
       <input ref={fileRef} type="file" accept={ACCEPT_ATTR} className="hidden" onChange={e => upload(e.target.files?.[0])} />
       {value.path ? (

@@ -745,6 +745,7 @@ function BlogStudioTab({ b, activeTopic, openId, setOpenId, onPickTopic, onSched
   const full = useApi(openId ? `/businesses/${b.id}/articles/${openId}` : null);
   const article = openId && full.data?.id === openId ? full.data : null;
   const [pendingId, setPendingId] = useState(null);  // an article started from the writer: opened as soon as it is written
+  const [artsOpen, setArtsOpen] = useState(false);  // "N generated articles": the drafts to continue open with the arrow
   const pending = pendingId ? articles.find(x => x.id === pendingId) : null;
   // While an article is being written, one small request a second asks only for what changed (GET .../progress): the text comes back only when it has changed, and the list of
   // articles is refreshed once, when the article is finished, instead of every two seconds.
@@ -823,11 +824,16 @@ function BlogStudioTab({ b, activeTopic, openId, setOpenId, onPickTopic, onSched
       {/* the full list lives on the Generated Articles tab; here only a summary with a shortcut */}
       {articles.length > 0 && (() => {
         const c = articles.reduce((acc, x) => ({ ...acc, [listKey(x)]: (acc[listKey(x)] || 0) + 1 }), {});
+        // the drafts to carry on with ("Continue where you stopped") open under this summary with the arrow
+        const resumable = showStart && articles.some(x => !(x.publishing_status === 'published' || x.wp_status === 'publish' || x.react_status === 'publish'));
         return (
-          <div className="flex flex-wrap items-center gap-3 p-4 rounded-2xl border border-slate-200 bg-white">
+          <div className="rounded-2xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            {resumable && <button type="button" onClick={() => setArtsOpen(o => !o)} aria-expanded={artsOpen} aria-label={artsOpen ? 'Hide the articles to continue' : 'Show the articles to continue'} data-testid="articles-toggle"
+              className="w-7 h-7 -ml-1 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"><ChevronRight size={17} className={`transition-transform ${artsOpen ? 'rotate-90' : ''}`} /></button>}
             <span className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center"><FileText size={17} /></span>
-            <div className="flex-1 min-w-[200px]">
-              <div className="text-[13px] font-bold text-slate-900">{articles.length} generated article{articles.length === 1 ? '' : 's'}</div>
+            <div className={`flex-1 min-w-[200px] ${resumable ? 'cursor-pointer' : ''}`} onClick={resumable ? () => setArtsOpen(o => !o) : undefined}>
+              <div className="text-[13px] font-bold text-slate-900">{articles.length} generated article{articles.length === 1 ? '' : 's'}{resumable && <span className="ml-2 text-[11.5px] font-semibold text-indigo-600">{artsOpen ? 'Hide' : 'Continue where you stopped'}</span>}</div>
               <div className="flex flex-wrap gap-x-3 text-[11.5px] text-slate-500 mt-0.5">
                 {LIST_FILTERS.filter(([id]) => id !== 'all' && c[id]).map(([id, lbl]) => (
                   <span key={id} className="inline-flex items-center gap-1"><span className={`w-1.5 h-1.5 rounded-full ${ACCENT[id]}`} />{c[id]} {lbl.toLowerCase()}</span>
@@ -836,11 +842,10 @@ function BlogStudioTab({ b, activeTopic, openId, setOpenId, onPickTopic, onSched
             </div>
             {onShowArticles && <Button size="sm" icon={ArrowUpRight} onClick={onShowArticles}>View all articles</Button>}
           </div>
+          {resumable && artsOpen && <div className="border-t border-slate-100 p-3 [&>div]:shadow-none [&>div]:border-0" data-testid="articles-resume"><ResumeCard articles={articles} onOpen={setOpenId} /></div>}
+          </div>
         );
       })()}
-
-      {/* last section: the drafts to carry on with, under the generated-articles summary */}
-      {showStart && <ResumeCard articles={articles} onOpen={setOpenId} />}
     </div>
   );
 }
@@ -1017,9 +1022,58 @@ function CsvLink({ rows, name }) {
   return <button type="button" onClick={go} className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-12 font-semibold text-slate-700 hover:bg-slate-50">Export</button>;
 }
 
+/* The site preview at a normal size: desktop is laid out 1280 px wide (as a laptop shows it) and scaled down to fit the card; mobile is 390 px.
+   The box is about 640 px tall and the page scrolls inside it. */
+const DESKTOP_W = 1280, FRAME_H = 640;
+function ScaledSiteFrame({ html, device }) {
+  const box = useRef(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const mobile = device === 'mobile';
+  const scale = mobile || !w ? 1 : Math.min(1, w / DESKTOP_W);
+  return (
+    <div ref={box} className="w-full flex justify-center" data-testid="site-frame">
+      <div className="overflow-hidden rounded-lg border border-slate-300 shadow-sm bg-white" style={{ width: mobile ? 390 : '100%', height: FRAME_H }}>
+        <iframe title="Preview in your website's design" sandbox="" referrerPolicy="no-referrer" srcDoc={html}
+          style={{ width: mobile ? 390 : DESKTOP_W, height: FRAME_H / scale, transform: `scale(${scale})`, transformOrigin: '0 0', border: 0, background: '#fff', display: 'block' }} />
+      </div>
+    </div>
+  );
+}
+
+/* The editor step in numbered cards (Google search result, Keywords, Featured image, Article): layout only, the fields inside are unchanged. */
+const SECTION_CLS = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs';
+function SectionHead({ n, title, subtitle }) {
+  return (
+    <div className="flex items-start gap-3 min-w-0">
+      <span className="mt-0.5 w-6 h-6 shrink-0 rounded-full bg-indigo-600 text-white text-[11.5px] font-bold flex items-center justify-center">{n}</span>
+      <div className="min-w-0">
+        <div className="text-[14px] font-bold text-slate-900">{title}</div>
+        {subtitle && <div className="text-[11.5px] text-slate-500">{subtitle}</div>}
+      </div>
+    </div>
+  );
+}
+function EditorSection({ n, title, subtitle, children }) {
+  return (
+    <section className={`${SECTION_CLS} space-y-4`}>
+      <div className="pb-3 border-b border-slate-100"><SectionHead n={n} title={title} subtitle={subtitle} /></div>
+      {children}
+    </section>
+  );
+}
+
 function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pendingLength, startedAt, onGenerate, generating, onSaved, onScheduled, onManual, toast }) {
   const [step, setStep] = useState(selectedArticle ? 1 : 0);
   const [manualOpen, setManualOpen] = useState(false);  // "Paste my own blog"
+  const [usageOpen, setUsageOpen] = useState(false);  // "Keyword use in this article": folded, opened with the arrow
+  const [checksOpen, setChecksOpen] = useState(false);  // "Checks (updated each time you save)": folded, opened with the arrow
   const urlTopic = React.useMemo(() => (selectedArticle || selectedTopic ? '' : (() => { const q = new URLSearchParams(window.location.search); return (q.get('topic') || q.get('keyword') || '').slice(0, 200); })()), []); // a keyword sent from My Keywords, Keyword Mapping or the usage grid (?keyword= or ?topic=): the writer opens with it ready
   const [kw, setKw] = useState(selectedArticle ? selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);  // the primary keyword
   const [topicText, setTopicText] = useState(selectedArticle ? selectedArticle.topic || selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);
@@ -1432,27 +1486,48 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   useEffect(() => {
     if (selectedArticle && bodyTab === 'preview' && previewView !== 'standard') loadSitePreview(previewView);
   }, [previewView, bodyTab, mark, refUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Preview: one bar (which page on the left; device and refresh on the right), then one folded "About this preview" line with the site,
+  // the post whose design is copied (and "Use another post") and the notes. The same controls as before, placed in order.
   const renderViewSwitch = () => (
-    <div className="flex flex-wrap items-center gap-2 mb-3">
-      <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-        {[['standard', 'Article'], ['post', 'Blog details page'], ['list', 'Blog list']].map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setPreviewView(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${previewView === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>))}
-      </div>
-      {previewView !== 'standard' && (<>
+    <div className="mb-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
         <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-          {[['desktop', 'Desktop'], ['mobile', 'Mobile']].map(([id, label]) => <button key={id} type="button" onClick={() => setDevice(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${device === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>)}
+          {[['standard', 'Article'], ['post', 'Blog details page'], ['list', 'Blog list']].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setPreviewView(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${previewView === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>))}
         </div>
-        <Button size="sm" icon={RefreshCw} busy={site.busy} onClick={() => loadSitePreview(previewView)}>Refresh with my edits</Button>
-      </>)}
-      {previewView === 'post' && site.source !== 'brand' && (
-        <details className="basis-full text-[12px] text-slate-600">
-          <summary className="cursor-pointer font-semibold text-slate-700">Design copied from: {site.ref ? <a href={site.ref} target="_blank" rel="noreferrer noopener" className="text-indigo-700 hover:underline font-mono break-all" onClick={e => e.stopPropagation()}>{site.ref}</a> : 'a post chosen automatically'}{refUrl ? ' (your choice)' : ''}. Use another post</summary>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input className={`${inputCls} flex-1 min-w-[260px]`} value={refDraft} onChange={e => setRefDraft(e.target.value)} placeholder={`A post of your site, e.g. ${(b.website || 'https://yoursite.com').replace(/\/$/, '')}/a-post/`} aria-label="Post whose layout to copy" />
-            <Button size="sm" variant="primary" disabled={!/^https?:\/\//i.test(refDraft.trim())} onClick={() => useRef2(refDraft)}>Use this post</Button>
-            {refUrl && <Button size="sm" onClick={() => { useRef2(''); setRefDraft(''); }}>Choose automatically</Button>}
+        {previewView !== 'standard' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+              {[['desktop', 'Desktop'], ['mobile', 'Mobile']].map(([id, label]) => <button key={id} type="button" onClick={() => setDevice(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${device === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>)}
+            </div>
+            <Button size="sm" icon={RefreshCw} busy={site.busy} onClick={() => loadSitePreview(previewView)}>Refresh with my edits</Button>
           </div>
-          <div className="mt-1 text-[11.5px] text-slate-500">The preview copies this post's design: header, title and date, the picture, the sidebar, the FAQ and the blocks below it. Pick the post you like best.</div>
+        )}
+      </div>
+      {previewView !== 'standard' && (site.info?.host || site.html || previewView === 'post') && (
+        <details className="group text-[12px] text-slate-600 rounded-xl border border-slate-200 bg-white px-3 py-2" data-testid="preview-about">
+          <summary className="list-none flex flex-wrap items-center gap-2 cursor-pointer [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} className="text-slate-500 shrink-0 transition-transform group-open:rotate-90" />
+            <span className="font-semibold text-slate-700">About this preview</span>
+            {site.info?.host && <span className="font-mono text-indigo-700">{site.info.host}</span>}
+            {site.info?.host && <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-semibold">{site.info.from_setup ? `Publishing Setup: ${site.info.label || 'connected website'}` : 'Project website (no publishing website is set up yet)'}</span>}
+            {site.source === 'brand' && <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">Your site’s brand</span>}
+          </summary>
+          <div className="mt-2 space-y-2 pl-6">
+            {site.info?.host && <div><span className="font-semibold text-slate-700">Preview of </span><a href={site.info.site} target="_blank" rel="noreferrer noopener" className="font-mono text-indigo-700 hover:underline">{site.info.host}</a></div>}
+            {previewView === 'post' && site.source !== 'brand' && (
+              <div>
+                <div><span className="font-semibold text-slate-700">Design copied from: </span>{site.ref ? <a href={site.ref} target="_blank" rel="noreferrer noopener" className="text-indigo-700 hover:underline font-mono break-all">{site.ref}</a> : 'a post chosen automatically'}{refUrl ? ' (your choice)' : ''}</div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <input className={`${inputCls} flex-1 min-w-[260px]`} value={refDraft} onChange={e => setRefDraft(e.target.value)} placeholder={`A post of your site, e.g. ${(b.website || 'https://yoursite.com').replace(/\/$/, '')}/a-post/`} aria-label="Post whose layout to copy" />
+                  <Button size="sm" variant="primary" disabled={!/^https?:\/\//i.test(refDraft.trim())} onClick={() => useRef2(refDraft)}>Use another post</Button>
+                  {refUrl && <Button size="sm" onClick={() => { useRef2(''); setRefDraft(''); }}>Choose automatically</Button>}
+                </div>
+                <div className="mt-1 text-[11.5px] text-slate-500">The preview copies this post's design: header, title and date, the picture, the sidebar, the FAQ and the blocks below it. Pick the post you like best.</div>
+              </div>
+            )}
+            {site.html && <div className="text-[11.5px] text-slate-500">{site.notes.join(' ')}{site.source === 'brand' ? '' : ' Scripts on your site are switched off, so menus and sliders will not move.'}</div>}
+          </div>
         </details>
       )}
     </div>
@@ -1462,21 +1537,10 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       {site.error && <div className="flex gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900"><AlertTriangle size={14} className="mt-0.5 shrink-0" /><div>{site.error} <button type="button" className="underline font-semibold cursor-pointer" onClick={() => setPreviewView('standard')}>Show the standard preview</button></div></div>}
       {site.busy && !site.html && <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-[13px] text-slate-500"><RefreshCw size={20} className="animate-spin text-indigo-500 mx-auto mb-2" />Reading your website's {previewView === 'list' ? 'blog page' : 'post design'}…</div>}
       {site.html && (
-        <>
-          {site.info?.host && (
-            <div className="flex flex-wrap items-center gap-2 mb-1.5 text-[12px]">
-              <span className="font-semibold text-slate-700">Preview of</span>
-              <a href={site.info.site} target="_blank" rel="noreferrer noopener" className="font-mono text-indigo-700 hover:underline">{site.info.host}</a>
-              <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-semibold">{site.info.from_setup ? `Publishing Setup: ${site.info.label || 'connected website'}` : 'Project website (no publishing website is set up yet)'}</span>
-            </div>
-          )}
-          <div className="text-[11.5px] text-slate-500">{site.source === 'brand' && <span className="inline-block mr-1.5 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">Your site’s brand</span>}{site.notes.join(' ')}{site.source === 'brand' ? '' : ' Scripts on your site are switched off, so menus and sliders will not move.'}</div>
-          <div className="rounded-xl border border-slate-200 bg-slate-100 p-3 flex justify-center overflow-x-auto relative">
-            {site.busy && <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-indigo-500" /></div>}
-            <iframe title="Preview in your website's design" sandbox="" referrerPolicy="no-referrer" srcDoc={site.html}
-              style={{ width: device === 'mobile' ? 390 : '100%', height: 'max(900px, 85vh)', background: '#fff' }} className="rounded-lg border border-slate-300 shadow-sm" />
-          </div>
-        </>
+        <div className="rounded-xl border border-slate-200 bg-slate-100 p-3 flex justify-center overflow-x-auto relative">
+          {site.busy && <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-indigo-500" /></div>}
+          <ScaledSiteFrame html={site.html} device={device} />
+        </div>
       )}
     </div>
   );
@@ -1808,11 +1872,31 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
 
             {/* If article completed and selected: show full editor */}
             {selectedArticle && !isGenerating ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Field label="Primary keyword" hint="Must appear in the title, meta description and introduction"><input className={inputCls} value={meta.keyword} onChange={e => setMeta(m => ({ ...m, keyword: e.target.value }))} /></Field>
-                  <Field label="Secondary keywords" hint="Comma separated; each should appear in the article"><input className={inputCls} value={meta.secondary} onChange={e => setMeta(m => ({ ...m, secondary: e.target.value }))} /></Field>
-                </div>
+              <div className="space-y-4">
+                {/* 1. What Google shows: SEO title, Blog title (H1), meta description, web address */}
+                <EditorSection n={1} title="Google search result" subtitle="The title, heading, description and web address people see on Google and at the top of the blog page.">
+                <SeoField kind="title" value={meta.title} onChange={v => setMeta(m => ({ ...m, title: v }))}
+                  onRegenerate={selectedArticle ? () => regenRef.current?.run('title') : null} busy={fieldBusy === 'title'} disabled={Boolean(fieldBusy)} />
+                {h1Differs && (
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[12px] text-indigo-900">
+                    <Sparkles size={13} className="text-indigo-500 shrink-0" />
+                    <span className="flex-1 min-w-[220px]">The SEO title changed. The article heading still says <b>“{h1Text}”</b>.</span>
+                    <Button size="sm" onClick={updateH1}>Update heading only</Button>
+                    <Button size="sm" variant="ai" icon={Sparkles} onClick={() => regenRef.current?.run('full')}>Regenerate article for this title</Button>
+                  </div>
+                )}
+                <Field label="Blog title (H1)" hint="The heading readers see on the blog page. It can differ from the SEO title (which is shown in Google).">
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <input className={`${inputCls} pr-11`} value={h1Text} onChange={e => setBlogTitle(e.target.value)} placeholder="The article's main heading" />
+                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2"><AiFieldButton busy={fieldBusy === 'h1'} disabled={Boolean(fieldBusy)} title="Write a new Blog title (H1) with AI" onClick={() => regenRef.current?.run('h1')} /></span>
+                    </div>
+                    <span className={`text-[11.5px] font-semibold shrink-0 tabular-nums ${h1Text.length >= 35 && h1Text.length <= 90 ? 'text-emerald-700' : 'text-amber-700'}`}>{h1Text.length} / 35-90</span>
+                  </div>
+                  {h1Text && meta.keyword.trim() && !h1Text.toLowerCase().includes(meta.keyword.trim().toLowerCase()) && <div className="mt-1 text-[11.5px] text-amber-800">The Blog title does not contain the primary keyword “{meta.keyword}”.</div>}
+                </Field>
+                <SeoField kind="meta" value={meta.meta_description} onChange={v => setMeta(m => ({ ...m, meta_description: v }))}
+                  onRegenerate={selectedArticle ? () => regenRef.current?.run('meta') : null} busy={fieldBusy === 'meta'} disabled={Boolean(fieldBusy)} />
                 <Field label="Web address (slug)" hint={slugUsed ? undefined : meta.slug.trim() ? 'Your own words. Click “Use the primary keyword” to follow the keyword again.' : 'Follows the primary keyword: change the keyword and this changes with it. Type here to set your own.'}>
                   <div className="flex flex-wrap items-center gap-2">
                     <div className={`flex items-center min-w-0 flex-1 rounded-lg border bg-white overflow-hidden focus-within:ring-2 ${slugUsed ? 'border-rose-400 focus-within:ring-rose-300' : 'border-slate-300 focus-within:ring-indigo-500'}`}>
@@ -1837,6 +1921,13 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                   )}
                   {fullUrl && <div className="mt-1 text-[11.5px] text-slate-500 break-all">Full address: <span className="font-mono">{fullUrl}</span></div>}
                 </Field>
+                </EditorSection>
+                {/* 2. Keywords: the keywords and how often the article uses them */}
+                <EditorSection n={2} title="Keywords" subtitle="The words this article is written for. The counts below update as you edit.">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <Field label="Primary keyword" hint="Must appear in the title, meta description and introduction"><input className={inputCls} value={meta.keyword} onChange={e => setMeta(m => ({ ...m, keyword: e.target.value }))} /></Field>
+                  <Field label="Secondary keywords" hint="Comma separated; each should appear in the article"><input className={inputCls} value={meta.secondary} onChange={e => setMeta(m => ({ ...m, secondary: e.target.value }))} /></Field>
+                </div>
                 {(() => {
                   const text = `${meta.title} ${meta.meta_description} ${draft.replace(/<[^>]+>/g, ' ')}`;
                   const secondary = meta.secondary.split(',').map(k => k.trim()).filter(Boolean);
@@ -1851,9 +1942,20 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                       </span>
                     );
                   };
+                  const all = [meta.keyword.trim(), ...secondary].filter(Boolean);
+                  const used = all.filter(k => countIn(text, k) > 0).length;
                   return (
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                      <div className="text-[11px] font-semibold text-slate-600">Keyword use in this article (updates as you edit)</div>
+                      <button type="button" onClick={() => setUsageOpen(o => !o)} aria-expanded={usageOpen} data-testid="usage-toggle"
+                        className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 text-left cursor-pointer">
+                        <ChevronRight size={15} className={`text-slate-500 shrink-0 transition-transform ${usageOpen ? 'rotate-90' : ''}`} />
+                        <span className="text-[11.5px] font-semibold text-slate-700">Keyword use in this article</span>
+                        <span className={`text-[11.5px] font-semibold ${used === all.length ? 'text-emerald-700' : 'text-amber-700'}`}>{used} of {all.length} keywords used</span>
+                        {coverage.total > 0 && coverage.missing.length > 0 && <span className="text-[11.5px] font-semibold text-amber-700">· {coverage.missing.length} of {coverage.total} paragraphs have no keyword</span>}
+                        {longParas > 0 && <span className="text-[11.5px] font-semibold text-amber-700">· {longParas} long paragraph{longParas === 1 ? '' : 's'}</span>}
+                        <span className="ml-auto text-[11px] font-semibold text-indigo-600">{usageOpen ? 'Hide' : 'Show'}</span>
+                      </button>
+                      {usageOpen && (<>
                       <div className="flex flex-wrap items-center gap-2 text-[12px]">
                         {longParas > 0 && (<>
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border bg-amber-50 border-amber-200 text-amber-900 font-semibold"><AlertTriangle size={12} />{longParas} long paragraph{longParas === 1 ? '' : 's'}</span>
@@ -1877,45 +1979,21 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                         })()}
                         {!secondary.length && <span className="text-[11.5px] text-slate-500">No secondary keywords. Add some above, separated by commas.</span>}
                       </div>
+                      </>)}
                     </div>
                   );
                 })()}
-                <SeoField kind="title" value={meta.title} onChange={v => setMeta(m => ({ ...m, title: v }))}
-                  onRegenerate={selectedArticle ? () => regenRef.current?.run('title') : null} busy={fieldBusy === 'title'} disabled={Boolean(fieldBusy)} />
-                {h1Differs && (
-                  <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-[12px] text-indigo-900">
-                    <Sparkles size={13} className="text-indigo-500 shrink-0" />
-                    <span className="flex-1 min-w-[220px]">The SEO title changed. The article heading still says <b>“{h1Text}”</b>.</span>
-                    <Button size="sm" onClick={updateH1}>Update heading only</Button>
-                    <Button size="sm" variant="ai" icon={Sparkles} onClick={() => regenRef.current?.run('full')}>Regenerate article for this title</Button>
-                  </div>
-                )}
-                <Field label="Blog title (H1)" hint="The heading readers see on the blog page. It can differ from the SEO title (which is shown in Google).">
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1 min-w-0">
-                      <input className={`${inputCls} pr-11`} value={h1Text} onChange={e => setBlogTitle(e.target.value)} placeholder="The article's main heading" />
-                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2"><AiFieldButton busy={fieldBusy === 'h1'} disabled={Boolean(fieldBusy)} title="Write a new Blog title (H1) with AI" onClick={() => regenRef.current?.run('h1')} /></span>
-                    </div>
-                    <span className={`text-[11.5px] font-semibold shrink-0 tabular-nums ${h1Text.length >= 35 && h1Text.length <= 90 ? 'text-emerald-700' : 'text-amber-700'}`}>{h1Text.length} / 35-90</span>
-                  </div>
-                  {h1Text && meta.keyword.trim() && !h1Text.toLowerCase().includes(meta.keyword.trim().toLowerCase()) && <div className="mt-1 text-[11.5px] text-amber-800">The Blog title does not contain the primary keyword “{meta.keyword}”.</div>}
-                </Field>
-                <SeoField kind="meta" value={meta.meta_description} onChange={v => setMeta(m => ({ ...m, meta_description: v }))}
-                  onRegenerate={selectedArticle ? () => regenRef.current?.run('meta') : null} busy={fieldBusy === 'meta'} disabled={Boolean(fieldBusy)} />
+                </EditorSection>
+                {/* 3. Featured image */}
+                {selectedArticle && <EditorSection n={3} title="Featured image" subtitle="Shown on the blog list card and at the top of the post.">
                 {selectedArticle && <DuplicateNotice b={b} article={selectedArticle} title={meta.title} image={featured} />}
-                {selectedArticle && <FeaturedImageField b={b} article={selectedArticle} value={featured} onChange={setFeatured} toast={toast} />}
-                {/* Article Body: HTML Editor & Live Preview */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700">Article Body</div>
-                      <div className="text-[11px] text-slate-500">Edit raw HTML or switch to Preview to inspect the formatted blog layout</div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {selectedArticle && <ArticleDownloads b={b} article={{ ...selectedArticle, body: draft, title: meta.title, meta_description: meta.meta_description, keyword: meta.keyword, slug: meta.slug.trim() || slugify(meta.keyword), secondary_keywords: secondaryNow }} />}
-                      {selectedArticle && <RegenerateContent ref={regenRef} b={b} article={selectedArticle} body={draft} onAccept={setDraft} toast={toast} onFieldBusy={setFieldBusy}
-                        fields={{ title: meta.title, meta_description: meta.meta_description, keyword: meta.keyword, secondary_keywords: meta.secondary.split(',').map(k => k.trim()).filter(Boolean), slug: meta.slug.trim() || slugify(meta.keyword) }}
-                        onField={(field, value) => { if (field === 'h1') setBlogTitle(value); else { setMeta(m => ({ ...m, [field]: value })); if (field === 'slug') saveSlug(value); } }} />}
+                {selectedArticle && <FeaturedImageField b={b} article={selectedArticle} value={featured} onChange={setFeatured} toast={toast} hideTitle />}
+                </EditorSection>}
+                {/* 4. Article Body: HTML Editor & Live Preview */}
+                <div className={`${SECTION_CLS} space-y-3`}>
+                  {/* row 1: the title, and the switch between editing and previewing */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <SectionHead n={selectedArticle ? 4 : 3} title="Article" subtitle="Edit the HTML, or switch to Preview to see the blog as it will look." />
                       <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
                         <button
                           type="button"
@@ -1940,8 +2018,20 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                           Preview
                         </button>
                       </div>
-                    </div>
                   </div>
+                  {/* row 2: the tools, on the right: downloads, then Regenerate Content */}
+                  {selectedArticle && (
+                    <div className="flex flex-wrap-reverse items-center justify-end gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="order-2 flex flex-wrap items-center gap-2">
+                      {selectedArticle && <RegenerateContent ref={regenRef} b={b} article={selectedArticle} body={draft} onAccept={setDraft} toast={toast} onFieldBusy={setFieldBusy}
+                        fields={{ title: meta.title, meta_description: meta.meta_description, keyword: meta.keyword, secondary_keywords: meta.secondary.split(',').map(k => k.trim()).filter(Boolean), slug: meta.slug.trim() || slugify(meta.keyword) }}
+                        onField={(field, value) => { if (field === 'h1') setBlogTitle(value); else { setMeta(m => ({ ...m, [field]: value })); if (field === 'slug') saveSlug(value); } }} />}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                      {selectedArticle && <ArticleDownloads b={b} article={{ ...selectedArticle, body: draft, title: meta.title, meta_description: meta.meta_description, keyword: meta.keyword, slug: meta.slug.trim() || slugify(meta.keyword), secondary_keywords: secondaryNow }} />}
+                      </div>
+                    </div>
+                  )}
 
                   {bodyTab === 'editor' ? (
                     <div>
@@ -2004,9 +2094,15 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                   {/* (Save changes is in the bar at the bottom of the step, next to "Next Step") */}
                 </div>
                 {(selectedArticle.warnings || []).length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-600">Checks (updated each time you save)</div>
-                    {selectedArticle.warnings.map((w, i) => <div key={i} className="flex gap-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"><AlertTriangle size={12} className="mt-0.5 shrink-0" />{w}</div>)}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <button type="button" onClick={() => setChecksOpen(o => !o)} aria-expanded={checksOpen} data-testid="checks-toggle"
+                      className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 text-left cursor-pointer">
+                      <ChevronRight size={15} className={`text-slate-500 shrink-0 transition-transform ${checksOpen ? 'rotate-90' : ''}`} />
+                      <span className="text-[11.5px] font-semibold text-slate-700">Checks (updated each time you save)</span>
+                      <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-amber-700"><AlertTriangle size={12} />{selectedArticle.warnings.length} to fix</span>
+                      <span className="ml-auto text-[11px] font-semibold text-indigo-600">{checksOpen ? 'Hide' : 'Show'}</span>
+                    </button>
+                    {checksOpen && selectedArticle.warnings.map((w, i) => <div key={i} className="flex gap-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"><AlertTriangle size={12} className="mt-0.5 shrink-0" />{w}</div>)}
                   </div>
                 )}
               </div>
