@@ -1,7 +1,8 @@
 // Browser check of the Topic Finder tables (Blogs → Topic Finder, TrendingTopicsTab) with made-up Keyword Planner data: no backend, no login.
 // Regression checks for:
 //   - the Query column: right after the checkbox in Top and Rising, the keyword shown on every row and on every page, still on screen
-//     (pinned) when the table scrolls sideways on a narrow screen, and the row's own keyword used by Check, bulk check and Write it;
+//     (pinned) when the table scrolls sideways on a narrow screen, and the row's own keyword used by Write it;
+//   - no SEO difficulty column (removed from Topic Finder) and no "Check SEO difficulty" button;
 //   - Rising queries: only eligible rows (confidence and minimum volume), sorted by the 3-month AVERAGE growth (growth_3m), not the old
 //     point-to-point three_month_change, in one order across both pages;
 //   - Top queries sorted by average monthly searches across both pages.
@@ -138,20 +139,17 @@ try {
   check('Rising: low-confidence / low-volume rows left out by default', !rising.includes('garden tiny keyword'), 'garden tiny keyword is listed');
   check('Hidden (unrelated) rows in neither list by default', !top.includes('monkey app') && !rising.includes('monkey app'), 'monkey app is listed');
 
-  // the row's own keyword is what Check, bulk check and Write it use
+  // the SEO difficulty column and its "Check SEO difficulty" bulk button were removed from Topic Finder: neither is shown, nothing asks for it
   const actions = await js(`(async () => {
     const t = T()[0]; const q = (r) => C(t, 'Query')[r].textContent.trim(); window.__CALLS__.length = 0;
-    C(t, 'SEO difficulty')[1].querySelector('button').click(); await new Promise(r => setTimeout(r, 300));
-    const single = window.__CALLS__.filter(c => c.path.includes('difficulty')).map(c => c.body.keywords);
-    window.__CALLS__.length = 0;
+    const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
     const boxes = [...t.querySelectorAll('tbody input[type=checkbox]')]; boxes[2].click(); boxes[3].click(); await new Promise(r => setTimeout(r, 100));
-    [...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Check SEO difficulty')).click(); await new Promise(r => setTimeout(r, 300));
-    const bulk = window.__CALLS__.filter(c => c.path.includes('difficulty')).map(c => c.body.keywords);
+    const bulkBtn = [...document.querySelectorAll('button')].some(b => b.textContent.startsWith('Check SEO difficulty'));
+    boxes[2].click(); boxes[3].click(); await new Promise(r => setTimeout(r, 100));
     [...C(t, 'Action')[4].querySelectorAll('button')].find(b => b.textContent.trim() === 'Write it').click();
-    return { single, row1: q(1), bulk, rows23: [q(2), q(3)], write: window.__TOPIC__ && window.__TOPIC__.title, row4: q(4) };
+    return { heads, bulkBtn, asked: window.__CALLS__.filter(c => c.path.includes('difficulty')).length, write: window.__TOPIC__ && window.__TOPIC__.title, row4: q(4) };
   })()`);
-  check('Check sends the row\'s keyword', JSON.stringify(actions.single) === JSON.stringify([[actions.row1]]), JSON.stringify(actions));
-  check('Bulk check sends the ticked rows\' keywords', JSON.stringify(actions.bulk) === JSON.stringify([actions.rows23]), JSON.stringify(actions));
+  check('No SEO difficulty column and no "Check SEO difficulty" button', !actions.heads.some(h => /SEO difficulty/i.test(h)) && !actions.bulkBtn && actions.asked === 0, JSON.stringify(actions));
   check('Write it hands over the row\'s keyword', actions.write === actions.row4, JSON.stringify(actions));
 
   // Save to My Keywords: the row's keyword through the existing save endpoint; an already saved keyword is never sent again

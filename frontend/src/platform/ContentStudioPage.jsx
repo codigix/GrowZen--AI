@@ -263,7 +263,7 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
       columns={[
         {
           id: 'pick', label: 'Select', csv: false, className: 'pl-4 pr-1 py-2 w-8', thClass: 'pl-4 pr-1 py-2.5 w-8', header: <span className="sr-only">Select</span>,
-          cell: x => <input type="checkbox" className="w-4 rounded text-indigo-600 focus:ring-0 cursor-pointer" checked={Boolean(selected[x.title])} onChange={() => toggle(x)} aria-label={`Select ${x.title}`} title="Select to write an article or check SEO difficulty (up to 10)" />
+          cell: x => <input type="checkbox" className="w-4 rounded text-indigo-600 focus:ring-0 cursor-pointer" checked={Boolean(selected[x.title])} onChange={() => toggle(x)} aria-label={`Select ${x.title}`} title="Select to write an article or save to My Keywords (up to 10)" />
         },
         { id: 'query', header: 'Query', value: x => x.title, className: 'px-3 py-2 text-slate-800 sticky left-0 z-[1] bg-inherit min-w-[190px] max-w-[260px] shadow-[inset_-1px_0_0_rgb(241_245_249)]', thClass: 'px-3 py-2 sticky left-0 z-[2] bg-slate-50' },
         { id: 'searches', header: 'Searches / mo', right: true, first: 'desc', value: x => x.score ?? null, className: 'px-2 py-2 tabular-nums text-slate-600 whitespace-nowrap', cell: x => (x.score != null ? fmt(x.score) : <span className="text-slate-300">—</span>) },
@@ -285,24 +285,13 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
         { id: 'search_intent', header: 'Intent', value: x => x.intent || null, className: 'px-2 py-2 whitespace-nowrap', cell: x => (x.intent ? <span title={x.intentBasis ? `${x.intent}: ${x.intentBasis}` : x.intent}><IntentPill value={x.intent} /></span> : <span className="text-slate-300">—</span>) },
         {
           id: 'comp', header: 'Paid competition (Ads)', csv: false, value: x => ({ LOW: 0, MEDIUM: 1, HIGH: 2 })[x.competition] ?? null, className: 'px-2 py-2 whitespace-nowrap',
-          tip: { what: 'How many advertisers bid on this search in Google Ads', why: 'It is not how hard it is to rank organically: see SEO difficulty', from: 'Google Keyword Planner' },
+          tip: { what: 'How many advertisers bid on this search in Google Ads', why: 'It is not how hard it is to rank organically', from: 'Google Keyword Planner' },
           cell: x => (COMP[x.competition] ? <Badge tone={COMP[x.competition][1]}>{COMP[x.competition][0]}</Badge> : <span className="text-slate-300">—</span>)
         },
         {
           id: 'cpc', header: 'CPC (Ads)', csv: false, right: true, first: 'desc', value: x => x.cpcHigh || null, className: 'px-2 py-2 tabular-nums text-12 text-slate-600 whitespace-nowrap',
           tip: { what: 'Top-of-page bid range advertisers pay per click', from: 'Google Keyword Planner' },
           cell: x => (x.cpcHigh ? `${rupees(x.cpcLow) || '₹0'} – ${rupees(x.cpcHigh)}` : <span className="text-slate-300">—</span>)
-        },
-        {
-          id: 'seo_difficulty', header: 'SEO difficulty', right: true, first: 'asc', value: x => kdOf(x.title)?.score ?? null, className: 'px-2 py-2 text-right whitespace-nowrap',
-          tip: { what: 'How hard it is to reach the first page organically (0–100)', from: 'The live Google top 10 and the authority of those sites; checked on request and kept' },
-          cell: x => {
-            const k = kdOf(x.title);
-            if (k?.state === 'done') return <KdDot value={k.score} />; // the same look as the other keyword screens
-            if (k?.state === 'loading') return <span className="inline-flex items-center gap-1 text-12 text-slate-500"><RefreshCw size={11} className="animate-spin" />Checking…</span>;
-            if (k?.state === 'error') return <button type="button" onClick={() => checkKd([x.title])} title="The difficulty lookup did not answer. Try again." className="text-12 text-amber-700 hover:underline cursor-pointer">Unavailable · retry</button>;
-            return <button type="button" onClick={() => checkKd([x.title])} title="Read the live Google results to work out the SEO difficulty" className="text-12 font-semibold text-slate-600 hover:text-indigo-700 hover:underline cursor-pointer">Check</button>;
-          }
         },
         { id: 'x_change', header: 'Change over 3 months (%)', hide: true, value: x => (x.change == null ? '' : x.change) },
         { id: 'x_yoy', header: 'Change year on year (%)', hide: true, value: x => (x.yoy == null ? '' : x.yoy) },
@@ -325,7 +314,6 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
   );
   const d = trend.data;
   const spamCount = d?.rejected?.length || 0;
-  const selectedKd = Object.keys(selected).filter(k => kdOf(k)?.state !== 'done');
   const selectedUnsaved = Object.keys(selected).filter(k => !isSaved(k));
   return (
     <div className="space-y-3">
@@ -368,7 +356,6 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
           <span className="text-indigo-900 font-semibold">{pickedCount} selected{pickedCount >= 10 ? ' (the most)' : ''} · starts with “{Object.keys(selected)[0]}”{pickedCount > 1 ? `, also: ${Object.keys(selected).slice(1).join(', ')}` : ''}</span>
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => setSelected({})}>Clear</Button>
-            <Button size="sm" onClick={() => checkKd(Object.keys(selected))} disabled={!selectedKd.length} title={selectedKd.length ? 'Read the live Google results for the selected queries' : 'SEO difficulty is already shown for all the selected queries'}>Check SEO difficulty{selectedKd.length ? ` (${selectedKd.length})` : ''}</Button>
             <Button size="sm" icon={Plus} onClick={() => saveKeywords(Object.keys(selected).map(k => topics.find(t => t.title === k) || { title: k }))} disabled={!selectedUnsaved.length || selectedUnsaved.every(k => saving[kwKey(k)])} title={selectedUnsaved.length ? 'Save the selected queries to My Keywords' : 'All the selected queries are already in My Keywords'}>Save to My Keywords{selectedUnsaved.length ? ` (${selectedUnsaved.length})` : ''}</Button>
             <Button size="sm" variant="ai" icon={Sparkles} onClick={createFromSelection}>Write an article</Button>
           </div>
