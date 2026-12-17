@@ -1168,18 +1168,24 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   // Primary + secondary keywords written by Claude AI from Google Keyword Planner ideas; the backend returns each keyword's monthly searches.
   // Manual edits stay until this runs again.
   const kwSeq = useRef(0); // only the latest keyword request may update the form (no races between overlapping calls)
+  const kwTopic = useRef(topicText); // the topic the current keywords were made for
   const suggestKeywords = async (regen) => {
     const mine = ++kwSeq.current;
     setKwBusy(true); setKwError(''); setKwNote('');
     const keep = regen ? [] : selectedTopic?.selected || [];
-    const lockedPrimary = kw.trim(); // an existing primary keyword (picked topic or typed) is never regenerated, only the secondary keywords
+    // The primary keyword is kept (only the secondary keywords are regenerated), unless the Topic field was changed since the keywords
+    // were made: then a new primary keyword is written from the topic too.
+    const topicChanged = regen && Boolean(topicText.trim()) && kwKey(topicText) !== kwKey(kwTopic.current);
+    const lockedPrimary = topicChanged ? '' : kw.trim();
+    const usedTopic = topicText.trim();
     try {
       const r = await api(`/businesses/${b.id}/articles/keywords`, {
         method: 'POST',
         body: { topic: topicText.trim(), related: [...(selectedTopic?.selected || []), ...related], avoid: regen ? secondaryList.filter(Boolean) : [], primary: lockedPrimary }
       });
       if (mine !== kwSeq.current) return;
-      if (!lockedPrimary) setKw(r.primary);
+      if (!lockedPrimary) setKw(r.primary || usedTopic.toLowerCase());
+      kwTopic.current = usedTopic;
       setSecondaryList([...new Set([...keep, ...r.secondary])].slice(0, 10));
       setIntent(r.intent || '');
       const vols = Object.fromEntries(Object.entries(r.volumes || {}).map(([k, v]) => [k.toLowerCase(), v]));
@@ -1212,7 +1218,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
     setKwBusy(false); setKwError('');
     setCluster(c);
     setKw(c.primary.keyword);
-    if (!topicText.trim()) setTopicText(c.primary.keyword);
+    if (!topicText.trim()) { setTopicText(c.primary.keyword); kwTopic.current = c.primary.keyword; }
     setSecondaryList(uniqueKeywords(c.primary.keyword, c.keywords.slice(1)));
     setIntent(c.intent || '');
     setKwVolumes(v => ({ ...v, ...clusterVolumes(c) }));
@@ -1268,7 +1274,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
     setKwVolumes(v => ({ ...v, ...Object.fromEntries(items.filter(k => k.volume != null).map(k => [k.keyword.toLowerCase(), k.volume])) }));
     const words = items.filter(k => k.selectable !== false).map(k => k.keyword); // flagged keywords (spam, off-topic) are never added
     if (!words.length) return;
-    if (!topicText.trim()) setTopicText(words[0]);
+    if (!topicText.trim()) { setTopicText(words[0]); kwTopic.current = words[0]; }
     let rest = words;
     if (!kw.trim()) { setKw(words[0]); rest = words.slice(1); }
     const have = new Set([kw, ...secondaryList].map(k => k.trim().toLowerCase()).filter(Boolean));
@@ -1712,7 +1718,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-[12px] font-bold text-slate-800">Keywords for this article</div>
                     <Button size="sm" icon={RefreshCw} busy={kwBusy} disabled={topicText.trim().length < 2} onClick={() => suggestKeywords(kwReady)}>
-                      {kwReady ? 'Regenerate Secondary Keywords' : 'Generate Keywords'}
+                      {!kwReady ? 'Generate Keywords' : topicText.trim() && kwKey(topicText) !== kwKey(kwTopic.current) ? 'Regenerate Keywords' : 'Regenerate Secondary Keywords'}
                     </Button>
                   </div>
                   {kwBusy && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing keywords for “{topicText}” with Claude AI…</div>}

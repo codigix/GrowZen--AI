@@ -69,6 +69,7 @@ window.fetch = async (url, opts = {}) => {
   if (p.endsWith('/blog-flow/clusters')) return ok({ keywords: [], clusters: [FX.garden], duplicates_merged: 0, not_selectable: 0 });
   if (p.endsWith('/blog-flow/keyword-clusters')) return ok(FX.saved);
   if (p.endsWith('/blog-flow/overlap')) return ok({ matches: body.primary === 'garden design' ? [{ article_id: 7, title: 'Garden design: a complete guide', keyword: 'garden design', status: 'completed', publishing_status: 'published', reason: 'same primary keyword', level: 'high' }] : [] });
+  if (p.endsWith('/articles/keywords')) return ok({ primary: body.primary || (body.topic + ' guide'), secondary: [body.topic + ' tips', body.topic + ' ideas'], intent: 'informational', volumes: {}, trends: 'ok' });
   if (p.endsWith('/articles/titles')) return ok({ titles: ['Garden Design Ideas That Work in Small Spaces'] });
   if (p.endsWith('/articles/workflow-stage')) return ok({ detail: 'no research in this check' }, 500);
   if (p.endsWith('/keywords')) return ok({ keywords: [{ keyword: 'garden design' }] });
@@ -205,6 +206,23 @@ try {
   await js("CLICK(BTN('#writer', 'Use this cluster'))");
   await sleep(300);
   check('Use this cluster: primary and secondary keywords replaced by the cluster', (await js('PRIMARY()')) === 'lawn care' && eq(await js('SECONDARY().map(i => i.value)'), LAWN.keywords.slice(1)), JSON.stringify({ p: await js('PRIMARY()'), s: await js('SECONDARY().map(i => i.value)') }));
+
+  // 4. Regenerate: the primary keyword is kept while the topic is unchanged; after the Topic field changes it is written from the new topic
+  await js(`window.TOPICBOX = () => document.querySelector('#writer input[placeholder^="e.g. social media"]'); window.REGEN = () => BTN('#writer', 'Regenerate');`);
+  await js("window.__CALLS__.length = 0; CLICK(REGEN())");
+  await until("window.__CALLS__.some(c => c.path.endsWith('/articles/keywords'))");
+  await sleep(300);
+  const same = await js("({ sent: window.__CALLS__.filter(c => c.path.endsWith('/articles/keywords')).pop().body.primary, now: PRIMARY(), label: REGEN().textContent.trim() })");
+  check('Regenerate, topic unchanged: primary keyword kept', same.sent === 'lawn care' && same.now === 'lawn care', JSON.stringify(same));
+  await js("TYPE(TOPICBOX(), 'stock work')");
+  const label = await js('REGEN().textContent.trim()');
+  check('Topic changed: the button says Regenerate Keywords', label === 'Regenerate Keywords', label);
+  await js("window.__CALLS__.length = 0; CLICK(REGEN())");
+  await until("window.__CALLS__.some(c => c.path.endsWith('/articles/keywords'))");
+  await sleep(300);
+  const fresh = await js("({ body: window.__CALLS__.filter(c => c.path.endsWith('/articles/keywords')).pop().body, now: PRIMARY(), sec: SECONDARY().map(i => i.value), label: REGEN().textContent.trim() })");
+  check('Regenerate after the topic changed: primary keyword written from the new topic', fresh.body.topic === 'stock work' && fresh.body.primary === '' && fresh.now === 'stock work guide' && fresh.sec.includes('stock work tips'), JSON.stringify(fresh));
+  check('After regenerating: back to Regenerate Secondary Keywords', fresh.label === 'Regenerate Secondary Keywords', fresh.label);
 } catch (e) {
   check('page loaded and ran', false, e.stack || String(e));
 } finally {
