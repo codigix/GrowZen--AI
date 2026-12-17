@@ -1060,10 +1060,54 @@ function SectionHead({ n, title, subtitle }) {
     </div>
   );
 }
-function EditorSection({ n, title, subtitle, children }) {
+// One editable title with the other suggestions in a dropdown under it (used by the SEO title and the Blog title on the title step)
+function TitlePicker({ value, onChange, options, placeholder, label, testid, min, max, kw }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const len = value.trim().length;
+  const hasKw = !kw.trim() || value.toLowerCase().includes(kw.trim().toLowerCase());
+  return (
+    <div className="space-y-1" ref={box}>
+      <div className="relative">
+        <input className="w-full pl-3 pr-11 py-2.5 text-[13.5px] font-semibold text-slate-800 border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+          value={value} onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}
+          placeholder={placeholder} aria-label={label} data-testid={`${testid}-input`} />
+        <button type="button" disabled={!options.length} onClick={() => setOpen(o => !o)} aria-label={`Other ${label} suggestions`} aria-expanded={open} data-testid={`${testid}-toggle`}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-indigo-700 cursor-pointer disabled:opacity-40 disabled:cursor-default">
+          <ChevronRight size={16} className={`transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
+        </button>
+        {open && options.length > 0 && (
+          <div role="listbox" aria-label={`${label} suggestions`} data-testid={`${testid}-list`}
+            className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg p-1 max-h-72 overflow-auto">
+            {options.map(t => (
+              <button key={t} type="button" role="option" aria-selected={t === value} onClick={() => { onChange(t); setOpen(false); }}
+                className={`w-full px-3 py-2 rounded-lg flex items-center justify-between gap-3 text-left cursor-pointer ${t === value ? 'bg-indigo-50 text-indigo-800' : 'hover:bg-slate-50 text-slate-800'}`}>
+                <span className="text-[13px] font-semibold flex items-center gap-2">{t === value ? <Check size={13} strokeWidth={3} className="text-indigo-600 shrink-0" /> : <span className="w-[13px] shrink-0" />}{t}</span>
+                <span className="text-[11px] text-slate-500 shrink-0">{t.length} characters</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px]">
+        <span className={`font-semibold tabular-nums ${!len || (len >= min && len <= max) ? 'text-emerald-700' : 'text-amber-700'}`}>{len} / {min}-{max} characters</span>
+        {value.trim() && (hasKw ? <span className="text-emerald-700 font-semibold">✓ Has the primary keyword</span> : <span className="text-amber-800">Does not contain the primary keyword “{kw}”</span>)}
+        {options.length > 1 && <span className="text-slate-500">{options.length} suggestions: click the arrow to see them</span>}
+      </div>
+    </div>
+  );
+}
+
+function EditorSection({ n, title, subtitle, action = null, children }) {  // action: a button on the right of the card's heading
   return (
     <section className={`${SECTION_CLS} space-y-4`}>
-      <div className="pb-3 border-b border-slate-100"><SectionHead n={n} title={title} subtitle={subtitle} /></div>
+      <div className="pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3"><SectionHead n={n} title={title} subtitle={subtitle} />{action}</div>
       {children}
     </section>
   );
@@ -1322,6 +1366,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
     finally { setTitleBusy(false); }
   };
   const openTitleStep = () => { setTitleStage(true); setGenError(''); if (!titleOptions.length) suggestTitles(); };
+  const h1Asked = useRef(false);  // Blog title (H1) suggestions are asked for once per title step, as soon as an SEO title is picked
 
   // Blog title (H1): the heading readers see on the page, separate from the SEO title; suggested for the picked SEO title, editable.
   const [blogTitleOptions, setBlogTitleOptions] = useState([]);
@@ -1338,6 +1383,10 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
     } catch (e) { setBlogTitleError(`${e.message || e} You can type your own Blog title below, or leave it the same as the SEO title.`); }
     finally { setBlogTitleBusy(false); }
   };
+  useEffect(() => {
+    if (!titleStage) { h1Asked.current = false; return; }
+    if (!h1Asked.current && pickedTitle.trim() && !blogTitleOptions.length && !titleBusy) { h1Asked.current = true; suggestBlogTitles(); }
+  }, [titleStage, pickedTitle, titleBusy]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Research & brief (the SEO workflow): after the title, the research stages run and the user confirms the brief; the article is written from it.
   const [briefStage, setBriefStage] = useState(false);
@@ -1646,8 +1695,8 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
         title={STEPS[step]}
         action={step === PUBLISH_STEP ? null : (
           <div className="flex items-center gap-2">
-            {step === 0 && onManual && !selectedArticle && <Button icon={ClipboardPaste} onClick={() => setManualOpen(true)}>Paste my own blog</Button>}
-            {step === 0 && <Button onClick={() => setShowSaved(s => !s)}>{showSaved ? 'Hide My Keywords' : 'My Keywords'}</Button>}
+            {step === 0 && !titleStage && onManual && !selectedArticle && <Button icon={ClipboardPaste} onClick={() => setManualOpen(true)}>Paste my own blog</Button>}
+            {step === 0 && !titleStage && <Button onClick={() => setShowSaved(s => !s)}>{showSaved ? 'Hide My Keywords' : 'My Keywords'}</Button>}
             {step !== 0 && <Button variant="secondary" busy={genBusy} onClick={next}>
               Next Step
               <ChevronRight size={13} />
@@ -1664,75 +1713,60 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
             onGenerate={(wf) => generateBlog(wf)} genBusy={genBusy} generating={generating} genError={genError} />
         )}
 
-        {step === 0 && titleStage && !briefStage && (
-          <div className="max-w-3xl space-y-4">
-            <div className="text-[12px] text-slate-500">Step 2 of 2 · Choose the SEO title and the Blog title, then generate the blog. The topic is researched automatically before writing.</div>
-            <Field label="Topic" hint="You can still change the topic. Click Regenerate Titles after changing it.">
-              <input className={inputCls} value={topicText} onChange={e => setTopicText(e.target.value)} />
-            </Field>
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Title suggestions for “{kw}”</div>
-                <Button size="sm" icon={RefreshCw} busy={titleBusy} onClick={suggestTitles}>Regenerate Titles</Button>
-              </div>
-              {titleBusy && !titleOptions.length && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing SEO titles with Claude AI…</div>}
-              <div className="grid grid-cols-1 gap-2" role="radiogroup" aria-label="SEO title options">
-                {titleOptions.map(t => (
-                  <button key={t} type="button" role="radio" aria-checked={pickedTitle === t} onClick={() => setPickedTitle(t)}
-                    className={`px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${pickedTitle === t ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500' : 'bg-white border-slate-200 hover:border-indigo-300'}`}>
-                    <span className="text-[13px] font-semibold text-slate-800">{t}</span>
-                    <span className="text-[11px] text-slate-500 shrink-0">{t.length} characters</span>
-                  </button>
-                ))}
-              </div>
-              {titleError && <div className="mt-1.5 text-[11.5px] text-amber-800">{titleError}</div>}
-            </div>
-            <Field label="Your SEO title" hint="Edit the picked title or type your own. 30 to 60 characters, with the primary keyword, works best.">
-              <div className="flex items-center gap-2">
-                <input className={inputCls} value={pickedTitle} onChange={e => setPickedTitle(e.target.value)} placeholder="Pick a suggestion above or type a title" />
-                <span className={`text-[11.5px] font-semibold shrink-0 tabular-nums ${pickedTitle.trim().length >= 30 && pickedTitle.trim().length <= 60 ? 'text-emerald-700' : 'text-amber-700'}`}>{pickedTitle.trim().length} / 30-60</span>
-              </div>
-              {pickedTitle.trim() && kw.trim() && !pickedTitle.toLowerCase().includes(kw.trim().toLowerCase()) && <div className="mt-1 text-[11.5px] text-amber-800">This title does not contain the primary keyword “{kw}”.</div>}
-            </Field>
+        {step === 0 && titleStage && !briefStage && (() => {
+          const backToKeywords = () => { setTitleStage(false); setTitleOptions([]); setPickedTitle(''); setBlogTitleOptions([]); setPickedBlogTitle(''); setBlogTitleError(''); };
+          const secCount = uniqueKeywords(kw, secondaryList).length;
+          const lengthLabel = (ARTICLE_LENGTHS.find(l => l.id === articleLength) || ARTICLE_LENGTHS[1]);
+          return (
+          <div className="space-y-3">
+            <div className="text-[12px] text-slate-500">Step 2 of 3 · Titles. Pick the SEO title and the Blog title. Next, the topic is researched and the blog is written.</div>
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start">
+              <div className="space-y-4 min-w-0">
+                {/* 1. SEO title: the picked suggestion, editable; the others in the dropdown */}
+                <EditorSection n={1} title="SEO title (shown on Google)" subtitle="Edit it, or click the arrow to pick another suggestion. 30 to 60 characters with the primary keyword works best."
+                  action={<Button size="sm" icon={RefreshCw} busy={titleBusy} onClick={suggestTitles}>Regenerate Titles</Button>}>
+                  {titleBusy && !titleOptions.length && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing SEO titles with Claude AI…</div>}
+                  <TitlePicker value={pickedTitle} onChange={setPickedTitle} options={titleOptions} placeholder="Type the SEO title" label="SEO title" testid="seo-title" min={30} max={60} kw={kw} />
+                  {titleError && <div className="text-[11.5px] text-amber-800">{titleError}</div>}
+                </EditorSection>
 
-            {/* Blog title (H1): the heading on the blog page, separate from the SEO title; the article is written for it */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[12.5px] font-semibold text-slate-800">Blog title (H1)</div>
-                  <div className="text-[11.5px] text-slate-500">The heading readers see on the blog page. It can be longer and more descriptive than the SEO title. Leave it empty to use the SEO title.</div>
-                </div>
-                <Button size="sm" icon={blogTitleOptions.length ? RefreshCw : Sparkles} busy={blogTitleBusy} disabled={!pickedTitle.trim()} onClick={suggestBlogTitles}>{blogTitleOptions.length ? 'Regenerate' : 'Suggest Blog titles'}</Button>
+                {/* 2. Blog title (H1): the same way, suggested for the SEO title */}
+                <EditorSection n={2} title="Blog title (H1)" subtitle="The heading readers see on the blog page. It can be longer and more descriptive than the SEO title."
+                  action={<Button size="sm" icon={blogTitleOptions.length ? RefreshCw : Sparkles} busy={blogTitleBusy} disabled={!pickedTitle.trim()} onClick={suggestBlogTitles}>{blogTitleOptions.length ? 'Regenerate' : 'Suggest Blog titles'}</Button>}>
+                  {blogTitleBusy && !blogTitleOptions.length && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing Blog titles with Claude AI…</div>}
+                  <TitlePicker value={pickedBlogTitle} onChange={setPickedBlogTitle} options={blogTitleOptions} placeholder={pickedTitle.trim() ? 'Type the Blog title (empty = same as the SEO title)' : 'Pick an SEO title first'} label="Blog title" testid="h1" min={35} max={90} kw={kw} />
+                  {blogTitleError && <div className="text-[11.5px] text-amber-800">{blogTitleError}</div>}
+                </EditorSection>
               </div>
-              {blogTitleOptions.length > 0 && (
-                <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="Blog title options">
-                  {blogTitleOptions.map(t => (
-                    <button key={t} type="button" role="radio" aria-checked={pickedBlogTitle === t} onClick={() => setPickedBlogTitle(t)}
-                      className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${pickedBlogTitle === t ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500' : 'bg-white border-slate-200 hover:border-indigo-300'}`}>
-                      <span className="text-[12.5px] font-semibold text-slate-800">{t}</span>
-                      <span className="text-[11px] text-slate-500 shrink-0">{t.length} characters</span>
-                    </button>
-                  ))}
+
+              {/* right: what this blog uses, and the buttons, always on screen */}
+              <aside className={`${SECTION_CLS} space-y-3 xl:sticky xl:top-4`} aria-label="This blog" data-testid="title-summary">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[14px] font-bold text-slate-900">This blog</div>
+                  <button type="button" disabled={genBusy} onClick={backToKeywords} className="text-[12px] font-semibold text-indigo-600 hover:underline cursor-pointer disabled:opacity-50">Change</button>
                 </div>
-              )}
-              {blogTitleError && <div className="text-[11.5px] text-amber-800">{blogTitleError}</div>}
-              <div className="flex items-center gap-2">
-                <input className={inputCls} value={pickedBlogTitle} onChange={e => setPickedBlogTitle(e.target.value)} placeholder={pickedTitle.trim() ? `Same as the SEO title: ${pickedTitle.trim()}` : 'Pick an SEO title first'} />
-                <span className={`text-[11.5px] font-semibold shrink-0 tabular-nums ${!pickedBlogTitle.trim() || (pickedBlogTitle.trim().length >= 35 && pickedBlogTitle.trim().length <= 90) ? 'text-emerald-700' : 'text-amber-700'}`}>{pickedBlogTitle.trim().length} / 35-90</span>
-              </div>
-              {pickedBlogTitle.trim() && kw.trim() && !pickedBlogTitle.toLowerCase().includes(kw.trim().toLowerCase()) && <div className="text-[11.5px] text-amber-800">This Blog title does not contain the primary keyword “{kw}”.</div>}
+                <Field label="Topic" hint="After changing it, click Regenerate Titles.">
+                  <input className={inputCls} value={topicText} onChange={e => setTopicText(e.target.value)} aria-label="Topic" />
+                </Field>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[12.5px]">
+                  <dt className="text-slate-500">Primary keyword</dt><dd className="font-semibold text-slate-800 truncate" title={kw}>{kw || '—'}</dd>
+                  <dt className="text-slate-500">Secondary</dt><dd className="font-semibold text-slate-800">{secCount} keyword{secCount === 1 ? '' : 's'}</dd>
+                  <dt className="text-slate-500">Length</dt><dd className="font-semibold text-slate-800">{lengthLabel.label} <span className="font-normal text-slate-500">({lengthLabel.words})</span></dd>
+                </dl>
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <Button variant="ai" icon={Sparkles} className="w-full justify-center" busy={genBusy} disabled={!pickedTitle.trim() || titleBusy || generating || genBusy} onClick={researchAndGenerate}>Next: Generate Blog</Button>
+                  <Button className="w-full justify-center" disabled={genBusy} onClick={backToKeywords}>Back to keywords</Button>
+                  {!pickedTitle.trim() && <div className="text-[11.5px] text-amber-700">Pick or type an SEO title first.</div>}
+                  {generating && <div className="text-[11.5px] text-amber-700 font-semibold">An article is being written; wait for it to finish.</div>}
+                  {genError && <div className="text-[12px] text-red-600">{genError}</div>}
+                  {researchMsg && <div className="text-[11.5px] text-indigo-700 flex items-start gap-1.5"><RefreshCw size={12} className="animate-spin mt-0.5 shrink-0" /><span>{researchMsg}
+                    <span className="block text-slate-500 tabular-nums">{Math.floor(researchSecs / 60)}:{String(researchSecs % 60).padStart(2, '0')} elapsed (research usually takes under a minute)</span></span></div>}
+                </div>
+              </aside>
             </div>
-            {generating && <div className="text-[11.5px] text-amber-700 font-semibold">An article is being written; wait for it to finish.</div>}
-            {genError && <div className="text-[12px] text-red-600">{genError}</div>}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button disabled={genBusy} onClick={() => { setTitleStage(false); setTitleOptions([]); setPickedTitle(''); setBlogTitleOptions([]); setPickedBlogTitle(''); }}>Back to keywords</Button>
-              <Button variant="ai" icon={Sparkles} busy={genBusy} disabled={!pickedTitle.trim() || titleBusy || generating || genBusy} onClick={researchAndGenerate}>Next: Generate Blog</Button>
-            </div>
-            {researchMsg && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />{researchMsg}
-              <span className="text-slate-500 tabular-nums">· {Math.floor(researchSecs / 60)}:{String(researchSecs % 60).padStart(2, '0')} elapsed (research usually takes under a minute)</span></div>}
           </div>
-        )}
-
+          );
+        })()}
         {/* Step 0: Keyword & Intent */}
         {step === 0 && !titleStage && (
           <div className="space-y-4">
