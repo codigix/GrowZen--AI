@@ -240,27 +240,6 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
     }
   };
 
-  // Keyword clusters of the ideas shown (validated: no spam, nothing unrelated to the business, duplicates merged), each one article's keyword set.
-  const clusterInput = useMemo(() => {
-    const seen = new Set();
-    return ideas.filter(r => (showLow || r.confidence !== 'low') && !seen.has(kwKey(r.keyword)) && seen.add(kwKey(r.keyword)))
-      .slice(0, 200).map(r => ({ keyword: r.keyword, volume: r.avg_monthly_searches ?? null }));
-  }, [ideas, showLow]);
-  const clusterSig = clusterInput.map(r => kwKey(r.keyword)).join('|');
-  const [clusterRes, setClusterRes] = useState({ sig: null, data: null, error: null });
-  useEffect(() => {
-    if (!clusterInput.length) { setClusterRes({ sig: clusterSig, data: { clusters: [] }, error: null }); return undefined; }
-    let live = true;
-    api(`/businesses/${b.id}/blog-flow/clusters`, { method: 'POST', body: { keywords: clusterInput } })
-      .then(r => { if (live) setClusterRes({ sig: clusterSig, data: r, error: null }); })
-      .catch(e => { if (live) setClusterRes({ sig: clusterSig, data: null, error: e.message || String(e) }); });
-    return () => { live = false; };
-  }, [clusterSig, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const clusterReady = clusterRes.sig === clusterSig;
-  const realClusters = (clusterReady && clusterRes.data?.clusters || []).filter(c => c.size > 1);
-  const [allClusters, setAllClusters] = useState(false);
-  const writeCluster = (c) => onSelectTopic({ title: c.primary.keyword, category: 'cluster', intent: INTENT_LABEL[c.intent] || c.intent, source: 'Keyword cluster', related: relatedAll, selected: c.keywords.slice(1), cluster: c });
-
   const MON = { JANUARY: 'Jan', FEBRUARY: 'Feb', MARCH: 'Mar', APRIL: 'Apr', MAY: 'May', JUNE: 'Jun', JULY: 'Jul', AUGUST: 'Aug', SEPTEMBER: 'Sep', OCTOBER: 'Oct', NOVEMBER: 'Nov', DECEMBER: 'Dec' };
   const hist = seedIdea?.monthly_search_volumes || [];
   const pts = hist.map(m => ({ date: `${MON[m.month] || String(m.month).slice(0, 3)} '${String(m.year).slice(2)}`, value: m.monthly_searches || 0 }));
@@ -465,19 +444,6 @@ function TrendingTopicsTab({ b, onSelectTopic }) {
         <div className="grid grid-cols-1 gap-3 items-start">{/* one under the other: each table gets the full width, so every column shows without a sideways scroll */}
           <Card pad={false} title={`Top queries (${topQueries.length})`} subtitle="Most searched, by average searches a month">{tableFor(topQueries, 'top')}</Card>
           <Card pad={false} title={`Rising queries (${risingQueries.length})`} subtitle={`Last 3 months against the 3 before${!showLow && lowRising ? ` · ${lowRising} low-confidence hidden` : ''}`}>{tableFor(risingQueries, 'rising')}</Card>
-          <Card title={`Keyword clusters${clusterReady && clusterRes.data ? ` (${realClusters.length})` : ''}`} subtitle="Ideas grouped by topic and search intent: write one article for a whole cluster, with its primary, secondary and long-tail keywords">
-            <div data-testid="topic-clusters">
-              {!clusterReady && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Grouping the ideas…</div>}
-              {clusterReady && clusterRes.error && <ErrorNote>{clusterRes.error}</ErrorNote>}
-              {clusterReady && clusterRes.data && !realClusters.length && <p className="text-12 text-slate-500">These ideas don't form groups: write them one at a time with Write it.</p>}
-              {realClusters.length > 0 && (
-                <div className="space-y-2.5">
-                  {(allClusters ? realClusters : realClusters.slice(0, 4)).map(c => <ClusterCard key={c.id} cluster={c} onUse={writeCluster} actionLabel="Write this cluster" />)}
-                  {realClusters.length > 4 && <button type="button" onClick={() => setAllClusters(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{allClusters ? 'Show fewer' : `Show all ${realClusters.length} clusters`}</button>}
-                </div>
-              )}
-            </div>
-          </Card>
         </div>
       )}
     </div>

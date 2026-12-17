@@ -1,7 +1,6 @@
 // Browser check of the keyword clusters (Phase 3) with made-up data: no backend, no login, no AI. The real components are bundled with
 // esbuild and every API call is answered by the stub below. Checks:
-//   - Topic Finder: the Keyword clusters card is built from the shown, validated ideas only (no hidden, no low-confidence ones) and
-//     "Write this cluster" hands the whole cluster (primary + secondary + long-tail) to the writer;
+//   - Topic Finder: no Keyword clusters card (clusters are in My saved keywords);
 //   - AI Article Generator with a cluster: primary and secondary keywords set from the cluster, long-tail ones marked, no AI keyword
 //     rewrite, the overlap warning shown when a similar article exists, a spam keyword blocks "Next", a duplicate is flagged and sent once,
 //     and the SEO title request and the generate request carry the primary first and each secondary keyword once;
@@ -137,18 +136,12 @@ try {
     window.PRIMARY = () => [...document.querySelectorAll('#writer label, #writer div')].find(d => d.textContent.trim().startsWith('Primary keyword'))?.querySelector('input')?.value;
     window.SECONDARY = () => [...document.querySelectorAll('#writer input[aria-label^="Secondary keyword"]')];`);
 
-  // 1. Topic Finder: clusters card
-  check('Topic Finder: Keyword clusters card shown', await until("!!document.querySelector('[data-testid=topic-clusters]') && !!BTN('#tf', 'Write this cluster')"), 'no cluster card / button');
-  const sent = await js("(window.__CALLS__.find(c => c.path.endsWith('/blog-flow/clusters')) || {}).body?.keywords?.map(r => r.keyword)");
-  check('Topic Finder: clusters built from the shown, validated ideas only', eq(sent, ['garden design', 'garden design ideas', 'garden layout', 'small garden design ideas for beginners']), JSON.stringify(sent));
-  const card = await js("document.querySelector('[data-testid=topic-clusters]').innerText");
-  check('Cluster card: primary, secondary and long-tail groups', /Primary \(1\)/i.test(card) && /Secondary \(2\)/i.test(card) && /Long-tail \(1\)/i.test(card), card);
-  check('Cluster card: SEO difficulty only when checked ("Not checked", never 0)', /Not checked/.test(card) && /41/.test(card) && !/\b0\b/.test(card.replace(/\d[\d,]*0\b/g, '')), card);
-  await shot('clusters-topic-finder.png');
-  await js("CLICK(BTN('#tf', 'Write this cluster'))");
-  const handed = await js('window.__TOPIC__');
-  check('Write this cluster hands the whole cluster to the writer', handed && handed.title === 'garden design' && eq(handed.cluster?.keywords, GARDEN.keywords) && eq(handed.selected, GARDEN.keywords.slice(1)), JSON.stringify(handed && { title: handed.title, selected: handed.selected }));
-
+  // 1. Topic Finder: no Keyword clusters card, and no clustering request
+  await until("document.querySelectorAll('#tf tbody tr').length > 0");
+  await sleep(500);
+  check('Topic Finder: Keyword clusters card not shown', !(await js("document.querySelector('#tf').innerText.includes('Keyword clusters') || !!BTN('#tf', 'Write this cluster')")));
+  check('Topic Finder: no clustering request sent', (await js("window.__CALLS__.filter(c => c.path.endsWith('/blog-flow/clusters')).length")) === 0);
+  await js(`window.__TOPIC__ = ${JSON.stringify({ title: 'garden design', category: 'cluster', source: 'Keyword cluster', related: [], selected: GARDEN.keywords.slice(1), cluster: GARDEN })}`);
   // 2. Writer opened with that cluster
   await js('window.__CALLS__.length = 0; window.__OPEN__(window.__TOPIC__)');
   await until('!!PRIMARY()');
