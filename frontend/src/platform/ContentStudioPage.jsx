@@ -1693,11 +1693,16 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       <Card
         className={step === 0 ? 'xl:col-span-4' : 'xl:col-span-3'}
         title={STEPS[step]}
-        action={step === PUBLISH_STEP ? null : (
+        action={(
           <div className="flex items-center gap-2">
+            {/* Back: to the previous step of the pipeline (Images & Analysis and later; the AI Draft has "Back to my blogs" above) */}
+            {step >= 2 && <Button disabled={genBusy} onClick={() => setStep(s => Math.max(1, s - 1))} data-testid="step-back">
+              <ChevronRight size={13} className="rotate-180" />
+              Back
+            </Button>}
             {step === 0 && !titleStage && onManual && !selectedArticle && <Button icon={ClipboardPaste} onClick={() => setManualOpen(true)}>Paste my own blog</Button>}
             {step === 0 && !titleStage && <Button onClick={() => setShowSaved(s => !s)}>{showSaved ? 'Hide My Keywords' : 'My Keywords'}</Button>}
-            {step !== 0 && <Button variant="secondary" busy={genBusy} onClick={next}>
+            {step !== 0 && step !== PUBLISH_STEP && <Button variant="secondary" busy={genBusy} onClick={next}>
               Next Step
               <ChevronRight size={13} />
             </Button>}
@@ -1767,100 +1772,100 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
           </div>
           );
         })()}
-        {/* Step 0: Keyword & Intent */}
+        {/* Step 0: Keyword & Intent. Two equal halves: the topic (and saved keywords) on the left; the keywords, length and Next on the right */}
         {step === 0 && !titleStage && (
-          <div className="space-y-4">
-          <ol className="flex flex-wrap gap-2 text-12 text-slate-600" aria-label="How this step works">
-            {['Type the topic', 'Generate the keywords', 'Add your saved keywords', 'Choose the SEO title'].map((t, i) => <li key={t} className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-1 ring-1 ring-inset ring-slate-200"><span className={`grid h-4 w-4 place-items-center rounded-full text-11 font-bold text-white ${(i === 0 && topicText.trim()) || (i === 1 && kwReady) ? 'bg-emerald-600' : 'bg-indigo-600'}`}>{(i === 0 && topicText.trim()) || (i === 1 && kwReady) ? '✓' : i + 1}</span>{t}</li>)}
-          </ol>
-          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_390px] gap-4 items-start">
+          <div className="space-y-3">
+          <div className="text-[12px] text-slate-500">Step 1 of 3 · Topic and keywords. Type the topic and generate the keywords. Next, you choose the SEO title.</div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
             <div className="space-y-4 min-w-0">
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <Field label="Topic" hint="Picked from Trending Topics Radar, or type your own topic">
-                  <input className={inputCls} placeholder="e.g. social media marketing" value={topicText} onChange={e => setTopicText(e.target.value)} />
-                </Field>
-              </div>
+              {/* 1. Topic */}
+              <EditorSection n={1} title="Topic" subtitle="Picked from Trending Topics Radar, or type your own topic.">
+                <input className={inputCls} placeholder="e.g. social media marketing" value={topicText} onChange={e => setTopicText(e.target.value)} aria-label="Topic" />
+              </EditorSection>
+              {/* 3. My saved keywords (opened with the My Keywords button) */}
               {onGenerate && showSaved && <SavedKeywordPicker b={b} inUse={[kw, ...secondaryList]} onAdd={addSaved} onUseCluster={applyCluster} />}
             </div>
-            <aside className="space-y-3" aria-label="This article">
-              {onGenerate && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[12px] font-bold text-slate-800">Keywords for this article</div>
-                    <Button size="sm" icon={RefreshCw} busy={kwBusy} disabled={topicText.trim().length < 2} onClick={() => suggestKeywords(kwReady)}>
-                      {!kwReady ? 'Generate Keywords' : topicText.trim() && kwKey(topicText) !== kwKey(kwTopic.current) ? 'Regenerate Keywords' : 'Regenerate Secondary Keywords'}
-                    </Button>
-                  </div>
-                  {kwBusy && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing keywords for “{topicText}” with Claude AI…</div>}
-                  {kwError && <div className="text-[11.5px] text-amber-800">{kwError}</div>}
-                  {kwReady && !kwBusy && kwNote && <div className="text-[11px] text-slate-500">{kwNote}</div>}
-                  {!kwReady && !kwBusy && <div className="text-[11.5px] text-slate-500">Enter a topic and click Generate Keywords. The blog is written after you confirm the keywords.</div>}
-                  {kwReady && (
-                    <>
-                      {intent && <div className="text-[11.5px] text-slate-600">Search intent: <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold capitalize">{intent}</span></div>}
-                      <Field label="Primary keyword" hint="Appears in the title, meta description and introduction">
-                        <div className="flex items-center gap-1.5">
-                          <input className={inputCls} value={kw} onChange={e => setKw(e.target.value)} />
-                          <VolTag k={kw} />
+            {/* right: the keywords for this article, then the length and the next button */}
+            <div className="space-y-4 min-w-0">
+                {/* 2. Keywords for this article */}
+                {onGenerate && (
+                  <EditorSection n={2} title="Keywords for this article" subtitle="The primary keyword and the secondary keywords the blog is written with."
+                    action={<Button size="sm" icon={RefreshCw} busy={kwBusy} disabled={topicText.trim().length < 2} onClick={() => suggestKeywords(kwReady)}>
+                        {!kwReady ? 'Generate Keywords' : topicText.trim() && kwKey(topicText) !== kwKey(kwTopic.current) ? 'Regenerate Keywords' : 'Regenerate Secondary Keywords'}
+                      </Button>}>
+                    {kwBusy && <div className="text-[11.5px] text-indigo-700 flex items-center gap-1.5"><RefreshCw size={12} className="animate-spin" />Writing keywords for “{topicText}” with Claude AI…</div>}
+                    {kwError && <div className="text-[11.5px] text-amber-800">{kwError}</div>}
+                    {kwReady && !kwBusy && kwNote && <div className="text-[11px] text-slate-500">{kwNote}</div>}
+                    {!kwReady && !kwBusy && <div className="text-[11.5px] text-slate-500">Enter a topic and click Generate Keywords. The blog is written after you confirm the keywords.</div>}
+                    {kwReady && (
+                      <>
+                        {intent && <div className="text-[11.5px] text-slate-600">Search intent: <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold capitalize">{intent}</span></div>}
+                        <Field label="Primary keyword" hint="Appears in the title, meta description and introduction">
+                          <div className="flex items-center gap-1.5">
+                            <input className={inputCls} value={kw} onChange={e => setKw(e.target.value)} />
+                            <VolTag k={kw} />
+                          </div>
+                          <KwFlag flag={flagOf(kw)} />
+                          {slugify(kw) && <div className="mt-1 text-[11.5px] text-slate-500 break-all">The article's web address ends with <span className="font-mono font-semibold text-slate-700">/{slugify(kw)}</span> (you can change it after the article is written).</div>}
+                        </Field>
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Secondary keywords <span className="normal-case tracking-normal font-normal text-slate-400">({secondaryList.filter(k => k.trim()).length}, 5 to 10 works best; edit, add or remove)</span></div>
+                          <div className="grid grid-cols-1 gap-2">
+                            {secondaryList.map((k, i) => (
+                              <div key={i}>
+                              <div className="flex items-center gap-1.5">
+                                <input className={inputCls} value={k} aria-label={`Secondary keyword ${i + 1}`} onChange={e => setSecondaryList(l => l.map((x, j) => (j === i ? e.target.value : x)))} />
+                                {longTail.has(kwKey(k)) && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600" title="Long-tail keyword of the cluster">long-tail</span>}
+                                <VolTag k={k} />
+                                <button type="button" title="Remove" className="h-9 w-9 shrink-0 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer" onClick={() => setSecondaryList(l => l.filter((_, j) => j !== i))}>×</button>
+                              </div>
+                              {dupIndex[i] ? <div className="mt-0.5 text-[11px] text-amber-700">Duplicate: already in this article's keywords, it is sent only once.</div> : <KwFlag flag={flagOf(k)} />}
+                              </div>
+                            ))}
+                          </div>
+                          <Button size="sm" icon={Plus} className="mt-2" onClick={() => setSecondaryList(l => [...l, ''])}>Add keyword</Button>
                         </div>
-                        <KwFlag flag={flagOf(kw)} />
-                        {slugify(kw) && <div className="mt-1 text-[11.5px] text-slate-500 break-all">The article's web address ends with <span className="font-mono font-semibold text-slate-700">/{slugify(kw)}</span> (you can change it after the article is written).</div>}
-                      </Field>
-                      <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Secondary keywords <span className="normal-case tracking-normal font-normal text-slate-400">({secondaryList.filter(k => k.trim()).length}, 5 to 10 works best; edit, add or remove)</span></div>
-                        <div className="grid grid-cols-1 gap-2">
-                          {secondaryList.map((k, i) => (
-                            <div key={i}>
-                            <div className="flex items-center gap-1.5">
-                              <input className={inputCls} value={k} aria-label={`Secondary keyword ${i + 1}`} onChange={e => setSecondaryList(l => l.map((x, j) => (j === i ? e.target.value : x)))} />
-                              {longTail.has(kwKey(k)) && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600" title="Long-tail keyword of the cluster">long-tail</span>}
-                              <VolTag k={k} />
-                              <button type="button" title="Remove" className="h-9 w-9 shrink-0 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer" onClick={() => setSecondaryList(l => l.filter((_, j) => j !== i))}>×</button>
-                            </div>
-                            {dupIndex[i] ? <div className="mt-0.5 text-[11px] text-amber-700">Duplicate: already in this article's keywords, it is sent only once.</div> : <KwFlag flag={flagOf(k)} />}
-                            </div>
-                          ))}
-                        </div>
-                        <Button size="sm" icon={Plus} className="mt-2" onClick={() => setSecondaryList(l => [...l, ''])}>Add keyword</Button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-              {onGenerate && (
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Article length</div>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {ARTICLE_LENGTHS.map(l => (
-                      <button key={l.id} type="button" onClick={() => pickLength(l.id)} aria-pressed={articleLength === l.id}
-                        className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${articleLength === l.id ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300'}`}>
-                        <span className="text-[12.5px] font-bold">{l.label}</span>
-                        <span className={`text-[11px] ${articleLength === l.id ? 'text-indigo-100' : 'text-slate-500'}`}>{l.words} · {l.time}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {onGenerate && (
-                <div className="space-y-1.5">
-                  {kwReady && overlaps.length > 0 && (
-                    <div role="status" data-testid="overlap-warning" className={`rounded-xl border p-3 text-[11.5px] ${overlaps.some(m => m.level === 'high') ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>
-                      <div className="font-bold">{overlaps.some(m => m.level === 'high') ? 'A similar article already exists' : 'Articles on a related topic exist'}</div>
-                      <ul className="mt-1 space-y-1">
-                        {overlaps.slice(0, 4).map(m => <li key={m.article_id}><span className="font-semibold">“{m.title}”</span> <span className="text-slate-500">({m.publishing_status || m.status}): {m.reason}</span></li>)}
-                      </ul>
-                      <div className="mt-1 text-slate-600">Two articles on the same keyword compete with each other in Google. Consider updating the existing one, or pick a different primary keyword. You can still continue.</div>
+                      </>
+                    )}
+                  </EditorSection>
+                )}
+              <aside className={`${SECTION_CLS} space-y-3`} aria-label="This article" data-testid="topic-summary">
+                <div className="text-[14px] font-bold text-slate-900">Length and next step</div>
+                {onGenerate && (
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Article length</div>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {ARTICLE_LENGTHS.map(l => (
+                        <button key={l.id} type="button" onClick={() => pickLength(l.id)} aria-pressed={articleLength === l.id}
+                          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-all ${articleLength === l.id ? 'bg-indigo-600 border-indigo-600 text-white shadow-md' : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300'}`}>
+                          <span className="text-[12.5px] font-bold">{l.label}</span>
+                          <span className={`text-[11px] ${articleLength === l.id ? 'text-indigo-100' : 'text-slate-500'}`}>{l.words} · {l.time}</span>
+                        </button>
+                      ))}
                     </div>
-                  )}
-                  {kwReady && spamKeywords.length > 0 && <div role="alert" className="text-[11.5px] font-semibold text-rose-700">Remove the spam keyword{spamKeywords.length > 1 ? 's' : ''} first: {spamKeywords.join(', ')}.</div>}
-                  <Button variant="ai" icon={Sparkles} className="w-full justify-center" busy={genBusy} disabled={!kwReady || kwBusy || !kw.trim() || generating || spamKeywords.length > 0} onClick={openTitleStep}>Next: Choose SEO Title</Button>
-                  {generating && <div className="text-[11.5px] text-amber-700 font-semibold">An article is being written; wait for it to finish.</div>}
-                  {!kwReady && !kwBusy && <div className="text-[11.5px] text-amber-700">Generate the keywords first.</div>}
-                  <div className="text-[11.5px] text-slate-500">Next you choose the SEO title; then a complete blog (meta description, introduction, H2/H3 sections, FAQs, conclusion) is written with the keywords above and opened for review.</div>
-                </div>
-              )}
-              {genError && <div className="text-[12px] text-red-600">{genError}</div>}
-            </aside>
+                  </div>
+                )}
+                {onGenerate && (
+                  <div className="space-y-1.5 pt-3 border-t border-slate-100">
+                    {kwReady && overlaps.length > 0 && (
+                      <div role="status" data-testid="overlap-warning" className={`rounded-xl border p-3 text-[11.5px] ${overlaps.some(m => m.level === 'high') ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>
+                        <div className="font-bold">{overlaps.some(m => m.level === 'high') ? 'A similar article already exists' : 'Articles on a related topic exist'}</div>
+                        <ul className="mt-1 space-y-1">
+                          {overlaps.slice(0, 4).map(m => <li key={m.article_id}><span className="font-semibold">“{m.title}”</span> <span className="text-slate-500">({m.publishing_status || m.status}): {m.reason}</span></li>)}
+                        </ul>
+                        <div className="mt-1 text-slate-600">Two articles on the same keyword compete with each other in Google. Consider updating the existing one, or pick a different primary keyword. You can still continue.</div>
+                      </div>
+                    )}
+                    {kwReady && spamKeywords.length > 0 && <div role="alert" className="text-[11.5px] font-semibold text-rose-700">Remove the spam keyword{spamKeywords.length > 1 ? 's' : ''} first: {spamKeywords.join(', ')}.</div>}
+                    <Button variant="ai" icon={Sparkles} className="w-full justify-center" busy={genBusy} disabled={!kwReady || kwBusy || !kw.trim() || generating || spamKeywords.length > 0} onClick={openTitleStep}>Next: Choose SEO Title</Button>
+                    {generating && <div className="text-[11.5px] text-amber-700 font-semibold">An article is being written; wait for it to finish.</div>}
+                    {!kwReady && !kwBusy && <div className="text-[11.5px] text-amber-700">Generate the keywords first.</div>}
+                    <div className="text-[11.5px] text-slate-500">Next you choose the SEO title; then a complete blog (meta description, introduction, H2/H3 sections, FAQs, conclusion) is written with the keywords above and opened for review.</div>
+                  </div>
+                )}
+                {genError && <div className="text-[12px] text-red-600">{genError}</div>}
+              </aside>
+            </div>
           </div>
           </div>
         )}
