@@ -34,6 +34,23 @@ const srcOf = (tag) => {
 };
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
 
+// One numbered part of the Images & Analysis step (the same look as the cards on the AI Draft step).
+// Kept at module level so the planner and uploader inside it keep their state between renders.
+function Part({ n, title, subtitle, children }) {
+  return (
+    <section className="space-y-2.5">
+      <div className="flex items-start gap-3">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{n}</span>
+        <div className="min-w-0">
+          <div className="text-[14px] font-bold text-slate-900">{title}</div>
+          {subtitle && <div className="text-[12px] text-slate-500">{subtitle}</div>}
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
 /** Every distinct <img> in the article body, in order (the same picture used twice counts once). */
 export function bodyImages(html) {
   const seen = new Map();
@@ -256,108 +273,118 @@ export default function BlogImageAnalysis({ b, article, featured, onFeaturedChan
   const toneCls = { ok: 'text-emerald-700', wait: 'text-slate-600', info: 'text-indigo-700', bad: 'text-rose-700' };
 
   return (
-    <div className="space-y-4">
-      <p className="text-[12px] text-slate-700">Every image in this blog: the featured image and each picture in the article body, including ones pasted in the HTML editor. The same picture used more than once is counted once. Nothing here changes how you upload; it shows what will be sent when you publish.</p>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Stat label="Total upload" count={rows.length} bytes={sum(rows)} tone="indigo" />
-        <Stat label="Featured image" count={featRows.length} bytes={sum(featRows)} />
-        <Stat label="Content images" count={contentRows.length} bytes={sum(contentRows)} />
-        <Stat label="Gallery images" count={galleryRows.length} bytes={sum(galleryRows)} />
-      </div>
-      <div className={`text-[11.5px] inline-flex items-center gap-1.5 ${over.length ? 'text-rose-700' : 'text-emerald-700'}`}>
-        {over.length ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
-        {over.length ? `${over.length} image${over.length === 1 ? '' : 's'} over the ${limitMb} MB limit` : `All images are within the ${limitMb} MB limit per image`}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-600">
-        <HardDrive size={13} className="text-slate-400" />
-        <span>Size limit per image: <b className="text-slate-800">{limitMb} MB</b> · {limitFrom}.</span>
-        <label className="inline-flex items-center gap-1.5">Change:
-          <input type="number" min="0.1" max="100" step="0.1" value={ownLimit} placeholder={String(siteLimitMb || GROWZEN_FILE_MB)} onChange={e => saveLimit(e.target.value)}
-            className="w-20 h-7 px-2 rounded-md bg-white ring-1 ring-inset ring-slate-200 text-[12px]" /> MB
-        </label>
-      </div>
-
-      {over.length > 0 && (
-        <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] text-rose-900">
-          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          <span><b>{over.length} image{over.length === 1 ? ' is' : 's are'} larger than {limitMb} MB</b> ({over.map(r => r.name).join(', ')}). The website may refuse {over.length === 1 ? 'it' : 'them'}: use a smaller or compressed file.{toReact ? ' For the featured image GrowZen re-compresses it to fit before sending.' : ''}</span>
-        </div>
-      )}
-      {dataBytes > 1048576 && (
-        <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900">
-          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          <span><b>{fmtSize(dataBytes)} of pictures are pasted inside the article text.</b> They travel with every save and publish, and many websites refuse a post this large. Upload them to your website’s media library and use their link instead.</span>
-        </div>
-      )}
+    <div className="space-y-6">
       {dirty && (
         <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[12.5px] text-indigo-900">
           <Info size={14} className="shrink-0" /><span className="flex-1 min-w-[200px]">The article has changes that are not saved yet.</span>
           {onSave && <Button size="sm" busy={saveBusy} onClick={onSave}>Save changes</Button>}
         </div>
       )}
-
-      <SmartImagePlanner b={b} article={article} draft={draft} onDraftChange={onDraftChange} onInsertSave={onInsertSave} onUploaded={() => stored.reload(true)}
-        rows={rows} featSrc={feat.path ? featSrc : ''} toast={toast} />
-
-      <ContentImageUploader b={b} article={article} draft={draft} onDraftChange={onDraftChange} onInsertSave={onInsertSave} stored={stored.data?.images} site={{ toReact, facts: react.data?.image_facts || {}, name: react.data?.website_name || hostOf(react.data?.website_url || '') }} caret={caret} limitMb={limitMb}
-        onUploaded={() => stored.reload(true)} toast={toast} />
-
-      {rows.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center space-y-1">
-          <ImageIcon size={22} className="text-slate-400 mx-auto" />
-          <div className="text-[13px] font-semibold text-slate-700">No images in this blog yet</div>
-          <div className="text-[11.5px] text-slate-500">Add a featured image on the AI Draft step, or upload article images above. They show up here straight away.</div>
+      <Part n={1} title="Image summary" subtitle="Every image in this blog: the featured image and each picture in the article body, including ones pasted in the HTML editor. The same picture used more than once is counted once. Nothing here changes how you upload; it shows what will be sent when you publish.">
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Stat label="Total upload" count={rows.length} bytes={sum(rows)} tone="indigo" />
+            <Stat label="Featured image" count={featRows.length} bytes={sum(featRows)} />
+            <Stat label="Content images" count={contentRows.length} bytes={sum(contentRows)} />
+            <Stat label="Gallery images" count={galleryRows.length} bytes={sum(galleryRows)} />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-3 border-t border-slate-100">
+          <div className={`text-[11.5px] inline-flex items-center gap-1.5 ${over.length ? 'text-rose-700' : 'text-emerald-700'}`}>
+            {over.length ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
+            {over.length ? `${over.length} image${over.length === 1 ? '' : 's'} over the ${limitMb} MB limit` : `All images are within the ${limitMb} MB limit per image`}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-600">
+            <HardDrive size={13} className="text-slate-400" />
+            <span>Size limit per image: <b className="text-slate-800">{limitMb} MB</b> · {limitFrom}.</span>
+            <label className="inline-flex items-center gap-1.5">Change:
+              <input type="number" min="0.1" max="100" step="0.1" value={ownLimit} placeholder={String(siteLimitMb || GROWZEN_FILE_MB)} onChange={e => saveLimit(e.target.value)}
+                className="w-20 h-7 px-2 rounded-md bg-white ring-1 ring-inset ring-slate-200 text-[12px]" /> MB
+            </label>
+          </div>
+          </div>
+          {over.length > 0 && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] text-rose-900">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span><b>{over.length} image{over.length === 1 ? ' is' : 's are'} larger than {limitMb} MB</b> ({over.map(r => r.name).join(', ')}). The website may refuse {over.length === 1 ? 'it' : 'them'}: use a smaller or compressed file.{toReact ? ' For the featured image GrowZen re-compresses it to fit before sending.' : ''}</span>
+            </div>
+          )}
+          {dataBytes > 1048576 && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span><b>{fmtSize(dataBytes)} of pictures are pasted inside the article text.</b> They travel with every save and publish, and many websites refuse a post this large. Upload them to your website’s media library and use their link instead.</span>
+            </div>
+          )}
         </div>
-      ) : (
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-          {rows.map(r => {
-            const big = r.bytes > limitBytes;
-            return (
-              <li key={r.key} className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3 ${big ? 'bg-rose-50/50' : ''}`}>
-                <div className="w-full sm:w-28 shrink-0 aspect-[16/10] rounded-lg overflow-hidden bg-slate-100 ring-1 ring-slate-200 flex items-center justify-center">
-                  {r.status.tone === 'bad' ? <ImageIcon size={18} className="text-slate-400" /> : <img src={r.src} alt={r.alt || r.name} loading="lazy" className="w-full h-full object-cover" />}
-                </div>
-                <div className="flex-1 min-w-0 space-y-0.5 text-[12px]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-slate-900 truncate max-w-full" title={r.src.startsWith('data:') ? r.name : r.src}>{r.name}</span>
-                    <span className={`text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${r.kind === 'Featured' ? 'bg-indigo-100 text-indigo-700' : r.kind === 'Gallery' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.kind}</span>
-                    {r.uses > 1 && <span className="text-[11px] text-slate-500">used {r.uses}× · counted once</span>}
-                  </div>
-                  <div className="text-slate-600 tabular-nums">
-                    {r.pending ? <span className="inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Measuring…</span>
-                      : r.unknown ? <span title="That server does not let the browser read the file size">Size not shared by that server</span>
-                        : <b className={big ? 'text-rose-700' : 'text-slate-800'}>{fmtSize(r.bytes)}</b>}
-                    {r.original ? <span className="text-slate-400"> · uploaded {fmtSize(r.original)}, stored as WebP</span> : null}
-                    {r.dims ? <span className="text-slate-400"> · {r.dims} px</span> : null}
-                    {big && <span className="text-rose-700 font-semibold inline-flex items-center gap-1 ml-1.5"><AlertTriangle size={11} /> over {limitMb} MB</span>}
-                  </div>
-                  <div className={`inline-flex items-center gap-1 ${toneCls[r.status.tone]}`}>
-                    {r.status.tone === 'ok' ? <CheckCircle2 size={11} /> : r.status.tone === 'bad' ? <AlertTriangle size={11} /> : null}{r.status.text}
-                  </div>
-                  {r.kind !== 'Featured' && (
-                    <AltInput value={r.alt} fallback={keywordAlt(article.keyword, bodyRows.indexOf(r) + 1)} savedValue={savedAlts.get(r.raw)}
-                      onChange={(alt) => onDraftChange(setImageAlt(draft, r.raw, alt))}
-                      onSave={(alt) => {
-                        const next = setImageAlt(draft, r.raw, alt);
-                        onDraftChange(next);
-                        if (!onInsertSave) { toast('ALT text changed. Click "Save changes" to keep it.'); return Promise.resolve(); }
-                        return onInsertSave(next).then(() => toast('ALT text saved.')).catch(e => toast(e.message || String(e)));
-                      }} />
-                  )}
-                </div>
-                <Button size="sm" icon={Trash2} busy={busy === r.key} disabled={Boolean(busy)} onClick={() => remove(r)}>
-                  {confirm === r.key ? 'Click again to remove' : 'Remove'}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {unknown > 0 && <p className="text-[11px] text-slate-500">{unknown} linked image{unknown === 1 ? '' : 's'} could not be measured because {unknown === 1 ? 'its' : 'their'} server hides the file size; {unknown === 1 ? 'it is' : 'they are'} not in the totals. Linked images are not uploaded, so they do not count toward the website’s limit.</p>}
+      </Part>
 
-      <SiteBlogImages b={b} article={article} mine={{ featured: featRows[0]?.bytes ?? null, featuredDims: featRows[0]?.dims || '', content: contentRows.length, gallery: galleryRows.length }} limitMb={limitMb} />
+      <Part n={2} title="Picture plan" subtitle="How many pictures this article needs and where they go.">
+          <SmartImagePlanner b={b} article={article} draft={draft} onDraftChange={onDraftChange} onInsertSave={onInsertSave} onUploaded={() => stored.reload(true)}
+            rows={rows} featSrc={feat.path ? featSrc : ''} toast={toast} />
+      </Part>
+
+      <Part n={3} title="Upload article images" subtitle="Add pictures inside the article text.">
+          <ContentImageUploader b={b} article={article} draft={draft} onDraftChange={onDraftChange} onInsertSave={onInsertSave} stored={stored.data?.images} site={{ toReact, facts: react.data?.image_facts || {}, name: react.data?.website_name || hostOf(react.data?.website_url || '') }} caret={caret} limitMb={limitMb}
+            onUploaded={() => stored.reload(true)} toast={toast} />
+      </Part>
+
+      <Part n={4} title={`All images in this blog (${rows.length})`} subtitle="Size, where each one is stored, its ALT text, and Remove.">
+          {rows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center space-y-1">
+              <ImageIcon size={22} className="text-slate-400 mx-auto" />
+              <div className="text-[13px] font-semibold text-slate-700">No images in this blog yet</div>
+              <div className="text-[11.5px] text-slate-500">Add a featured image on the AI Draft step, or upload article images above. They show up here straight away.</div>
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {rows.map(r => {
+                const big = r.bytes > limitBytes;
+                return (
+                  <li key={r.key} className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3 ${big ? 'bg-rose-50/50' : ''}`}>
+                    <div className="w-full sm:w-28 shrink-0 aspect-[16/10] rounded-lg overflow-hidden bg-slate-100 ring-1 ring-slate-200 flex items-center justify-center">
+                      {r.status.tone === 'bad' ? <ImageIcon size={18} className="text-slate-400" /> : <img src={r.src} alt={r.alt || r.name} loading="lazy" className="w-full h-full object-cover" />}
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-0.5 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-900 truncate max-w-full" title={r.src.startsWith('data:') ? r.name : r.src}>{r.name}</span>
+                        <span className={`text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${r.kind === 'Featured' ? 'bg-indigo-100 text-indigo-700' : r.kind === 'Gallery' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{r.kind}</span>
+                        {r.uses > 1 && <span className="text-[11px] text-slate-500">used {r.uses}× · counted once</span>}
+                      </div>
+                      <div className="text-slate-600 tabular-nums">
+                        {r.pending ? <span className="inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Measuring…</span>
+                          : r.unknown ? <span title="That server does not let the browser read the file size">Size not shared by that server</span>
+                            : <b className={big ? 'text-rose-700' : 'text-slate-800'}>{fmtSize(r.bytes)}</b>}
+                        {r.original ? <span className="text-slate-400"> · uploaded {fmtSize(r.original)}, stored as WebP</span> : null}
+                        {r.dims ? <span className="text-slate-400"> · {r.dims} px</span> : null}
+                        {big && <span className="text-rose-700 font-semibold inline-flex items-center gap-1 ml-1.5"><AlertTriangle size={11} /> over {limitMb} MB</span>}
+                      </div>
+                      <div className={`inline-flex items-center gap-1 ${toneCls[r.status.tone]}`}>
+                        {r.status.tone === 'ok' ? <CheckCircle2 size={11} /> : r.status.tone === 'bad' ? <AlertTriangle size={11} /> : null}{r.status.text}
+                      </div>
+                      {r.kind !== 'Featured' && (
+                        <AltInput value={r.alt} fallback={keywordAlt(article.keyword, bodyRows.indexOf(r) + 1)} savedValue={savedAlts.get(r.raw)}
+                          onChange={(alt) => onDraftChange(setImageAlt(draft, r.raw, alt))}
+                          onSave={(alt) => {
+                            const next = setImageAlt(draft, r.raw, alt);
+                            onDraftChange(next);
+                            if (!onInsertSave) { toast('ALT text changed. Click "Save changes" to keep it.'); return Promise.resolve(); }
+                            return onInsertSave(next).then(() => toast('ALT text saved.')).catch(e => toast(e.message || String(e)));
+                          }} />
+                      )}
+                    </div>
+                    <Button size="sm" icon={Trash2} busy={busy === r.key} disabled={Boolean(busy)} onClick={() => remove(r)}>
+                      {confirm === r.key ? 'Click again to remove' : 'Remove'}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {unknown > 0 && <p className="text-[11px] text-slate-500">{unknown} linked image{unknown === 1 ? '' : 's'} could not be measured because {unknown === 1 ? 'its' : 'their'} server hides the file size; {unknown === 1 ? 'it is' : 'they are'} not in the totals. Linked images are not uploaded, so they do not count toward the website’s limit.</p>}
+      </Part>
+
+      <Part n={5} title="Compare with your website" subtitle="The images of your other posts, to keep this blog in line with them.">
+        <SiteBlogImages b={b} article={article} mine={{ featured: featRows[0]?.bytes ?? null, featuredDims: featRows[0]?.dims || '', content: contentRows.length, gallery: galleryRows.length }} limitMb={limitMb} />
+      </Part>
     </div>
   );
 }
