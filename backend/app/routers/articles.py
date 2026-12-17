@@ -978,6 +978,64 @@ def add_existing(body: ExistingIn, b: Business = Depends(get_business), db: Sess
     return row(a, exclude={"body"})
 
 
+class ManualIn(BaseModel):
+    title: str = Field(min_length=3, max_length=255)  # the Blog title (H1); also the SEO title until it is changed in the editor
+    keyword: str = Field(min_length=2, max_length=255)  # primary keyword
+    secondary_keywords: list[str] = Field(default_factory=list, max_length=20)
+    meta_description: str | None = Field(default=None, max_length=500)
+    body: str = Field(min_length=20)  # the pasted blog: HTML (headings, paragraphs, lists) or plain text
+    slug: str | None = Field(default=None, max_length=120)  # from the title; empty = from the primary keyword
+    blog_title: str | None = Field(default=None, max_length=255)  # the heading on the page (H1); empty = the title
+
+
+class ManualExtractIn(BaseModel):
+    body: str = Field(min_length=20, max_length=400_000)
+
+
+@router.post("/manual/extract")
+def extract_manual(body: ManualExtractIn, b: Business = Depends(get_business)):
+    """Read the title, primary and secondary keywords, meta description and slug from a pasted blog. Nothing is saved and the text is not rewritten."""
+    from ..services import manual_blog
+    return manual_blog.extract(_manual_html(body.body.strip()), b)
+
+
+def _manual_html(text: str) -> str:
+    """Plain text (no tags) becomes paragraphs: a blank line or a new line starts the next one."""
+    import html as _html
+    if re.search(r"<(p|h[1-6]|ul|ol|li|div|br)\b", text, re.I):
+        return text
+    return "\n".join(f"<p>{_html.escape(p.strip(), quote=False)}</p>" for p in re.split(r"\n+", text) if p.strip())
+
+
+@router.post("/manual", status_code=201)
+def add_manual(body: ManualIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """A blog the user wrote themselves, pasted in: saved as a draft (no AI writing), then checked and opened in the editor like a written one.
+    Publishing and scheduling are the existing steps; nothing is sent to the website here."""
+    import html as _html
+    from ..services import manual_blog
+    title = " ".join(body.title.split())
+    heading = " ".join((body.blog_title or "").split()) or title
+    keyword = " ".join(body.keyword.lower().split())
+    text = manual_blog.strip_labels(_manual_html(body.body.strip())).strip()  # "Meta description: ..." lines went into the fields
+    text = manual_blog.promote_h1(text, heading)  # the heading line of the paste becomes the H1 (not shown twice)
+    if not re.search(r"<h1\b", text, re.I):
+        text = f"<h1>{_html.escape(heading, quote=False)}</h1>\n{text}"
+    base = svc.slugify(body.slug or "", 100) or svc.slugify(keyword, 100) or None
+    slug = base
+    for n in range(2, 50):  # never clashes with another article's address
+        if not slug or not db.scalar(select(Article.id).where(Article.business_id == b.id, Article.slug == slug)):
+            break
+        slug = f"{base[:95]}-{n}"
+    a = Article(business_id=b.id, topic=heading, keyword=keyword, title=title, slug=slug, status="completed", body="",
+                stats={"blog_title": heading, "source": "manual"}, generated_at=datetime.now(timezone.utc))
+    db.add(a)
+    db.commit()
+    out = edit(a.id, ArticleEdit(secondary_keywords=body.secondary_keywords, meta_description=(body.meta_description or "").strip() or None, body=text), b, db)  # the editor's own save: cleaned, keywords marked, schema, checks
+    a.stats = {**(a.stats or {}), "words": len(svc._text(a.body or "").split())}
+    db.commit()
+    return {**out, "stats": a.stats}
+
+
 @router.delete("/{article_id}/with-website")
 def delete_article_and_website_post(article_id: int, list_only: bool = False, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Delete the blog from the connected website AND from the list. The list entry is kept when the website refuses, so nothing is lost and it can be tried again.

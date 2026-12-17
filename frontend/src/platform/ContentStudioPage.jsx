@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DataTable, { downloadCsv, IntentPill, KdDot } from './DataTable';
 import { Link } from 'react-router-dom';
-import { Sparkles, Check, ChevronRight, Globe, ShieldCheck, AlertTriangle, RefreshCw, FileText, Plus, CalendarDays, TrendingUp, TrendingDown, Search, Clock, ArrowUpRight, CheckCircle2, Send, ExternalLink, Layers, Code, Eye, Download, Megaphone } from 'lucide-react';
+import { Sparkles, Check, ChevronRight, Globe, ShieldCheck, AlertTriangle, RefreshCw, FileText, Plus, CalendarDays, TrendingUp, TrendingDown, Search, Clock, ArrowUpRight, CheckCircle2, Send, ExternalLink, Layers, Code, Eye, Download, Megaphone, ClipboardPaste } from 'lucide-react';
 import { SeoShell, Card, Tabs, Badge, Button, Field, inputCls, areaCls, useToast, useAction, useUrlTab, useDoubleConfirm, ErrorNote } from './SeoUi';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from 'recharts';
 import { api, fmt, useApi, usePoll } from './seoApi';
@@ -17,6 +17,7 @@ import { PUB_STATUS, PublishingCalendar, ScheduleModal, cancelSchedule, retrySch
 import PostedBlogs from './PostedBlogs';
 import { LayoutCheckCard, ResumeCard, ArticleDownloads } from './BlogFlow';
 import PromoteBlogs from './PromoteBlogs';
+import ManualBlogModal from './ManualBlogModal';
 import { slugify, highlightHtml, splitKeywords, crumb, MARK_STYLE, paragraphCoverage, brandOf } from './keywordHighlight';
 import Select from '../components/Select';
 
@@ -805,7 +806,8 @@ function BlogStudioTab({ b, activeTopic, openId, setOpenId, onPickTopic, onSched
       {openId && !article
         ? <div className="py-10 text-center text-[13px] text-slate-500">Loading the article…</div>
         : <BlogWriterTab key={article ? `a${article.id}` : `t${activeTopic?.title || ''}${activeTopic?.cluster ? `#${activeTopic.cluster.id}` : ''}`} b={b} selectedTopic={activeTopic} selectedArticle={article} pendingArticle={pendingArticle} pendingLength={pendingLength} startedAt={pending?.created_at} onGenerate={generate} generating={Boolean(pendingId)}
-          onSaved={() => { full.reload(true); list.reload(true); }} onScheduled={onScheduled} toast={toast} />}
+          onSaved={() => { full.reload(true); list.reload(true); }} onScheduled={onScheduled} toast={toast}
+          onManual={(a) => { list.reload(true); setOpenId(a.id); }} />}
 
       {done && <LayoutCheckCard b={b} article={article} />}
       {/* promotion now has its own page (Blogs → Promote & Track Links); a shortcut to it for this article */}
@@ -1015,8 +1017,9 @@ function CsvLink({ rows, name }) {
   return <button type="button" onClick={go} className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-12 font-semibold text-slate-700 hover:bg-slate-50">Export</button>;
 }
 
-function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pendingLength, startedAt, onGenerate, generating, onSaved, onScheduled, toast }) {
+function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pendingLength, startedAt, onGenerate, generating, onSaved, onScheduled, onManual, toast }) {
   const [step, setStep] = useState(selectedArticle ? 1 : 0);
+  const [manualOpen, setManualOpen] = useState(false);  // "Paste my own blog"
   const urlTopic = React.useMemo(() => (selectedArticle || selectedTopic ? '' : (() => { const q = new URLSearchParams(window.location.search); return (q.get('topic') || q.get('keyword') || '').slice(0, 200); })()), []); // a keyword sent from My Keywords, Keyword Mapping or the usage grid (?keyword= or ?topic=): the writer opens with it ready
   const [kw, setKw] = useState(selectedArticle ? selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);  // the primary keyword
   const [topicText, setTopicText] = useState(selectedArticle ? selectedArticle.topic || selectedArticle.keyword : selectedTopic ? selectedTopic.title : urlTopic);
@@ -1579,6 +1582,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
         title={STEPS[step]}
         action={step === PUBLISH_STEP ? null : (
           <div className="flex items-center gap-2">
+            {step === 0 && onManual && !selectedArticle && <Button icon={ClipboardPaste} onClick={() => setManualOpen(true)}>Paste my own blog</Button>}
             {step === 0 && <Button onClick={() => setShowSaved(s => !s)}>{showSaved ? 'Hide My Keywords' : 'My Keywords'}</Button>}
             {step !== 0 && <Button variant="secondary" busy={genBusy} onClick={next}>
               Next Step
@@ -1587,6 +1591,8 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
           </div>
         )}
       >
+        {manualOpen && <ManualBlogModal b={b} open onClose={() => setManualOpen(false)}
+          onSaved={(a) => { setManualOpen(false); toast('Your blog is saved as a draft and opened in the editor'); onManual(a); }} />}
         {/* Step 0, part 2: SEO title (pick one of five or type your own), then the blog is written for it */}
         {/* Step 0, part 3: research stages and the content brief (the SEO workflow) */}
         {step === 0 && titleStage && briefStage && (
