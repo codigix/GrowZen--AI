@@ -115,7 +115,7 @@ def test_publishing_creates_the_promotion_plan_and_a_task_and_the_task_is_verifi
     assert st["published"] and st["url"] == BLOG
     li = next(x for x in st["items"] if x["platform"] == "linkedin")
     ov = client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{li['id']}/overview", json={}).json()
-    assert ov["overview"]["method"] == "rules" and BLOG in ov["overview"]["text"] and len(ov["overview"]["text"]) <= 1300
+    assert ov["overview"]["method"] == "rules" and BLOG in ov["overview"]["text"] and len(ov["overview"]["text"]) <= 3000
     xid = next(x["id"] for x in st["items"] if x["platform"] == "x")
     assert len(client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{xid}/overview", json={}).json()["overview"]["text"]) <= 250
 
@@ -152,6 +152,32 @@ def test_overview_with_ai_keeps_the_real_link_and_the_size(client, biz, monkeypa
     x = db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == "x"))
     ov = client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{x.id}/overview", json={}).json()["overview"]
     assert ov["method"] == "ai" and ov["text"].endswith(BLOG) and len(ov["text"]) <= 250 and ov["hashtags"] == ["#dental"]
+
+
+def test_overview_is_a_full_post_and_as_long_as_the_platform_allows(client, biz, monkeypatch):
+    """Every platform gets a full summary post (several paragraphs); where the platform caps the text (Flipboard ~500) it is as long as fits."""
+    bid, db = biz
+    a = _article(db, bid)
+    _publish(db, a)
+    blog_flow.after_published(db, b := db.get(Business, bid), a)
+    for key in ("flipboard", "blogger"):
+        if not db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == key)):
+            db.add(BlogPromotion(business_id=bid, article_id=a.id, platform=key, name=blog_promo.CATALOG[key]["name"], status="planned"))
+    db.commit()
+    asks = []
+    monkeypatch.setattr(ai, "is_configured", lambda: True)
+    monkeypatch.setattr(ai, "complete_json", lambda s, u, **k: (asks.append((u, k)), {"text": "Wedding season in Pune fills up fast. " * 80, "hashtags": ["#pune"]})[1])
+    row = lambda key: db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == key))  # noqa: E731
+    fl = blog_promo.overview(db, b, a, row("flipboard"))
+    bl = blog_promo.overview(db, b, a, row("blogger"))
+    assert "full summary post" not in asks[0][0] and "Never more than" in asks[0][0]
+    assert "full summary post of about 1800 characters" in asks[1][0] and asks[1][1]["max_tokens"] >= 1200
+    assert 350 < len(fl["text"]) <= 500 and len(bl["text"]) > 1500 and bl["text"].endswith(BLOG)
+    # without AI the backup text follows the same sizes
+    monkeypatch.setattr(ai, "is_configured", lambda: False)
+    fl2 = blog_promo.overview(db, b, a, row("flipboard"), force=True)["text"]
+    bl2 = blog_promo.overview(db, b, a, row("blogger"), force=True)["text"]
+    assert len(fl2) <= 500 and len(fl2) <= len(bl2)
 
 
 def test_saved_competitors_that_cannot_be_read_are_explained_and_one_can_be_switched_on(client, biz, monkeypatch):

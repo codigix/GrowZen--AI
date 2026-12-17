@@ -15,10 +15,16 @@ export const PUB_STATUS = {
 };
 const DOT = { draft: 'bg-slate-400', scheduled: 'bg-amber-500', publishing: 'bg-blue-500', published: 'bg-emerald-500', failed: 'bg-rose-500' };
 const CHIP = {
-  scheduled: 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100',
-  publishing: 'bg-blue-50 border-blue-200 text-blue-900 hover:bg-blue-100',
-  published: 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100',
-  failed: 'bg-rose-50 border-rose-200 text-rose-900 hover:bg-rose-100'
+  scheduled: 'bg-amber-50 border-amber-500 text-amber-900 hover:bg-amber-100',
+  publishing: 'bg-blue-50 border-blue-500 text-blue-900 hover:bg-blue-100',
+  published: 'bg-emerald-50 border-emerald-500 text-emerald-900 hover:bg-emerald-100',
+  failed: 'bg-rose-50 border-rose-500 text-rose-900 hover:bg-rose-100'
+};
+const TILE = {
+  scheduled: 'bg-amber-50/70 border-amber-200 text-amber-900',
+  publishing: 'bg-blue-50/70 border-blue-200 text-blue-900',
+  published: 'bg-emerald-50/70 border-emerald-200 text-emerald-900',
+  failed: 'bg-rose-50/70 border-rose-200 text-rose-900'
 };
 const DEST_LABEL = { react: 'React.js Website', html: 'HTML Website', wordpress: 'WordPress', github: 'GitHub', ghost: 'Ghost', shopify: 'Shopify', webhook: 'Signed webhook' };
 
@@ -265,68 +271,116 @@ export function PublishingCalendar({ b, onOpenArticle, toast }) {
   return (
     <div className="space-y-5">
       <Card
-        title={`${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })} Publishing Calendar`}
+        title={(
+          <span className="inline-flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-600/30"><CalendarDays size={17} /></span>
+            <span className="leading-tight">
+              <span className="block text-[17px] font-bold text-slate-900">{first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</span>
+              <span className="block text-[11.5px] font-medium text-slate-500">Publishing Calendar</span>
+            </span>
+          </span>
+        )}
         subtitle="Articles scheduled in GrowZen (published automatically at their time) and articles already published to your website."
         action={
-          <div className="flex items-center gap-1.5">
-            <span className="hidden sm:inline text-[11px] text-slate-500 font-mono mr-1">Times in {tzShort(data?.timezone || 'Asia/Kolkata')}</span>
-            <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={() => shift(-1)} aria-label="Previous month" />
-            <Button size="sm" onClick={() => setMonth(monthOf(new Date()))}>Today</Button>
-            <Button size="sm" variant="ghost" icon={ChevronRight} onClick={() => shift(1)} aria-label="Next month" />
-            <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => load()} aria-label="Refresh" />
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600"><Clock size={11} />Times in {tzShort(data?.timezone || 'Asia/Kolkata')}</span>
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5">
+              <Button size="sm" variant="ghost" icon={ChevronLeft} onClick={() => shift(-1)} aria-label="Previous month" />
+              <Button size="sm" variant="ghost" onClick={() => setMonth(monthOf(new Date()))}>Today</Button>
+              <Button size="sm" variant="ghost" icon={ChevronRight} onClick={() => shift(1)} aria-label="Next month" />
+            </div>
+            <Button size="sm" icon={RefreshCw} onClick={() => load()} aria-label="Refresh" />
           </div>
         }
       >
-        <div className="flex flex-wrap items-center gap-3 mb-3 text-[11px] text-slate-600">
+        {/* the month at a glance: one tile per status */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4" data-testid="calendar-counts">
           {['scheduled', 'publishing', 'published', 'failed'].map(s => (
-            <span key={s} className="inline-flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${DOT[s]}`} />{PUB_STATUS[s][0]}{counts[s] ? <b className="text-slate-800">{counts[s]}</b> : null}</span>
+            <div key={s} className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 ${TILE[s]}`}>
+              <span className={`w-2.5 h-2.5 rounded-full ${DOT[s]}`} />
+              <span className="text-[12px] font-semibold flex-1">{PUB_STATUS[s][0]}</span>
+              <span className="text-[20px] font-bold tabular-nums">{counts[s] || 0}</span>
+            </div>
           ))}
-          {!data && !error && <span className="inline-flex items-center gap-1 text-slate-400"><Loader2 size={11} className="animate-spin" /> Loading…</span>}
         </div>
-        {error && <p className="mb-2 text-rose-700 text-[12px]">{error}</p>}
-        <div className="grid grid-cols-7 gap-1 text-[11px] font-mono text-slate-500 mb-1 text-center font-bold">
-          {WEEK.map(d => <div key={d} className="py-1">{d}</div>)}
-        </div>
-        <div className="grid grid-cols-7 gap-1.5">
-          {Array.from({ length: cells }, (_, i) => {
-            const day = i - offset + 1;
-            const valid = day >= 1 && day <= days;
-            const isToday = valid && today.date === `${month}-${String(day).padStart(2, '0')}`;
-            return (
-              <div key={i} className={`min-h-[92px] rounded-xl border p-1.5 sm:p-2 ${valid ? `bg-slate-50 ${isToday ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'}` : 'border-transparent opacity-0'}`}>
-                {valid && (() => {
-                  const dateStr = `${month}-${String(day).padStart(2, '0')}`;
-                  const schedulable = dateStr >= today.date;  // today or a future day, this month or any month reached with the arrows
-                  return (
-                    <>
-                      {schedulable ? (
-                        <button type="button" onClick={() => setEditing({ article: null, mode: 'schedule', presetDate: dateStr })}
-                          title="Schedule a blog post for this day" aria-label={`Schedule a blog post for ${dateStr}`}
-                          className={`w-full text-left text-[11px] font-mono font-bold mb-1 rounded px-1 -mx-1 cursor-pointer hover:bg-indigo-100 hover:text-indigo-700 transition-colors ${isToday ? 'text-indigo-700' : 'text-slate-500'}`}>
-                          {day}
-                        </button>
-                      ) : (
-                        <div className={`text-[11px] font-mono font-bold mb-1 ${isToday ? 'text-indigo-700' : 'text-slate-500'}`}>{day}</div>
-                      )}
-                      <div className="space-y-1">
-                        {(byDay[day] || []).map(e => (
-                          <button key={e.id} type="button" onClick={() => setOpen(e)} title={`${e.title} · ${PUB_STATUS[e.publishing_status]?.[0]} · ${e.time}`}
-                            className={`w-full text-left px-1.5 py-0.5 rounded border text-[10px] truncate font-medium cursor-pointer transition-colors ${CHIP[e.publishing_status] || CHIP.scheduled}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full inline-block mr-1 ${DOT[e.publishing_status]}`} />
-                            <span className="font-mono">{e.time}</span> {e.title}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  );
-                })()}
+        {!data && !error && <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-slate-500"><Loader2 size={12} className="animate-spin" /> Loading…</div>}
+        {error && <p className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[12px]">{error}</p>}
+
+        <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+          {/* the month grid */}
+          <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+            <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 text-center">
+              {WEEK.map((d, i) => <div key={d} className={`py-2.5 ${i >= 5 ? 'text-indigo-500' : ''}`}>{d}</div>)}
+            </div>
+            <div className="grid grid-cols-7">
+              {Array.from({ length: cells }, (_, i) => {
+                const day = i - offset + 1;
+                const valid = day >= 1 && day <= days;
+                const dateStr = `${month}-${String(day).padStart(2, '0')}`;
+                const isToday = valid && today.date === dateStr;
+                const past = valid && dateStr < today.date;
+                const weekend = i % 7 >= 5;
+                const schedulable = valid && dateStr >= today.date;  // today or a future day, this month or any month reached with the arrows
+                return (
+                  <div key={i} className={`group relative min-h-[112px] p-2 border-slate-100 ${i % 7 ? 'border-l' : ''} ${i >= 7 ? 'border-t' : ''} ${!valid ? 'bg-slate-50/60' : isToday ? 'bg-indigo-50/60' : weekend ? 'bg-slate-50/40' : 'bg-white'} ${schedulable ? 'hover:bg-indigo-50/40' : ''} transition-colors`}>
+                    {valid && (
+                      <>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className={`grid h-7 min-w-7 px-1 place-items-center rounded-full text-[12px] font-bold tabular-nums ${isToday ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30' : past ? 'text-slate-400' : 'text-slate-700'}`}>{day}</span>
+                          {schedulable && (
+                            <button type="button" onClick={() => setEditing({ article: null, mode: 'schedule', presetDate: dateStr })}
+                              title="Schedule a blog post for this day" aria-label={`Schedule a blog post for ${dateStr}`}
+                              className="h-6 w-6 grid place-items-center rounded-lg text-[15px] leading-none font-bold text-indigo-600 bg-white ring-1 ring-indigo-200 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-indigo-600 hover:text-white cursor-pointer transition-all">+</button>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          {(byDay[day] || []).map(e => (
+                            <button key={e.id} type="button" onClick={() => setOpen(e)} title={`${e.title} · ${PUB_STATUS[e.publishing_status]?.[0]} · ${e.time}`}
+                              className={`w-full text-left pl-2 pr-1.5 py-1 rounded-md border-l-[3px] text-[10.5px] leading-tight cursor-pointer transition-colors ${CHIP[e.publishing_status] || CHIP.scheduled}`}>
+                              <span className="block font-bold tabular-nums">{e.time}</span>
+                              <span className="block truncate font-medium">{e.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* this month as a list, in date order */}
+          <aside className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3" aria-label="This month" data-testid="calendar-agenda">
+            <div className="flex items-center justify-between">
+              <div className="text-[13px] font-bold text-slate-900">This month</div>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">{data?.entries?.length || 0}</span>
+            </div>
+            {data && !data.entries.length ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center text-[12px] text-slate-500">
+                <CalendarDays size={20} className="mx-auto mb-1.5 text-slate-400" />
+                Nothing scheduled this month. Hover a day and click <b className="text-indigo-600">+</b> to schedule a draft for it.
               </div>
-            );
-          })}
+            ) : (
+              <ul className="space-y-1.5 max-h-[560px] overflow-auto">
+                {[...(data?.entries || [])].sort((a, z) => `${a.date} ${a.time}`.localeCompare(`${z.date} ${z.time}`)).map(e => (
+                  <li key={e.id}>
+                    <button type="button" onClick={() => setOpen(e)} className="w-full flex items-start gap-2.5 rounded-xl p-2 text-left hover:bg-slate-50 cursor-pointer">
+                      <span className="shrink-0 w-11 rounded-lg bg-slate-100 py-1 text-center leading-tight">
+                        <span className="block text-[9.5px] font-bold uppercase text-slate-500">{new Date(`${e.date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short' })}</span>
+                        <span className="block text-[15px] font-bold text-slate-900 tabular-nums">{Number(e.date.slice(8, 10))}</span>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12px] font-semibold text-slate-800">{e.title}</span>
+                        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500"><span className={`w-1.5 h-1.5 rounded-full ${DOT[e.publishing_status]}`} />{PUB_STATUS[e.publishing_status]?.[0]} · <span className="tabular-nums">{e.time}</span></span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
         </div>
-        {data && !data.entries.length && (
-          <p className="mt-3 text-center text-[12px] text-slate-500">Nothing scheduled this month. Click any day above to schedule a draft for it.</p>
-        )}
       </Card>
 
       {open && (

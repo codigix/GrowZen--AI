@@ -25,19 +25,25 @@ STATUSES = ("planned", "posted", "verified", "problem", "skipped")
 # key: (name, kind, page to open, max characters of the post, who it suits (regex on the business description, "" = everyone), what it gives, what to expect from the link)
 CATALOG: dict[str, dict[str, Any]] = {
     "gbp": {"name": "Google Business Profile post", "kind": "own", "open": "/google-posts", "internal": True, "max": 1500, "fits": "", "gives": "Shows on your Google listing and in Maps, where local customers look.", "link": "Not a backlink you can check here: a link on your own Google profile."},
-    "linkedin": {"name": "LinkedIn", "kind": "social", "open": "https://www.linkedin.com/feed/", "max": 1300, "fits": "", "gives": "Reaches professionals and local businesses you may know.", "link": "Usually nofollow: it brings visitors and visibility, little ranking value."},
-    "facebook": {"name": "Facebook page", "kind": "social", "open": "https://www.facebook.com/", "max": 800, "fits": "", "gives": "Reaches existing followers and local groups.", "link": "Nofollow: visitors and visibility."},
+    "linkedin": {"name": "LinkedIn", "kind": "social", "open": "https://www.linkedin.com/feed/", "max": 3000, "fits": "", "gives": "Reaches professionals and local businesses you may know.", "link": "Usually nofollow: it brings visitors and visibility, little ranking value."},
+    "facebook": {"name": "Facebook page", "kind": "social", "open": "https://www.facebook.com/", "max": 3000, "fits": "", "gives": "Reaches existing followers and local groups.", "link": "Nofollow: visitors and visibility."},
     "x": {"name": "X (Twitter)", "kind": "social", "open": "https://x.com/compose/post", "max": 250, "fits": "", "gives": "Quick visibility and a place for industry conversations.", "link": "Nofollow."},
     "medium": {"name": "Medium", "kind": "blog", "open": "https://medium.com/new-story", "max": 2500, "fits": "", "gives": "A new audience that reads long articles: publish a short version and link to the full blog.", "link": "Usually nofollow; keep the version different from your blog so it is not a duplicate."},
-    "quora": {"name": "Quora", "kind": "forum", "open": "https://www.quora.com/", "max": 1200, "fits": "", "gives": "Reaches people asking the very questions your blog answers.", "link": "Nofollow. Answer the question properly first; add the link only where it helps."},
-    "reddit": {"name": "Reddit (a relevant community)", "kind": "forum", "open": "https://www.reddit.com/submit", "max": 1200, "fits": "", "gives": "Discussion with people who care about the topic.", "link": "Nofollow. Read the community's rules first: many ban self-promotion."},
-    "tumblr": {"name": "Tumblr", "kind": "blog", "open": "https://www.tumblr.com/new/link", "max": 1000, "fits": "", "gives": "A short post with the link and an image.", "link": "Varies: the check shows the real follow type."},
-    "blogger": {"name": "Blogger", "kind": "blog", "open": "https://www.blogger.com/", "max": 2000, "fits": "", "gives": "A short summary post on a blog you own.", "link": "Varies: the check shows the real follow type."},
+    "quora": {"name": "Quora", "kind": "forum", "open": "https://www.quora.com/", "max": 3000, "fits": "", "gives": "Reaches people asking the very questions your blog answers.", "link": "Nofollow. Answer the question properly first; add the link only where it helps."},
+    "reddit": {"name": "Reddit (a relevant community)", "kind": "forum", "open": "https://www.reddit.com/submit", "max": 3000, "fits": "", "gives": "Discussion with people who care about the topic.", "link": "Nofollow. Read the community's rules first: many ban self-promotion."},
+    "tumblr": {"name": "Tumblr", "kind": "blog", "open": "https://www.tumblr.com/new/link", "max": 3000, "fits": "", "gives": "A post with the link and an image.", "link": "Varies: the check shows the real follow type."},
+    "blogger": {"name": "Blogger", "kind": "blog", "open": "https://www.blogger.com/", "max": 3000, "fits": "", "gives": "A detailed summary post on a blog you own.", "link": "Varies: the check shows the real follow type."},
     "flipboard": {"name": "Flipboard", "kind": "blog", "open": "https://flipboard.com/", "max": 500, "fits": "", "gives": "Your article appears in a magazine people follow.", "link": "Varies: the check shows the real follow type."},
     "pinterest": {"name": "Pinterest", "kind": "social", "open": "https://www.pinterest.com/pin-builder/", "max": 500, "fits": r"decor|interior|fashion|jewel|saree|lehenga|food|restaurant|cafe|bak|wedding|beauty|salon|travel|kitchen|furniture|garden|craft|gift|rental", "gives": "Visual search: the blog's image can keep sending visitors for months.", "link": "Nofollow, but pins last."},
     "devto": {"name": "DEV Community", "kind": "blog", "open": "https://dev.to/new", "max": 3000, "fits": r"software|web ?(design|development)|app|saas|it solution|digital|marketing agency|developer|seo|technology|cloud", "gives": "Developers and tech buyers read it.", "link": "Can pass a normal link; the canonical setting avoids duplicate content."},
     "hashnode": {"name": "Hashnode", "kind": "blog", "open": "https://hashnode.com/", "max": 3000, "fits": r"software|web ?(design|development)|app|saas|it solution|digital|developer|seo|technology|cloud", "gives": "A tech audience and a canonical link back to you.", "link": "Varies: the check shows the real follow type."},
 }
+
+# How long the overview should be (characters of text, the link not counted): a full summary post everywhere.
+# "max" above is each platform's own limit (X 280, Pinterest and Flipboard ~500), so there the overview is as long as fits.
+TARGET: dict[str, int] = {}  # per-platform exceptions; none at the moment
+DEFAULT_TARGET = 1800
+LONG = 1000  # from this target on, the overview is several paragraphs
 
 
 def _ctx(b: Business) -> str:
@@ -105,9 +111,12 @@ def _first_sentences(text: str, n: int, limit: int) -> str:
     return out[:limit].rsplit(" ", 1)[0] + "…" if len(out) > limit else out
 
 
-def _rule_overview(b: Business, a: Article, url: str, limit: int) -> dict[str, Any]:
+def _rule_overview(b: Business, a: Article, url: str, limit: int, target: int | None = None) -> dict[str, Any]:
     title = a.title or a.topic or a.keyword
     intro = a.meta_description or _first_sentences(_plain(a), 2, 300)
+    if target and target >= LONG:  # a blog you own: the meta description and then the article's opening, up to the target
+        intro = (f"{a.meta_description}\n\n" if a.meta_description else "") + _first_sentences(_plain(a), 12, target)
+    limit = min(limit, len(url) + 40 + target) if target else limit
     tags = ["#" + re.sub(r"[^a-z0-9]", "", w.lower()) for w in [a.keyword.replace(" ", ""), (b.city or "")] if w][:3]
     tail = f"\n\nRead the full article: {url}"
     body = f"{title}\n\n{intro}"
@@ -130,13 +139,17 @@ def overview(db: Session, b: Business, a: Article, promo: BlogPromotion, force: 
     if not url:
         raise ValueError("Publish the blog first: the overview needs its live link.")
     limit = int(CATALOG.get(promo.platform, {}).get("max", 1000))
-    result = _rule_overview(b, a, url, limit)
+    budget = max(60, limit - len(url) - 40)
+    target = min(TARGET.get(promo.platform, DEFAULT_TARGET), budget)
+    result = _rule_overview(b, a, url, limit, target)
     if ai.is_configured():
         kind = CATALOG.get(promo.platform, {}).get("kind", "blog")
-        facts = f"Business: {b.name} ({b.primary_category or 'business'}{', ' + b.city if b.city else ''}).\nArticle title: {a.title}\nMeta description: {a.meta_description or ''}\nMain keyword: {a.keyword}\nArticle text (start): {_plain(a)[:2500]}"
-        budget = max(60, limit - len(url) - 40)
+        long = target >= LONG
+        facts = f"Business: {b.name} ({b.primary_category or 'business'}{', ' + b.city if b.city else ''}).\nArticle title: {a.title}\nMeta description: {a.meta_description or ''}\nMain keyword: {a.keyword}\nArticle text (start): {_plain(a)[:6000 if long else 2500]}"
+        shape = (f"Write a full summary post of about {target} characters: 3 to 5 short paragraphs (separated by a blank line) covering the article's main points, "
+                 "so a reader gets real value before clicking.") if long else f"Aim for about {target} characters; keep it to what reads naturally on this platform."
         try:
-            out = ai.complete_json(SYSTEM, f"{facts}\n\nPlatform: {promo.name} ({kind}). Maximum {budget} characters for the text.", max_tokens=700)
+            out = ai.complete_json(SYSTEM, f"{facts}\n\nPlatform: {promo.name} ({kind}). {shape} Never more than {budget} characters for the text.", max_tokens=max(700, target // 2 + 300))
             text = str(out.get("text", "")).strip()
             if text:
                 text = text[:budget].rsplit(" ", 1)[0] if len(text) > budget else text
