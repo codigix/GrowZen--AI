@@ -71,8 +71,11 @@ def rank_tracking_table(db: Session = Depends(get_db), user: User = Depends(curr
 def project_services_table(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """The Projects page: every project the user may open, the services (SEO, GEO, AEO, GMB) it is onboarded for, and what is stored for each."""
     out = []
-    for b in db.scalars(only_mine(select(Business), user).order_by(Business.name)):
-        r = project_services.row_for(db, b)
+    from sqlalchemy.orm import joinedload
+    items = list(db.scalars(only_mine(select(Business), user).options(joinedload(Business.connection)).order_by(Business.name)))
+    st = project_services.stats_many(db, items)
+    for b in items:
+        r = project_services.row_for(db, b, st[b.id])
         r["can_manage"] = user.sees_all or b.owner_id == user.id
         out.append(r)
     return out
@@ -276,9 +279,23 @@ def update(body: BusinessPatch, background: BackgroundTasks, b: Business = Depen
                 b.gbp_status = {k: v for k, v in b.gbp_status.items() if k != "booking_not_on_google"}
         except gbp.GbpError as exc:  # the rest of the profile is on Google, and the link is still the owner's: it is SAVED here, and the page says plainly that Google does not have it, and why
             specific = str(exc).startswith(("Google offers no", "'"))  # we found the reason ourselves, before asking Google
+            try:
+                offers = gbp.GbpClient(b.connection).place_action_types(b.gbp_location)
+            except Exception:
+                offers = {"?": ""}
+            no_button = not specific and not offers  # Google lists no button type for this listing: its category does not get a Book / Order button
             links_error = (str(exc) if specific else
+                           f"Google offers no Book / Order button for this profile's current categories ({b.primary_category or 'its primary category'}), so the link is saved here only. A different primary category that supports appointments or orders would allow it." if no_button else
                            f"Google did not accept it ({exc}). Google allows a button only for some categories, and the link must open a real booking or order page of your own site (not just the home page).")
-            b.gbp_status = {**(b.gbp_status or {}), "booking_not_on_google": links_error}
+            try:  # the category has no Book button, but Google takes the same link as the profile's "Appointment links" attribute
+                appt = next((x["url"] for x in changes["action_links"] if x["type"] == "APPOINTMENT"), None)
+                gbp.GbpClient(b.connection).set_url_attribute(b.gbp_location, "url_appointment", appt)
+                pushed = sorted({*pushed, "attributes"})
+                links_error = ""
+                if (b.gbp_status or {}).get("booking_not_on_google"):
+                    b.gbp_status = {k: v for k, v in b.gbp_status.items() if k != "booking_not_on_google"}
+            except gbp.GbpError:
+                b.gbp_status = {**(b.gbp_status or {}), "booking_not_on_google": links_error}
     for k, v in changes.items():
         setattr(b, k, v)
     if pushed:

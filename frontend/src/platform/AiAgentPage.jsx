@@ -1,10 +1,12 @@
 import OutcomesPanel from './OutcomesPanel';
+import GmbAutomationBoard from './GmbAutomationBoard';
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, Lock, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
 import { SeoShell, useSeoBusiness, Card, Tabs, Badge, Button, ErrorNote, areaCls, useToast, useAction, useBusinesses, LoadMore } from './SeoUi';
 import { api, useApi, usePaged, fmtDateTime } from './seoApi';
 
+const GMB_AGENTS = 'gbp,review';
 const AUTOPILOT_RULES = [
   {
     key: 'review_reply_high',
@@ -38,30 +40,6 @@ const AUTOPILOT_RULES = [
     riskTone: 'red',
     locked: true
   },
-  {
-    key: 'website_fix',
-    label: 'Website Code & Schema Fixes',
-    description: 'Meta tags, structured data and image alt text fixes for the website.',
-    risk: 'Medium Risk',
-    riskTone: 'amber',
-    locked: false
-  },
-  {
-    key: 'blog_draft',
-    label: 'Blog Article Drafts',
-    description: 'Drafts long-form articles. A person reviews each one before it goes to the website.',
-    risk: 'Low Risk',
-    riskTone: 'green',
-    locked: false
-  },
-  {
-    key: 'outreach_email',
-    label: 'Citation Outreach Emails',
-    description: 'Prepares email drafts to local directories; human operator clicks send.',
-    risk: 'Medium Risk',
-    riskTone: 'amber',
-    locked: false
-  }
 ];
 
 // Rejection Quick Reason Templates
@@ -310,7 +288,7 @@ function TaskCard({ t, businessName, onDone }) {
  * Main Autonomous AI Agent Page
  */
 export default function AiAgentPage() {
-  const [tab, setTab] = useState('queue');
+  const [tab, setTab] = useState('auto');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAgentFilter, setSelectedAgentFilter] = useState('all');
   const [selectedImpactFilter, setSelectedImpactFilter] = useState('all');
@@ -318,7 +296,7 @@ export default function AiAgentPage() {
 
   const { list } = useBusinesses();
   const [business] = useSeoBusiness(); // the project chosen in the switcher: this page shows that project's tasks only
-  const bq = business ? `business_id=${business.id}` : null;
+  const bq = business ? `business_id=${business.id}&agents=${GMB_AGENTS}` : null; // Google Business Profile work only
   const tasks = usePaged(bq ? `/tasks?status=pending&${bq}` : null, 40); // slabs of 40; the totals come from /tasks/counts
   const done = usePaged(bq ? `/tasks?status=applied&${bq}` : null, 40);
   const counts = useApi(bq ? `/tasks/counts?${bq}` : null);
@@ -413,8 +391,8 @@ export default function AiAgentPage() {
 
   return (
     <SeoShell
-      title="AI Assistant: approvals and automation"
-      subtitle="What the assistant proposes, what you approved, which actions may run on their own, and everything that was done"
+      title="GMB automation: approvals and auto-actions"
+      subtitle="Google Business Profile only: posts, review replies and profile fixes the assistant proposes, what you approved, and which actions may run on their own"
       actions={
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" icon={RefreshCw} busy={refreshing} onClick={refresh} className="text-xs">Refresh</Button>
@@ -493,6 +471,7 @@ export default function AiAgentPage() {
           value={tab}
           onChange={setTab}
           tabs={[
+            { id: 'auto', label: 'Automations' },
             { id: 'queue', label: 'Approval Queue', count: counts.data ? (counts.data.pending ?? 0) : undefined },
             { id: 'playbook', label: 'Automation rules' },
             { id: 'results', label: 'What worked' },
@@ -500,6 +479,8 @@ export default function AiAgentPage() {
           ]}
         />
       </div>
+
+      {tab === 'auto' && <GmbAutomationBoard business={business} />}
 
       {/* TAB 1: APPROVAL QUEUE */}
       {tab === 'queue' && (
@@ -527,12 +508,9 @@ export default function AiAgentPage() {
               {/* Agent Filter Chips */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {[
-                  { id: 'all', label: 'All Agents' },
-                  { id: 'gbp', label: 'GBP' },
-                  { id: 'review', label: 'Review' },
-                  { id: 'audit', label: 'Audit / Code' },
-                  { id: 'planner', label: 'Planner' },
-                  { id: 'outreach', label: 'Outreach' }
+                  { id: 'all', label: 'All GMB tasks' },
+                  { id: 'gbp', label: 'Profile & posts' },
+                  { id: 'review', label: 'Reviews' }
                 ].map(chip => (
                   <button
                     key={chip.id}
@@ -583,7 +561,7 @@ export default function AiAgentPage() {
               <p className="text-12 text-slate-500 max-w-md mx-auto mt-1 leading-relaxed">
                 {searchQuery || selectedAgentFilter !== 'all'
                   ? 'No tasks match your current filter settings. Try clearing the search or switching agent filters.'
-                  : 'All proposed actions have been reviewed and applied. New tasks will be drafted automatically after scheduled SERP audits, review syncs, and weekly post cycles.'}
+                  : 'All proposed actions have been reviewed and applied. New posts, review replies and profile fixes appear here after each review sync and weekly post cycle.'}
               </p>
               <div className="mt-4 flex justify-center gap-2">
                 {searchQuery && (
@@ -592,7 +570,7 @@ export default function AiAgentPage() {
                   </Button>
                 )}
                 <Button size="sm" variant="secondary" icon={RefreshCw} busy={refreshing} onClick={refresh}>Refresh</Button>
-                <Link to="/website-audit"><Button size="sm" variant="ai" icon={Sparkles}>Run a site audit</Button></Link>
+                <Link to="/google-posts"><Button size="sm" variant="ai" icon={Sparkles}>Open Google Posts</Button></Link>
               </div>
             </div>
           ) : (

@@ -1,0 +1,8 @@
+1. WordPress Not connected Target: codigix.co/
+2. React.js Website Not connected Not set up yet
+3. Next.js Website Not connected Not set up yet
+4. HTML Website Not connected Not set up yet
+5. https://yourwebsite.com
+6. Detect again
+7. Your blog
+8. WordPress · recommended

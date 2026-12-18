@@ -1,0 +1,10 @@
+active: Open
+36
+1. /about-us
+2. /career
+3. /web-development
+4. /contact-us
+5. LCP request discovery
+6. 2 broken pages or links
+7. /tag/codigixinfotech/ has no meta description (and 9 more)
+8. Give each page one H1 (17 pages)

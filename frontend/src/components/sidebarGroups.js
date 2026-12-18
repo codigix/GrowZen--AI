@@ -70,8 +70,7 @@ export const SIDEBAR_GROUPS = [
     title: 'AI & Automation',
     items: [
       { to: '/geo-optimization', label: 'AI Search Visibility', icon: Radar },
-      { to: '/automation', label: 'AI Tasks & Approvals', icon: Bot },
-      { to: '/automation-pipeline', label: 'Automation Pipeline', icon: Workflow }
+      { to: '/seo-automation', label: 'SEO Automation', icon: Workflow }
     ]
   },
   {
@@ -129,16 +128,15 @@ const RAW_SECTIONS = [
   },
   {
     id: 'GMB', label: 'GMB', title: 'GMB', icon: MapPin, groups: [
-      { items: [link('/gmb-profile/overview', 'GMB Dashboard')] },
+      { items: [link('/gmb-profile/onboarding', 'GMB Onboarding'), link('/gmb-quick-audit', 'GMB Quick Audit'), link('/gmb-profile/overview', 'GMB Dashboard')] },
       { items: [link('/plan/gmb', 'Growth Plan')] },
-      { items: [link('/areas/gmb', 'GMB overview')] },
       {
         items: [{ to: '/gmb-profile/project', label: 'Project Overview', also: ['/gmb-profile/gmb-audit', '/gmb-profile/profile'] }, link('/gmb-profile/performance', 'Performance'),
         page('/reviews', { label: 'Reviews & Reputation' }), page('/google-posts', { label: 'Posts' }), page('/media-management', { label: 'Photos' })]
       },
       { title: 'Listings & Rankings', items: [page('/off-page-seo/citations', { label: 'Listing Management' }), link('/rank-tracking/geo', 'Map Rank Tracker'), link('/gmb-profile/competitors', 'Maps Competitors')] },
       { title: 'Optimization', items: [link('/gmb-profile/local-seo', 'Local SEO'), link('/gmb-profile/ai', 'AI Recommendations')] },
-      { title: 'Manage', items: [page('/automation', { label: 'AI Tasks & Approvals' }), link('/gmb-profile/tasks', 'Tasks & Activities'), link('/gmb-profile/sync', 'Sync History'), link('/gmb-profile/reports', 'Reports')] },
+      { title: 'Manage', items: [page('/gmb-automation', { label: 'GMB Automation' }), link('/gmb-profile/tasks', 'Tasks & Activities'), link('/gmb-profile/sync', 'Sync History'), link('/gmb-profile/reports', 'Reports')] },
       { title: 'Settings', items: [link('/gmb-profile/settings', 'Settings & Integrations')] }
     ]
   },

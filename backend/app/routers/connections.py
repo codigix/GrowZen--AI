@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..backlinks import autostart as backlink_autostart
-from ..services import audits, schedules
+from ..services import audits, project_services, schedules
 from ..auth import User, current_user, require_admin
 from ..config import get_settings
 from ..conn_access import my_connection, only_my_connections
@@ -129,6 +129,8 @@ def import_locations(connection_id: int, body: ImportLocationsIn, db: Session = 
             continue  # already another account's project: never taken over or shown
         existed = bool(taken) or gbp.matching_project(db, gbp.location_to_fields(loc), user.id) is not None
         b = gbp.import_location(db, c, loc, user.name, owner_id=user.id)
+        if "gmb" not in project_services.enabled(b):
+            project_services.add(db, b, "gmb")  # onboarding a Business Profile makes it a GMB project
         db.commit()
         try:
             gbp.sync_business(db, b)

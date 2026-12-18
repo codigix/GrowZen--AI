@@ -1,0 +1,9 @@
+active: Gemini
+1. All platforms
+2. Claude
+3. NVIDIA
+4. Groq
+5. Gemini
+6. Search this table
+7. Export
+8. Brand

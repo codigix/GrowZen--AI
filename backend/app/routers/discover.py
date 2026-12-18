@@ -45,7 +45,8 @@ def assist(body: OnboardAssistIn, _: User = Depends(current_user)):
 def country_list(_: User = Depends(current_user)):
     """Countries with their dial code, phone lengths, postcode format and listing sites (for the forms)."""
     return [c | {"digits": list(countries.info(c["code"])["digits"]), "postcode": countries.info(c["code"]).get("postcode"),
-                 "postcode_name": countries.postcode_name(c["code"]), "sites": [n for n, _ in countries.info(c["code"])["sites"]]}
+                 "postcode_name": countries.postcode_name(c["code"]), "sites": [n for n, _ in countries.info(c["code"])["sites"]],
+                 "nearby": countries.nearby(c["code"])}
             for c in countries.all_countries()]
 
 
@@ -68,10 +69,10 @@ def resolve(body: SuggestionIn, _: User = Depends(current_user)):
 
 
 @router.get("/geocode")
-def geocode(q: str = "", _: User = Depends(current_user)):
-    """A typed address -> map pins (OpenStreetMap)."""
+def geocode(q: str = "", country: str = "IN", _: User = Depends(current_user)):
+    """A typed address -> map pins (OpenStreetMap): in the business's country first, then next door, then anywhere."""
     try:
-        return {"results": suggest.geocode(q[:300])}
+        return {"results": suggest.geocode(q[:300], country[:2])}
     except discovery.DiscoveryError as exc:
         raise HTTPException(400, str(exc)) from exc
     except httpx.HTTPError as exc:
@@ -121,7 +122,7 @@ def _onboard(db: Session, business_id: int) -> None:
     found = audits.run_all(db, b)
     tasks = agent.plan_from_audits(db, b, [i for a in found if a.status == "done" for i in a.issues], audited=[a.kind for a in found if a.status == "done"])
     schedules.create_for_plan(db, b)
-    b.status = "needs_approval" if any(t.requires_approval and t.status == "pending" for t in tasks) else "active"
+    b.status = "active"  # a project is never held back for approval: only individual changes to Google or the website wait for a person (the approval queue)
     db.commit()
 
 

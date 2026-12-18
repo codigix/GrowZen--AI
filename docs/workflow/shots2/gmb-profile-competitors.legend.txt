@@ -1,0 +1,8 @@
+1. New profile
+2. Sync now
+3. Data source:
+4. External API
+5. Manual input
+6. Marketing agency
+7. Search again
+8. Add one

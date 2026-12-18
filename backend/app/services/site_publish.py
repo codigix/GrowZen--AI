@@ -105,6 +105,15 @@ def verify_wordpress(base_url: str, username: str, password: str) -> tuple[list[
         return steps, None
 
 
+WEB_PAGE_MSG = ("This address answered with a web page, not with a receiver. It is probably the website's home page, which accepts any request "
+                "without saving anything. Use the address of the receiver itself (for example https://yoursite.com/api/bevisibe.php).")
+
+
+def _is_web_page(r: httpx.Response) -> bool:
+    """An HTML answer: a normal page, which means nothing there reads or saves what was sent."""
+    return "text/html" in (r.headers.get("content-type") or "").lower()
+
+
 def verify_webhook(url: str, secret: str) -> tuple[list[dict], dict | None]:
     steps: list[dict] = []
     url = normalize_url(url)
@@ -115,6 +124,9 @@ def verify_webhook(url: str, secret: str) -> tuple[list[dict], dict | None]:
         steps.append({"step": "Reach the webhook endpoint", "ok": False, "detail": f"Could not connect: {str(exc)[:140]}"})
         return steps, None
     steps.append({"step": "Reach the webhook endpoint", "ok": True, "detail": f"Answered {r.status_code}"})
+    if r.status_code < 400 and _is_web_page(r):
+        steps.append({"step": "Signature accepted", "ok": False, "detail": WEB_PAGE_MSG})
+        return steps, None
     if r.status_code in (401, 403):
         steps.append({"step": "Signature accepted", "ok": False, "detail": "The site rejected the signature. Check that both sides use the same secret."})
         return steps, None
@@ -387,6 +399,31 @@ def find_wordpress_post_id(row: SiteIntegration, url: str) -> str | None:
     return None
 
 
+def delete_webhook(row: SiteIntegration, a: Article) -> dict:
+    """Ask the website's receiver (signed webhook, e.g. the Next.js site's api/bevisibe.php) to remove the post: event "article.delete".
+    Success is any 2xx answer that is not a web page; a post the site no longer has counts as already gone. Returns {steps, already_gone}."""
+    if row.method != "webhook":
+        raise PublishError("The connected website is not a signed webhook, so this post cannot be deleted this way.")
+    secret = crypto.unseal(row.secret_enc) if row.secret_enc else ""
+    payload = {"event": "article.delete", "article": {"id": a.id, "slug": _slug_of(a), "url": a.wp_url or ""}}
+    try:
+        r = _post_signed(row.base_url, secret, payload)
+    except (httpx.HTTPError, SSRFValidationError) as exc:
+        raise PublishError(f"Could not reach the website: {str(exc)[:160]}") from exc
+    if r.status_code in (401, 403):
+        raise PublishError("The website rejected the signature. Check that both sides use the same secret (Publishing Setup).")
+    if r.status_code >= 400:
+        raise PublishError(f"The website could not delete the post ({r.status_code}): {r.text[:160]}")
+    if _is_web_page(r):
+        raise PublishError(WEB_PAGE_MSG)
+    try:
+        d = r.json()
+    except ValueError:
+        d = {}
+    gone = d.get("deleted") is False
+    return {"steps": [{"step": "Delete the post on the website", "ok": True, "detail": "The post was already gone from the website" if gone else "Removed from the website"}], "already_gone": gone}
+
+
 def delete_wordpress(row: SiteIntegration, post_id: str) -> dict:
     """Permanently delete ONE WordPress post by its id: DELETE /wp-json/wp/v2/posts/{id}?force=true (skips the Trash).
     Success only when WordPress answers {"deleted": true, "previous": {"id": <the same id>}}. A post that no longer
@@ -458,12 +495,20 @@ def _publish_webhook(row: SiteIntegration, a: Article, mode: str, when: datetime
     if r.status_code >= 400:
         steps.append({"step": "Send to the website", "ok": False, "detail": f"{r.status_code}: {r.text[:140]}"})
         raise PublishError(f"The website refused the post ({r.status_code}): {r.text[:200]}")
+    if _is_web_page(r):  # a normal page answered: nothing was saved, so do not report the post as sent
+        steps.append({"step": "Send to the website", "ok": False, "detail": WEB_PAGE_MSG})
+        raise PublishError(WEB_PAGE_MSG)
     steps.append({"step": "Send to the website", "ok": True, "detail": f"Accepted ({r.status_code})"})
     try:
         d = r.json()
     except ValueError:
         d = {}
-    return {"id": str(d.get("id", "")), "url": d.get("url", ""), "status": d.get("status") or {"draft": "draft", "publish": "publish", "schedule": "future"}[mode]}
+    url = d.get("url") or ""
+    if not url and mode != "draft":  # the endpoint did not say where the post is: assume <site>/blog/<slug>/ on the endpoint's own site
+        parts = urlsplit(row.base_url or "")
+        if parts.scheme and parts.netloc:
+            url = f"{parts.scheme}://{parts.netloc}/blog/{_slug_of(a)}/"
+    return {"id": str(d.get("id", "")), "url": url, "status": d.get("status") or {"draft": "draft", "publish": "publish", "schedule": "future"}[mode]}
 
 
 # ---- the other methods (services/site_adapters.py), with their errors mapped to PublishError

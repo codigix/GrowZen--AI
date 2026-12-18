@@ -1,3 +1,4 @@
+import AuditReportView from './AuditReportView';
 import { useCrumb } from './crumbs';
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, useLocation } from 'react-router-dom';
@@ -119,7 +120,14 @@ export function SiteAudit({ b, openFold }) {
         )}
         </div>
       )}
-      {sa.report && view === 'report' && (<ReportStep sa={sa} business={b} onNext={() => {}} />)}
+      {sa.report && view === 'report' && (sa.report.fromBusiness ? <ReportStep sa={sa} business={b} onNext={() => {}} /> : (
+        <div className="space-y-5">
+          <AuditReportView key={sa.report.id} auditId={sa.report.id} onRecheck={() => sa.launch(sa.report.target)} />
+          <details className="group rounded-xl bg-white ring-1 ring-slate-200">
+            <summary className="cursor-pointer select-none px-5 py-3.5 text-14 font-semibold text-slate-800 hover:text-indigo-700">Issue explorer: every issue, page and speed detail <span className="ml-1 text-12 font-normal text-slate-500">(open to explore, filter and export)</span></summary>
+            <div className="border-t border-slate-100 p-4"><ReportStep sa={sa} business={b} onNext={() => {}} /></div>
+          </details>
+        </div>))}
       {/* the Page X-Ray works whichever tab is on show (it runs from the Check button), so it stays in the page and is only hidden */}
       <div hidden={view !== 'xray'}>
         <XRay key={b.id} b={b} embedded trigger={trigger} onBusy={setXrayBusy} onSaved={() => setXrayTick(t => t + 1)} />

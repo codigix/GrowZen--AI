@@ -1,4 +1,4 @@
-"""GMB audit: nine parameters of a Google Business Profile, each scored by fixed rules from real data and given exact fixes.
+"""GMB audit: thirteen parameters of a Google Business Profile, each scored by fixed rules from real data and given exact fixes.
 
 Parameters: categories, name, NAP, description, products and services, reviews and ratings, photos, local keywords and
 search visibility, and the Maps geo-grid ranking.
@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session
 
 from . import discovery, gbp_public
 
-WEIGHTS = {"categories": 12, "name": 8, "nap": 12, "description": 10, "services": 10, "reviews": 18, "photos": 8, "visibility": 10, "geogrid": 12}
+WEIGHTS = {"categories": 12, "name": 8, "nap": 12, "description": 10, "services": 10, "reviews": 18, "photos": 8, "visibility": 10, "geogrid": 12, "hours": 8, "listing": 10, "profile": 8, "posts": 8}
 LABELS = {"categories": "Primary & secondary categories", "name": "Business name", "nap": "NAP accuracy & consistency", "description": "Business description",
           "services": "Products & services", "reviews": "Customer reviews & star ratings", "photos": "Photos & videos", "visibility": "Local keywords & search visibility",
-          "geogrid": "Google Maps local ranking (geo-grid)"}
+          "geogrid": "Google Maps local ranking (geo-grid)", "hours": "Business hours & special hours", "listing": "Verification & listing health",
+          "profile": "Links, attributes & Q&A", "posts": "Google Posts activity"}
 STUFFING = re.compile(r"\b(best|top|cheap|cheapest|affordable|no\.?\s?1|number\s?one|#1|near\s?me|nearby|24\s?/\s?7|open now|discount|offer|call now|leading|famous)\b", re.I)
 PROMO = re.compile(r"\b(best|cheapest|#1|no\.?\s?1|guarantee[d]?|100%|discount|free|offer)\b", re.I)
 URL = re.compile(r"(https?://|www\.|\b[a-z0-9-]+\.(com|in|co|net|org)\b)", re.I)
@@ -69,6 +70,9 @@ TARGETS = {
     "reviews": ("Reviews & Reputation", "/reviews?tab=google"),
     "keywords": ("My Keywords", "/keyword-management"),
     "rankgrid": ("Map Rank Tracker", "/rank-tracking/geo"),
+    "hours": ("Edit profile → Hours", "/gmb-profile/profile?sub=hours"),
+    "verify": ("Settings → Verification", "/gmb-profile/settings"),
+    "posts": ("Posts", "/google-posts"),
 }
 # What fixing a parameter gives you, in plain words (shown next to each problem)
 GAIN = {
@@ -81,9 +85,13 @@ GAIN = {
     "photos": "More calls and direction requests: profiles with many fresh photos get noticeably more actions.",
     "visibility": "You appear for the local searches that bring customers, and more people click through to you.",
     "geogrid": "You show up in the areas around you where you are missing now, so more nearby customers find you.",
+    "hours": "Customers know when you are open, Google can show you as Open now, and holiday closures do not cost you wasted trips.",
+    "listing": "A verified, clean listing is the base for everything else: unverified, duplicate or suspended listings lose rank or disappear.",
+    "profile": "A complete profile (website, booking link, attributes, answers to common questions) turns views into calls, bookings and visits.",
+    "posts": "Regular posts show Google and customers the business is active, and give people a reason to call or visit now.",
 }
 _CHECK_GO = (("address", "location"), ("phone", "contact"), ("keywords appear", "about"), ("description", "about"), ("service", "services"), ("price", "services"), ("logo", "photos"), ("cover", "photos"))
-_DEFAULT_GO = {"categories": "basics", "name": "basics", "nap": "contact", "description": "about", "services": "services", "reviews": "reviews", "photos": "photos", "visibility": "keywords", "geogrid": "rankgrid"}
+_DEFAULT_GO = {"categories": "basics", "name": "basics", "nap": "contact", "description": "about", "services": "services", "reviews": "reviews", "photos": "photos", "visibility": "keywords", "geogrid": "rankgrid", "hours": "hours", "listing": "verify", "profile": "contact", "posts": "posts"}
 
 
 class _Fixes(list):
@@ -548,6 +556,110 @@ def _map_of(s: Any, tracked: set[str] | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the audit
+# ---------------------------------------------------------------------------------------------------------------- profile health (read from the connected Google profile, saved by each sync)
+_DAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+
+
+def hours(b: Any) -> dict[str, Any]:
+    if not b.gbp_location:
+        return _section("hours", [], [], [], "", False, "Connect the Google profile to read its hours.")
+    periods = (b.hours or {}).get("periods") or []
+    special = b.special_hours or []
+    checks: list[dict[str, str]] = []
+    fixes = _Fixes(checks)
+    days = {x.get("openDay") for x in periods if x.get("openDay")}
+    checks.append(_chk("Opening hours set", OK if periods else BAD, f"{len(periods)} opening period{'s' if len(periods) != 1 else ''} on the profile." if periods else "No opening hours on the profile."))
+    if not periods:
+        fixes.append(_fix("Add your opening hours for every day.", "Without hours Google cannot show you as open, and customers do not know when to come.", "high", go="hours"))
+    else:
+        n = len(days & set(_DAYS))
+        checks.append(_chk("Hours for all 7 days (a closed day is simply left out)", OK if n == 7 else WARN, f"Hours on {n} of 7 days." + ("" if n == 7 else " The other days show as closed.")))
+        if n < 7:
+            fixes.append(_fix("Check the days with no hours: they show as closed.", "If you are open on those days, customers are told you are closed.", "medium", go="hours", check=len(checks) - 1))
+    checks.append(_chk("Special hours for holidays", OK if special else WARN, f"{len(special)} special day{'s' if len(special) != 1 else ''} set." if special else "No special hours set."))
+    if not special:
+        fixes.append(_fix("Add special hours for the next festivals and public holidays you close or change time.", "Otherwise Google shows the normal hours and customers arrive to a closed door.", "medium", go="hours"))
+    return _section("hours", checks, fixes, [("Days with hours", f"{len(days & set(_DAYS))} of 7"), ("Special-hours days", len(special) or "None")], "Google Business Profile")
+
+
+def listing(b: Any) -> dict[str, Any]:
+    if not b.gbp_location:
+        return _section("listing", [], [], [], "", False, "Connect the Google profile to read its status.")
+    st = b.gbp_status or {}
+    checks: list[dict[str, str]] = []
+    fixes = _Fixes(checks)
+    v = b.verification or "unknown"
+    if v == "unknown":
+        checks.append(_chk("Verified by Google", NA, "Google did not report a verification state."))
+    else:
+        checks.append(_chk("Verified by Google", OK if v == "verified" else WARN if v == "pending" else BAD, st.get("verification_text") or f"Verification: {v}."))
+        if v != "verified":
+            fixes.append(_fix("Finish verification (postcard, phone, email or video).", "An unverified listing is not shown on Google Search and Maps for most searches.", "high", go="verify"))
+    checks.append(_chk("No duplicate listing", OK if not b.duplicate_listing else BAD, "No duplicate found." if not b.duplicate_listing else "Google shows another listing for the same business."))
+    if b.duplicate_listing:
+        fixes.append(_fix("Mark the duplicate listing as a duplicate or ask Google to merge it.", "Two listings split reviews and rank, and can get both suspended.", "high", go="verify"))
+    os_ = (b.open_status or "").upper()
+    if os_:
+        checks.append(_chk("Shown as open on Google", OK if os_ == "OPEN" else BAD, {"OPEN": "The listing is open.", "CLOSED_TEMPORARILY": "Marked temporarily closed.", "CLOSED_PERMANENTLY": "Marked permanently closed."}.get(os_, os_)))
+        if os_ != "OPEN":
+            fixes.append(_fix("Mark the business as open again if it is trading.", "A closed listing is hidden from most searches.", "high", go="verify"))
+    checks.append(_chk("No edits waiting for Google's review", OK if not st.get("pending_edits") else WARN, "No pending edits." if not st.get("pending_edits") else "Some of your changes are still under Google's review."))
+    checks.append(_chk("No change made by Google or customers", OK if not st.get("google_updated") else WARN, "Nothing changed by Google." if not st.get("google_updated") else "Google updated the listing: check it is still correct."))
+    if st.get("google_updated"):
+        fixes.append(_fix("Open the profile and check what Google changed.", "Google and customers can change your name, hours or address, which can lose you rank.", "medium", go="basics"))
+    return _section("listing", checks, fixes, [("Verification", v), ("Open status", b.open_status), ("Checked", str(st.get("checked_at") or "")[:16].replace("T", " "))], "Google Business Profile")
+
+
+def profile(b: Any) -> dict[str, Any]:
+    if not b.gbp_location:
+        return _section("profile", [], [], [], "", False, "Connect the Google profile to read its links and attributes.")
+    checks: list[dict[str, str]] = []
+    fixes = _Fixes(checks)
+    checks.append(_chk("Website link", OK if b.website else BAD, b.website or "No website on the profile."))
+    if not b.website:
+        fixes.append(_fix("Add your website address.", "It is the main click-through link on the profile.", "high", go="contact"))
+    book = b.booking_url or next((x.get("url") for x in (b.action_links or []) if x.get("url")), None)
+    checks.append(_chk("Booking / appointment link", OK if book else WARN, book or "No booking or appointment link."))
+    if not book:
+        fixes.append(_fix("Add a booking or appointment link (your booking page or a WhatsApp link).", "It adds a Book button that turns views into appointments.", "medium", go="contact"))
+    na = len(b.attributes or [])
+    checks.append(_chk("Attributes (highlights)", OK if na else WARN, f"{na} attribute{'s' if na != 1 else ''} set." if na else "No attributes set."))
+    if not na:
+        fixes.append(_fix("Add the attributes that apply (payment methods, accessibility, amenities, languages).", "Attributes help match you to searches like 'wheelchair accessible' or 'accepts cards'.", "low", go="highlights"))
+    nf = len(b.faqs or [])
+    checks.append(_chk("Questions & answers saved for the profile", OK if nf >= 3 else WARN, f"{nf} saved." if nf else "None saved."))
+    if nf < 3:
+        fixes.append(_fix("Write at least 3 questions customers ask most, with clear answers.", "They answer buyers before they call and add searchable words.", "low", go="about"))
+    return _section("profile", checks, fixes, [("Website", b.website), ("Booking link", book), ("Attributes", na or "None"), ("Saved Q&A", nf or "None")], "Google Business Profile")
+
+
+def posts(db: Session, b: Any) -> dict[str, Any]:
+    if not b.gbp_location:
+        return _section("posts", [], [], [], "", False, "Connect the Google profile to read its posts.")
+    from ..models import Post
+    now = datetime.now(timezone.utc)
+    pub = list(db.scalars(select(Post).where(Post.business_id == b.id, Post.status == "published").order_by(Post.published_at.desc()).limit(60)))
+
+    def when(x: Any) -> datetime | None:
+        d = x.published_at
+        return None if d is None else (d if d.tzinfo else d.replace(tzinfo=timezone.utc))
+    dates = [w for w in (when(x) for x in pub) if w]
+    last = dates[0] if dates else None
+    n30 = sum(1 for w in dates if now - w <= timedelta(days=30))
+    sched = db.scalar(select(Post.id).where(Post.business_id == b.id, Post.status == "scheduled").limit(1))
+    checks: list[dict[str, str]] = []
+    fixes = _Fixes(checks)
+    age = (now - last).days if last else None
+    checks.append(_chk("A post in the last 7 days", OK if age is not None and age <= 7 else WARN if age is not None and age <= 30 else BAD, f"Last post {age} day{'s' if age != 1 else ''} ago." if age is not None else "No post published from this app yet."))
+    checks.append(_chk("4 or more posts in the last 30 days", OK if n30 >= 4 else WARN if n30 >= 1 else BAD, f"{n30} post{'s' if n30 != 1 else ''} in 30 days."))
+    if n30 < 4:
+        fixes.append(_fix("Publish a post every week: an offer, an update, an event or a tip.", "Active profiles look alive to Google and to customers, and posts carry a Call or Book button.", "medium", go="posts"))
+    checks.append(_chk("Posts scheduled ahead", OK if sched else WARN, "Posts are scheduled." if sched else "Nothing scheduled."))
+    if not sched:
+        fixes.append(_fix("Schedule the next few posts in one sitting.", "A queue keeps the profile active without remembering every week.", "low", go="posts"))
+    return _section("posts", checks, fixes, [("Last post", last.date().isoformat() if last else None), ("Posts in 30 days", n30)], "This app's posts, published to Google")
+
+
 def audit(db: Session, b: Any, fresh: bool = False) -> dict[str, Any]:
     from ..models import Competitor, Keyword, RankScan, Review
     p = _public(b, fresh)
@@ -555,7 +667,7 @@ def audit(db: Session, b: Any, fresh: bool = False) -> dict[str, Any]:
     rows = list(db.scalars(select(Review).where(Review.business_id == b.id).order_by(Review.id.desc()).limit(500)))
     kws = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id).order_by(Keyword.volume.desc().nullslast()).limit(20)))
     scans = list(db.scalars(select(RankScan).where(RankScan.business_id == b.id).order_by(RankScan.id.desc()).limit(12)))
-    parts = [categories(b, p, comps), name(b, p), nap(b, p), description(b, p), services(b), reviews(b, p, rows, comps), photos(b, p), visibility(db, b, p, kws), geogrid(b, scans, {k.keyword.lower() for k in kws if getattr(k, "tracked", False)})]
+    parts = [categories(b, p, comps), name(b, p), nap(b, p), description(b, p), services(b), reviews(b, p, rows, comps), photos(b, p), visibility(db, b, p, kws), geogrid(b, scans, {k.keyword.lower() for k in kws if getattr(k, "tracked", False)}), hours(b), listing(b), profile(b), posts(db, b)]
     read = [x for x in parts if x["readable"] and x["score"] is not None]
     total_w = sum(x["weight"] for x in read)
     score = round(sum(x["score"] * x["weight"] for x in read) / total_w) if total_w else None

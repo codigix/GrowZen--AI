@@ -32,7 +32,7 @@ const Change = ({ v }) => (v == null || v === 0 ? <Minus size={13} className="te
 /** Local SEO for the Google profile: one score, what is holding it back, and where the tracked local searches stand in Maps and Google. */
 const localValue = (r, k) => (k === 'keyword' ? r.keyword : !r.checked ? null : k === 'maps' ? (r.maps?.found ? r.maps.position : null) : k === 'search' ? (r.organic?.found ? r.organic.position ?? null : null) : k === 'change' ? r.organic?.change_vs_previous ?? null : k === 'first' ? r.who_is_first?.maps || null : null);
 
-function LocalRankTable({ rows: all }) {
+function LocalRankTable({ rows: all, noSite }) {
   const { sorted, sort, onSort } = useSorted(all, localValue);
   const pager = usePager(sorted, { size: 10 });
   return (
@@ -44,9 +44,9 @@ function LocalRankTable({ rows: all }) {
                     {pager.rows.map(r => (
                       <tr key={r.keyword}>
                         <td className="p-2.5 font-medium text-slate-900">{r.keyword}</td>
-                        <td className="p-2.5">{!r.checked || !r.maps.checked ? <span className="text-slate-400">Not checked</span> : r.maps.found ? <span className={`inline-flex items-center gap-1 font-semibold ${r.maps.in_pack ? 'text-emerald-600' : 'text-slate-800'}`}>{r.maps.in_pack && <Trophy size={13} />}#{r.maps.position}</span> : <span className="text-red-600">Not found</span>}</td>
-                        <td className="p-2.5">{!r.checked ? <span className="text-slate-400">Not checked</span> : r.organic.found ? <span className="text-slate-800">{r.organic.label}</span> : <span className="text-red-600">{r.organic.label}</span>}</td>
-                        <td className="p-2.5"><Change v={r.organic.change_vs_previous} /></td>
+                        <td className="p-2.5">{!r.checked || !r.maps.checked ? <span className="text-slate-400">Not checked</span> : r.maps.found ? <span className={`inline-flex items-center gap-1 font-semibold ${r.maps.in_pack ? 'text-emerald-600' : 'text-slate-800'}`}>{r.maps.in_pack && <Trophy size={13} />}#{r.maps.position}</span> : <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-12 text-slate-600" title="Not in the first 20 places Google Maps listed">Outside top 20</span>}</td>
+                        <td className="p-2.5">{noSite ? <span className="text-slate-400" title="This business has no website, so Google Search positions are not measured">Not measured</span> : !r.checked ? <span className="text-slate-400">Not checked</span> : r.organic.found ? <span className="text-slate-800">{r.organic.label}</span> : <span className="text-slate-500">{r.organic.label}</span>}</td>
+                        <td className="p-2.5">{noSite ? <span className="text-slate-300">—</span> : <Change v={r.organic.change_vs_previous} />}</td>
                         <td className="p-2.5 text-12 text-slate-500 max-w-[200px] truncate" title={r.who_is_first?.maps || ''}>{r.who_is_first?.maps || '—'}</td>
                       </tr>
                     ))}
@@ -68,6 +68,17 @@ export default function LocalSeoSection({ b }) {
   const check = () => run('check', async () => { const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }); setNote(`Checked ${r.checked ?? 'the'} search${r.checked === 1 ? '' : 'es'} on Google Maps and Google Search.`); reload(); });
   const seed = () => run('seed', async () => { const r = await api(`/businesses/${b.id}/seo/seed-keywords`, { method: 'POST' }); setNote(`Now tracking ${r.added} local search${r.added === 1 ? '' : 'es'}. Checking where you rank…`); await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }).then(() => setNote('Tracking started and checked.')).catch(e => setNote(`Tracking started. ${e.message}`)); reload(); });
   const track = (k) => run(`t${k}`, async () => { await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: [{ keyword: k }] }); reload(); });
+  const plan = useApi(`/businesses/${b.id}/gbp/local-seo/keyword-plan`);
+  const [kw, setKw] = useState('');
+  // Add your own searches (one per line or comma-separated), then read their Google Maps positions straight away. No website is needed.
+  const addOwn = () => run('add', async () => {
+    const list = [...new Set(kw.split(/[\n,]+/).map(x => x.trim()).filter(Boolean))].slice(0, 20);
+    if (!list.length) return;
+    await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: list.map(keyword => ({ keyword })) });
+    setKw(''); setNote(`Added ${list.length} search${list.length === 1 ? '' : 'es'}. Checking where you rank…`);
+    await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }).then(() => setNote(`Added and checked ${list.length} search${list.length === 1 ? '' : 'es'}.`)).catch(e => setNote(`Added. ${e.message}`));
+    reload();
+  });
   const act = (a) => (a.action === 'seed' ? seed() : check());
   const pos = d?.positions;
 
@@ -124,22 +135,55 @@ export default function LocalSeoSection({ b }) {
 
           <Card title="Where you rank for local searches" subtitle={pos?.area?.label ? `Checked for ${pos.area.label}` : 'Position in Google Maps and Google Search for each tracked search'}
             action={<Button size="sm" variant="primary" icon={Play} busy={busy === 'check'} disabled={!pos?.summary?.keywords} onClick={check}>Check rankings now</Button>}>
-            {pos?.state === 'needs_google' && <p className="text-12.5 text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mb-3">Rank checks read Google Search Console: link the Google account that owns the website to this project.</p>}
+            {pos?.state === 'needs_google' && !!b.website && <p className="text-12.5 text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mb-3">Rank checks read Google Search Console: link the Google account that owns the website to this project.</p>}
             {pos?.summary?.keywords > 0 && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-                {[['Tracked searches', pos.summary.keywords], ['In the Maps top 3', pos.summary.in_pack], ['On Google page 1', pos.summary.page1], ['Not found', pos.summary.not_found]].map(([l, v]) => <div key={l} className="rounded-lg bg-slate-50 px-3 py-2.5"><div className="text-11.5 font-medium text-slate-500">{l}</div><div className="text-18 font-bold text-slate-900 tabular-nums">{v}</div></div>)}
+                {[['Tracked searches', pos.summary.keywords], ['In the Maps top 3', pos.summary.in_pack], (b.website ? ['On Google page 1', pos.summary.page1] : ['Best Maps position', (() => { const m = (pos.rows || []).filter(r => r.maps?.found).map(r => r.maps.position); return m.length ? `#${Math.min(...m)}` : 'None yet'; })()]), ['Outside top 20', pos.summary.not_found]].map(([l, v]) => <div key={l} className="rounded-lg bg-slate-50 px-3 py-2.5"><div className="text-11.5 font-medium text-slate-500">{l}</div><div className="text-18 font-bold text-slate-900 tabular-nums">{v}</div></div>)}
               </div>
             )}
-            {!pos?.rows?.length ? <p className="text-13 text-slate-500 py-4 text-center">No searches are tracked yet. Use “Start tracking” above, or add one below.</p> : (
-              <LocalRankTable rows={pos.rows} />
+            <div className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-3.5 mb-4">
+              <div className="text-13 font-semibold text-slate-800">Add searches to track</div>
+              <p className="text-12 text-slate-500 mt-0.5 mb-2">What would a customer type to find you? One per line, or separated by commas. {b.website ? 'Positions are read from Google Maps and Search Console.' : 'No website needed: positions are read from Google Maps around your address.'}</p>
+              <div className="flex flex-wrap gap-2 items-start">
+                <textarea rows={2} value={kw} onChange={e => setKw(e.target.value)} placeholder={'e.g. bridal makeup in Wagholi\nmakeup artist near me'} className="flex-1 min-w-[240px] rounded-lg ring-1 ring-slate-300 bg-white px-3 py-2 text-13 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+                <Button variant="primary" icon={Plus} busy={busy === 'add'} disabled={!kw.trim()} onClick={addOwn}>Add and check</Button>
+              </div>
+            </div>
+            {!pos?.rows?.length ? <p className="text-13 text-slate-500 py-4 text-center">No searches are tracked yet. Add your own above, or use “Start tracking” for suggested ones.</p> : (
+              <LocalRankTable rows={pos.rows} noSite={!b.website} />
             )}
-            {pos?.last_checked_at && <p className="text-11.5 text-slate-400 mt-2">Last checked {fmtDateTime(pos.last_checked_at)}. Results are live from Google.</p>}
+            {pos?.last_checked_at && <p className="text-11.5 text-slate-400 mt-2">Last checked {fmtDateTime(pos.last_checked_at)}. Results are live from Google.{!b.website && ' This business has no website, so only Google Maps positions are measured.'}</p>}
             {d.suggestions.length > 0 && (
               <div className="mt-4 pt-4 border-t border-slate-100">
                 <div className="text-12.5 font-semibold text-slate-700 mb-2">Searches customers may use. Track one:</div>
                 <div className="flex flex-wrap gap-2">{d.suggestions.map(k => <button key={k} type="button" disabled={busy === `t${k}`} onClick={() => track(k)} className="h-8 px-3 rounded-full ring-1 ring-slate-300 hover:ring-indigo-400 hover:bg-indigo-50 text-12.5 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"><Plus size={12} />{k}</button>)}</div>
               </div>
             )}
+          </Card>
+
+          <Card title="How to rank for each search" subtitle="Google has no keyword box. A profile shows up for a search through the places below, so each search needs its words in them."
+            action={<Link to="/gmb-automation"><Button size="sm" icon={Play}>Automate posts</Button></Link>}>
+            {!plan.data ? <p className="text-13 text-slate-500 py-3">Reading your profile…</p> : !plan.data.rows.length ? <p className="text-13 text-slate-500 py-3 text-center">Add a search above to see where to use it.</p> : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-13">
+                  <thead className="text-12 text-slate-500 border-b border-slate-200"><tr><th className="p-2 text-left font-semibold">Search</th>{['Category', 'Description', 'Services', 'Posts', 'Reviews'].map(h => <th key={h} className="p-2 text-center font-semibold">{h}</th>)}<th className="p-2 text-right font-semibold">Next step</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {plan.data.rows.map(r => {
+                      const cell = (ok, n) => <td className="p-2 text-center">{ok || n > 0 ? <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-emerald-50 text-emerald-700 text-12 font-semibold" title="Used here">{n > 0 ? n : '✓'}</span> : <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-400 text-12" title="Not used here yet">–</span>}</td>;
+                      const next = !r.description ? ['Add it to the description', '/gmb-profile/profile?sub=edit'] : !r.services ? ['Add it as a service', '/gmb-profile/profile?sub=edit'] : r.posts < 2 ? ['Write a post about it', `/google-posts?topic=${encodeURIComponent(r.keyword)}`] : !r.reviews ? ['Ask customers to mention it', '/reviews'] : null;
+                      return (
+                        <tr key={r.keyword}>
+                          <td className="p-2 font-medium text-slate-900">{r.keyword}</td>
+                          {cell(r.category, 0)}{cell(r.description, 0)}{cell(r.services, 0)}{cell(false, r.posts)}{cell(false, r.reviews)}
+                          <td className="p-2 text-right">{next ? <Link to={next[1]} className="text-12.5 font-semibold text-indigo-700 hover:underline whitespace-nowrap">{next[0]}</Link> : <span className="text-12.5 text-emerald-700 font-semibold">Covered</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="text-11.5 text-slate-400 mt-3">Read from your saved profile, posts and reviews. The number is how many posts or reviews use the words. With Automate posts on, the weekly drafts start with these searches.</p>
           </Card>
 
           <Card title="Go deeper" subtitle="More local SEO tools">

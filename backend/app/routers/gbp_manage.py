@@ -139,6 +139,16 @@ def post_product(index: int, b: Business = Depends(get_business), db: Session = 
 
 
 # Categories
+@router.get("/categories/current")
+def current_categories(b: Business = Depends(get_business)):
+    """The categories live on Google, with the ids saving needs."""
+    loc = _google(_client(b).location, b.gbp_location)
+    cats = loc.get("categories") or {}
+    pick = lambda c: {"name": c.get("name"), "displayName": c.get("displayName")}
+    return {"primary": pick(cats["primaryCategory"]) if cats.get("primaryCategory") else None,
+            "additional": [pick(c) for c in cats.get("additionalCategories") or []]}
+
+
 @router.get("/categories")
 def search_categories(q: str, b: Business = Depends(get_business)):
     if len(q.strip()) < 2:
@@ -424,6 +434,7 @@ class LivePostEditIn(BaseModel):
     ends_on: date | None = None
     start_time: str | None = None
     end_time: str | None = None
+    image_url: str | None = Field(default=None, max_length=1000)  # a new picture for the post (one from the profile's photos)
 
     @field_validator("cta_url")
     @classmethod
@@ -456,9 +467,9 @@ def edit_google_post(body: LivePostEditIn, b: Business = Depends(get_business), 
     """Change a post that is already on the profile (text, button, and the dates of an offer or event), including ones made outside this software."""
     if not body.name.startswith(f"{b.gbp_account}/{b.gbp_location}/localPosts/"):
         raise HTTPException(400, "That post does not belong to this client's profile.")
-    post = {"body": body.summary, "cta_type": body.cta_type, "cta_url": body.cta_url, "title": body.title, "starts_on": body.starts_on, "ends_on": body.ends_on, "start_time": body.start_time, "end_time": body.end_time}
+    post = {"body": body.summary, "cta_type": body.cta_type, "cta_url": body.cta_url, "title": body.title, "starts_on": body.starts_on, "ends_on": body.ends_on, "start_time": body.start_time, "end_time": body.end_time, "image_url": body.image_url}
     _google(_client(b).update_post, body.name, post)
-    fields = {"summary": body.summary, "cta": body.cta_type, "cta_url": body.cta_url,
+    fields = {"summary": body.summary, "cta": body.cta_type, "cta_url": body.cta_url, **({"image": body.image_url} if body.image_url else {}),
               **({"title": body.title, "starts_on": body.starts_on.isoformat() if body.starts_on else None, "ends_on": body.ends_on.isoformat() if body.ends_on else None,
                   "start_time": body.start_time, "end_time": body.end_time} if (body.starts_on or body.ends_on) else {})}
     _patch_snapshot(b, "posts", body.name, fields)

@@ -1,7 +1,7 @@
 """GBP posts and reviews for a business. Publishing and replying go through approved tasks."""
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -94,6 +94,26 @@ def _post_task(db: Session, b: Business, post_id: int, statuses: tuple[str, ...]
 
 class ScheduleIn(BaseModel):
     scheduled_for: str
+
+
+@router.put("/posts/{post_id}")
+def edit_draft_post(post_id: int, body: PostIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Change a post that is not on Google yet (a draft, or one that failed). A scheduled post is taken back to a draft first; a live one is edited on Google."""
+    p = db.get(Post, post_id)
+    if not p or p.business_id != b.id:
+        raise HTTPException(404, "Post not found")
+    if p.status in ("published", "scheduled") or p.external_id:
+        raise HTTPException(409, "This post is already scheduled or on Google. Take it back to a draft first, or edit the live post.")
+    data = body.model_dump()
+    data.pop("scheduled_for", None)
+    for k, v in data.items():
+        setattr(p, k, v)
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status == "pending")):
+        if (t.detail or {}).get("post_id") == p.id:
+            t.detail = {**(t.detail or {}), "body": p.body}
+    log(db, user.name, "post_edited", b.id, post_id=p.id)
+    db.commit()
+    return row(p)
 
 
 @router.post("/posts/{post_id}/schedule")
@@ -246,6 +266,10 @@ class PostImageIn(BaseModel):
     starts_on: str | None = None
     ends_on: str | None = None
     start_time: str | None = None
+    layout: str | None = None        # left | right | bottom | split | center (photo) ; left | center (card): empty = a different one each time
+    avoid_layout: str | None = None  # the one just shown
+    avoid_style: str | None = None
+    ai_photo: bool = False  # draw the background scene with NVIDIA's image model (needs NVIDIA_API_KEY)
 
 
 @router.post("/posts/image")
@@ -256,9 +280,61 @@ def post_image(body: PostImageIn, b: Business = Depends(get_business)):
     if not (body.title or body.body or "").strip():
         raise HTTPException(422, "Write the post first: the picture is made from its words.")
     kind = body.post_type if body.post_type in ("Update", "Offer", "Event") else "Update"
-    data = pi.for_business(b, title=body.title, body=body.body, post_type=kind, style=body.style, coupon=body.coupon_code, starts_on=body.starts_on, ends_on=body.ends_on, start_time=body.start_time)
-    return {"width": pi.W, "height": pi.H, "size": len(data), "style": pi.pick_style(b.name or "", body.style), "styles": list(pi.STYLES), "content_type": "image/jpeg",
+    bg = None
+    if body.ai_photo:
+        from ..services import nvidia_image
+        topic = pi.clean_text(body.title or body.body)
+        try:
+            plan = nvidia_image.plan_for(b, body.title, body.body, kind)
+            bg = nvidia_image.draw(plan["scene"])
+        except nvidia_image.NvidiaImageError as exc:
+            raise HTTPException(502, str(exc)) from exc
+    layout = pi.pick_layout(body.layout, bg is not None, body.avoid_layout)
+    style = body.style if body.style in pi.STYLES else pi.random_style(body.avoid_style)  # a new colour scheme every time unless one was chosen
+    extra = {"points": plan["points"], "logo": pi.logo_bytes(b), "layout": layout} if bg else {"layout": layout}
+    data = pi.for_business(b, title=body.title, body=body.body, post_type=kind, style=style, coupon=body.coupon_code, starts_on=body.starts_on, ends_on=body.ends_on, start_time=body.start_time, background=bg, **extra)
+    return {"ai_photo": bg is not None, "width": pi.W, "height": pi.H, "size": len(data), "style": style, "layout": layout, "styles": list(pi.STYLES), "content_type": "image/jpeg",
             "image_base64": base64.b64encode(data).decode()}
+
+
+class DraftImagesIn(BaseModel):
+    redo: bool = False  # also replace pictures the drafts already have
+
+
+@router.post("/posts/draft-images")
+def make_draft_images(body: DraftImagesIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A picture for the drafts that have none, each drawn for what THAT post says (NVIDIA draws the photo, the post's own words are printed on it).
+    A few per call so the request stays short: the answer says how many are still left. The pictures are kept on this server and attached to the posts; nothing goes to Google or to the profile's Photos."""
+    import base64
+    import hashlib
+    from ..config import get_settings
+    from ..services import featured_images as fi, nvidia_image, post_image as pi, post_image_host as ph
+    drafts = [p for p in db.scalars(select(Post).where(Post.business_id == b.id, Post.status == "draft", Post.external_id.is_(None)).order_by(Post.id)) if body.redo or not p.image_url]
+    todo, done, failed = drafts[:3], [], []
+    bases = ph._public_bases()
+    base = bases[0] if bases else str(request.base_url).rstrip("/")
+    last_layout = None  # a different layout for each picture
+    for p in todo:
+        try:
+            plan = nvidia_image.plan_for(b, p.title, p.body, p.post_type or "Update")
+            scene = plan["scene"]
+            photo = nvidia_image.draw(scene)
+            data = pi.for_business(b, title=p.title, body=p.body, post_type=p.post_type or "Update", coupon=p.coupon_code, starts_on=p.starts_on, ends_on=p.ends_on, start_time=p.start_time, background=photo, points=plan["points"], logo=pi.logo_bytes(b), layout=(layout := pi.pick_layout(None, True, last_layout)))
+            last_layout = layout
+            digest = hashlib.sha256(data).hexdigest()[:24]
+            folder = fi.UPLOAD_ROOT / "post-pictures" / str(int(b.id))
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{digest}.jpg").write_bytes(data)
+            p.image_url = f"{base}{get_settings().api_prefix}/public/gbp-post-image/upload/{int(b.id)}/{digest}.jpg"
+            db.commit()
+            done.append({"id": p.id, "scene": scene[:200]})
+        except nvidia_image.NvidiaImageError as exc:
+            db.rollback()
+            failed.append({"id": p.id, "error": str(exc)})
+            break  # the same reason would stop the next ones too (key, quota, model gone)
+    log(db, user.name, "post_pictures_made", b.id, count=len(done))
+    db.commit()
+    return {"made": done, "failed": failed, "left": max(0, len(drafts) - len(done)) if not failed else len(drafts) - len(done)}
 
 
 @router.delete("/posts/{post_id}", status_code=204)

@@ -1,0 +1,9 @@
+active: Review inbox
+1. Review inbox
+2. Review requests
+3. Replies on Google
+4. All
+5. Waiting for reply
+6. 1–2 stars
+7. 4–5 stars
+8. Sync from Google

@@ -1,0 +1,8 @@
+1. Review inbox
+2. Review requests
+3. Replies on Google
+4. Turn on
+5. Prepare drafts now
+6. Settings
+7. Data source:
+8. Google API

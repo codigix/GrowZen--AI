@@ -1,0 +1,9 @@
+active: By page
+1. By source
+2. By page
+3. Search pages or sources
+4. Export
+5. Page
+6. Takes its values from
+7. Sources
+8. AI content: blog

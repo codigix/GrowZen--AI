@@ -26,40 +26,68 @@ export function CategoryEditor({ b, toast }) {
   const [extra, setExtra] = useState(() => (b.secondary_categories || []).map(d => ({ name: null, displayName: d })));
   const [q, setQ] = useState('');
   const [hits, setHits] = useState([]);
+  const [searched, setSearched] = useState(null); // what the last search found: { q, n } or { q, error }
   const [target, setTarget] = useState('primary');
   const [busy, error, run] = useAction();
   const timer = useRef(null);
+  const qRef = useRef(null);
+  // Existing categories come from Google with their ids, so they can be edited and saved like new ones
+  const [dirty, setDirty] = useState(false);
+  const [done, setDone] = useState(null);
+  useEffect(() => {
+    if (!isLinked(b)) return;
+    let live = true;
+    api(`/businesses/${b.id}/gbp/categories/current`).then(r => {
+      if (!live) return;
+      if (r.primary) setPrimary(r.primary);
+      setExtra(r.additional || []);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [b.id, b.gbp_location]);
   // A list to choose from: Google's categories that match what this business is and sells, so nothing has to be guessed and typed
   const [ideas, setIdeas] = useState(null);
   useEffect(() => {
     let live = true;
-    const words = [b.primary_category, ...(b.services || []).slice(0, 4).map(x => (typeof x === 'string' ? x : x?.name)), b.category].map(x => String(x || '').trim()).filter(Boolean);
-    const terms = [...new Set([...words, ...(words.some(w => /rent|hire/i.test(w)) ? ['rental'] : []), ...(words.some(w => /dress|cloth|wear|lehenga|gown|saree/i.test(w)) ? ['clothing', 'bridal'] : [])].map(x => x.toLowerCase()))].slice(0, 6);
+    // What this business is, read from its own words: the words that come up most across its category, services, name and description.
+    const svc = (b.services || []).slice(0, 12).map(x => (typeof x === 'string' ? x : x?.name));
+    const cat = [b.primary_category, ...(b.secondary_categories || [])].filter(Boolean);
+    const texts = [...cat, b.primary_category, b.primary_category, ...(b.secondary_categories || []), ...svc, b.name, b.description].map(x => String(x || '').trim()).filter(Boolean);
+    const GENERIC = new Set('service services agency shop store centre center company and the for with your from this that have more most every here help find right whether before within through without enjoy state look cost owner care white make high bring reach life current include missing other them they will into also than then when what where which while about their there these those market place road area near best'.split(' '));
+    const MODIFIER = new Set(['rent', 'hire', 'leas', 'offe']); // a word like "rental" alone says nothing about what is rented
+    const count = {};
+    texts.join(' ').toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 4 && !GENERIC.has(w)).forEach(w => { const k = w.slice(0, 4); count[k] = (count[k] || 0) + 1; });
+    const top = Object.fromEntries(Object.entries(count).filter(([, n]) => n >= 3));
+    const terms = [...new Set([...cat.map(x => x.toLowerCase()), ...texts.join(' ').toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 4 && top[w.slice(0, 4)] && !GENERIC.has(w))])].slice(0, 8);
     if (!terms.length || !isLinked(b)) { setIdeas([]); return undefined; }
+    const match = (c) => Object.keys(top).filter(k => String(c.displayName || '').toLowerCase().includes(k));
     Promise.all(terms.map(term => api(`/businesses/${b.id}/gbp/categories?q=${encodeURIComponent(term)}`).catch(() => [])))
       .then(lists => {
         if (!live) return;
-        const seen = new Set();
-        const out = [];
-        for (let i = 0; i < 20; i += 1) for (const l of lists) { const c = l[i]; if (c && !seen.has(c.name)) { seen.add(c.name); out.push(c); } }
-        setIdeas(out.slice(0, 16));
+        const seen = new Map();
+        lists.flat().forEach(c => { if (c && !seen.has(c.name)) { const m = match(c); seen.set(c.name, { ...c, hits: m.length, domain: m.some(k => !MODIFIER.has(k)), weight: m.reduce((n, k) => n + top[k], 0) }); } });
+        // A category must share a word that says what the business is (clothes, dress), not only "rental" (boats, aircraft). Those matching two or more of its words come first.
+        const out = [...seen.values()].filter(c => c.hits >= 2 || c.domain).sort((x, y) => (y.hits >= 2) - (x.hits >= 2) || y.weight - x.weight);
+        setIdeas(out.slice(0, 10));
       });
     return () => { live = false; };
   }, [b.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     clearTimeout(timer.current);
-    if (q.trim().length < 2) { setHits([]); return undefined; }
-    timer.current = setTimeout(() => api(`/businesses/${b.id}/gbp/categories?q=${encodeURIComponent(q.trim())}`).then(setHits).catch(() => setHits([])), 300);
+    if (q.trim().length < 2) { setHits([]); setSearched(null); return undefined; }
+    timer.current = setTimeout(() => api(`/businesses/${b.id}/gbp/categories?q=${encodeURIComponent(q.trim())}`).then(r => { setHits(r); setSearched({ q: q.trim(), n: r.length }); }).catch(e => { setHits([]); setSearched({ q: q.trim(), error: e.message || 'The search failed' }); }), 300);
     return () => clearTimeout(timer.current);
   }, [q, b.id]);
   const pick = (c) => {
+    setDirty(true);
     if (target === 'primary') setPrimary(c); else if (!extra.some(e => e.displayName === c.displayName) && extra.length < 9) setExtra([...extra, c]);
     setQ(''); setHits([]);
   };
   // A category read from Google carries only its name; saving needs Google's id, so unresolved ones are re-picked.
   const unresolved = !primary.name || extra.some(e => !e.name);
   const save = () => run('save', async () => {
-    await api(`/businesses/${b.id}/gbp/categories`, { method: 'PUT', body: { primary, additional: extra.filter(e => e.name) } });
+    await api(`/businesses/${b.id}/gbp/categories`, { method: 'PUT', body: { primary, additional: extra.filter(e => e.name && e.name !== primary.name) } });
+    setDirty(false);
+    setDone({ primary: primary.displayName, extra: extra.map(e => e.displayName) });
     await refreshBusinesses();
     toast('Categories updated on your Google Business Profile');
   });
@@ -67,16 +95,19 @@ export function CategoryEditor({ b, toast }) {
     <Card title="Categories" subtitle="Your primary category is the strongest ranking signal. Choose from Google's list.">
       <Linked b={b}>
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5 items-center"><span className="text-12 text-slate-500 w-20">Primary</span><Badge tone="blue">{primary.displayName || 'None'}</Badge></div>
+          <div className="flex flex-wrap gap-1.5 items-center"><span className="text-12 text-slate-500 w-20">Primary</span><Badge tone="blue">{primary.displayName || 'None'}</Badge><button type="button" onClick={() => { setTarget('primary'); qRef.current?.focus(); }} className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">Change</button></div>
           <div className="flex flex-wrap gap-1.5 items-center"><span className="text-12 text-slate-500 w-20">Additional</span>
             {extra.length === 0 && <span className="text-12 text-slate-400">None</span>}
-            {extra.map(e => <span key={e.displayName} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-12 text-slate-700">{e.displayName}<button type="button" aria-label={`Remove ${e.displayName}`} onClick={() => setExtra(extra.filter(x => x !== e))} className="text-slate-400 hover:text-red-600 cursor-pointer"><X size={11} /></button></span>)}
+            {extra.map(e => <span key={e.displayName} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-12 text-slate-700">{e.displayName}{e.name && <button type="button" onClick={() => { setDirty(true); setPrimary(e); setExtra([...extra.filter(x => x !== e), ...(primary.name ? [primary] : [])]); }} className="text-indigo-600 hover:underline cursor-pointer">make primary</button>}<button type="button" aria-label={`Remove ${e.displayName}`} onClick={() => { setDirty(true); setExtra(extra.filter(x => x !== e)); }} className="text-slate-400 hover:text-red-600 cursor-pointer"><X size={11} /></button></span>)}
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             <Select className={`${inputCls} w-40`} value={target} onChange={e => setTarget(e.target.value)} aria-label="Set as"><option value="primary">Set primary</option><option value="extra">Add additional</option></Select>
             <div className="relative flex-1 min-w-[220px]">
               <Search size={13} className="absolute left-2.5 top-3 text-slate-400" />
-              <input className={`${inputCls} pl-8`} placeholder="Search Google categories, e.g. dentist" value={q} onChange={e => setQ(e.target.value)} />
+              <input ref={qRef} className={`${inputCls} pl-8`} placeholder="Type a category and press Enter, e.g. dentist" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key !== 'Enter') return; e.preventDefault(); const t = q.trim().toLowerCase(); const m = hits.find(h => h.displayName.toLowerCase() === t) || (hits.length === 1 ? hits[0] : null); if (m) pick(m); else setSearched({ q: q.trim(), n: hits.length, typed: true }); }} />
+              {searched?.error && <div className="absolute z-20 left-0 right-0 mt-1 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-12.5 text-rose-800">Category search failed: {searched.error}</div>}
+              {!searched?.error && searched && searched.n === 0 && q.trim() === searched.q && <div className="absolute z-20 left-0 right-0 mt-1 rounded border border-slate-200 bg-white px-3 py-2 text-12.5 text-slate-600">No Google category matches “{searched.q}”. Try one word, like “rental” or “clothes”.</div>}
+              {!searched?.error && searched?.typed && searched.n > 1 && q.trim() === searched.q && <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-12.5 text-amber-900">Google has no category named exactly “{searched.q}”. Click one of the matches below.</div>}
               {hits.length > 0 && <ul className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded shadow-lg max-h-56 overflow-auto">{hits.map(h => <li key={h.name}><button type="button" onClick={() => pick(h)} className="w-full text-left px-3 py-2 text-13 hover:bg-indigo-50 cursor-pointer">{h.displayName}</button></li>)}</ul>}
             </div>
           </div>
@@ -91,16 +122,17 @@ export function CategoryEditor({ b, toast }) {
                     return (
                       <li key={c.name} className={`flex items-center gap-2 rounded-lg px-3 py-1.5 ring-1 ring-inset ${isPrimary ? 'bg-indigo-50 ring-indigo-300' : isExtra ? 'bg-emerald-50 ring-emerald-200' : 'bg-white ring-slate-200'}`}>
                         <span className="flex-1 min-w-0 truncate text-13 text-slate-800" title={c.displayName}>{c.displayName}</span>
-                        {isPrimary ? <Badge tone="blue">Primary</Badge> : <button type="button" onClick={() => setPrimary(c)} className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">Make primary</button>}
-                        {isExtra ? <button type="button" onClick={() => setExtra(extra.filter(e => e.displayName !== c.displayName))} className="text-12 font-semibold text-emerald-700 hover:underline cursor-pointer">Added ✓</button>
-                          : !isPrimary && <button type="button" disabled={extra.length >= 9} onClick={() => setExtra([...extra, c])} className="text-12 font-semibold text-slate-600 hover:underline cursor-pointer disabled:opacity-40">+ Add</button>}
+                        {isPrimary ? <Badge tone="blue">Primary</Badge> : <button type="button" onClick={() => { setDirty(true); setPrimary(c); }} className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">Make primary</button>}
+                        {isExtra ? <button type="button" onClick={() => { setDirty(true); setExtra(extra.filter(e => e.displayName !== c.displayName)); }} className="text-12 font-semibold text-emerald-700 hover:underline cursor-pointer">Added ✓</button>
+                          : !isPrimary && <button type="button" disabled={extra.length >= 9} onClick={() => { setDirty(true); setExtra([...extra, c]); }} className="text-12 font-semibold text-slate-600 hover:underline cursor-pointer disabled:opacity-40">+ Add</button>}
                       </li>);
                   })}
                 </ul>)}
           </div>
-          {unresolved && <p className="text-12 text-amber-700">Pick the primary category from the list (or search for one) to link it to Google's list, then save.</p>}
+          {unresolved && !dirty && <p className="text-12 text-amber-700">Pick the primary category from the list (or search for one) to link it to Google's list, then save.</p>}
+          {done && !dirty && <div className="rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-3 py-2 text-13 text-emerald-900"><b>Saved to Google.</b> Primary: {done.primary}. Additional: {done.extra.join(', ') || 'none'}.</div>}
           <ErrorNote>{error}</ErrorNote>
-          <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!primary.name} onClick={save}>Save categories to Google</Button>
+          <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!primary.name || !dirty} onClick={save}>Save categories to Google</Button>
         </div>
       </Linked>
     </Card>
@@ -278,6 +310,9 @@ export function LivePostEditor({ b, post, onClose, onSaved }) {
   const event = post.type === 'EVENT';
   const [f, setF] = useState(() => ({ summary: post.summary || '', cta_type: LIVE_CTA[post.cta] ? post.cta : '', cta_url: post.cta_url || '', title: post.title || '', starts_on: post.starts_on || '', ends_on: post.ends_on || '', start_time: post.start_time || '', end_time: post.end_time || '' }));
   const [busy, error, run] = useAction();
+  const [newPic, setNewPic] = useState(''); // a different picture from the profile's photos
+  const [pickPic, setPickPic] = useState(false);
+  const photos = useApi(pickPic ? `/businesses/${b.id}/gbp/live` : null);
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
   const problem = (() => {
     if (!f.summary.trim()) return 'The post needs some text.';
@@ -291,7 +326,7 @@ export function LivePostEditor({ b, post, onClose, onSaved }) {
     return '';
   })();
   const save = () => run('save', async () => {
-    const body = { name: post.id, summary: f.summary.trim(), cta_type: f.cta_type || null, cta_url: f.cta_type && f.cta_type !== 'CALL' ? f.cta_url.trim() : null };
+    const body = { name: post.id, summary: f.summary.trim(), ...(newPic ? { image_url: newPic } : {}), cta_type: f.cta_type || null, cta_url: f.cta_type && f.cta_type !== 'CALL' ? f.cta_url.trim() : null };
     if (dated && (f.starts_on || f.ends_on)) Object.assign(body, { title: f.title.trim(), starts_on: f.starts_on || null, ends_on: f.ends_on || null, ...(event ? { start_time: f.start_time || null, end_time: f.end_time || null } : {}) });
     await api(`/businesses/${b.id}/gbp/live-post`, { method: 'PATCH', body });
     onSaved();
@@ -300,6 +335,16 @@ export function LivePostEditor({ b, post, onClose, onSaved }) {
     <Modal open title="Edit post on Google" onClose={onClose} width="max-w-xl" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={Save} busy={busy === 'save'} disabled={Boolean(problem)} onClick={save}>Save to Google</Button></>}>
       <div className="space-y-4">
         <div className="flex items-center gap-2"><Badge tone="blue">{String(post.type || 'post').toLowerCase()}</Badge>{post.image && <img src={post.image} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded object-cover" />}<span className="text-12 text-slate-500">The picture can't be changed on a live post. Delete the post and make a new one to change it.</span></div>
+        <div>
+          <div className="text-12 font-semibold text-slate-700 mb-1.5">Picture</div>
+          <div className="flex flex-wrap items-center gap-3">
+            {(newPic || post.image) ? <img src={newPic || post.image} alt="" referrerPolicy="no-referrer" className="w-24 h-20 rounded-lg object-cover ring-1 ring-slate-200 bg-slate-50" /> : <div className="w-24 h-20 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-11 text-slate-400 text-center px-1">No picture</div>}
+            <Button size="sm" onClick={() => setPickPic(v => !v)}>{pickPic ? 'Hide profile photos' : (post.image || newPic) ? 'Change picture' : 'Add a picture'}</Button>
+            {newPic && <button type="button" onClick={() => setNewPic('')} className="text-12 text-slate-500 hover:underline cursor-pointer">Keep the current one</button>}
+          </div>
+          {pickPic && (!photos.data ? <p className="mt-2 text-12 text-slate-400">Loading profile photos…</p> : (() => { const ph = (photos.data?.live?.media || []).filter(m => m.type !== 'VIDEO' && m.url).slice(0, 18); return ph.length === 0 ? <p className="mt-2 text-12 text-slate-400">No photos on the profile yet: add one in Photos first.</p> : (
+            <div className="mt-2 grid grid-cols-5 sm:grid-cols-6 gap-1.5">{ph.map(m => <button key={m.id || m.url} type="button" onClick={() => { setNewPic(m.url); setPickPic(false); }} className="aspect-square rounded overflow-hidden ring-1 ring-slate-200 hover:ring-indigo-400 cursor-pointer"><img src={m.thumb || m.url} alt="" className="w-full h-full object-cover" loading="lazy" /></button>)}</div>); })())}
+        </div>
         {dated && <Field label="Title"><input className={inputCls} value={f.title} maxLength={58} onChange={e => set('title', e.target.value)} /></Field>}
         <Field label="Post text" counter={<span className="text-slate-400">{f.summary.length}/1500</span>}><textarea rows={6} className={areaCls} value={f.summary} onChange={e => set('summary', e.target.value.slice(0, 1500))} /></Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

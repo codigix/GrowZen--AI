@@ -1,0 +1,8 @@
+active: Review requests
+1. Review inbox
+2. Review requests
+3. Replies on Google
+4. WhatsApp
+5. SMS
+6. Email
+7. Copy link

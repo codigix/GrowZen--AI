@@ -1,0 +1,8 @@
+1. Run now
+2. Search mentions
+3. Export
+4. AI platform
+5. Prompt
+6. Mention (snippet)
+7. Position
+8. Sentiment

@@ -1,0 +1,8 @@
+1. Run now
+2. All
+3. Mentioned
+4. Not mentioned
+5. Not checked
+6. Add a prompt, e.g. best marketing agency near Pimpri-Chinchw
+7. Add
+8. Search prompts

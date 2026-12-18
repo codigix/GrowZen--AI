@@ -204,6 +204,8 @@ from .routers import gbp_reports  # noqa: E402
 app.include_router(gbp_reports.router, prefix=settings.api_prefix)
 from .routers import gbp_local_seo  # noqa: E402
 app.include_router(gbp_local_seo.router, prefix=settings.api_prefix)
+from .routers import gmb_quick  # noqa: E402
+app.include_router(gmb_quick.router, prefix=settings.api_prefix)
 from .routers import gbp_competitors  # noqa: E402
 app.include_router(gbp_competitors.router, prefix=settings.api_prefix)
 from .routers import citations_manage  # noqa: E402

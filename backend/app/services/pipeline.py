@@ -152,7 +152,7 @@ def onboard(db: Session, em: IntakeEmail, actor: str = "pipeline", owner_id: str
         _step(db, em, "notify", "running")
         sent = send_email(em.from_addr, f"Onboarded: {b.name}", f"{b.name} is audited and scheduled.\n\n{summary['plain_words']}", [(f"{b.name}-audit.pdf", reports.pdf(summary), "application/pdf")])
         _step(db, em, "notify", "done", "Emailed the sender" if sent else "SMTP not set up: report available in the app")
-        b.status = "needs_approval" if any(t.requires_approval and t.status == "pending" for t in tasks) else "active"
+        b.status = "active"  # a project is never held back for approval: only individual changes to Google or the website wait for a person (the approval queue)
         em.status = "done"
         db.commit()
     except Exception as exc:

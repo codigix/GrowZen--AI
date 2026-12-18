@@ -1,0 +1,8 @@
+1. All (36)
+2. High (3)
+3. Medium (8)
+4. Low (25)
+5. Search recommendations
+6. Export
+7. Recommendation
+8. Category

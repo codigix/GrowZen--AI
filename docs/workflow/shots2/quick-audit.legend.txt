@@ -1,0 +1,2 @@
+1. Paste any website address, for example example.com
+2. Run audit

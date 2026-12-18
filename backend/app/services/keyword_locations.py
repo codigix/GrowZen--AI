@@ -54,17 +54,24 @@ def area_search(text: str, country: str) -> list[dict[str, str]]:
         return []
     if not discovery.places_enabled():
         return [{"name": x["area"], "label": x["label"], "source": "OpenStreetMap", "lat": x.get("lat"), "lng": x.get("lng")} for x in suggest.areas(text, code)]
-    r = suggest._google_client.post(f"{discovery.PLACES}/places:autocomplete", headers={"X-Goog-Api-Key": discovery.places_key()},
-                                    json={"input": text, "includedRegionCodes": [countries.gl(code)], "includedPrimaryTypes": ["(regions)"]})
-    if r.status_code != 200:
-        raise discovery.DiscoveryError(((r.json().get("error") or {}).get("message") if r.content else None) or f"Google Maps: HTTP {r.status_code}")
-    out = []
-    for item in r.json().get("suggestions", []):
-        p = item.get("placePrediction")
-        if p:
-            f = p.get("structuredFormat") or {}
-            name = (f.get("mainText") or {}).get("text") or (p.get("text") or {}).get("text")
-            out.append({"name": name, "label": (p.get("text") or {}).get("text") or name, "source": "Google Maps"})
+    def ask(regions: list[str]) -> list[dict[str, str]]:
+        r = suggest._google_client.post(f"{discovery.PLACES}/places:autocomplete", headers={"X-Goog-Api-Key": discovery.places_key()},
+                                        json={"input": text, "includedRegionCodes": regions, "includedPrimaryTypes": ["(regions)"]})
+        if r.status_code != 200:
+            raise discovery.DiscoveryError(((r.json().get("error") or {}).get("message") if r.content else None) or f"Google Maps: HTTP {r.status_code}")
+        found = []
+        for item in r.json().get("suggestions", []):
+            p = item.get("placePrediction")
+            if p:
+                f = p.get("structuredFormat") or {}
+                name = (f.get("mainText") or {}).get("text") or (p.get("text") or {}).get("text")
+                found.append({"name": name, "label": (p.get("text") or {}).get("text") or name, "source": "Google Maps"})
+        return found
+
+    out = ask([countries.gl(code)])
+    if len(out) < 4 and countries.nearby(code):  # few places in the country: fill up from the countries next to it, after its own
+        seen = {x["label"] for x in out}
+        out += [x for x in ask([countries.gl(c) for c in countries.nearby(code)]) if x["label"] not in seen]
     return out[:8]
 
 

@@ -1,3 +1,4 @@
+import { highlights } from './auditHighlights';
 import React, { useState } from 'react';
 import { ScanSearch, Globe, Gauge, Search, ShieldCheck, Bot, Layers, CheckCircle2, AlertTriangle, XCircle, RefreshCw, ArrowRight, Clock, Download, FileJson } from 'lucide-react';
 import { SeoShell, Card, Badge, ScoreRing, Button, ErrorNote, useAction, scoreLevel } from './SeoUi';
@@ -58,7 +59,7 @@ function Section({ n, id, title, subtitle, children }) {
     </section>
   );
 }
-const SECTIONS = [['summary', 'Summary'], ['performance', 'Performance'], ['technical', 'Technical'], ['onpage', 'On-page'], ['offpage', 'Off-page'], ['ai', 'AI & data'], ['plan', 'Action plan']];
+const SECTIONS = [['summary', 'Summary'], ['performance', 'Performance'], ['technical', 'Technical'], ['onpage', 'On-page'], ['offpage', 'Off-page'], ['ai', 'AI & data']];
 /** Jump links to each part of the report: stays in view while scrolling. */
 function JumpBar() {
   const go = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -143,6 +144,8 @@ function Report({ r, onAgain, running }) {
 
       <JumpBar />
 
+      <Findings r={r} />
+
       <Section n={1} id="summary" title="Executive summary" subtitle="Audit score by category">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {(r.categories || []).map((c, i) => <Area key={c.key} icon={[Search, Layers, Globe, Gauge, ShieldCheck, Bot, Layers][i] || Layers} label={c.label} score={c.score} note={c.score == null ? 'Not measured for this site' : verdict(c.score)} />)}
@@ -173,7 +176,7 @@ function Report({ r, onAgain, running }) {
             <>
               <ul className="space-y-2.5">{shown.map((i, k) => (
                 <li key={k} className={`flex items-start justify-between gap-4 rounded-lg border-l-4 bg-slate-50/70 px-4 py-3 ${i.priority === 'High' ? 'border-l-rose-500' : i.priority === 'Medium' ? 'border-l-amber-500' : 'border-l-emerald-500'}`}>
-                  <div className="min-w-0"><div className="text-14 font-semibold text-slate-900">{i.title}</div>{i.fix && <div className="mt-0.5 text-13 text-slate-600">{i.fix}</div>}<div className="mt-1 text-12 text-slate-400">{i.pages} page{i.pages === 1 ? '' : 's'} affected</div></div>
+                  <div className="min-w-0"><div className="text-14 font-semibold text-slate-900">{i.title}</div><div className="mt-1 text-12 text-slate-400">{i.pages} page{i.pages === 1 ? '' : 's'} affected</div></div>
                   <Badge tone={PRIO[i.priority]}>{i.priority}</Badge>
                 </li>))}</ul>
               {issues.length > 12 && <div className="pt-3"><Button onClick={() => setAll(a => !a)}>{all ? 'Show fewer' : `Show all ${issues.length} problems`}</Button></div>}
@@ -252,22 +255,38 @@ function Report({ r, onAgain, running }) {
         </div>
       </Section>
 
-      <Section n={7} id="plan" title="Recommendations and action plan" subtitle="The problems found, in the order to fix them">
-        <div className="grid gap-4 lg:grid-cols-2">
-          {(r.roadmap || []).map(w => (
-            <Card key={w.week} title={`${w.week}: ${w.title}`}>
-              {w.tasks.length ? (
-                <ul className="space-y-2.5">{w.tasks.map((t, i) => (
-                  <li key={i} className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><div className="text-13 font-medium text-slate-900">{t.title}{t.pages > 1 && <span className="text-slate-400 font-normal"> · {t.pages} pages</span>}</div>{t.fix && <div className="text-12 text-slate-500 line-clamp-2">{t.fix}</div>}</div>
-                    <Badge tone={PRIO[t.priority]}>{t.priority}</Badge>
-                  </li>))}</ul>
-              ) : <p className="text-13 text-slate-500">Nothing to do in this step.</p>}
-            </Card>
-          ))}
+      {(r.not_measured || []).length > 0 && <Section n={7} id="plan" title="Not measured" subtitle="Not part of a quick audit"><p className="text-13 text-slate-600">{r.not_measured.join('; ')}.</p></Section>}
+    </div>
+  );
+}
+
+function Findings({ r }) {
+  const hl = highlights(r);
+  const [all, setAll] = useState(false);
+  const count = (p) => hl.problems.filter(x => x.priority === p).length;
+  const shown = all ? hl.problems : hl.problems.slice(0, 10);
+  const areas = [...new Set(hl.problems.map(x => x.area))];
+  return (
+    <div className="space-y-4">
+      <div className="overflow-hidden rounded-xl border border-rose-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center gap-3 border-b border-rose-100 bg-rose-50/60 px-5 py-4">
+          <div className="min-w-0 flex-1"><h3 className="text-16 font-bold text-rose-900">Negative audit: {hl.problems.length} problem{hl.problems.length === 1 ? '' : 's'} found</h3><p className="text-12.5 text-rose-800/80">What is hurting this site in search, worst first.</p></div>
+          {[['High', count('High'), 'bg-rose-600 text-white'], ['Medium', count('Medium'), 'bg-amber-100 text-amber-800'], ['Low', count('Low'), 'bg-slate-100 text-slate-700']].map(([l, n, c]) => <span key={l} className={`rounded-full px-3 py-1 text-12.5 font-semibold ${c}`}>{n} {l}</span>)}
         </div>
-        {(r.not_measured || []).length > 0 && <p className="text-12 text-slate-400">Not part of a quick audit: {r.not_measured.join('; ').toLowerCase()}.</p>}
-      </Section>
+        {areas.length > 1 && <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-5 py-2.5">{areas.map(a => <span key={a} className="rounded-md bg-slate-100 px-2 py-0.5 text-12 text-slate-600">{a} · {hl.problems.filter(x => x.area === a).length}</span>)}</div>}
+        {hl.problems.length === 0 ? <p className="px-5 py-5 text-13 text-slate-500">No problems were found on the pages checked.</p> : (
+          <ul className="divide-y divide-slate-100">{shown.map((p, i) => (
+            <li key={i} className="flex items-start gap-3 px-5 py-3"><span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500" />
+              <div className="min-w-0 flex-1"><div className="text-13.5 font-semibold text-slate-900 break-words">{p.label}{p.pages > 1 ? <span className="font-normal text-slate-400"> · {p.pages} pages</span> : null}</div>
+                </div>
+              <div className="flex shrink-0 flex-col items-end gap-1"><Badge tone={PRIO[p.priority] || 'gray'}>{p.priority}</Badge><span className="text-11 text-slate-400">{p.area}</span></div></li>))}</ul>)}
+        {hl.problems.length > 10 && <button type="button" onClick={() => setAll(v => !v)} className="w-full border-t border-slate-100 px-5 py-2.5 text-13 font-semibold text-indigo-700 hover:bg-slate-50">{all ? 'Show fewer' : `Show all ${hl.problems.length} problems`}</button>}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
+        <div className="border-b border-emerald-100 bg-emerald-50/60 px-5 py-4"><h3 className="text-16 font-bold text-emerald-900">Positive audit: {hl.wins.length} thing{hl.wins.length === 1 ? '' : 's'} working</h3><p className="text-12.5 text-emerald-800/80">The strengths to keep and to show the client.</p></div>
+        {hl.wins.length === 0 ? <p className="px-5 py-5 text-13 text-slate-500">Nothing stands out yet.</p> : (
+          <ul className="grid gap-x-6 px-5 py-2 md:grid-cols-2">{hl.wins.map((w, i) => <li key={i} className="flex items-start gap-3 border-b border-slate-100 py-2.5"><span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" /><span className="text-13 text-slate-800">{w}</span></li>)}</ul>)}
+      </div>
     </div>
   );
 }
@@ -292,7 +311,16 @@ export default function QuickAuditPage() {
 
   const waiting = current && (current.status === 'queued' || current.status === 'running');
   usePoll(async () => {
-    const a = await api(`/website-audits/quick/${current.id}`);
+    let a;
+    try { a = await api(`/website-audits/quick/${current.id}`); } catch (e) {
+      // The result is held in the server's memory only; a server restart drops it. Run it again once, then say so.
+      if (String(e?.status) === '404' || /expired/i.test(e?.message || '')) {
+        if (!current.retried) { const r = await api('/website-audits/quick', { method: 'POST', body: { url: current.url, crawl_pages: 25 } }); setCurrent({ id: r.id, url: r.url || current.url, status: 'queued', retried: true }); }
+        else setCurrent(c => (c ? { ...c, status: 'failed', error: 'The server restarted while this audit was running. Run it again.' } : c));
+        return;
+      }
+      throw e;
+    }
     if (a.status !== current.status) setCurrent(c => (c && c.id === a.id ? { ...c, status: a.status, error: a.error } : c));
   }, Boolean(waiting), 3000);
 

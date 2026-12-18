@@ -1,0 +1,8 @@
+1. Paste a page address, e.g. https://yoursite.com/some-page
+2. Check if indexed
+3. Every page
+4. Find a page
+5. 3 excluded
+6. Read sitemap
+7. Check pages
+8. Check Google (25)

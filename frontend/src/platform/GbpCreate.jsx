@@ -8,10 +8,10 @@ import Select from '../components/Select';
 const pin = (s) => (String(s || '').match(/\b[1-9]\d{5}\b/) || [''])[0];
 
 /** Create a brand-new Google Business Profile from the project's own details, check it with Google first, then link it. */
-export default function CreateOnGoogle({ b, open, onClose, toast }) {
+export default function CreateOnGoogle({ b, open, onClose, toast, newOnly = false }) {
   const navigate = useNavigate();
   const [, setBusiness] = useSeoBusiness();
-  const fresh = Boolean(b.gbp_location); // the open project is already linked: this creates a NEW business with its own profile
+  const fresh = newOnly || Boolean(b.gbp_location); // the open project is already linked: this creates a NEW business with its own profile
   const [np, setNp] = useState({ name: '', phone: '', website: '', description: '' });
   const conns = useApi(open ? '/connections' : null);
   const list = (conns.data || []).filter(c => c.status !== 'revoked');
@@ -94,7 +94,7 @@ export default function CreateOnGoogle({ b, open, onClose, toast }) {
       <div className="space-y-5">
         {fresh ? (
           <div className="space-y-3">
-            <p className="text-13 text-slate-600 bg-slate-50 rounded-lg px-3 py-2.5">This adds a <b>new business</b> to your projects and creates its own Google Business Profile. Your current project, {b.name}, is not changed.</p>
+            <p className="text-13 text-slate-600 bg-slate-50 rounded-lg px-3 py-2.5">This adds a <b>new business</b> to your projects and creates its own Google Business Profile.{!newOnly && <> Your current project, {b.name}, is not changed.</>}</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="md:col-span-2"><Field label="Business name" hint="The real name on the signboard. No keywords or city names."><input className={inputCls} value={np.name} onChange={e => { setNp({ ...np, name: e.target.value }); setChecked(''); }} /></Field></div>
               <Field label="Phone"><input type="tel" className={inputCls} value={np.phone} onChange={e => setNp({ ...np, phone: e.target.value })} placeholder="+91 …" /></Field>

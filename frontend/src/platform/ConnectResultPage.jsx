@@ -12,8 +12,8 @@ export default function ConnectResultPage() {
   const q = new URLSearchParams(search);
   const connection = q.get('connection');
   const error = q.get('error');
-  const gbpPage = '/gmb-profile';
-  // Signed in: the GBP page lists every business on the account with its status.
+  const gbpPage = '/gmb-profile/onboarding';
+  // Signed in: back to GMB onboarding, which lists every business on the account to choose from (not the dashboard).
   useEffect(() => { if (connection && !error) navigate(`${gbpPage}?account=${connection}`, { replace: true }); }, [connection, error, navigate]);
   return (
     <SeoShell title="Google account connected" subtitle="Choose which of its Business Profiles to add" hideSwitcher needsBusiness={false}>
@@ -22,7 +22,7 @@ export default function ConnectResultPage() {
           <div className="py-4">
             <div className="flex items-center gap-2 text-red-700 font-medium"><AlertTriangle size={16} /> Google sign-in did not finish</div>
             <p className="text-13 text-gray-700 mt-1">{error === 'access_denied' || error === 'cancelled' ? 'Access was not granted.' : error}</p>
-            <Button className="mt-3" onClick={() => navigate(`${gbpPage}?connect=1`)}>Try again</Button>
+            <Button className="mt-3" onClick={() => navigate(gbpPage)}>Try again</Button>
           </div>
         ) : connection ? (
           <div className="pt-2">

@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import {
   Pencil, MessageSquareText, Image as ImageIcon, Newspaper, TrendingUp, Megaphone, QrCode, Star, Mail, MessageCircle, Facebook, Copy, Check,
   Download, ExternalLink, CheckCircle2, Circle, Plus, X, ArrowRight
-} from 'lucide-react';
+, ListChecks, CalendarCheck } from 'lucide-react';
 import { Card, Button } from './SeoUi';
 import { api, useApi, fmt } from './seoApi';
 
@@ -60,6 +60,8 @@ export function QuickTiles({ b, unreplied = 0 }) {
     ['Performance', TrendingUp, '/gmb-profile?tab=performance'],
     ['Advertise', Megaphone, '/gmb-profile?tab=settings'],
     ['Get profile QR', QrCode, '#share-profile'],
+    ['Edit services', ListChecks, '/gmb-profile?tab=profile&sub=edit&step=services'],
+    ['Bookings', CalendarCheck, '/gmb-profile?tab=profile&sub=edit&step=contact'],
     ['Ask for reviews', Star, '/gmb-profile?tab=reviews']
   ];
   const open = (to) => {
@@ -67,7 +69,7 @@ export function QuickTiles({ b, unreplied = 0 }) {
     navigate(to);
   };
   return (
-    <div className="grid grid-cols-4 sm:grid-cols-4 lg:grid-cols-8 gap-1">
+    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
       {tiles.map(([label, Icon, to, dot]) => (
         <button key={label} type="button" onClick={() => open(to)} className="relative flex flex-col items-center gap-1.5 px-1 py-3 rounded-lg hover:bg-indigo-50/60 cursor-pointer text-center">
           <span className="relative text-indigo-600"><Icon size={22} />{dot && <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white" aria-label="New" />}</span>
@@ -144,19 +146,19 @@ export function ShareProfileCard({ b, compact = false }) {
     <div id="share-profile">
       <Card title="Share your profile" subtitle="One link and QR code that open this business on Google Maps and Search">
         {!url ? <p className="text-13 text-slate-500">{link.error ? link.error.message : 'Loading the link…'}</p> : (
-          <div className={compact ? 'flex flex-col-reverse gap-4' : 'grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px] gap-5'}>
+          <div className={compact ? 'flex flex-col-reverse gap-3' : 'grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px] gap-5'}>
             <div className="space-y-3 min-w-0">
               <div className="flex items-stretch gap-2">
                 <input readOnly value={url} onFocus={e => e.target.select()} aria-label="Profile link" className="flex-1 min-w-0 h-9 px-3 text-12.5 font-mono rounded border border-slate-200 bg-slate-50" />
                 <Button icon={copied ? Check : Copy} onClick={() => copy(url)}>{copied ? 'Copied' : 'Copy'}</Button>
               </div>
-              <div className={compact ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap gap-2'}>
-                {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><I size={15} />{l}</a>)}
-                <a href={url} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><ExternalLink size={15} />Open on Google</a>
+              <div className={compact ? 'grid grid-cols-4 gap-1.5' : 'flex flex-wrap gap-2'}>
+                {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer" title={l} aria-label={l}><I size={15} />{!compact && l}</a>)}
+                <a href={url} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><ExternalLink size={15} />{!compact && 'Open on Google'}</a>
               </div>
             </div>
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-[150px] h-[150px] rounded-xl ring-1 ring-slate-200 bg-white p-2 flex items-center justify-center">{qr ? <img src={qr} alt="QR code for the profile" className="w-full h-full" /> : <QrCode size={32} className="text-slate-300" />}</div>
+            <div className={compact ? 'flex items-center gap-3' : 'flex flex-col items-center gap-2'}>
+              <div className={`${compact ? 'w-[88px] h-[88px] p-1.5' : 'w-[150px] h-[150px] p-2'} shrink-0 rounded-xl ring-1 ring-slate-200 bg-white flex items-center justify-center`}>{qr ? <img src={qr} alt="QR code for the profile" className="w-full h-full" /> : <QrCode size={32} className="text-slate-300" />}</div>
               <a href={qr || undefined} download={`${b.name.replace(/\W+/g, '-')}-profile-qr.png`} className={`text-13 font-medium inline-flex items-center gap-1.5 ${qr ? 'text-indigo-600 hover:underline cursor-pointer' : 'text-slate-300 pointer-events-none'}`}><Download size={14} />Download QR</a>
             </div>
           </div>

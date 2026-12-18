@@ -1,0 +1,6 @@
+1. New profile
+2. Sync now
+3. Data source:
+4. Codigix calculated
+5. AI generated
+6. Edit profile

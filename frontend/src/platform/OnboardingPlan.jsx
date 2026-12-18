@@ -79,7 +79,7 @@ export function buildPlan({ form, res, source, planName, jobs }) {
         ...(services.length
           ? services.map(sv => ({ text: `Website page: "${sv}${where ? ` in ${where}` : ''}"`, owner: 'you', detail: 'Service and area in the title, heading and first paragraph; photos, price range, FAQs', done: false, to: '/ai-content-generation/blog' }))
           : [{ text: 'Website: one page per service, each naming the area', owner: 'you', done: false, to: '/ai-content-generation/blog' }]),
-        { text: 'Fix the page titles, descriptions and headings found by the audit', owner: 'ai', detail: 'Drafted as low-risk fixes you can approve in bulk', done: false, to: '/automation' }
+        { text: 'Fix the page titles, descriptions and headings found by the audit', owner: 'ai', detail: 'Drafted as low-risk fixes you can approve in bulk', done: false, to: '/gmb-automation' }
       ]
     },
     {

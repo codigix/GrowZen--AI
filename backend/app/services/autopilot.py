@@ -147,7 +147,7 @@ def _topics(db: Session, b: Business, recent: list[str]) -> list[str]:
     """What the next posts can be about: the services first, then the main keywords; topics not used in the last posts come first."""
     from . import growth_content as gc
     names = [str(s.get("name")).strip() for s in (b.services or []) if isinstance(s, dict) and s.get("name")]
-    pool = [t for t in dict.fromkeys(names + gc._main_keywords(b, gc.tracked(db, b), 6)) if t]
+    pool = [t for t in dict.fromkeys(gc._main_keywords(b, gc.tracked(db, b), 6) + names) if t]  # the searches the owner tracks come first: the posts work on them
     used = " ".join(recent).lower()
     fresh = [t for t in pool if t.lower() not in used]
     return (fresh or pool)[:8]
@@ -191,6 +191,8 @@ def plan_posts(db: Session, b: Business) -> dict[str, Any]:
             continue
         cta = item.get("cta_type") if item.get("cta_type") in ("BOOK", "LEARN_MORE", "CALL") else "LEARN_MORE"
         p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=b.booking_url or b.website, scheduled_for=slot, status="draft", ai_generated=True)
+        from . import post_image_host
+        p.image_url = post_image_host.pick_profile_photo(db, b)
         db.add(p)
         db.flush()
         local = slot.astimezone(localtime.tz_of(b))

@@ -2,6 +2,7 @@
  * The Quick Audit report as a real PDF (vector text, A4) in the software's own typeface (Barlow), drawn straight from the report the server built from the audit's own data.
  * Nothing is invented here: a figure the audit did not measure is printed as "Not measured".
  */
+import { highlights } from './auditHighlights';
 export const BRAND = { name: 'Codigix Infotech Pvt. Ltd.', tag: 'IT Solutions | AI | Automation | Digital Growth', site: 'www.codigixinfotech.com' };
 
 const C = {
@@ -24,7 +25,7 @@ const pathOf = (u) => { try { const x = new URL(u); return (x.pathname + x.searc
 const b64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
 /** The software's typeface, fetched once from the app's own files. Returns null (the PDF then uses Helvetica) if it cannot be loaded. */
 let fontCache = null;
-async function loadFonts() {
+export async function loadFonts() {
   if (fontCache) return fontCache;
   try {
     const [r, b] = await Promise.all([import('../assets/fonts/Barlow-Regular.ttf?url'), import('../assets/fonts/Barlow-Bold.ttf?url')]);
@@ -36,7 +37,7 @@ async function loadFonts() {
 
 /** The bevisibe mark, as a data address for the PDF; null if it cannot be loaded (the pages then simply have no watermark). */
 let logoCache;
-async function loadLogo() {
+export async function loadLogo() {
   if (logoCache !== undefined) return logoCache;
   try {
     const u = (await import('../assets/bevisibe-mark.png?url')).default;
@@ -232,7 +233,7 @@ export async function buildPdf(r, opts = {}) {
   // ── 2. Executive summary
   newPage('Executive Summary', rnd
     ? `This report combines the details held for ${rnd.project.name} with a live audit of ${r.host}, its market, saved competitors and keywords. It lists what was found, how serious it is, and a 90-day plan to fix it. Figures come from the audit, the saved project data and the authority service; anything that could not be measured is listed at the end.`
-    : 'A complete audit of the website: technical health, SEO, content, speed, user experience and AI search readiness. It lists what was found, how serious it is, and the order to fix it. Every figure comes from this audit’s own page checks and speed tests.');
+    : 'A complete audit of the website: technical health, SEO, content, speed, user experience and AI search readiness. It lists what was found and how serious it is. Every figure comes from this audit’s own page checks and speed tests.');
   h2('Overall Website Health');
   verdictBox(r.health, verdict(r.health),
     `${r.errors} problem${r.errors === 1 ? '' : 's'} to fix now and ${r.warnings} to improve across ${r.crawled} page${r.crawled === 1 ? '' : 's'}.${r.previous?.health != null ? ` The previous audit scored ${r.previous.health}.` : ''}`);
@@ -254,6 +255,18 @@ export async function buildPdf(r, opts = {}) {
       r.trend.slice(-6).reverse().map(t => [t.date || '—', num(t.health), num(t.errors), num(t.warnings)]));
   }
 
+
+  // ── Problems and strengths, side by side in plain words
+  { const hl = highlights(r);
+    section('Problems and Strengths', 'What is wrong and what is working, from the same checks as the rest of this report.', 90);
+    h2(`Problems found (${hl.problems.length})`);
+    if (hl.problems.length) table([{ label: 'Problem', w: 122 }, { label: 'Pages', w: 20, align: 'center' }, { label: 'Priority', w: 40, align: 'center' }],
+      hl.problems.slice(0, 14).map(p => [clip(p.label, 90), p.pages ? num(p.pages) : '—', { pill: p.priority, color: PRIO[p.priority] || C.mute }]));
+    else bullets([[true, 'No problems were found on the pages that were checked.']]);
+    if (hl.problems.length > 14) bullets([[null, `${hl.problems.length - 14} more are listed in the Technical SEO section.`]]);
+    h2(`What is working (${hl.wins.length})`);
+    bullets(hl.wins.length ? hl.wins.slice(0, 16).map(w => [true, w]) : [[null, 'Nothing stands out yet.']]);
+  }
 
   if (rnd) {
     const pj = rnd.project, mk = rnd.market, kwd = rnd.keywords, comps = rnd.competitors || [];
@@ -430,28 +443,8 @@ export async function buildPdf(r, opts = {}) {
     bullets(r.not_measured.map(s => [null, `${s}: not measured by a quick audit.`]));
   }
 
-  // ── 8. Action plan
-  if (!rnd) section('Key Recommendations & Action Plan', 'The problems found, in the order to fix them. Built from this audit’s findings.', 70);
-  if (!rnd) h2('30-Day Implementation Roadmap');
-  if (!rnd) (r.roadmap || []).forEach(w => {
-    ensure(28);
-    fill(C.blue); rr(M, y - 5.4, 26, 8, 2, 'F'); text(w.week, M + 13, y + 0.2, { size: 10.5, bold: true, color: C.white, align: 'center' });
-    text(w.title, M + 31, y + 0.2, { size: 13, bold: true, color: C.ink });
-    y += 9;
-    if (!w.tasks.length) { text('Nothing to do in this step.', M + 4, y, { size: 10.5, color: C.mute }); y += 8; return; }
-    w.tasks.forEach(t => {
-      const head = wrap(`${t.title}${t.pages > 1 ? `  (${t.pages} pages)` : ''}`, CW - 52, 10.5, true);
-      const body = t.fix ? wrap(t.fix, CW - 52, 9.5).slice(0, 3) : [];
-      ensure(head.length * 5 + body.length * 4.4 + 5);
-      head.forEach((l, i) => text(l, M + 4, y + i * 5, { size: 10.5, bold: true, color: C.ink }));
-      pill(t.priority, W - M - 14, y, PRIO[t.priority] || C.mute, 26);
-      y += head.length * 5;
-      body.forEach((l, i) => text(l, M + 4, y + i * 4.4, { size: 9.5, color: C.mute }));
-      y += body.length * 4.4 + 3.4;
-    });
-    y += 4;
-  });
-
+  // (no action plan in the quick audit: it reports findings only)
+  if (!rnd && (r.not_measured || []).length) { section('Not Measured', 'Not part of a quick audit.', 50); bullets(r.not_measured.map(x => [null, x])); }
 
   if (rnd) {
     const mk = rnd.market;

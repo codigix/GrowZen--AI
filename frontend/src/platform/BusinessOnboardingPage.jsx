@@ -559,7 +559,7 @@ function LocationCard({ form, setForm, source, bare = false }) {
   const move = (lat, lng) => { setForm(f => ({ ...f, lat, lng })); setPinAddress(null); setMatches([]); setError(''); };
   const find = () => run('find', async () => {
     if (typed.length < 3) throw new Error('Type the street address, area or city first.');
-    const { results } = await api(`/discover/geocode?q=${encodeURIComponent(typed)}`);
+    const { results } = await api(`/discover/geocode?q=${encodeURIComponent(typed)}&country=${encodeURIComponent(form.country || 'IN')}`);
     if (!results.length) throw new Error('OpenStreetMap could not place this address. Click the map where the business is instead.');
     move(results[0].lat, results[0].lng);
     setMatches(results.length > 1 ? results : []);

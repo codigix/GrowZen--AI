@@ -1,16 +1,17 @@
 import ProcessTasks from './ProcessTasks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe } from 'lucide-react';
+import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe, RefreshCw, ClipboardList } from 'lucide-react';
 import { ReviewLinkCard } from './ReviewLink';
 import { ProfileStrength, QuickTiles, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
-import { refreshBusinesses, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
+import { refreshBusinesses, Modal, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
 import { Growth, Tile as GrowthTile } from './ClientReportPage';
 import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
 import { useGbpLive } from './AccessGate';
 import { VerifyPill } from './GbpAccounts';
+import { GmbSteps } from './AreasPage';
 
 /** Where every number on this page comes from, so a calculated or AI figure is never mistaken for Google's own. */
 export const SOURCES = {
@@ -33,11 +34,10 @@ export const Sources = ({ types }) => (
 
 /** Section header: title, one line, and where the data comes from. */
 export const SectionHead = ({ title, subtitle, sources = [], children }) => (
-  <div className="flex flex-wrap items-end gap-3 mb-4">
+  <div className="flex flex-wrap items-end gap-3 mb-3">
     <div className="flex-1 min-w-[240px]">
-      <h2 className="text-18 font-semibold text-slate-900">{title}</h2>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><h2 className="text-18 font-semibold text-slate-900">{title}</h2>{sources.length > 0 && <Sources types={sources} />}</div>
       {subtitle && <p className="text-13 text-slate-500 mt-0.5">{subtitle}</p>}
-      {sources.length > 0 && <div className="mt-1.5"><Sources types={sources} /></div>}
     </div>
     {children}
   </div>
@@ -105,24 +105,13 @@ export function ClientBar({ b, onConnect, onSync, syncing = false, version = 0, 
   const reload = live.reload;
   const seen = useRef(version);
   useEffect(() => { if (seen.current !== version) { seen.current = version; reload?.(); } }, [version]); // eslint-disable-line react-hooks/exhaustive-deps -- a sync finished: re-read the header's data
-  const connected = Boolean(d?.linked && d?.connection?.status === 'active');
   return (
-    <div className="ai-glass-card rounded px-5 py-3.5 flex flex-wrap items-center gap-x-5 gap-y-2">
-      <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || (d?.live?.media || []).find(m => m.type !== 'VIDEO' && m.url)?.url || siteIcon(b.website)} size="w-12 h-12" />
+    <div className="ai-glass-card rounded px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || (d?.live?.media || []).find(m => m.type !== 'VIDEO' && m.url)?.url || siteIcon(b.website)} size="w-9 h-9" />
       <div className="min-w-[200px] flex-1">
-        <div className="text-16 font-semibold text-slate-900">{b.name}</div>
+        <div className="text-15 font-semibold text-slate-900">{b.name}</div>
         <div className="text-12 text-slate-500">{[b.primaryCategory || b.primary_category, [b.area, b.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No category or address yet'}</div>
       </div>
-      {!d ? <Sk w="w-40" h="h-4" /> : (
-        <>
-          <div className="text-12 text-slate-600">
-            <div className="flex items-center gap-1.5">{connected ? <CheckCircle2 size={13} className="text-emerald-500" /> : <PlugZap size={13} className="text-amber-500" />}<b className="font-semibold text-slate-800">{connected ? 'Connected' : d.linked ? 'Needs attention' : 'Not connected'}</b>{d.connection?.email && <span className="text-slate-500">· {d.connection.email}</span>}</div>
-            <div className="flex items-center gap-1.5 text-slate-500 mt-0.5"><Clock size={12} />Last synced {ago(d.live?.synced_at || d.connection?.last_sync_at)}</div>
-          </div>
-          {d.linked && <VerifyPill state={d.verification} />}
-        </>
-      )}
-      {d?.linked && onCreate && <Button size="sm" icon={Plus} onClick={onCreate} title="Create a new Google Business Profile from this project's details">New profile</Button>}
       {d?.linked ? <Button size="sm" busy={syncing} disabled={syncing} onClick={onSync}>{syncing ? 'Syncing…' : 'Sync now'}</Button> : <Button size="sm" variant="primary" icon={PlugZap} onClick={() => onConnect?.('google')}>Connect Google account</Button>}
     </div>
   );
@@ -172,7 +161,7 @@ export function OverviewSection({ b, go, onOpen }) {
         <>
           {!linked && <div className="rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-4 py-3 text-13 text-amber-900">This client has no Google account connected, so the numbers below are empty. Use <b>Connect Google account</b> above.</div>}
 
-          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-4">
           <div className="rounded-2xl bg-sky-50/70 ring-1 ring-sky-100 p-4 space-y-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -183,7 +172,7 @@ export function OverviewSection({ b, go, onOpen }) {
               </div>
               {score.data && <ProfileStrength score={score.data.score} />}
             </div>
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 2xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
               {[[Star, 'bg-amber-50 text-amber-600', 'Average rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews`],
                 [Search, 'bg-violet-50 text-violet-600', 'Search views', fmt(m.views_search_30), 'last 30 days'],
                 [MapPinned, 'bg-sky-50 text-sky-600', 'Maps views', fmt(m.views_maps_30), 'last 30 days'],
@@ -202,11 +191,12 @@ export function OverviewSection({ b, go, onOpen }) {
           {linked && <ProgressByMonth b={b} go={go} />}
           </div>
           <div className="min-w-0 space-y-4">
+            <GmbSteps b={b} />
             <ShareProfileCard b={b} compact />
             <MissingInfoCard b={b} d={d} />
             <Card title="Fix next" subtitle="Highest-impact gaps from the profile check">
               {!score.data ? <SkList rows={4} avatar={false} /> : missing.length === 0 ? <p className="text-13 text-slate-500 py-3">Nothing missing. The profile checklist is complete.</p> : (
-                <ul className="divide-y divide-slate-100">{missing.map(i => <li key={i.key} className="py-2 flex items-start gap-3"><div className="flex-1 min-w-0"><div className="text-13 text-slate-900">{i.label}</div><div className="text-12 text-slate-500">{i.fix}</div></div><Badge tone="gray">{i.factor}</Badge></li>)}</ul>
+                <ul className="divide-y divide-slate-100">{missing.slice(0, 4).map(i => <li key={i.key} className="py-1.5 flex items-start gap-3"><div className="flex-1 min-w-0"><div className="text-13 text-slate-900">{i.label}</div><div className="text-12 text-slate-500">{i.fix}</div></div><Badge tone="gray">{i.factor}</Badge></li>)}</ul>
               )}
               {score.data && <button type="button" onClick={() => go('ai')} className="mt-2 text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">See all recommendations</button>}
             </Card>
@@ -390,10 +380,10 @@ function ReviewRow({ b, r, toast, onChanged }) {
   );
 }
 
-export function ReviewsSection({ b, toast = () => { } }) {
+export function ReviewsSection({ b, toast = () => { }, startWithAll = false }) {
   const live = useApi(`/businesses/${b.id}/gbp/live`);
   const all = useApi(`/businesses/${b.id}/reviews`);
-  const [onlyOpen, setOnlyOpen] = React.useState(true);
+  const [onlyOpen, setOnlyOpen] = React.useState(!startWithAll);
   const [syncing, syncError, run] = useAction();
   const d = live.data;
   if (!d || !all.data) return all.error ? <ErrorNote>{all.error.message}</ErrorNote> : <div className="space-y-4"><SkStats labels={["Average rating", "Total reviews", "Unanswered", "Response rate"]} /><SkCard title="Reviews"><SkList rows={4} /></SkCard></div>;
@@ -513,47 +503,87 @@ export function ToolSection({ id, go }) {
 
 const nice = (v) => String(v || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
-export function TasksSection({ b }) {
-  const pending = useApi(`/tasks?status=pending&business_id=${b.id}`);
-  const activity = useApi(`/activity?business_id=${b.id}&limit=200`);
-  const waiting = pending.data || [];
-  const done = (activity.data || []).filter(a => Date.now() - Date.parse(a.created_at) < 7 * 86400000).length;
+const TASK_KIND = {
+  gbp_post: { label: 'Google post', icon: Newspaper, to: '/google-posts' },
+  review_reply: { label: 'Review reply', icon: Star, to: '/gmb-profile/reviews' },
+  gbp_photo: { label: 'Photo', icon: ImageIcon, to: '/gmb-profile/photos' },
+  profile_edit: { label: 'Profile change', icon: Store, to: '/gmb-profile/profile?sub=edit' },
+  keyword_add: { label: 'Search to track', icon: Search, to: '/gmb-profile/local-seo' },
+};
+const taskText = (t) => { const d = t.detail || {}; return d.text || d.suggested_reply || d.body || d.fix || (d.changes ? Object.entries(d.changes).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n') : '') || d.keyword || ''; };
+
+function TaskRow({ t, onOpen, onDecide, busy }) {
+  const k = TASK_KIND[t.kind] || { label: nice(t.kind || 'Task'), icon: ClipboardList, to: '/gmb-automation' };
+  const I = k.icon;
+  const when = t.detail?.publish_at;
+  const own = t.detail?.source !== 'autopilot';
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 mr-auto"><h2 className="text-16 font-semibold text-slate-900">Tasks &amp; Activities</h2><p className="text-12 text-slate-500">Work waiting for approval, this week's tasks, and everything done on this client</p></div>
-        <div className="flex gap-2">
-          {[[waiting.length, 'Waiting for approval', waiting.length ? '#f59e0b' : '#10b981'], [done, 'Actions this week', '#6366f1']].map(([n, l, c]) => (
-            <div key={l} className="rounded-lg bg-white ring-1 ring-slate-200 px-3.5 py-1.5 min-w-[120px]"><span className="block text-20 leading-tight font-bold tabular-nums" style={{ color: c }}>{pending.data || l !== 'Waiting for approval' ? n : '—'}</span><span className="block text-11.5 text-slate-500">{l}</span></div>))}
-        </div>
-        <Link to="/automation"><Button variant="primary">Open approvals</Button></Link>
+    <li className="px-5 py-3 flex items-start gap-3 hover:bg-slate-50/70">
+      <span className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><I size={16} /></span>
+      <button type="button" onClick={() => onOpen(t)} className="min-w-0 flex-1 text-left cursor-pointer">
+        <div className="flex flex-wrap items-center gap-2"><span className="text-13 font-semibold text-slate-900">{t.title}</span><Badge tone="blue">{k.label}</Badge>{(t.impact || '').toLowerCase() === 'high' && <Badge tone="red">High impact</Badge>}</div>
+        {taskText(t) && <div className="text-12.5 text-slate-500 mt-0.5 line-clamp-2 break-words">{taskText(t)}</div>}
+        <div className="text-11.5 text-slate-400 mt-1">{t.status === 'scheduled' && when ? `Goes out ${fmtDateTime(when)}` : t.status === 'failed' ? <span className="text-red-600">{t.result?.error || 'Failed'}</span> : `Created ${fmtDateTime(t.created_at)}`}</div>
+      </button>
+      <div className="flex items-center gap-1.5 shrink-0">
+        {t.status === 'pending' && own && <><Button size="sm" variant="primary" busy={busy === `a${t.id}`} onClick={() => onDecide(t, true)}>Approve</Button><Button size="sm" busy={busy === `r${t.id}`} onClick={() => onDecide(t, false)}>Reject</Button></>}
+        {t.status === 'pending' && !own && <Link to="/gmb-automation"><Button size="sm" variant="primary">Review</Button></Link>}
+        <Link to={k.to}><Button size="sm" icon={ArrowUpRight}>Open</Button></Link>
       </div>
-      <ErrorNote>{pending.error?.message || activity.error?.message}</ErrorNote>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-        <Card pad={false} title={`Waiting for approval (${waiting.length})`} subtitle="Review each one in Approvals before it is applied">
-          {!pending.data ? <div className="px-5 pb-4"><SkList rows={3} avatar={false} /></div> : (
-            <DataTable bare rows={waiting} rowKey={t => t.id} pageSize={8} sizes={[8, 25, 50]} exportName="tasks-waiting" label="tasks" searchPlaceholder="Search tasks" columnsMenu={false} headClass="bg-slate-100 text-slate-700"
-              empty="Nothing is waiting for you."
-              columns={[
-                { id: 'task', header: 'Task', value: t => t.title, className: 'px-3 py-2 min-w-[220px]', cell: t => <span className="text-13 font-medium text-slate-900">{t.title}</span> },
-                { id: 'kind', header: 'Type', value: t => nice(t.kind || t.type), className: 'px-3 py-2 whitespace-nowrap', cell: t => <Badge tone="blue">{nice(t.kind || t.type)}</Badge> },
-                { id: 'when', header: 'Created', first: 'desc', value: t => Date.parse(t.created_at) || null, className: 'px-3 py-2 whitespace-nowrap text-12 text-slate-500', cell: t => fmtDateTime(t.created_at) },
-                { id: 'go', header: '', csv: false, right: true, className: 'px-3 py-2 ', cell: () => <Link to="/automation"><Button size="sm">Review</Button></Link> },
-              ]} />
+    </li>
+  );
+}
+
+export function TasksSection({ b }) {
+  const scope = `business_id=${b.id}&agents=gbp,review`;
+  const lists = { pending: useApi(`/tasks?status=pending&${scope}`), scheduled: useApi(`/tasks?status=scheduled&${scope}`), failed: useApi(`/tasks?status=failed&${scope}`), applied: useApi(`/tasks?status=applied&${scope}`) };
+  const activity = useApi(`/activity?business_id=${b.id}&limit=200`);
+  const [tab, setTab] = useState('pending');
+  const [open, setOpen] = useState(null);
+  const [busy, error, run] = useAction();
+  const L = (k) => lists[k].data || [];
+  const week = Date.now() - 7 * 86400000;
+  const doneWeek = L('applied').filter(t => Date.parse(t.applied_at || t.updated_at || t.created_at) > week).length;
+  const decide = (t, approve) => run(`${approve ? 'a' : 'r'}${t.id}`, async () => { await api(`/tasks/${t.id}/${approve ? 'approve' : 'reject'}`, { method: 'POST', body: approve ? undefined : { note: null } }); await Promise.all(Object.values(lists).map(l => l.reload(true))); });
+  const tiles = [['pending', 'Waiting for you', L('pending').length, L('pending').length ? 'amber' : 'green', Clock], ['scheduled', 'Scheduled to go out', L('scheduled').length, 'blue', CalendarCheck], ['failed', 'Needs attention', L('failed').length, L('failed').length ? 'red' : 'green', ClipboardList], ['applied', 'Done this week', doneWeek, 'green', CheckCircle2]];
+  const tone = { amber: 'text-amber-600 bg-amber-50', green: 'text-emerald-600 bg-emerald-50', blue: 'text-indigo-600 bg-indigo-50', red: 'text-red-600 bg-red-50' };
+  const rows = L(tab);
+  const empty = { pending: 'Nothing is waiting for you.', scheduled: 'Nothing is scheduled to go out.', failed: 'Nothing failed. Good.', applied: 'Nothing has been applied yet.' }[tab];
+  return (
+    <div className="space-y-4">
+      <ErrorNote>{error || lists.pending.error?.message || activity.error?.message}</ErrorNote>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {tiles.map(([k, l, n, c, I]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} className={`text-left rounded-xl bg-white ring-1 px-4 py-3 cursor-pointer hover:ring-indigo-300 ${tab === k ? 'ring-indigo-400 shadow-sm' : 'ring-slate-200'}`}>
+            <div className="flex items-center gap-2"><span className={`w-7 h-7 rounded-lg flex items-center justify-center ${tone[c]}`}><I size={14} /></span><span className="text-12 font-medium text-slate-500">{l}</span></div>
+            <div className="text-24 font-bold tabular-nums text-slate-900 mt-1">{lists[k].data ? n : '—'}</div>
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
+        <Card pad={false} className="xl:col-span-2" title={{ pending: 'Waiting for your approval', scheduled: 'Scheduled', failed: 'Needs attention', applied: 'Done' }[tab]} subtitle="Click a task to read it in full. Approve, reject or open the page where it belongs."
+          action={<Link to="/gmb-automation"><Button size="sm">Automation settings</Button></Link>}>
+          {!lists[tab].data ? <div className="px-5 pb-4"><SkList rows={3} avatar={false} /></div> : rows.length === 0 ? <p className="text-13 text-slate-500 text-center py-10 border-t border-slate-100">{empty}</p> : (
+            <ul className="divide-y divide-slate-100 border-t border-slate-100">{rows.slice(0, 50).map(t => <TaskRow key={t.id} t={t} onOpen={setOpen} onDecide={decide} busy={busy} />)}</ul>
           )}
         </Card>
-        <Card pad={false} title="Activity history" subtitle="Latest changes, newest first">
-          {!activity.data ? <div className="px-5 pb-4"><SkList rows={3} avatar={false} /></div> : (
-            <DataTable bare rows={activity.data} rowKey={a => a.id} pageSize={8} sizes={[8, 25, 50]} exportName="activity-history" label="actions" searchPlaceholder="Search activity" columnsMenu={false} headClass="bg-slate-100 text-slate-700"
-              empty="No activity yet."
-              columns={[
-                { id: 'when', header: 'When', first: 'desc', value: a => Date.parse(a.created_at) || null, className: 'px-3 py-2 whitespace-nowrap text-12 text-slate-500', cell: a => fmtDateTime(a.created_at) },
-                { id: 'what', header: 'What happened', value: a => nice(a.action || a.kind), className: 'px-3 py-2 text-13 text-slate-800', cell: a => nice(a.action || a.kind) },
-                { id: 'who', header: 'By', value: a => a.actor || '', className: 'px-3 py-2 whitespace-nowrap text-12 text-slate-500', cell: a => a.actor || '—' },
-              ]} />
+        <Card pad={false} title="Recent activity" subtitle="What was done on this profile">
+          {!activity.data ? <div className="px-5 pb-4"><SkList rows={4} avatar={false} /></div> : (
+            <ul className="divide-y divide-slate-100 border-t border-slate-100 max-h-[560px] overflow-y-auto">
+              {activity.data.map(a => ({ ...a, ...explain(a) })).filter(a => !/^(login|audit_started|indexing_)/.test(String(a.action))).slice(0, 25).map(a => (
+                <li key={a.id} className="px-5 py-2.5"><div className="text-13 text-slate-900">{a.what}</div>{a.proof && <div className="text-12 text-slate-500 break-words line-clamp-2">{a.proof}</div>}<div className="text-11.5 text-slate-400 mt-0.5">{fmtDateTime(a.created_at)}{a.actor ? ` · ${a.actor}` : ''}{a.link && <> · <a href={a.link} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline">Open</a></>}</div></li>
+              ))}
+            </ul>
           )}
         </Card>
       </div>
+      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title || 'Task'} width="max-w-xl" footer={open && <>{open.status === 'pending' && open.detail?.source !== 'autopilot' && <Button variant="primary" busy={busy === `a${open.id}`} onClick={async () => { await decide(open, true); setOpen(null); }}>Approve</Button>}<Link to={(TASK_KIND[open.kind] || {}).to || '/gmb-automation'}><Button>Open page</Button></Link><Button onClick={() => setOpen(null)}>Close</Button></>}>
+        {open && <div className="space-y-3 text-13">
+          <div className="flex flex-wrap gap-2"><Badge tone="blue">{(TASK_KIND[open.kind] || {}).label || nice(open.kind)}</Badge><Badge tone="gray">{nice(open.status)}</Badge></div>
+          {taskText(open) && <pre className="whitespace-pre-wrap break-words font-sans rounded-lg bg-slate-50 ring-1 ring-slate-200 p-3 text-slate-800 max-h-72 overflow-y-auto">{taskText(open)}</pre>}
+          <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-12.5"><dt className="text-slate-500">Created</dt><dd>{fmtDateTime(open.created_at)}</dd>{open.detail?.publish_at && <><dt className="text-slate-500">Goes out</dt><dd>{fmtDateTime(open.detail.publish_at)}</dd></>}{open.result?.error && <><dt className="text-slate-500">Problem</dt><dd className="text-red-600">{open.result.error}</dd></>}</dl>
+        </div>}
+      </Modal>
       <ProcessTasks b={b} areas={['gmb']} />
     </div>
   );
@@ -632,15 +662,104 @@ function MonthHistory({ b }) {
 export function SyncSection({ b, onSync, syncing }) {
   const live = useGbpLive(b);
   const d = live.data;
+  const log = useApi(`/activity?business_id=${b.id}&limit=300`);
+  const [view, setView] = useState('overview');
+  const [openId, setOpenId] = useState(null);
+  const syncs = useMemo(() => (log.data || []).filter(a => a.action === 'gbp_synced'), [log.data]);
+  const last = syncs[0];
+  const ld = last?.detail || {};
+  const prev = syncs[1]?.detail;
+  const when = d?.live?.synced_at || d?.connection?.last_sync_at || last?.created_at;
+  const mins = when ? Math.round((Date.now() - new Date(when).getTime()) / 60000) : null;
+  const err = d?.connection?.last_error;
+  const errs = Object.entries(ld.errors || {});
+  const state = !d ? null : !d.linked ? { tone: 'gray', title: 'Not connected to Google', note: 'Connect the Google account to pull this profile.' }
+    : err ? { tone: 'red', title: 'The last sync had a problem', note: err }
+      : mins == null ? { tone: 'amber', title: 'Never synced', note: 'Press Sync now to pull the profile from Google.' }
+        : mins > 60 * 48 ? { tone: 'amber', title: 'Data is out of date', note: 'Nothing was pulled for more than 2 days. Press Sync now.' }
+          : { tone: 'green', title: 'Up to date', note: 'Data refreshes automatically on a schedule and while this page is open.' };
+  const ring = { green: 'bg-emerald-50 text-emerald-600', amber: 'bg-amber-50 text-amber-600', red: 'bg-red-50 text-red-600', gray: 'bg-slate-100 text-slate-500' };
+  const diff = (k) => (prev && ld[k] != null && prev[k] != null ? ld[k] - prev[k] : null);
+  const tiles = last ? [
+    { l: 'Reviews', v: ld.reviews, sub: ld.new_reviews ? `${ld.new_reviews} new` : 'none new', k: 'reviews', to: '/gmb-profile/reviews', I: Star },
+    { l: 'Photos', v: ld.photos, k: 'photos', to: '/gmb-profile/photos', I: ImageIcon },
+    { l: 'Posts', v: ld.posts, k: 'posts', to: '/google-posts', I: Newspaper },
+    { l: 'Searches', v: ld.keywords, k: 'keywords', to: '/gmb-profile/local-seo', I: Search },
+    { l: 'Verification', v: ld.verification, to: '/gmb-profile/settings', I: CheckCircle2 },
+    { l: 'Open status', v: ld.open_status, to: '/gmb-profile/profile', I: Clock },
+  ].filter(t => t.v != null) : [];
+  const steps = [
+    { n: 1, t: 'Google account', ok: Boolean(d?.linked), note: d?.linked ? (d.connection?.email || 'Connected') : 'Not connected', to: '/gmb-profile/settings' },
+    { n: 2, t: 'Data pulled', ok: Boolean(when), note: when ? `${ago(when)}` : 'Never', to: null },
+    { n: 3, t: 'Nothing broken', ok: Boolean(d?.linked) && !err && errs.length === 0, note: err ? 'Problem with the last sync' : errs.length ? `${errs.length} item${errs.length === 1 ? '' : 's'} not read` : 'All parts were read', to: null },
+    { n: 4, t: 'Act on it', ok: null, note: 'Reply to reviews, post, fix the profile', to: '/gmb-audit' },
+  ];
   return (
-    <div className="space-y-3">
-      <SectionHead title="Sync & History" subtitle="When this client's data was last pulled from Google, and what was done on the profile month by month" sources={['google']}>
-        {d?.linked && <Button variant="primary" busy={syncing} onClick={onSync}>Sync now</Button>}
-      </SectionHead>
-      <Card title="Last synchronisation">
-        {!d ? <Loading /> : <div className="text-13 text-slate-700">{d.linked ? <>Last synced <b>{ago(d.live?.synced_at || d.connection?.last_sync_at)}</b> ({fmtDateTime(d.live?.synced_at || d.connection?.last_sync_at)}). Data refreshes automatically on a schedule and while this page is open.</> : 'Not connected to Google, so nothing has been synced.'}{d.connection?.last_error && <div className="text-red-600 mt-1">{d.connection.last_error}</div>}</div>}
+    <div className="space-y-4">
+      <Card>
+        {!d ? <Loading /> : (
+          <div className="flex flex-col md:flex-row md:items-center gap-4">
+            <span className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 ${ring[state.tone]}`}>{state.tone === 'green' ? <CheckCircle2 size={22} /> : state.tone === 'gray' ? <PlugZap size={22} /> : <Clock size={22} />}</span>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2"><h2 className="text-16 font-semibold text-slate-900">{state.title}</h2>{d.linked && when && <Badge tone={state.tone === 'green' ? 'green' : 'gray'}>Synced {ago(when)}</Badge>}</div>
+              <p className="text-13 text-slate-500 mt-0.5 break-words">{state.note}</p>
+              {d.linked && when && <p className="text-12 text-slate-400 mt-1">Last pulled {fmtDateTime(when)}{d.connection?.email ? ` from ${d.connection.email}` : ''}</p>}
+            </div>
+            {d.linked ? <Button variant="primary" icon={RefreshCw} busy={syncing} onClick={onSync}>Sync now</Button> : <Link to="/gmb-profile/settings"><Button variant="primary" icon={PlugZap}>Connect Google</Button></Link>}
+          </div>
+        )}
+        {d && (
+          <ol className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {steps.map(st => { const Wrap = st.to ? Link : 'div'; return (
+              <li key={st.n}><Wrap {...(st.to ? { to: st.to.startsWith('/gmb-audit') ? '/gmb-profile/gmb-audit' : st.to } : {})} className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 ring-1 ring-slate-200 ${st.to ? 'hover:ring-indigo-300 hover:bg-indigo-50/40 cursor-pointer' : ''}`}>
+                <span className={`w-6 h-6 rounded-full text-12 font-semibold flex items-center justify-center shrink-0 ${st.ok === true ? 'bg-emerald-500 text-white' : st.ok === false ? 'bg-amber-100 text-amber-700' : 'bg-indigo-50 text-indigo-700'}`}>{st.ok === true ? '✓' : st.n}</span>
+                <span className="min-w-0"><span className="block text-13 font-semibold text-slate-900">{st.t}</span><span className="block text-12 text-slate-500 truncate">{st.note}</span></span>
+              </Wrap></li>); })}
+          </ol>
+        )}
       </Card>
-      <MonthHistory b={b} />
+
+      <Segmented size="sm" label="View" value={view} onChange={setView} options={[['overview', 'Last sync'], ['runs', `All syncs${syncs.length ? ` (${syncs.length})` : ''}`], ['history', 'Month history']]} />
+
+      {view === 'overview' && d?.linked && (
+        <Card title="What the last sync pulled" subtitle={last ? `${fmtDateTime(last.created_at)}. Click a tile to open that part.` : 'Counts are shown after the first sync'}>
+          {!log.data ? <Loading /> : !tiles.length ? <p className="text-13 text-slate-500">No sync has been recorded for this profile yet. Press Sync now.</p> : (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                {tiles.map(t => { const dv = t.k ? diff(t.k) : null; return (
+                  <Link key={t.l} to={t.to} className="rounded-xl ring-1 ring-slate-200 hover:ring-indigo-300 hover:bg-indigo-50/40 px-3.5 py-3 block">
+                    <div className="flex items-center gap-1.5 text-11.5 font-medium text-slate-500"><t.I size={13} />{t.l}</div>
+                    <div className="text-20 font-bold text-slate-900 tabular-nums capitalize mt-0.5">{typeof t.v === 'string' ? t.v.toLowerCase().replace(/_/g, ' ') : t.v}</div>
+                    <div className="text-11.5 text-slate-400">{dv ? <span className={dv > 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{dv > 0 ? '+' : ''}{dv} since the sync before</span> : t.sub || ''}</div>
+                  </Link>); })}
+              </div>
+              {errs.length > 0 && <div className="mt-3 rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-12.5 text-amber-900 space-y-0.5">{errs.map(([k, v]) => <div key={k}><b className="capitalize">{k.replace(/_/g, ' ')}</b>: {String(v)}</div>)}</div>}
+            </>
+          )}
+        </Card>
+      )}
+
+      {view === 'runs' && (
+        <Card pad={false} title="All syncs" subtitle="Click a row to see what that sync pulled">
+          {!log.data ? <div className="px-5 pb-4"><Loading /></div> : syncs.length === 0 ? <p className="text-13 text-slate-500 text-center py-10 border-t border-slate-100">No sync has been recorded yet.</p> : (
+            <ul className="divide-y divide-slate-100 border-t border-slate-100 max-h-[560px] overflow-y-auto">
+              {syncs.slice(0, 60).map(a => { const x = a.detail || {}; const bad = Object.keys(x.errors || {}).length; const o = openId === a.id; return (
+                <li key={a.id}>
+                  <button type="button" onClick={() => setOpenId(o ? null : a.id)} className="w-full px-5 py-2.5 flex items-center gap-3 text-13 text-left hover:bg-slate-50 cursor-pointer">
+                    <CheckCircle2 size={15} className={bad ? 'text-amber-500' : 'text-emerald-600'} />
+                    <span className="text-slate-800 w-40 shrink-0">{fmtDateTime(a.created_at)}</span>
+                    <span className="text-slate-500 flex-1 min-w-0 truncate">{x.reviews ?? 0} reviews{x.new_reviews ? ` (${x.new_reviews} new)` : ''}, {x.photos ?? 0} photos, {x.posts ?? 0} posts, {x.keywords ?? 0} searches</span>
+                    {bad > 0 && <Badge tone="amber">{bad} not read</Badge>}
+                    <span className="text-11.5 text-slate-400 shrink-0">{a.actor || 'automatic'}</span>
+                  </button>
+                  {o && <div className="px-5 pb-3 pl-14 text-12.5 text-slate-600 space-y-0.5"><div>Verification: <b className="text-slate-800">{String(x.verification || 'unknown').toLowerCase()}</b> · Open status: <b className="text-slate-800">{String(x.open_status || 'unknown').toLowerCase().replace(/_/g, ' ')}</b></div>{Object.entries(x.errors || {}).map(([k, v]) => <div key={k} className="text-amber-800"><b className="capitalize">{k.replace(/_/g, ' ')}</b>: {String(v)}</div>)}{!Object.keys(x.errors || {}).length && <div className="text-emerald-700">Every part was read.</div>}</div>}
+                </li>); })}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {view === 'history' && <MonthHistory b={b} />}
     </div>
   );
 }

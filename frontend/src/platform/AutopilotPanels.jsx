@@ -52,6 +52,34 @@ export function ItemCard({ it, bid, onChanged }) {
     } catch (e) { setErr(e.message || 'That did not work.'); setBusy(''); }
   };
   const mapsPhoto = /\/(gpu-csl|places)\//.test(photo);
+  if (it.kind === 'review_reply' && it.review) {
+    const stars = it.review.rating || 0;
+    return (
+      <article className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-13.5 text-slate-900 truncate">{it.review.author || 'A customer'}</span><span className="inline-flex items-center text-amber-500">{Array.from({ length: stars }).map((_, i) => <Star key={i} size={12} fill="currentColor" />)}</span>
+              {it.source === 'autopilot' && <Chip cls="bg-violet-50 text-violet-700"><Sparkles size={11} />Autopilot draft</Chip>}
+              {it.status === 'scheduled' && <Chip cls="bg-emerald-50 text-emerald-700"><Clock size={11} />Approved · {when(it.publish_at)}</Chip>}
+              {it.status === 'failed' && <Chip cls="bg-red-50 text-red-700">Failed</Chip>}</div>
+            <p className="mt-1.5 text-13 text-slate-600 line-clamp-6">{it.review.text || '(rating only, no text)'}</p>
+          </div>
+          <div className="min-w-0">
+            <div className="text-12 font-semibold text-slate-500 mb-1">Your reply</div>
+            <textarea value={text} onChange={e => setText(e.target.value.slice(0, 1500))} disabled={!pending} rows={4} aria-label="Reply text" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-13 text-slate-900 leading-relaxed disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            {err && <p className="mt-1 text-12.5 text-red-700" role="alert">{err}</p>}
+            {it.status === 'failed' && <p className="mt-1 text-12.5 text-red-700">{it.result?.error || 'It could not be sent.'}</p>}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {pending && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => run('approve', {}, 'a')}>Approve and post</Button>}
+              {pending && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>Reject</Button>}
+              {it.status === 'scheduled' && <Button size="sm" icon={busy === 'u' ? Loader2 : Undo2} disabled={!!busy} onClick={() => run('unschedule', {}, 'u')}>Take back</Button>}
+              {it.status === 'failed' && it.approved_by && <Button size="sm" variant="primary" icon={busy === 'y' ? Loader2 : RefreshCw} disabled={!!busy} onClick={() => run('retry', {}, 'y')}>Try again</Button>}
+              <span className="ml-auto text-11 text-slate-400">{text.length} characters</span>
+            </div>
+          </div>
+        </div>
+      </article>);
+  }
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2 mb-3"><Chip cls={k[1]}><Icon size={12} />{k[0]}</Chip>
@@ -215,6 +243,7 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
   const [note, setNote] = useState('');
   const [showSet, setShowSet] = useState(false);
   const [bulk, setBulk] = useState(false);
+  const [allWaiting, setAllWaiting] = useState(false);
   const load = useCallback(async () => { try { setD(await api(`/businesses/${bid}/autopilot`)); setError(''); } catch (e) { setError(e.message || 'Could not load.'); } }, [bid]);
   useEffect(() => { setD(null); load(); }, [load]);
   if (error && !d) return <Card className="p-4 text-13 text-red-700">{error} <button type="button" className="font-semibold underline cursor-pointer" onClick={load}>Try again</button></Card>;
@@ -258,7 +287,7 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
       {hideItems ? null : <>
       {posts.length > 1 && d.linked && <div><Button size="sm" icon={bulk ? Loader2 : Check} disabled={bulk} onClick={approveAll}>Approve all {posts.length} posts at their times</Button></div>}
       {feature === 'keywords' ? ((inbox.length + scheduled.length + recent.length) > 0 && <KeywordItemsTable items={[...inbox, ...scheduled, ...d.recent.filter(mine)]} bid={bid} onChanged={load} />) : <>
-      {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{inbox.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
+      {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{(allWaiting || inbox.length <= 6 ? inbox : inbox.slice(0, 5)).map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}{inbox.length > 6 && <button type="button" onClick={() => setAllWaiting(v => !v)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer">{allWaiting ? 'Show fewer' : `Show all ${inbox.length}`}</button>}</div>}
       {scheduled.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">Approved and scheduled</div>{scheduled.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
       {recent.length > 0 && (
         <details className="rounded-xl border border-slate-200 bg-white px-4 py-3"><summary className="text-13 font-semibold text-slate-800 cursor-pointer">Recently decided ({recent.length})</summary>

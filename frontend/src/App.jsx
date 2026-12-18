@@ -30,6 +30,7 @@ const UsersPage = lazy(() => import('./pages/UsersPage'));
 const SeoOverviewPage = lazy(() => import('./platform/SeoOverviewPage'));
 const AutomationPipelinePage = lazy(() => import('./platform/AutomationPipelinePage'));
 const GbpManagerPage = lazy(() => import('./platform/GbpManagerPage'));
+const GmbOnboardingPage = lazy(() => import('./platform/GmbOnboardingPage'));
 const ReviewManagerPage = lazy(() => import('./platform/ReviewManagerPage'));
 const LocalRankTrackerPage = lazy(() => import('./platform/LocalRankTrackerPage'));
 const KeywordResearchPage = lazy(() => import('./platform/KeywordResearchPage'));
@@ -74,6 +75,7 @@ const GeoTrackerPage = lazy(() => import('./platform/GeoTrackerPage'));
 const ChatGPTBusinessPage = lazy(() => import('./platform/ChatGPTBusinessPage'));
 const ReportsLeadsPage = lazy(() => import('./platform/ReportsLeadsPage'));
 const AiAgentPage = lazy(() => import('./platform/AiAgentPage'));
+const GmbQuickAuditPage = lazy(() => import('./platform/GmbQuickAuditPage'));
 const BusinessOnboardingPage = lazy(() => import('./platform/BusinessOnboardingPage'));
 const ProjectsPage = lazy(() => import('./platform/ProjectsPage'));
 const QuickAuditPage = lazy(() => import('./platform/QuickAuditPage'));
@@ -188,9 +190,11 @@ export default function App() {
         <Route path="projects/:projectId" element={<ProjectDashboardPage />} />
         <Route path="project-dashboard" element={<Navigate to="/projects" replace />} />
         <Route path="work-plan" element={<Navigate to="/dashboard" replace />} />
-        <Route path="automation-pipeline" element={<AutomationPipelinePage />} />
+        <Route path="seo-automation" element={<AutomationPipelinePage />} />
+        <Route path="automation-pipeline" element={<Navigate to="/seo-automation" replace />} />
         <Route path="gmb-profile" element={<GbpManagerPage />} />
         <Route path="gmb-profile/reviews" element={<Navigate to="/reviews?tab=google" replace />} />
+        <Route path="gmb-profile/onboarding" element={<GmbOnboardingPage />} />
         <Route path="gmb-profile/:tab" element={<GbpManagerPage />} />
         <Route path="google-posts" element={<GbpManagerPage initialTab="posts" />} />
         <Route path="media-management" element={<GbpManagerPage initialTab="photos" />} />
@@ -269,7 +273,9 @@ export default function App() {
         <Route path="leads" element={<ReportsLeadsPage initialTab="leads" />} />
         <Route path="reports" element={<ReportsLeadsPage />} />
         <Route path="reports/:tab" element={<ReportsLeadsPage />} />
-        <Route path="automation" element={<AiAgentPage />} />
+        <Route path="gmb-automation" element={<AiAgentPage />} />
+        <Route path="gmb-quick-audit" element={<GmbQuickAuditPage />} />
+        <Route path="automation" element={<Navigate to="/gmb-automation" replace />} />
         <Route path="website-builder" element={<Navigate to="/ai-content-generation/publishing" replace />} />
         <Route path="google-integrations" element={<ConnectionsPage />} />
         <Route path="data-sources" element={<DataSourcesPage />} />

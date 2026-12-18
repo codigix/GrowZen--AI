@@ -57,6 +57,7 @@ function Body({ b }) {
   const [recent, setRecent] = useState(readRecent);
   const [data, setData] = useState(null); // { state, ...overview }
   const [type, setType] = useState(view === 'questions' ? 'questions' : 'all');
+  const [scope, setScope] = useState('all'); // all | nearby: only keywords that point at the country, the chosen/own places and the countries next door
   const [match, setMatch] = useState(view === 'related' ? 'related' : view === 'similar' ? 'broad' : 'all');
   const [minVol, setMinVol] = useState('');
   const [idx, setIdx] = useState('');
@@ -92,7 +93,17 @@ function Body({ b }) {
   const seedWords = useMemo(() => wordsOf(seed), [seed]);
   const everything = useMemo(() => { const m = new Map(); for (const k of ['similar', 'related', 'questions']) for (const r of data?.groups?.[k]?.all || []) if (!m.has(r.keyword)) m.set(r.keyword, r); return [...m.values()]; }, [data]);
   const hasAll = (k) => seedWords.every(w => wordsOf(k).includes(w));
-  const base = useMemo(() => everything.filter(r => (type === 'all' || QUESTION.test(r.keyword)) && (match === 'all' ? true : match === 'broad' ? hasAll(r.keyword) : match === 'phrase' ? r.keyword.includes(seed) : match === 'exact' ? r.keyword === seed : !hasAll(r.keyword))), [everything, type, match, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nearby: asks for something close ("near me", "nearby"...) or names the country, a chosen area, the business's own city/areas or a country next door.
+  const countryList = countries.data || [];
+  const myCountry = countryList.find(c => c.code === (data?.country || country || b.country || 'IN'));
+  const localRe = useMemo(() => {
+    const terms = [...areas, b.city, b.area, ...(b.target_areas || []), myCountry?.name, ...(myCountry?.nearby || []).map(code => countryList.find(c => c.code === code)?.name)]
+      .flatMap(x => String(x || '').split(',')).map(x => x.trim().toLowerCase()).filter(x => x.length > 2);
+    const esc = [...new Set(terms)].map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return new RegExp(`\\b(near( me| by)?|nearby|nearest|closest|around me|local)\\b${esc.length ? `|\\b(${esc.join('|')})\\b` : ''}`, 'i');
+  }, [params.get('a'), b.city, b.area, b.target_areas, myCountry, countries.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nearbyCount = useMemo(() => everything.filter(r => localRe.test(r.keyword)).length, [everything, localRe]);
+  const base = useMemo(() => everything.filter(r => (scope === 'all' || localRe.test(r.keyword)) && (type === 'all' || QUESTION.test(r.keyword)) && (match === 'all' ? true : match === 'broad' ? hasAll(r.keyword) : match === 'phrase' ? r.keyword.includes(seed) : match === 'exact' ? r.keyword === seed : !hasAll(r.keyword))), [everything, type, match, seed, scope, localRe]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = useMemo(() => {
     const m = {};
     for (const r of base) for (const w of new Set(wordsOf(r.keyword))) if (w.length > 2 && !seedWords.includes(w) && !NOISE.has(w)) { const x = (m[w] ||= { w, n: 0, v: 0 }); x.n += 1; x.v += r.volume || 0; }
@@ -115,7 +126,7 @@ function Body({ b }) {
     const v = (r) => (sort.key === 'keyword' ? r.keyword : sort.key === 'kd' ? (typeof kdMap[r.keyword] === 'number' ? kdMap[r.keyword] : null) : r[sort.key]);
     return [...filtered].sort((a, c) => { const x = v(a), y = v(c); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; const o = typeof x === 'string' ? x.localeCompare(y) : x - y; return sort.dir === 'asc' ? o : -o; });
   }, [filtered, sort, kdMap]);
-  const pager = usePager(rows, { size: 50, resetKey: `${type}|${match}|${minVol}|${idx}|${intent}|${minCpc}|${wordCount}|${inc}|${exc}|${word}|${word2}|${sort.key}|${sort.dir}|${seed}` });
+  const pager = usePager(rows, { size: 50, resetKey: `${scope}|${type}|${match}|${minVol}|${idx}|${intent}|${minCpc}|${wordCount}|${inc}|${exc}|${word}|${word2}|${sort.key}|${sort.dir}|${seed}` });
   const total = filtered.reduce((a, r) => a + (r.volume || 0), 0);
   const avgIdx = (() => { const l = filtered.filter(r => r.index != null); return l.length ? Math.round(l.reduce((a, r) => a + r.index, 0) / l.length) : null; })();
   const kdKnown = filtered.map(r => kdMap[r.keyword]).filter(v => typeof v === 'number');
@@ -196,6 +207,7 @@ function Body({ b }) {
             <section className="min-w-0 bg-white ring-1 ring-slate-200 overflow-hidden">
               <div className="px-4 py-3 space-y-3 border-b border-slate-100">
                 <div className="flex flex-wrap items-center gap-3">
+                  <Seg value={scope} onChange={setScope} options={[['all', `All (${fmt(everything.length)})`], ['nearby', `Nearby (${fmt(nearbyCount)})`]]} />
                   <Seg value={type} onChange={setType} options={[['all', 'All'], ['questions', 'Questions']]} />
                   <Seg value={match} onChange={setMatch} options={[['all', 'All keywords'], ['broad', 'Broad match'], ['phrase', 'Phrase match'], ['exact', 'Exact match'], ['related', 'Related']]} />
                 </div>

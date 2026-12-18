@@ -180,7 +180,18 @@ def list_articles(b: Business = Depends(get_business), db: Session = Depends(get
     from ..services import article_schedule as asch
     found = list(db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id).order_by(Article.id.desc())))  # the list never shows the text: it is not read
     latest = asch.latest_by_article(db, b.id)
-    return {"articles": [{**row(a, exclude={"body"}), **asch.state_of(a, latest.get(a.id))} for a in found]}
+    from ..services import articles as svc  # noqa: PLC0415
+    base = _url_base(b, db)
+
+    def view_url(a: Article) -> str | None:
+        """Where this blog's own page is: its saved address, else the site's blog address plus its slug (never the blog list)."""
+        if a.wp_url or a.react_url:
+            return a.wp_url or a.react_url
+        if base["base"] and (a.wp_status == "publish" or a.react_status == "publish"):
+            return f"{base['base']}{svc.publish_slug(a)}{'/' if base['trailing_slash'] else ''}"
+        return None
+
+    return {"articles": [{**row(a, exclude={"body"}), **asch.state_of(a, latest.get(a.id)), "view_url": view_url(a)} for a in found]}
 
 
 _BLOGISH = re.compile(r"/(blogs?|articles?|news|insights|posts?|resources|knowledge)(/|$)", re.I)
@@ -838,15 +849,17 @@ def delete_website_post(article_id: int, b: Business = Depends(get_business), db
     On any failure the post status is left unchanged and WordPress's error is returned."""
     from ..models import ScheduledPost
     a = _get(db, b, article_id)
-    if not a.wp_post_id or a.wp_status == "deleted":
+    if (not a.wp_post_id and a.publish_method not in ("webhook", "existing")) or a.wp_status == "deleted":
         raise HTTPException(409, "This article has no post on the website to delete.")
-    if (a.publish_method or "wordpress") != "wordpress":
-        raise HTTPException(409, "Deleting from the website is available for posts published to WordPress only.")
     target = _target(db, b)
-    if target.method != "wordpress":
-        raise HTTPException(409, "The connected website is not WordPress, so the post cannot be deleted from here.")
+    # a blog that was only added to the list ("existing") is on whatever the website is connected as; the others on where they were published
+    where = target.method if a.publish_method == "existing" else (a.publish_method or "wordpress")
+    if where not in ("wordpress", "webhook"):
+        raise HTTPException(409, "Deleting from the website is available for posts published to WordPress or a Next.js site (signed webhook) only.")
+    if target.method != where or (where == "wordpress" and not a.wp_post_id):
+        raise HTTPException(409, f"The connected website is {target.method}, not where this post was published, so it cannot be deleted from here.")
     try:
-        out = sp.delete_wordpress(target, a.wp_post_id)
+        out = sp.delete_webhook(target, a) if target.method == "webhook" else sp.delete_wordpress(target, a.wp_post_id)
     except sp.PublishError as exc:
         raise HTTPException(502, str(exc))
     a.wp_status, a.wp_deleted_at = "deleted", datetime.now(timezone.utc)
@@ -993,15 +1006,21 @@ def delete_article_and_website_post(article_id: int, list_only: bool = False, b:
             target = ap.site_target(db, b)
             if target is None:
                 raise HTTPException(409, "Your website is not connected in the setup, so the blog cannot be deleted from it. Connect it, or delete the blog on the website yourself and use \"Remove from the list only\".")
-            if target.method != "wordpress":
-                raise HTTPException(409, f"Your website is connected as {target.method}, and bevisibe can delete posts from WordPress and the React website only. Delete the blog on the website yourself, then use \"Remove from the list only\".")
-            pid = a.wp_post_id or sp.find_wordpress_post_id(target, a.wp_url or "")
-            if not pid:
-                raise HTTPException(409, "The blog could not be found on WordPress by its address, so it was not deleted. Check the address, or delete it on the website and use \"Remove from the list only\".")
-            try:
-                sp.delete_wordpress(target, pid)
-            except sp.PublishError as exc:
-                raise HTTPException(502, f"WordPress did not delete it, so it is still in the list: {exc}") from exc
+            if target.method not in ("wordpress", "webhook"):
+                raise HTTPException(409, f"Your website is connected as {target.method}, and bevisibe can delete posts from WordPress, a Next.js site (signed webhook) and the React website only. Delete the blog on the website yourself, then use \"Remove from the list only\".")
+            if target.method == "webhook":
+                try:
+                    sp.delete_webhook(target, a)
+                except sp.PublishError as exc:
+                    raise HTTPException(502, f"The website did not delete it, so it is still in the list: {exc}") from exc
+            else:
+                pid = a.wp_post_id or sp.find_wordpress_post_id(target, a.wp_url or "")
+                if not pid:
+                    raise HTTPException(409, "The blog could not be found on WordPress by its address, so it was not deleted. Check the address, or delete it on the website and use \"Remove from the list only\".")
+                try:
+                    sp.delete_wordpress(target, pid)
+                except sp.PublishError as exc:
+                    raise HTTPException(502, f"WordPress did not delete it, so it is still in the list: {exc}") from exc
             gone_from_site = True
         if on_react:
             from ..services import react_site as rs

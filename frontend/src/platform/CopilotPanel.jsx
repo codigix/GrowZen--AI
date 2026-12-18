@@ -12,7 +12,7 @@ import { api } from './seoApi';
 const SCREEN = {
   approvals: ['automation', 'Review drafts'], audit: ['website-audit?tab=report', 'Open audit'], reviews: ['reviews', 'Open reviews'],
   gbp: ['gmb-profile', 'Open profile'], link_google: ['gmb-profile', 'Find on Google'], rank: ['rank-tracking', 'Open rankings'],
-  insights: ['reports', 'Open insights'], jobs: ['automation-pipeline', 'Open jobs']
+  insights: ['reports', 'Open insights'], jobs: ['seo-automation', 'Open jobs']
 };
 const LEVEL = {
   critical: 'bg-red-50 text-red-700 ring-red-200', serious: 'bg-orange-50 text-orange-700 ring-orange-200', warning: 'bg-amber-50 text-amber-700 ring-amber-200'

@@ -1,0 +1,8 @@
+1. New profile
+2. Sync now
+3. Data source:
+4. Google API
+5. External API
+6. Codigix calculated
+7. How is this worked out?
+8. Strong Google profile 89 /100 3 things to improve

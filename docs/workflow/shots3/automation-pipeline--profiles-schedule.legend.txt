@@ -1,0 +1,9 @@
+active: Profiles & schedule
+1. Live pipeline
+2. Onboarding inbox
+3. Profiles & schedule
+4. AI playbook
+5. Search profiles
+6. Export
+7. Business
+8. Plan

@@ -102,6 +102,8 @@ def draft_weekly_post(db: Session, b: Business, topic: str = "") -> AgentTask | 
     out = ai.complete_json(f"You write Google Business Profile posts.\n{ai.RULES}",
                            f"Business profile:\n{ai.profile_text(b)}\n\nWrite one Update post{' about: ' + topic if topic else ' about one main service'}, under 1200 characters. Return JSON {{\"title\": \"\", \"body\": string, \"cta_type\": \"BOOK\"|\"LEARN_MORE\"|\"CALL\"}}.")
     post = Post(business_id=b.id, post_type="Update", title=out.get("title") or None, body=str(out.get("body", ""))[:1500], cta_type=out.get("cta_type"), cta_url=b.booking_url or b.website, status="draft", ai_generated=True)
+    from . import post_image_host
+    post.image_url = post_image_host.pick_profile_photo(db, b)
     db.add(post)
     db.flush()
     task = _task(db, b, "gbp", "gbp_post", f"Weekly post: {post.body[:60]}…", "Medium", post_id=post.id, body=post.body)
@@ -161,7 +163,13 @@ def apply(db: Session, task: AgentTask, actor: str = "agent") -> AgentTask:
                 created = gbp.GbpClient(b.connection).create_post(b.gbp_account, b.gbp_location, {"post_type": p.post_type, "title": p.title, "body": p.body, "cta_type": p.cta_type, "cta_url": post_clicks.tag_url(p.cta_url, p.id), "image_url": picture,
                                                                                                     "starts_on": p.starts_on, "ends_on": p.ends_on, "start_time": p.start_time, "end_time": p.end_time, "coupon_code": p.coupon_code, "redeem_url": p.redeem_url, "terms": p.terms}, require_photo=True)
                 p.status, p.external_id, p.published_at = "published", created.get("name"), datetime.now(timezone.utc)
-                task.result = {"published": True} | ({"note": "Published without " + " and ".join(created["dropped"]) + ": Google refused " + ("it" if len(created["dropped"]) == 1 else "them") + ". Add a photo uploaded to the profile (Photos) or a link to a real page and publish again."} if created.get("dropped") else {})
+                photos_note = None
+                if not ph._is_profile_photo(picture):  # a post's picture is shown on the post only: add it to the profile's Photos too, so it appears under Photos on Google
+                    try:
+                        gbp.GbpClient(b.connection).add_media(b.gbp_account, b.gbp_location, "ADDITIONAL", data=ph.picture_bytes(b, p))
+                    except Exception as exc:  # noqa: BLE001 - the post is already live: a failed extra upload is reported, not fatal
+                        photos_note = f"The post is live, but its picture could not be added to the profile's Photos: {str(exc)[:200]}"
+                task.result = {"published": True} | ({"note": photos_note} if photos_note else {}) | ({"note": "Published without " + " and ".join(created["dropped"]) + ": Google refused " + ("it" if len(created["dropped"]) == 1 else "them") + ". Add a photo uploaded to the profile (Photos) or a link to a real page and publish again."} if created.get("dropped") else {})
             else:
                 task.result = {"published": False, "note": "Not linked to Google."}
         elif task.kind == "keyword_add" and (task.detail or {}).get("source") == "autopilot":

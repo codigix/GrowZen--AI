@@ -1,0 +1,8 @@
+1. New profile
+2. Sync now
+3. Data source:
+4. Google API
+5. Codigix calculated
+6. 2026-12
+7. Download PDF
+8. Download Excel (CSV)

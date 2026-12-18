@@ -110,7 +110,9 @@ def suggest(db: Session, q: str, near: str = "", session: str = "", country: str
     if places_enabled():
         try:
             google = _google(text, session, country)
-            if not google:  # nothing inside the chosen country: the business may be in another one, so look worldwide
+            if len(google) < 4 and countries.nearby(country):  # few matches in the country: top up from the countries next to it
+                google = _merge(google, _google(text, session, ",".join(countries.nearby(country))))
+            if not google:  # nothing there either: the business may be anywhere, so look worldwide
                 google = _google(text, session, "")
         except (httpx.HTTPError, DiscoveryError, ValueError) as exc:
             out["notes"].append(f"Google Maps suggestions unavailable: {exc}")
@@ -128,15 +130,25 @@ def suggest(db: Session, q: str, near: str = "", session: str = "", country: str
 _google_client = httpx.Client(timeout=5, limits=httpx.Limits(max_keepalive_connections=4))  # reused: no new TLS handshake per keystroke
 
 
+def _merge(first: list[dict[str, Any]], more: list[dict[str, Any]], limit: int = 6) -> list[dict[str, Any]]:
+    """`first` stays on top; `more` fills up to `limit` without repeating a place."""
+    seen = {x.get("ref") for x in first}
+    return (first + [x for x in more if x.get("ref") not in seen])[:limit]
+
+
+def _regions(country: str) -> list[str]:
+    return [countries.gl(c) for c in country.split(",") if c.strip()]
+
+
 def _google(text: str, session: str = "", country: str = "IN") -> list[dict[str, Any]]:
-    key = ("gplaces", countries.gl(country) if country else "", text.lower())
+    key = ("gplaces", ",".join(_regions(country)), text.lower())
     return _cached(key, 300, lambda: _google_fetch(text, session, country))
 
 
 def _google_fetch(text: str, session: str = "", country: str = "IN") -> list[dict[str, Any]]:
     body: dict[str, Any] = {"input": text}
     if country:  # "" = anywhere: used when nothing was found inside the chosen country
-        body["includedRegionCodes"] = [countries.gl(country)]
+        body["includedRegionCodes"] = _regions(country)  # one country, or the neighbouring ones ("OM" or "AE,SA")
     if session:
         body["sessionToken"] = session  # with the Place Details call that follows, billed as one session
     r = _google_client.post(f"{PLACES}/places:autocomplete", json=body, headers={"X-Goog-Api-Key": places_key()})
@@ -154,6 +166,7 @@ def _google_fetch(text: str, session: str = "", country: str = "IN") -> list[dic
 
 
 def _osm(text: str, country: str = "IN") -> list[dict[str, Any]]:
+    near = countries.nearby(country)
     params: dict[str, Any] = {"q": text, "limit": 15, "lang": "en"}
     if country == "IN":
         params["bbox"] = INDIA_BBOX  # Photon has no country filter; elsewhere results are filtered by country below
@@ -165,7 +178,7 @@ def _osm(text: str, country: str = "IN") -> list[dict[str, Any]]:
     for f in r.json().get("features", []):
         p = f.get("properties") or {}
         if (not p.get("name") or p.get("osm_key") in NOT_A_BUSINESS or p.get("osm_type") not in OSM_KINDS
-                or str(p.get("countrycode", country)).upper() != country or first not in p["name"].lower()):
+                or str(p.get("countrycode", country)).upper() not in (country, *near) or first not in p["name"].lower()):
             continue
         where = ", ".join(x for x in (p.get("district") or p.get("locality"), p.get("city") or p.get("county"), p.get("state")) if x)
         key = (p["name"].lower(), where.lower())
@@ -173,7 +186,11 @@ def _osm(text: str, country: str = "IN") -> list[dict[str, Any]]:
             continue
         seen.add(key)
         found.append({"source": "openstreetmap", "ref": f"{p['osm_type']}{p['osm_id']}", "title": p["name"],
-                      "subtitle": ", ".join(x for x in (_label(p.get("osm_value")), where) if x)})
+                      "subtitle": ", ".join(x for x in (_label(p.get("osm_value")), where) if x),
+                      "home": str(p.get("countrycode", country)).upper() == country})
+    found.sort(key=lambda x: not x["home"])  # stable: this country's places first, nearby countries after
+    for x in found:
+        del x["home"]
     return found[:6]
 
 
@@ -264,13 +281,21 @@ def _with_website_facts(c: dict[str, Any]) -> dict[str, Any]:
 
 
 # ── address <-> map pin ──────────────────────────────────────────────────────
-def geocode(q: str) -> list[dict[str, Any]]:
-    """A typed address -> up to 5 map pins in India."""
+def geocode(q: str, country: str = "IN") -> list[dict[str, Any]]:
+    """A typed address -> up to 5 map pins: inside `country` first, then the countries next to it, then anywhere."""
     _require_osm()
     q = " ".join((q or "").split())
     if len(q) < 3:
         return []
-    items = _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 5, "countrycodes": "in"})
+    home = countries.code(country)
+    scopes = [home.lower(), ",".join(c.lower() for c in countries.nearby(home))]
+    items: list[dict[str, Any]] = []
+    for scope in [x for x in scopes if x]:
+        items = _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 5, "accept-language": "en", "countrycodes": scope})
+        if items:
+            break
+    if not items:  # nothing in the country or next to it: anywhere
+        items = _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 5, "accept-language": "en"})
     return [{"lat": float(i["lat"]), "lng": float(i["lon"]), "label": i.get("display_name"), **_address_parts(i.get("address") or {})} for i in items]
 
 
@@ -284,7 +309,11 @@ def areas(q: str, country: str = "IN", near: str = "") -> list[dict[str, Any]]:
     q = " ".join((q or "").split())
     if len(q) < 2:
         return []
-    items = _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 10, "countrycodes": countries.code(country).lower(), "accept-language": "en"})
+    home = countries.code(country)
+    items = _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 10, "countrycodes": home.lower(), "accept-language": "en"})
+    if len(items) < 3 and countries.nearby(home):  # few matches in the country: add places from the countries next to it, after its own
+        items = items + _nominatim("search", {"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 6, "accept-language": "en",
+                                              "countrycodes": ",".join(c.lower() for c in countries.nearby(home))})
     out, seen = [], set()
     for i in items:
         if i.get("category") not in ("place", "boundary") and i.get("type") not in AREA_TYPES:
@@ -301,7 +330,7 @@ def areas(q: str, country: str = "IN", near: str = "") -> list[dict[str, Any]]:
         seen.add(label.lower())
         out.append({"label": label, "area": name, "city": city, "state": p["state"], "lat": float(i["lat"]), "lng": float(i["lon"]),
                     "near": bool(near) and near.lower() in (i.get("display_name") or "").lower()})
-    return sorted(out, key=lambda x: not x["near"])
+    return sorted(out, key=lambda x: not x["near"])  # stable: the business's own city first, then the rest in country-first order
 
 
 def reverse(lat: float, lng: float) -> dict[str, Any]:

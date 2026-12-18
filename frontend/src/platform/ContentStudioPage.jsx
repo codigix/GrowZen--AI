@@ -12,6 +12,7 @@ import SeoChecklist from './SeoChecklist';
 import { ResearchBriefStep, WorkflowPanel, runResearch } from './SeoWorkflow';
 import ReactSitePanel from './ReactSitePanel';
 import HtmlSitePanel from './HtmlSitePanel';
+import NextSitePanel from './NextSitePanel';
 import RegenerateContent, { SeoField, AiFieldButton } from './RegenerateContent';
 import { PUB_STATUS, PublishingCalendar, ScheduleModal, cancelSchedule, retrySchedule, scheduleText } from './ArticleScheduling';
 import PostedBlogs from './PostedBlogs';
@@ -333,13 +334,23 @@ function ArticlesList({ b, articles, reload, openId, onOpen, toast = () => { } }
       reload(true);
     })
   });
-  const del = (x) => ask({
-    what: 'this article',
-    effect: canDeletePost(x) || canDeleteReactPost(x)
-      ? 'The article and its generated content are deleted from GrowZen. Its post stays on your website: use "Delete post" first to remove it there.'
-      : 'The article and its generated content are deleted.',
-    onConfirm: () => run(`d-${x.id}`, async () => { await api(`/businesses/${b.id}/articles/${x.id}`, { method: 'DELETE' }); if (openId === x.id) onOpen(null); reload(true); })
-  });
+  const del = (x) => {
+    const onSite = canDeletePost(x) || canDeleteReactPost(x); // a post that is live on the website is removed from the website too, so deleting here never leaves it behind
+    return ask({
+      what: 'this article',
+      effect: onSite
+        ? 'The article is deleted from GrowZen and its post is permanently removed from your website as well. If the website refuses, nothing is deleted and the reason is shown.'
+        : 'The article and its generated content are deleted.',
+      onConfirm: () => run(`d-${x.id}`, async () => {
+        if (onSite) {
+          const r = await api(`/businesses/${b.id}/articles/${x.id}/with-website`, { method: 'DELETE' });
+          setDeletedNote(r.from_website ? `"${x.title || x.keyword}" was deleted from your website and from GrowZen.` : `"${x.title || x.keyword}" was deleted.`);
+        } else await api(`/businesses/${b.id}/articles/${x.id}`, { method: 'DELETE' });
+        if (openId === x.id) onOpen(null);
+        reload(true);
+      })
+    });
+  };
   const [deletedNote, setDeletedNote] = useState('');
   const [askDeletePost, deletePostNode] = useDeleteWebsitePost(b, (updated, r) => {
     setDeletedNote(r.already_gone ? `"${updated.title || updated.keyword}" was already gone from your website; marked as deleted.` : `"${updated.title || updated.keyword}" was permanently deleted from your website.`);
@@ -1806,9 +1817,12 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
         )}
         {step === PUBLISH_STEP && (
           <PublishDestinations key={b.id} b={b}>
-            {(dest, setReactConn, setHtmlConn) => dest === 'html' ? (
+            {(dest, setReactConn, setHtmlConn, nx) => dest === 'html' ? (
               <HtmlSitePanel b={b} article={selectedArticle} toast={toast} defaultWhen={scheduledDate}
                 onChanged={() => { if (onSaved) onSaved(); }} onConnection={setHtmlConn} />
+            ) : dest === 'next' ? (
+              <NextSitePanel b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate} {...nx}
+                onChanged={() => { if (onSaved) onSaved(); }} onConnection={setReactConn} />
             ) : dest === 'react' ? (
               <ReactSitePanel b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate}
                 onChanged={() => { if (onSaved) onSaved(); }} onConnection={setReactConn} />
@@ -1864,20 +1878,23 @@ function PublishDestinations({ b, children }) {
   const setReactConn = useCallback((c) => { if (c) react.setData(c); }, [react.setData]); // eslint-disable-line react-hooks/exhaustive-deps
   const setHtmlConn = useCallback((c) => { if (c) html.setData(c); }, [html.setData]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dest, setDest] = useState(() => { try { return localStorage.getItem(`growzen.dest.${b.id}`) || ''; } catch { return ''; } });
-  const wpOn = wp.data?.status === 'connected';
+  const hookOn = wp.data?.status === 'connected' && wp.data?.method === 'webhook';  // a Next.js site without an admin panel
+  const wpOn = wp.data?.status === 'connected' && !hookOn;
+  const nextOn = hookOn;
   const reactOn = react.data?.status === 'connected';
   const chosen = dest || (!wpOn && reactOn ? 'react' : 'wordpress');
   const pick = (d) => { setDest(d); try { localStorage.setItem(`growzen.dest.${b.id}`, d); } catch { /* this page only */ } };
   const cards = [
     { id: 'wordpress', title: 'WordPress', on: wpOn, loading: !wp.data && !wp.error, target: wp.data?.base_url || b.website },
     { id: 'react', title: 'React.js Website', on: reactOn, loading: !react.data && !react.error, failed: react.data?.status === 'failed', target: react.data?.blog_url || react.data?.website_url },
+    { id: 'next', title: 'Next.js Website', on: nextOn, loading: (!wp.data && !wp.error) || (!react.data && !react.error), target: wp.data?.method === 'webhook' ? wp.data?.base_url : (react.data?.blog_url || react.data?.website_url) },
     { id: 'html', title: 'HTML Website', on: Boolean(html.data?.ready), loading: !html.data && !html.error, failed: html.data?.status === 'error', target: html.data?.website_url }
   ];
   return (
     <div className="space-y-4">
       <div>
         <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Select blog publishing destination</div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-w-5xl">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-w-6xl">
           {cards.map(c => (
             <button key={c.id} type="button" onClick={() => pick(c.id)}
               className={`text-left p-3 rounded-xl border cursor-pointer transition-colors ${chosen === c.id ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500/30' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
@@ -1891,7 +1908,7 @@ function PublishDestinations({ b, children }) {
           ))}
         </div>
       </div>
-      {children(chosen, setReactConn, setHtmlConn)}
+      {children(chosen, setReactConn, setHtmlConn, { adminConnected: reactOn, webhookConnected: hookOn })}
     </div>
   );
 }
@@ -1906,8 +1923,10 @@ function PublishingSetup({ b, toast = window.__seoToast || console.log }) {
       </Card>
       <Card>
         <PublishDestinations key={b.id} b={b}>
-          {(dest, setReactConn, setHtmlConn) => dest === 'html' ? (
+          {(dest, setReactConn, setHtmlConn, nx) => dest === 'html' ? (
             <HtmlSitePanel b={b} article={null} toast={toast} onConnection={setHtmlConn} />
+          ) : dest === 'next' ? (
+            <NextSitePanel b={b} article={null} featured={null} toast={toast} {...nx} onConnection={setReactConn} />
           ) : dest === 'react' ? (
             <ReactSitePanel b={b} article={null} featured={null} toast={toast} onConnection={setReactConn} />
           ) : (

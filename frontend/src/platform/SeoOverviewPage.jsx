@@ -91,7 +91,7 @@ function AgentSchedule({ upcoming }) {
   const groups = upcoming.slice(0, 10).reduce((g, u) => { const k = dayGroup(u.at); (g[k] = g[k] || []).push(u); return g; }, {});
   return (
     <Card className="h-full" title="Agent schedule" subtitle="Upcoming automatic work"
-      action={<Link to={path('automation-pipeline')} className="inline-flex items-center gap-1 text-12 font-semibold text-indigo-700 hover:underline whitespace-nowrap"><Settings2 size={12} /> Manage</Link>}>
+      action={<Link to={path('seo-automation')} className="inline-flex items-center gap-1 text-12 font-semibold text-indigo-700 hover:underline whitespace-nowrap"><Settings2 size={12} /> Manage</Link>}>
       {upcoming.length ? (
         <div className="space-y-4">
           {Object.entries(groups).map(([day, items]) => (

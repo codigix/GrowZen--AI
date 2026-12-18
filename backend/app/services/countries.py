@@ -96,6 +96,20 @@ def info(c: str | None) -> dict[str, Any]:
     return COUNTRIES.get(k) or {"name": k, "dial": "", "digits": (), "postcode": None, "hl": "en", "sites": INTERNATIONAL[:6]}
 
 
+# Countries next door, nearest first: a search inside one country is topped up from these before it looks worldwide.
+NEIGHBOURS: dict[str, tuple[str, ...]] = {
+    "IN": ("NP", "BD", "LK"), "NP": ("IN", "BD"), "BD": ("IN", "NP", "LK"), "LK": ("IN",),
+    "OM": ("AE", "SA", "QA"), "AE": ("OM", "SA", "QA", "BH"), "SA": ("AE", "QA", "KW", "BH", "OM"), "QA": ("BH", "SA", "AE"),
+    "KW": ("SA", "BH", "QA"), "BH": ("QA", "SA", "KW", "AE"),
+    "US": ("CA",), "CA": ("US",), "GB": ("IE",), "IE": ("GB",), "AU": ("NZ",), "NZ": ("AU",), "SG": ("MY",), "MY": ("SG",),
+}
+
+
+def nearby(c: str | None) -> list[str]:
+    """Codes of the countries next to this one (nearest first); empty when none are listed."""
+    return list(NEIGHBOURS.get(code(c), ()))
+
+
 def of(b: Any) -> str:
     """The business's country code (India for businesses saved before countries were tracked)."""
     return code(getattr(b, "country", None))

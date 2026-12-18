@@ -30,19 +30,23 @@ def _scope(db: Session, user: User, q, col, business_id: int | None = None):
 
 
 @router.get("/tasks/counts")
-def task_counts(business_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def task_counts(business_id: int | None = None, agents: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """How many tasks there are in each status. The list is loaded in slabs, so its length is no longer the total."""
     q = select(AgentTask.status, func.count(AgentTask.id)).group_by(AgentTask.status)
     q = _scope(db, user, q, AgentTask.business_id, business_id)
+    if agents:
+        q = q.where(AgentTask.agent.in_(agents.split(",")))
     return {s: n for s, n in db.execute(q).all()}
 
 
 @router.get("/tasks")
-def list_tasks(status: str | None = "pending", business_id: int | None = None, offset: int = 0, limit: int = 300, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_tasks(status: str | None = "pending", business_id: int | None = None, agents: str | None = None, offset: int = 0, limit: int = 300, db: Session = Depends(get_db), user: User = Depends(current_user)):
     q = select(AgentTask).order_by(AgentTask.created_at.desc()).offset(max(0, offset)).limit(max(1, min(limit, 300)))
     if status:
         q = q.where(AgentTask.status == status)
     q = _scope(db, user, q, AgentTask.business_id, business_id)
+    if agents:  # e.g. "gbp,review": only those assistants' tasks
+        q = q.where(AgentTask.agent.in_(agents.split(",")))
     found = list(db.scalars(q))
     # Tasks planned before drafts existed get the rule-based draft (no AI call here, so the list stays fast).
     missing = [t for t in found if t.status == "pending" and not (t.detail or {}).get("draft")]

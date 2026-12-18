@@ -12,6 +12,7 @@ import { usePager, Pager, useSorted, SortTh } from './DataTable';
  */
 
 const STALE_MIN = 10;
+const TODAY = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][new Date().getDay()];
 const DAY_NAMES = { MONDAY: 'Mon', TUESDAY: 'Tue', WEDNESDAY: 'Wed', THURSDAY: 'Thu', FRIDAY: 'Fri', SATURDAY: 'Sat', SUNDAY: 'Sun' };
 const hm = (t) => (t ? `${String(t.hours || 0).padStart(2, '0')}:${String(t.minutes || 0).padStart(2, '0')}` : '');
 const ago = (iso) => {
@@ -55,11 +56,11 @@ const Label = ({ children }) => <div className="text-11 font-semibold   text-sla
 
 function Hours({ hours, special }) {
   const by = {};
-  (hours?.periods || []).forEach(p => { (by[p.openDay] = by[p.openDay] || []).push(`${hm(p.openTime)}–${hm(p.closeTime)}`); });
+  (hours?.periods || []).forEach(p => { (by[p.openDay] = by[p.openDay] || []).push(hm(p.openTime) === '00:00' && ['24:00', '00:00'].includes(hm(p.closeTime)) ? 'Open 24 hours' : `${hm(p.openTime)}–${hm(p.closeTime)}`); });
   return (
     <div>
       <ul className="text-13 divide-y divide-slate-100">
-        {Object.keys(DAY_NAMES).map(d => <li key={d} className="flex justify-between py-1.5"><span className="text-slate-600">{DAY_NAMES[d]}</span><span className={by[d] ? 'text-slate-900 tabular-nums' : 'text-slate-400'}>{by[d] ? by[d].join(', ') : 'Closed'}</span></li>)}
+        {Object.keys(DAY_NAMES).map(d => <li key={d} className={`flex justify-between py-1.5 px-2 -mx-2 rounded ${d === TODAY ? 'bg-indigo-50' : ''}`}><span className={d === TODAY ? 'font-semibold text-indigo-700' : 'text-slate-600'}>{DAY_NAMES[d]}{d === TODAY ? ' · today' : ''}</span><span className={by[d] ? 'text-slate-900 tabular-nums' : 'text-slate-400'}>{by[d] ? by[d].join(', ') : 'Closed'}</span></li>)}
       </ul>
       {special?.length > 0 && (
         <div className="mt-3">
@@ -135,21 +136,26 @@ export default function GbpLive({ b, toast, onConnect }) {
         </div>
       )}
 
-      {/* Key numbers: one strip, not two rows of tiles */}
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 grid grid-cols-4 lg:grid-cols-8 divide-x divide-y lg:divide-y-0 divide-slate-100 overflow-hidden">
-        {[[Star, 'text-amber-500', 'Rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews${m.unreplied_reviews ? ` · ${m.unreplied_reviews} unreplied` : ''}`], [ImageIcon, 'text-violet-500', 'Photos', m.photo_count, `${posts.length} posts`],
-        [Phone, 'text-emerald-500', 'Calls', fmt(m.calls_30), '30 days'], [Navigation, 'text-sky-500', 'Directions', fmt(m.directions_30), '30 days'], [MousePointerClick, 'text-indigo-500', 'Website clicks', fmt(m.website_clicks_30), '30 days'],
-        [Search, 'text-violet-500', 'Search views', fmt(m.views_search_30), '30 days'], [MapPin, 'text-emerald-500', 'Maps views', fmt(m.views_maps_30), '30 days'], [Eye, 'text-amber-500', 'Bookings', fmt(m.bookings_30), '30 days']].map(([Ic, tone, label, value, sub]) => (
-          <div key={label} className="px-3.5 py-2.5 min-w-0" title={`${label}: ${value ?? '—'} (${sub})`}>
-            <div className="flex items-center gap-1.5 text-11.5 font-semibold text-slate-500 truncate"><Ic size={13} className={tone} />{label}</div>
-            <div className="text-18 leading-tight font-bold text-slate-900 tabular-nums">{value ?? '—'}</div>
-            <div className="text-11 text-slate-400 truncate">{sub}</div>
-          </div>))}
-      </div>
+      {/* Key numbers: reputation on the left, the last 30 days of customer activity on the right */}
+      {(() => {
+        const Stat = ([Ic, tone, label, value, sub]) => (
+          <div key={label} className="flex items-center gap-2.5 px-3.5 py-3 min-w-0" title={`${label}: ${value ?? '—'} (${sub})`}>
+            <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tone}`}><Ic size={16} /></span>
+            <div className="min-w-0">
+              <div className="text-18 leading-tight font-bold text-slate-900 tabular-nums">{value ?? '—'}</div>
+              <div className="text-11.5 font-semibold text-slate-600 truncate">{label}</div>
+            </div>
+          </div>);
+        const rep = [[Star, 'bg-amber-50 text-amber-600', 'Rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews${m.unreplied_reviews ? ` · ${m.unreplied_reviews} unreplied` : ''}`], [ImageIcon, 'bg-violet-50 text-violet-600', 'Photos', m.photo_count, `${posts.length} posts`]];
+        const act = [[Phone, 'bg-emerald-50 text-emerald-600', 'Calls', fmt(m.calls_30), 'last 30 days'], [Navigation, 'bg-sky-50 text-sky-600', 'Directions', fmt(m.directions_30), 'last 30 days'], [MousePointerClick, 'bg-indigo-50 text-indigo-600', 'Website clicks', fmt(m.website_clicks_30), 'last 30 days'],
+          [Search, 'bg-violet-50 text-violet-600', 'Search views', fmt(m.views_search_30), 'last 30 days'], [MapPin, 'bg-emerald-50 text-emerald-600', 'Maps views', fmt(m.views_maps_30), 'last 30 days'], [Eye, 'bg-amber-50 text-amber-600', 'Bookings', fmt(m.bookings_30), 'last 30 days']];
+        return (
+          <div className="rounded-xl bg-white ring-1 ring-slate-200 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 divide-x divide-y xl:divide-y-0 divide-slate-100 overflow-hidden">{[...rep, ...act].map(Stat)}</div>);
+      })()}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        {/* Profile as Google holds it */}
-        <Card title="Profile on Google" subtitle="As it is on Google right now" className="xl:col-span-2">
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 items-start">
+        <div className="space-y-3 min-w-0">
+        <Card title="Profile on Google" subtitle="As it is on Google right now">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-13">
             <div><Label>Business</Label><div className="font-semibold text-slate-900">{p.name}</div><div className="mt-1 flex flex-wrap gap-1.5">{p.primary_category && <Badge tone="blue">{p.primary_category}</Badge>}{p.secondary_categories.map(c => <Badge key={c} tone="gray">{c}</Badge>)}</div></div>
             <div><Label>Contact</Label><div className="space-y-1 text-slate-700"><div className="flex items-center gap-2"><Phone size={13} className="text-slate-400" />{p.phone || '—'}</div><div className="flex items-center gap-2 truncate"><Globe size={13} className="text-slate-400" />{p.website ? <a href={p.website} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline truncate">{p.website}</a> : '—'}</div></div></div>
@@ -157,18 +163,13 @@ export default function GbpLive({ b, toast, onConnect }) {
             <div className="md:col-span-2"><Label>Description</Label><p className="text-slate-700 leading-relaxed line-clamp-4" title={p.description || undefined}>{p.description || <span className="text-slate-400">No description on Google.</span>}</p></div>
             {(live?.attributes?.length > 0 || live?.service_items?.length > 0) && (
               <div className="md:col-span-2">
-                {live.attributes?.length > 0 && <><Label>Attributes</Label><div className="flex flex-wrap gap-1.5 mb-3">{live.attributes.map(a => <span key={a.id} className="px-2 py-0.5 rounded-full text-12 bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center gap-1"><Tag size={10} />{pretty(a.id)}{a.values?.length && a.values[0] !== true ? `: ${a.values.join(', ')}` : ''}</span>)}</div></>}
+                {live.attributes?.length > 0 && <><Label>Attributes</Label><div className="flex flex-wrap gap-1.5 mb-3">{live.attributes.map(a => <span key={a.id} className="px-2 py-0.5 rounded-full text-12 bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center gap-1"><Tag size={10} />{pretty(a.id).replace(/^Url /, '')}{a.values?.length && a.values[0] !== true ? `: ${a.values.map(v => String(v).replace(/^(sms|tel|mailto):/, '')).join(', ')}` : ''}</span>)}</div></>}
                 {live.service_items?.length > 0 && <><Label>Services</Label><div className="flex flex-wrap gap-1.5">{live.service_items.map((s, i) => <span key={i} className="px-2 py-0.5 rounded-full text-12 bg-indigo-50 text-indigo-700 border border-indigo-100" title={s.description || ''}>{pretty(s.name)}</span>)}</div></>}
               </div>
             )}
           </div>
         </Card>
-        <Card title="Opening hours"><Hours hours={p.hours} special={p.special_hours} /></Card>
-      </div>
-
-      {/* Photos and posts */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        <Card title={`Photos (${media.length})`} subtitle="Live from the profile, with how often each was viewed" className="xl:col-span-2"
+        <Card title={`Photos (${media.length})`} subtitle="Live from the profile, with how often each was viewed"
           action={media.length > 8 && <button type="button" onClick={() => setAllPhotos(v => !v)} className="text-12 font-semibold text-indigo-600 hover:underline cursor-pointer">{allPhotos ? 'Show fewer' : `Show all ${media.length}`}</button>}>
           {media.length ? (
             <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-2">
@@ -180,6 +181,31 @@ export default function GbpLive({ b, toast, onConnect }) {
               ))}
             </div>
           ) : <p className="text-13 text-slate-500 py-6 text-center">{live?.errors?.media ? 'Google did not return the photos (see above).' : 'No photos on the profile yet.'}</p>}
+        </Card>
+        <Card title="Searches that found the profile" subtitle="Last 3 full months, by monthly impressions" pad={false}>
+          {keywords.length ? (
+            <SearchKeywordsTable keywords={keywords} pad="px-5" />
+          ) : <p className="text-13 text-slate-500 px-5 py-8 text-center">{live?.errors?.search_keywords ? 'Google did not return the search keywords (see above).' : 'No search data yet.'}</p>}
+        </Card>
+        </div>
+        <div className="space-y-3 min-w-0">
+        <Card title="Opening hours"><Hours hours={p.hours} special={p.special_hours} /></Card>
+        <Card title="Reviews" subtitle={`${fmt(m.review_count || 0)} on Google`}>
+          <div className="grid grid-cols-1 gap-4">
+            <div>
+              <div className="flex items-baseline gap-1.5"><span className="text-26 font-bold text-slate-900">{m.rating ?? '—'}</span><Star size={16} className="fill-amber-400 text-amber-400" /></div>
+              <ul className="mt-2 space-y-1.5">{[5, 4, 3, 2, 1].map(n => <li key={n} className="flex items-center gap-2 text-12"><span className="w-3 text-slate-500">{n}</span><span className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${(split[String(n)] / totalReviews) * 100}%` }} /></span><span className="w-6  tabular-nums text-slate-500">{split[String(n)]}</span></li>)}</ul>
+            </div>
+            <ul className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+              {d.recent_reviews.length ? d.recent_reviews.map(r => (
+                <li key={r.id} className="text-13">
+                  <div className="flex items-center gap-2"><span className="font-semibold text-slate-900">{r.author || 'Google user'}</span><span className="text-amber-500 tabular-nums">{'★'.repeat(r.rating)}</span><span className="text-11.5 text-slate-400">{r.date}</span>{!r.replied && <Badge tone="amber">No reply</Badge>}</div>
+                  {r.body && <p className="text-slate-600 line-clamp-2">{r.body}</p>}
+                  {r.reply && <p className="mt-1 pl-3 border-l-2 border-slate-200 text-12.5 text-slate-500 line-clamp-2"><MessageSquare size={11} className="inline mr-1" />{r.reply}</p>}
+                </li>
+              )) : <li className="text-13 text-slate-500 py-4 text-center">No reviews yet.</li>}
+            </ul>
+          </div>
         </Card>
         <Card title={`Posts (${posts.length})`} subtitle="Updates, offers and events on the profile">
           {posts.length ? (
@@ -197,32 +223,7 @@ export default function GbpLive({ b, toast, onConnect }) {
             </ul>
           ) : <p className="text-13 text-slate-500 py-6 text-center">{live?.errors?.posts ? 'Google did not return the posts (see above).' : 'No posts yet.'}</p>}
         </Card>
-      </div>
-
-      {/* Searches and reviews */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        <Card title="Searches that found the profile" subtitle="Last 3 full months, by monthly impressions" pad={false}>
-          {keywords.length ? (
-            <SearchKeywordsTable keywords={keywords} pad="px-5" />
-          ) : <p className="text-13 text-slate-500 px-5 py-8 text-center">{live?.errors?.search_keywords ? 'Google did not return the search keywords (see above).' : 'No search data yet.'}</p>}
-        </Card>
-        <Card title="Reviews" subtitle={`${fmt(m.review_count || 0)} on Google`} className="xl:col-span-2">
-          <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] gap-6">
-            <div>
-              <div className="flex items-baseline gap-1.5"><span className="text-26 font-bold text-slate-900">{m.rating ?? '—'}</span><Star size={16} className="fill-amber-400 text-amber-400" /></div>
-              <ul className="mt-2 space-y-1.5">{[5, 4, 3, 2, 1].map(n => <li key={n} className="flex items-center gap-2 text-12"><span className="w-3 text-slate-500">{n}</span><span className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${(split[String(n)] / totalReviews) * 100}%` }} /></span><span className="w-6  tabular-nums text-slate-500">{split[String(n)]}</span></li>)}</ul>
-            </div>
-            <ul className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-              {d.recent_reviews.length ? d.recent_reviews.map(r => (
-                <li key={r.id} className="text-13">
-                  <div className="flex items-center gap-2"><span className="font-semibold text-slate-900">{r.author || 'Google user'}</span><span className="text-amber-500 tabular-nums">{'★'.repeat(r.rating)}</span><span className="text-11.5 text-slate-400">{r.date}</span>{!r.replied && <Badge tone="amber">No reply</Badge>}</div>
-                  {r.body && <p className="text-slate-600 line-clamp-2">{r.body}</p>}
-                  {r.reply && <p className="mt-1 pl-3 border-l-2 border-slate-200 text-12.5 text-slate-500 line-clamp-2"><MessageSquare size={11} className="inline mr-1" />{r.reply}</p>}
-                </li>
-              )) : <li className="text-13 text-slate-500 py-4 text-center">No reviews yet.</li>}
-            </ul>
-          </div>
-        </Card>
+        </div>
       </div>
     </div>
   );

@@ -1,0 +1,9 @@
+active: Schema | Overview6 | Business (LocalBusiness)
+1. https://yourbusiness.com
+2. Crawl 100 pages
+3. Check website
+4. Audit settings
+5. Overview
+6. Site audit report
+7. Page X-Ray
+8. Schema

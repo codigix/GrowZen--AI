@@ -1,0 +1,6 @@
+1. Live pipeline
+2. Onboarding inbox
+3. Profiles & schedule
+4. AI playbook
+5. Check mailbox
+6. Paste email

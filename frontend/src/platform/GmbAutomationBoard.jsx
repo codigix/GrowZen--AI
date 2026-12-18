@@ -1,0 +1,103 @@
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Sparkles, MessageSquare, Image as ImageIcon, Newspaper, UserCog, KeyRound, Play, ChevronDown, Clock, PlugZap } from 'lucide-react';
+import { Card, Button, Badge, ErrorNote, SkList, useAction } from './SeoUi';
+import { api, useApi, fmtDateTime } from './seoApi';
+import { BusinessAvatar } from './GbpWorkspace';
+
+const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+const dayText = (l) => (l || []).map(d => DAYS.find(x => x[0] === d)?.[1] || d).join(', ');
+
+function Switch({ on, onChange, busy, label, disabled }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={busy || disabled} onClick={() => onChange(!on)}
+      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default ${on ? 'bg-emerald-500' : 'bg-slate-300'}`}>
+      <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0'}`} />
+    </button>
+  );
+}
+
+function ProfileAutomation({ p, onLoaded }) {
+  const ap = useApi(`/businesses/${p.id}/autopilot`);
+  const [busy, error, run] = useAction();
+  const [open, setOpen] = useState(false);
+  const d = ap.data;
+  React.useEffect(() => { if (d) onLoaded?.(p.id, d); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const s = d?.settings;
+  const save = (key, patch) => run(key, async () => { await api(`/businesses/${p.id}/autopilot/settings`, { method: 'PUT', body: patch }); await ap.reload(true); });
+  const generate = () => run('gen', async () => { await api(`/businesses/${p.id}/autopilot/generate`, { method: 'POST', body: { what: 'all' } }); await ap.reload(true); });
+  const toggleDay = (field, day) => { const cur = s[field] || []; save(field, { [field]: cur.includes(day) ? cur.filter(x => x !== day) : [...cur, day] }); };
+  const rows = s && [
+    { k: 'posts', icon: Newspaper, title: 'Google posts', on: s.posts_per_week > 0, set: (v) => save('posts', { posts_per_week: v ? 3 : 0 }), line: s.posts_per_week > 0 ? `${s.posts_per_week} a week: ${dayText(s.post_days) || 'no days chosen'} at ${s.post_time}` : 'Off', note: 'AI writes post drafts with a picture' },
+    { k: 'replies', icon: MessageSquare, title: 'Review replies', on: s.replies, set: (v) => save('replies', { replies: v }), line: s.replies ? 'A reply is drafted for every new review' : 'Off', note: 'Written in the business voice' },
+    { k: 'photos', icon: ImageIcon, title: 'Photos', on: s.photos_per_week > 0, set: (v) => save('photos', { photos_per_week: v ? 2 : 0 }), line: s.photos_per_week > 0 ? `${s.photos_per_week} a week: ${dayText(s.photo_days) || 'no days chosen'} at ${s.photo_time}` : 'Off', note: 'Queued from the photos you upload' },
+    { k: 'profile', icon: UserCog, title: 'Profile improvements', on: s.profile, set: (v) => save('profile', { profile: v }), line: s.profile ? 'Missing or weak details are proposed as fixes' : 'Off', note: 'Description, services, hours' },
+    { k: 'keywords', icon: KeyRound, title: 'Keyword tracking', on: s.keywords, set: (v) => save('keywords', { keywords: v }), line: s.keywords ? 'New local searches are suggested to track' : 'Off', note: 'Checked against Google Maps' },
+  ];
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <BusinessAvatar name={p.name} src={p.logo} size="w-10 h-10" />
+        <div className="min-w-0 flex-1"><div className="text-14 font-semibold text-slate-900 truncate">{p.name}</div><div className="text-12 text-slate-500 truncate">{[p.category, p.city].filter(Boolean).join(' · ') || '—'}</div></div>
+        {d && <div className="flex items-center gap-2 text-12 text-slate-500">
+          {d.counts.inbox > 0 && <Badge tone="amber">{d.counts.inbox} waiting for you</Badge>}
+          {d.counts.scheduled > 0 && <Badge tone="blue">{d.counts.scheduled} scheduled</Badge>}
+        </div>}
+        {d && <div className="flex items-center gap-2"><span className={`text-12.5 font-semibold ${s.enabled ? 'text-emerald-700' : 'text-slate-500'}`}>{s.enabled ? 'Automation on' : 'Automation off'}</span><Switch on={s.enabled} busy={busy === 'enabled'} label={`Automation for ${p.name}`} onChange={(v) => save('enabled', { enabled: v })} /></div>}
+      </div>
+      <ErrorNote>{error || ap.error?.message}</ErrorNote>
+      {!d ? (ap.error ? null : <div className="mt-3"><SkList rows={2} avatar={false} /></div>) : (
+        <>
+          <div className={`mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 ${s.enabled ? '' : 'opacity-60'}`}>
+            {rows.map(r => (
+              <div key={r.k} className="rounded-lg ring-1 ring-slate-200 px-3.5 py-3 flex items-start gap-3">
+                <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${r.on ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400'}`}><r.icon size={15} /></span>
+                <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">{r.title}</div><div className="text-12 text-slate-600 mt-0.5">{r.line}</div><div className="text-11.5 text-slate-400">{r.note}</div></div>
+                <Switch on={r.on} busy={busy === r.k} label={r.title} onChange={r.set} />
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-12 text-slate-500">
+            <Clock size={13} />{s.enabled ? (d.next_run ? <>Next automatic run {fmtDateTime(d.next_run)} ({d.timezone})</> : 'Runs daily') : 'Switch automation on to start the daily run'}
+            <span className="ml-auto flex items-center gap-2">
+              <Button size="sm" icon={Play} busy={busy === 'gen'} disabled={!d.linked || !d.ai_ready} title={!d.ai_ready ? 'The AI is not configured' : 'Prepare drafts now instead of waiting for the daily run'} onClick={generate}>Prepare drafts now</Button>
+              <Button size="sm" icon={ChevronDown} onClick={() => setOpen(o => !o)}>{open ? 'Hide schedule' : 'Edit schedule'}</Button>
+            </span>
+          </div>
+          {open && (
+            <div className="mt-3 rounded-lg bg-slate-50 ring-1 ring-slate-200 p-4 grid grid-cols-1 md:grid-cols-2 gap-5 text-12.5">
+              {[['Posts', 'posts_per_week', 'post_days', 'post_time'], ['Photos', 'photos_per_week', 'photo_days', 'photo_time']].map(([t, per, days, time]) => (
+                <div key={t} className="space-y-2">
+                  <div className="font-semibold text-slate-800">{t} schedule</div>
+                  <label className="flex items-center gap-2 text-slate-600">How many a week
+                    <select value={s[per]} onChange={e => save(per, { [per]: Number(e.target.value) })} className="h-8 rounded-lg ring-1 ring-slate-300 bg-white px-2 text-13">{[0, 1, 2, 3].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+                  <div className="flex flex-wrap gap-1.5">{DAYS.map(([k, l]) => <button key={k} type="button" onClick={() => toggleDay(days, k)} className={`h-8 px-2.5 rounded-full text-12 font-semibold cursor-pointer ${(s[days] || []).includes(k) ? 'bg-indigo-500 text-white' : 'bg-white ring-1 ring-slate-300 text-slate-600'}`}>{l}</button>)}</div>
+                  <label className="flex items-center gap-2 text-slate-600">At
+                    <input type="time" defaultValue={s[time]} onBlur={e => e.target.value && e.target.value !== s[time] && save(time, { [time]: e.target.value })} className="h-8 rounded-lg ring-1 ring-slate-300 bg-white px-2 text-13" /></label>
+                </div>
+              ))}
+              <div className="md:col-span-2 text-12 text-slate-500">Language of the drafts: <b className="text-slate-700">{s.language}</b>. Three a week is the most: more looks like spam to Google.</div>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+export default function GmbAutomationBoard({ business }) {
+  const port = useApi('/gbp/portfolio');
+  const p = (port.data?.projects || []).find(x => x.id === business?.id);
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl bg-indigo-50/60 ring-1 ring-indigo-100 px-4 py-3 text-13 text-slate-700 flex items-start gap-3">
+        <Sparkles size={16} className="text-indigo-600 mt-0.5 shrink-0" />
+        <p>What runs <b>by itself</b> for the selected profile: the assistant prepares posts, review replies, photos and profile fixes on the schedule you set. Anything that goes to Google is approved by a person first, in the <b>Approval Queue</b>.</p>
+      </div>
+      <ErrorNote>{port.error?.message}</ErrorNote>
+      {!business || !port.data ? <Card><SkList rows={4} /></Card>
+        : !p?.google?.linked ? <Card><div className="py-8 text-center text-13 text-slate-500"><PlugZap size={22} className="mx-auto mb-2 text-slate-400" /><b className="text-slate-800">{business.name}</b> is not connected to Google, so nothing can be automated for it. <Link to="/gmb-profile/onboarding" className="text-indigo-700 font-semibold hover:underline">Connect it</Link> or pick another profile in the switcher at the top.</div></Card>
+          : <ProfileAutomation key={p.id} p={p} />}
+    </div>
+  );
+}

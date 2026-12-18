@@ -26,6 +26,30 @@ def _sum(db: Session, bid: int, a: date, z: date) -> dict[str, int]:
     return dict(zip(("calls", "directions", "website_clicks", "views"), (int(x) for x in r)))
 
 
+def _months(db: Session, bid: int, n: int = 6) -> list[dict]:
+    """The last n calendar months (oldest first, this month last) of saved Google insights: profile views and customer actions (calls, directions, website clicks).
+    A month with no saved day is null: it was not measured, never zero."""
+    today = date.today()
+    first = date(today.year, today.month, 1)
+    starts = []
+    y, m = first.year, first.month
+    for _ in range(n):
+        starts.append(date(y, m, 1))
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    starts.reverse()
+    acc = {st: [0, 0, 0] for st in starts}  # views, actions, days saved
+    for d in db.scalars(select(InsightDay).where(InsightDay.business_id == bid, InsightDay.day >= starts[0])):
+        key = date(d.day.year, d.day.month, 1)
+        if key in acc:
+            a = acc[key]
+            a[0] += (d.views_search or 0) + (d.views_maps or 0)
+            a[1] += (d.calls or 0) + (d.directions or 0) + (d.website_clicks or 0)
+            a[2] += 1
+    return [{"month": st.strftime("%Y-%m"), "views": acc[st][0] if acc[st][2] else None, "actions": acc[st][1] if acc[st][2] else None} for st in starts]
+
+
 def _count(db: Session, model, *where) -> int:
     return int(db.scalar(select(func.count()).select_from(model).where(*where)) or 0)
 
@@ -75,13 +99,15 @@ def row_for(db: Session, b: Business) -> dict:
         "photos": {"total": b.photo_count, "added_30d": photos30},
         "updates": {"count_30d": updates30, "last": last_update.isoformat() if last_update else None},
         "insights": {"now": cur, "before": prev, "actions": series, "views": views},
+        "months": _months(db, b.id),
         "pending": pending, "attention": attention,
     }
 
 
 @router.get("/portfolio")
 def portfolio(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    rows = [row_for(db, b) for b in db.scalars(only_mine(select(Business).where(Business.status != "paused"), user).order_by(Business.name))]
+    # only projects whose Google Business Profile is connected: a linked profile is a GMB project, whatever the service list says (SEO-only and not-yet-connected ones are not part of this dashboard)
+    rows = [r for r in (row_for(db, b) for b in db.scalars(only_mine(select(Business).where(Business.status != "paused"), user).order_by(Business.name))) if r["google"]["linked"]]
     tot = {
         "projects": len(rows), "connected": sum(1 for r in rows if r["google"]["linked"]),
         "reviews_waiting": sum(r["reviews"]["waiting"] for r in rows), "replied_30d": sum(r["reviews"]["replied_30d"] for r in rows),

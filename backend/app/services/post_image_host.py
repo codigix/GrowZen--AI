@@ -72,6 +72,12 @@ def is_public_address(url: str | None) -> bool:
 
 def picture_bytes(b: Business, p: Post) -> bytes:
     """The post's picture as JPEG: the one picked (downloaded from where it is), else one drawn from the post's own words."""
+    own = re.search(r"/public/gbp-post-image/upload/(\d+)/([0-9a-f]{24})\.jpg", p.image_url or "")
+    if own and int(own.group(1)) == int(b.id):  # a picture made or uploaded here: read it from this server's own storage
+        from . import featured_images as fi
+        f = fi.UPLOAD_ROOT / "post-pictures" / str(int(b.id)) / f"{own.group(2)}.jpg"
+        if f.is_file():
+            return f.read_bytes()
     if p.image_url:
         from .net import site_client
         try:
@@ -86,8 +92,10 @@ def picture_bytes(b: Business, p: Post) -> bytes:
 
 def hosting_problem(db: Any, b: Business, image_url: str | None) -> str | None:
     """Why a post with this picture could not be sent to Google right now (None when it can). Checked when a post is SCHEDULED, so it is refused then instead of failing at its time."""
-    if is_public_address(image_url) or _public_bases():
+    if is_public_address(image_url) or _is_profile_photo(image_url) or _public_bases():
         return None
+    if b.connection and b.gbp_account and b.gbp_location:
+        return None  # the picture is put in the profile's Photos when the post goes out, and Google serves it from there
     from . import article_publishing as ap
     target = ap.site_target(db, b)
     if target is not None and target.method == "wordpress":
@@ -101,6 +109,8 @@ def source_url(db: Any, b: Business, p: Post) -> str:
     """The public address of the post's picture, for Google to fetch. Raises HostError, with what to do, when there is none."""
     if is_public_address(p.image_url):
         return p.image_url  # already on the open internet (the owner's own website, for example)
+    if _is_profile_photo(p.image_url):
+        return p.image_url  # a photo already on the Google profile: Google serves it itself
     s = get_settings()
     for base in _public_bases():  # this server, when Google can really reach it (checked, not assumed)
         url = f"{base}{s.api_prefix}/public/gbp-post-image/{token_for(p.id)}.jpg"
@@ -120,5 +130,43 @@ def source_url(db: Any, b: Business, p: Post) -> str:
                 return url
             time.sleep(2)
         raise HostError(f"The picture was uploaded to your website ({url}) but the address does not serve it to visitors yet or blocks outside access. Open it in a browser; if it shows, publish again.")
+    hosted = _host_on_google(db, b, p)  # no public address of our own: Google holds the picture itself, in the profile's Photos
+    if hosted:
+        return hosted
     raise HostError("Google fetches a post's picture from a public web address. This server could not be reached from the internet for the picture (set PUBLIC_BASE_URL to this server's public https address) and no WordPress "
                     "website is connected to hold the picture. Publish from the live site, connect your WordPress website in Publishing Setup, or give the post a picture that is already on your website.")
+
+
+def pick_profile_photo(db: Any, b: Business) -> str | None:
+    """A photo already on the Google profile for a new AI-made post: one not used by the latest posts, preferring real work photos over the logo and cover."""
+    from sqlalchemy import select
+    media = (((b.gbp_status or {}).get("live") or {}).get("media")) or []
+    pool = [m for m in media if m.get("type") != "VIDEO" and m.get("url") and m.get("category") not in ("PROFILE", "LOGO", "COVER")]
+    pool = pool or [m for m in media if m.get("type") != "VIDEO" and m.get("url")]
+    if not pool:
+        return b.cover_photo or b.logo or None
+    used = {u for (u,) in db.execute(select(Post.image_url).where(Post.business_id == b.id).order_by(Post.id.desc()).limit(40)) if u}
+    fresh = [m for m in pool if m["url"] not in used]
+    return (fresh or pool)[0]["url"]
+
+
+def _is_profile_photo(url: str | None) -> bool:
+    """A photo Google already holds for the profile (not a Maps listing photo, which a post refuses)."""
+    p = urlsplit(url or "")
+    host = (p.hostname or "").lower()
+    return p.scheme == "https" and host.endswith("googleusercontent.com") and "/gpu-csl/" not in p.path and "/places/" not in p.path
+
+
+def _host_on_google(db: Any, b: Business, p: Post) -> str | None:
+    """Upload the post's picture to the Google profile's Photos and return the address Google gives it, which a post accepts. None when the profile is not linked."""
+    if not (b.connection and b.gbp_account and b.gbp_location):
+        return None
+    from . import gbp
+    try:
+        made = gbp.GbpClient(b.connection).add_media(b.gbp_account, b.gbp_location, "ADDITIONAL", data=picture_bytes(b, p))
+    except gbp.GbpError as exc:
+        raise HostError(f"The picture could not be put on the Google profile: {exc}") from exc
+    url = made.get("googleUrl")
+    if url:
+        p.image_url = url  # the draft now shows the picture Google holds
+    return url

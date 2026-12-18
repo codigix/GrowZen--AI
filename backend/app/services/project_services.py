@@ -60,9 +60,29 @@ def stats(db: Session, b: Business) -> dict[str, dict[str, Any]]:
     return out
 
 
-def row_for(db: Session, b: Business) -> dict[str, Any]:
+def stats_many(db: Session, items: list[Business]) -> dict[int, dict[str, dict[str, Any]]]:
+    """stats() for many projects in 7 grouped queries instead of 7 per project (the database is reached over the network, so each query costs)."""
+    ids = [b.id for b in items]
+    if not ids:
+        return {}
+
+    def counts(model, *extra) -> dict[int, int]:
+        q = select(model.business_id, func.count()).where(model.business_id.in_(ids), *extra).group_by(model.business_id)
+        return {k: n for k, n in db.execute(q)}
+    audits, kws, scans, revs, posts, prompts = counts(Audit), counts(Keyword), counts(RankScan), counts(Review), counts(Post), counts(GeoPrompt)
+    geo, aeo = counts(GeoResult, _engine_filter("geo")), counts(GeoResult, _engine_filter("aeo"))
+    out: dict[int, dict[str, dict[str, Any]]] = {}
+    for b in items:
+        i = b.id
+        out[i] = {"seo": {"audits": audits.get(i, 0), "score": b.last_audit_score, "keywords": kws.get(i, 0), "rank_scans": scans.get(i, 0)},
+                  "gmb": {"linked": bool(b.gbp_location), "account": b.connection.email if b.connection else None, "reviews": revs.get(i, 0), "posts": posts.get(i, 0)},
+                  "geo": {"prompts": prompts.get(i, 0), "answers": geo.get(i, 0)}, "aeo": {"prompts": prompts.get(i, 0), "answers": aeo.get(i, 0)}}
+    return out
+
+
+def row_for(db: Session, b: Business, stat: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     return {"id": b.id, "name": b.name, "website": b.website, "city": b.city, "country": b.country, "country_name": countries.name(b.country) if b.country else None, "languages": b.languages, "target_scope": b.target_scope, "target_countries": b.target_countries or [], "target_areas": b.target_areas or [], "plan": b.plan, "status": b.status, "health": b.last_audit_score,
-            "created_at": b.created_at.isoformat() if b.created_at else None, "owner_id": b.owner_id, "modules": enabled(b), "stats": stats(db, b)}
+            "created_at": b.created_at.isoformat() if b.created_at else None, "owner_id": b.owner_id, "modules": enabled(b), "stats": stat if stat is not None else stats(db, b)}
 
 
 def remove(db: Session, b: Business, module: str) -> dict[str, int]:

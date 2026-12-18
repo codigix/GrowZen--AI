@@ -1,0 +1,9 @@
+active: All 38
+1. New profile
+2. Sync now
+3. Data source:
+4. Google API
+5. Codigix calculated
+6. Turn on
+7. Settings
+8. All 38

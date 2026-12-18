@@ -1,0 +1,9 @@
+active: Q&A / FAQs
+1. New profile
+2. Sync now
+3. Overview
+4. GMB Audit
+5. Profile & optimization
+6. Data source:
+7. Google API
+8. Manual input

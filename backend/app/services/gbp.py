@@ -299,8 +299,23 @@ class GbpClient:
 
     # Categories
     def search_categories(self, term: str, region: str = "IN", language: str = "en") -> list[dict[str, Any]]:
-        d = self._req("GET", f"{INFO}/categories", params={"regionCode": region, "languageCode": language, "searchTerm": term, "view": "BASIC", "pageSize": 20})
-        return [{"name": c["name"], "displayName": c.get("displayName", "")} for c in d.get("categories", [])]
+        """Google's own categories whose name matches the words typed. Google filters with `filter=displayName=<text>`; when the whole phrase matches nothing,
+        each word is tried on its own and the categories found are merged (best match first), so "rental cloth market" still reaches "Clothing rental service"."""
+        def ask(text: str) -> list[dict[str, Any]]:
+            safe = text.replace('"', "").strip()
+            d = self._req("GET", f"{INFO}/categories", params={"regionCode": region, "languageCode": language, "filter": f'displayName="{safe}"', "view": "BASIC", "pageSize": 20})
+            return [{"name": c["name"], "displayName": c.get("displayName", "")} for c in d.get("categories", [])]
+        out = ask(term)
+        if out:
+            return out
+        words = [w for w in re.split(r"\W+", term) if len(w) >= 3]
+        seen: dict[str, dict[str, Any]] = {}
+        hits: dict[str, int] = {}
+        for w in words:
+            for c in ask(w):
+                seen[c["name"]] = c
+                hits[c["name"]] = hits.get(c["name"], 0) + 1
+        return [seen[n] for n in sorted(seen, key=lambda n: -hits[n])][:20]
 
     # Attributes: what Google offers for this location, and setting them
     def available_attributes(self, location: str, region: str = "IN", language: str = "en") -> list[dict[str, Any]]:
@@ -319,6 +334,12 @@ class GbpClient:
         mask = ",".join(a["name"] for a in attrs)
         return self._req("PATCH", f"{INFO}/{location}/attributes", params={"attributeMask": mask}, json={"name": f"{location}/attributes", "attributes": attrs})
 
+    def set_url_attribute(self, location: str, attr: str, url: str | None) -> None:
+        """A URL attribute (url_appointment, url_whatsapp...). Google accepts the appointment link here for listings whose category has no Book button of its own."""
+        name = f"attributes/{attr}"
+        body = {"name": name, "valueType": "URL", **({"uriValues": [{"uri": url}]} if url else {})}
+        self._req("PATCH", f"{INFO}/{location}/attributes", params={"attributeMask": name}, json={"name": f"{location}/attributes", "attributes": [body]})
+
     # Media (photos): upload bytes or let Google fetch a public URL; delete
     def add_media(self, account: str, location: str, category: str, url: str | None = None, data: bytes | None = None, content_type: str = "image/jpeg") -> dict[str, Any]:
         body: dict[str, Any] = {"mediaFormat": "VIDEO" if content_type.startswith("video") else "PHOTO", "locationAssociation": {"category": category}}
@@ -329,23 +350,34 @@ class GbpClient:
             r = httpx.post(f"https://mybusiness.googleapis.com/upload/v1/media/{ref['resourceName']}", params={"upload_type": "media"}, content=data,
                            headers={"Authorization": f"Bearer {self._token()}", "Content-Type": content_type}, timeout=120)
             if r.status_code >= 400:
-                raise GbpError(explain_google_error(r.status_code, r.text[:200], "media upload"))
+                try:
+                    said = r.json().get("error", {}).get("message") or ""
+                except ValueError:
+                    said = "" if r.text.lstrip().lower().startswith(("<!doctype", "<html")) else r.text[:200]
+                raise GbpError(explain_google_error(r.status_code, said, "media upload"))
             body["dataRef"] = {"resourceName": ref["resourceName"]}
         else:
             raise GbpError("Give a photo file or a public image URL.")
-        return self._req("POST", f"{V4}/{account}/{location}/media", json=body)
-
+        try:
+            return self._req("POST", f"{V4}/{account}/{location}/media", json=body)
+        except GbpError as exc:
+            if "400" in str(exc) or "invalid" in str(exc).lower():
+                raise GbpError(f"{exc}. Google rejects a photo that is under 250 x 250 pixels or 10 KB, over 5 MB, not a JPG or PNG, or the wrong shape for its type (a cover photo should be wide, 16:9; a logo square).") from exc
+            raise
     def delete_media(self, name: str) -> None:
         self._req("DELETE", f"{V4}/{name}")
 
     # Posts: edit and delete a live one
     def update_post(self, name: str, post: dict[str, Any]) -> dict[str, Any]:
-        body: dict[str, Any] = {"summary": post["body"], "languageCode": "en"}
+        body: dict[str, Any] = {"summary": post_summary(post["body"]), "languageCode": "en"}
         mask = ["summary"]
         cta = post_call_to_action(post)
         if cta:
             body["callToAction"] = cta
             mask.append("callToAction")
+        if post.get("image_url"):  # a new picture replaces the old one
+            body["media"] = [{"mediaFormat": "PHOTO", "sourceUrl": post["image_url"]}]
+            mask.append("media")
         if post.get("starts_on") or post.get("ends_on"):  # an Offer or Event whose dates changed: the whole event block is replaced, so it keeps its title
             body["event"] = post_event(post)
             mask.append("event")
@@ -361,7 +393,7 @@ class GbpClient:
         self._req("PUT", f"{V4}/{account}/{location}/reviews/{review_id}/reply", json={"comment": text})
 
     def create_post(self, account: str, location: str, post: dict[str, Any], require_photo: bool = False) -> dict[str, Any]:
-        body: dict[str, Any] = {"languageCode": "en", "summary": post["body"], "topicType": {"Offer": "OFFER", "Event": "EVENT"}.get(post.get("post_type"), "STANDARD")}
+        body: dict[str, Any] = {"languageCode": "en", "summary": post_summary(post["body"]), "topicType": {"Offer": "OFFER", "Event": "EVENT"}.get(post.get("post_type"), "STANDARD")}
         cta = post_call_to_action(post)
         if cta:
             body["callToAction"] = cta
@@ -436,6 +468,29 @@ def _as_date(v: Any) -> date | None:
     if not v:
         return None
     return v if isinstance(v, date) and not isinstance(v, datetime) else date.fromisoformat(str(v)[:10])
+
+
+def post_summary(text: str, limit: int = 1500) -> str:
+    """The post text as it is sent to Google: tidy spacing, hashtags together on their own last line, and never over Google's limit.
+    When it is too long the wording is shortened at a sentence end; the hashtags are kept whole."""
+    import re
+    t = re.sub(r"[ \t]+\n", "\n", str(text or "").replace("\r\n", "\n")).strip()
+    tags: list[str] = []
+    body_lines: list[str] = []
+    for line in t.split("\n"):
+        words = line.split()
+        if words and all(w.startswith("#") and len(w) > 1 for w in words):  # a line made only of hashtags
+            tags += [w for w in words if w not in tags]
+        else:
+            body_lines.append(line)
+    body = re.sub(r"\n{3,}", "\n\n", "\n".join(body_lines)).strip()
+    tail = ("\n\n" + " ".join(tags)) if tags else ""
+    room = limit - len(tail)
+    if len(body) > room:
+        cut = body[:max(room, 0)]
+        end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "), cut.rfind("\n"))
+        body = (cut[:end + 1] if end > room * 0.5 else cut.rstrip()).rstrip()
+    return (body + tail).strip()
 
 
 def post_call_to_action(post: dict[str, Any]) -> dict[str, Any] | None:
@@ -803,6 +858,18 @@ def services_from_items(items: list[dict[str, Any]] | None) -> list[dict[str, An
     return out
 
 
+def _intl_phone(num: str | None, region: str | None) -> str | None:
+    """Google returns numbers in local form ("091127 06604"); keep them in international form ("+91 9112706604"), as typed here."""
+    if not num or num.strip().startswith("+"):
+        return num
+    from .countries import COUNTRIES
+    dial = (COUNTRIES.get((region or "").upper()) or {}).get("dial")
+    d = re.sub(r"\D", "", num)
+    if dial and d.startswith("0") and len(d) > 8:
+        return f"+{dial} {d[1:]}"
+    return num
+
+
 def location_to_fields(loc: dict[str, Any]) -> dict[str, Any]:
     """A Business Information location -> Business columns."""
     addr = loc.get("storefrontAddress") or {}
@@ -815,8 +882,8 @@ def location_to_fields(loc: dict[str, Any]) -> dict[str, Any]:
         "primary_category": (cats.get("primaryCategory") or {}).get("displayName"),
         "secondary_categories": [c.get("displayName") for c in cats.get("additionalCategories") or [] if c.get("displayName")],
         "description": (loc.get("profile") or {}).get("description"),
-        "phone": (loc.get("phoneNumbers") or {}).get("primaryPhone"),
-        "additional_phones": list((loc.get("phoneNumbers") or {}).get("additionalPhones") or []),
+        "phone": _intl_phone((loc.get("phoneNumbers") or {}).get("primaryPhone"), addr.get("regionCode")),
+        "additional_phones": [_intl_phone(x, addr.get("regionCode")) for x in (loc.get("phoneNumbers") or {}).get("additionalPhones") or []],
         "website": loc.get("websiteUri"),
         "address": ", ".join([*lines, addr.get("locality", ""), addr.get("postalCode", "")]).strip(", ") or None,
         "area": lines[-1] if lines else None,
@@ -929,7 +996,7 @@ def _keyword_item(k: dict[str, Any]) -> dict[str, Any]:
 
 
 def _attribute_item(a: dict[str, Any]) -> dict[str, Any]:
-    return {"id": a.get("name", "").split("/")[-1], "values": a.get("values") or [], "type": a.get("valueType")}
+    return {"id": a.get("name", "").split("/")[-1], "values": a.get("values") or [u.get("uri") for u in a.get("uriValues") or [] if u.get("uri")], "type": a.get("valueType")}
 
 
 def fetch_live(client: "GbpClient", b: Business, loc: dict[str, Any]) -> dict[str, Any]:
@@ -1066,8 +1133,22 @@ def sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
         notify.new_reviews(db, b, fresh, had_none)
     try:  # the Book / Order buttons live in a separate Google API: a failure there must not fail the whole sync
         links = [{"type": x.get("placeActionType"), "url": x.get("uri")} for x in client.place_action_links(b.gbp_location) if x.get("uri") and x.get("placeActionType") in PLACE_ACTION_TYPE_IDS]
-        b.action_links = links
-        b.booking_url = next((x["url"] for x in links if x["type"] == "APPOINTMENT"), None) or b.booking_url
+        held_back = (b.gbp_status or {}).get("booking_not_on_google")  # a link Google refused is still the owner's: keep it until it is on Google
+        live_booking = next((x["url"] for x in links if x["type"] == "APPOINTMENT"), None)
+        if not live_booking:  # categories without a Book button keep the link as the "Appointment links" attribute
+            try:
+                live_booking = next((u["uri"] for a in client.attributes(b.gbp_location) if a.get("name") == "attributes/url_appointment" for u in a.get("uriValues") or [] if u.get("uri")), None)
+            except GbpError:
+                pass
+            if live_booking:
+                links = [*links, {"type": "APPOINTMENT", "url": live_booking}]
+        if held_back and not live_booking:
+            pass
+        else:
+            b.action_links = links
+            b.booking_url = live_booking or b.booking_url
+            if held_back and live_booking and live_booking == b.booking_url:  # added on Google by hand: it is live now
+                b.gbp_status = {k: v for k, v in b.gbp_status.items() if k != "booking_not_on_google"}
     except GbpError as exc:
         b.gbp_status = {**(b.gbp_status or {}), "action_links_error": str(exc)}
     b.review_count = len(reviews)

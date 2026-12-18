@@ -166,7 +166,7 @@ export default function ReviewManagerPage() {
       {(b) => (
         <>
           <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'requests', label: 'Review requests' }, { id: 'google', label: 'Replies on Google' }]} />
-          {tab === 'google' ? <AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel bid={b.id} feature="replies" /><ReviewsSection key={b.id} b={b} toast={toast} /></div></AccessGate> : <AccessGate b={b} kind="gmb"><Reviews key={b.id} b={b} tab={tab} /></AccessGate>}
+          {tab === 'google' ? <AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel bid={b.id} feature="replies" hideItems /><ReviewsSection key={b.id} b={b} toast={toast} startWithAll /></div></AccessGate> : <AccessGate b={b} kind="gmb"><Reviews key={b.id} b={b} tab={tab} /></AccessGate>}
           {toastNode}
         </>
       )}

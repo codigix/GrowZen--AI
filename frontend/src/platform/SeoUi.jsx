@@ -235,7 +235,7 @@ const NoBusinesses = ({ onCreated }) => {
   ];
   const OPTIONS = [
     [Store, 'Connect Google Account', 'Import Business Profiles, locations and live reviews directly.', () => navigate(`${path('gmb-profile')}?connect=1`), 'bg-blue-500/10 text-blue-600 border-blue-500/20'],
-    [Mail, 'Onboarding Email Pipeline', 'Paste an onboarding brief; AI extracts the details and starts the audit.', () => navigate(path('automation-pipeline')), 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20']
+    [Mail, 'Onboarding Email Pipeline', 'Paste an onboarding brief; AI extracts the details and starts the audit.', () => navigate(path('seo-automation')), 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20']
   ];
   const FIELDS = [['name', 'Business name *'], ['primary_category', 'Category (e.g. Multispeciality Hospital)'], ['phone', 'Phone number'], ['website', 'Website URL'], ['area', 'Area (e.g. Chinchwad)'], ['city', 'City (e.g. PCMC)']];
 

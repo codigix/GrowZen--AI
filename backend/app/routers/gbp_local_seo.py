@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..competitors.intel import default_keywords
 from ..db import get_db
 from ..deps import get_business
-from ..models import Business, Keyword
+from ..models import Business, Keyword, Post, Review
 from ..services import audits
 from ..services.profile_score import score_profile
 from . import citations_manage, seo
@@ -124,3 +124,44 @@ def build(b: Business, db: Session) -> dict[str, Any]:
 @router.get("")
 def local_seo(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     return build(b, db)
+
+
+_STOP = {"best", "top", "good", "cheap", "cheapest", "affordable", "near", "me", "in", "at", "the", "a", "an", "for", "of", "and", "my", "nearby", "around", "open", "now"}
+
+
+def _stem(w: str) -> str:
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def _toks(text: str) -> list[str]:
+    import re
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP and len(w) > 1]
+
+
+def _has(haystack: str, toks: list[str]) -> bool:
+    words = {_stem(w) for w in __import__("re").findall(r"[a-z0-9]+", (haystack or "").lower())}
+    return bool(toks) and all(t in words for t in toks)
+
+
+@router.get("/keyword-plan")
+def keyword_plan(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """For every tracked search: where on the Google profile its words already appear (category, description, services, posts, reviews), so the owner sees what to add.
+    Google has no keyword field: a profile ranks for a search through these places. Only the saved profile, posts and reviews are read."""
+    import re
+    cats = " ".join([b.primary_category or "", *(b.secondary_categories or [])])
+    services = " ".join(f"{x.get('name') or ''} {x.get('description') or ''}" for x in (b.services or []) if isinstance(x, dict))
+    posts = [f"{p.title or ''} {p.body or ''}" for p in db.scalars(select(Post).where(Post.business_id == b.id, Post.status.in_(("published", "scheduled", "draft"))).order_by(Post.id.desc()).limit(60))]
+    reviews = [r.body or "" for r in db.scalars(select(Review).where(Review.business_id == b.id).order_by(Review.id.desc()).limit(300))]
+    rows = []
+    for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)).order_by(Keyword.id)):
+        parts = re.split(r"\b(?:in|near|at)\b", k.keyword.lower(), maxsplit=1)
+        left, right = parts[0], (parts[1] if len(parts) > 1 else "")
+        service, place = _toks(left), _toks(right)
+        both = service + place
+        rows.append({
+            "keyword": k.keyword, "service_words": service, "place_words": place,
+            "category": _has(cats, service[-1:] or service) if service else False,
+            "description": _has(b.description or "", both), "services": _has(services, service),
+            "posts": sum(1 for t in posts if _has(t, both)), "reviews": sum(1 for t in reviews if _has(t, service)),
+        })
+    return {"rows": rows, "profile": {"has_description": bool((b.description or "").strip()), "services": len([x for x in (b.services or []) if isinstance(x, dict)])}}

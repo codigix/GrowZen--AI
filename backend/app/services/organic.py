@@ -79,15 +79,16 @@ def check(db: Session, b: Business, only: list[str] | None = None, limit: int = 
     Organic: Google Search Console's average position over the last 28 days (one request for all keywords), with the clicks, impressions and the page that ranked.
     A keyword with no impressions in that time is not shown on Google yet (rank None). Maps: one Google Places request per keyword, around the business's pin, to find
     the business's own listing in Google's order. Nothing is estimated and no one else's website is read."""
-    if not b.website:
-        raise RankCheckError("Add the project's website first: positions are read from its Search Console property.")
+    maps_only = not b.website  # a business with only a Google profile has no Search Console property: its positions are read from Google Maps alone
+    if maps_only and not (maps and google_rank.maps_enabled()):
+        raise RankCheckError("This business has no website, so positions can only be read from Google Maps, and the Google Places API is not set up on this server. Add the website, or set up the Places API.")
     rows = [k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))]
     if only:
         rows = [k for k in rows if k.keyword in set(only)]
     rows = rows[:limit]
     target = targeting(b)
     location = target["location"]
-    data = google_rank.organic_positions(db, b, [k.keyword for k in rows])
+    data = {} if maps_only else google_rank.organic_positions(db, b, [k.keyword for k in rows])
     now = datetime.now(timezone.utc)
     today = now.date()
     maps_on = bool(maps and google_rank.maps_enabled())
@@ -117,7 +118,7 @@ def check(db: Session, b: Business, only: list[str] | None = None, limit: int = 
         log_row = db.scalar(select(KeywordRankLog).where(KeywordRankLog.business_id == b.id, KeywordRankLog.keyword == k.keyword, KeywordRankLog.day == today))
         detail = {"url": d["url"] if d else None, "own_urls": d["pages"] if d else [], "serp": None, "features": None, "own_features": None, "depth": None, "rank_page": page_of(rank),
                   "maps_rank": maps_rank, "maps_total": maps_total, "maps_listing": maps_listing, "maps_first": maps_first, "checked_at": now, "location": location,
-                  "position": d["position"] if d else None, "clicks": d["clicks"] if d else None, "impressions": d["impressions"] if d else None, "source": "search_console"}
+                  "position": d["position"] if d else None, "clicks": d["clicks"] if d else None, "impressions": d["impressions"] if d else None, "source": "google_maps" if maps_only else "search_console"}
         if log_row:
             log_row.rank = k.rank
             for field, value in detail.items():
@@ -127,7 +128,7 @@ def check(db: Session, b: Business, only: list[str] | None = None, limit: int = 
         out.append({"keyword": k.keyword, "rank": k.rank, "prev_rank": k.prev_rank, "position": detail["position"], "clicks": detail["clicks"], "impressions": detail["impressions"],
                     "url": detail["url"], "page": page_of(rank), "position_on_page": position_on_page(rank), "maps_rank": maps_rank})
     db.commit()
-    return {"checked": len(out), "results": out, "location": location, "source": "Google Search Console (28-day average position) and the Google Places API (Maps)", "days": google_rank.DAYS, "maps": maps_on}
+    return {"checked": len(out), "results": out, "location": location, "source": "the Google Places API (Maps): this business has no website" if maps_only else "Google Search Console (28-day average position) and the Google Places API (Maps)", "days": google_rank.DAYS, "maps": maps_on, "maps_only": maps_only}
 
 
 def history(db: Session, b: Business, days: int = 90) -> dict[str, list[dict]]:

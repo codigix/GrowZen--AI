@@ -1,0 +1,9 @@
+active: All tasks
+1. Monthly report
+2. All tasks
+3. Weekly & monthly progress
+4. Leads
+5. Previous week
+6. Next week
+7. Plan week
+8. Export CSV

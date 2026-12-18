@@ -1,0 +1,7 @@
+1. Search this table
+2. Export
+3. Query
+4. Clicks
+5. Impressions
+6. CTR
+7. Position

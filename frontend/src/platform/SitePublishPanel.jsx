@@ -12,7 +12,7 @@ export const POST_STATUS = {
   future: ['Scheduled', 'amber'], scheduled: ['Scheduled', 'amber'], deleted: ['Deleted', 'red']
 };
 export const postStatusOf = (a) => (a?.wp_status ? POST_STATUS[a.wp_status] || [a.wp_status, 'gray'] : a?.wp_url ? POST_STATUS.publish : null);
-/** A post GrowZen can delete: it is on a WordPress site, has its post id, and is not deleted yet. */
+/** A post bevisibe can delete: it is on a WordPress site, has its post id, and is not deleted yet. */
 export const canDeletePost = (a) => Boolean(a?.wp_post_id && a.wp_status !== 'deleted' && a.wp_status !== 'scheduled' && (a.publish_method || 'wordpress') === 'wordpress');
 
 /**
@@ -44,7 +44,7 @@ export function useDeleteWebsitePost(b, onDeleted) {
         </div>
         <div className="flex items-start gap-2 rounded bg-rose-50 ring-1 ring-inset ring-rose-200 px-3 py-2 text-12 text-rose-800">
           <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          <span>Only this post is removed, and it skips the WordPress Trash, so it cannot be restored there. The article stays in GrowZen.</span>
+          <span>Only this post is removed, and it skips the WordPress Trash, so it cannot be restored there. The article stays in bevisibe.</span>
         </div>
         {error && <p className="text-12 text-rose-700">Not deleted: {error}</p>}
       </div>
@@ -117,7 +117,7 @@ function ConnectFields({ method, form, setForm, website, toast }) {
       <>
         <ol className="list-decimal pl-4 text-slate-600 space-y-0.5">
           <li>Open <a href={`${site}/wp-admin/profile.php#application-passwords-section`} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline inline-flex items-center gap-0.5">your WordPress profile <ExternalLink size={10} /></a> and sign in.</li>
-          <li>Under <b>Application Passwords</b> type <b>GrowZen</b> and click <b>Add New Application Password</b>.</li>
+          <li>Under <b>Application Passwords</b> type <b>bevisibe</b> and click <b>Add New Application Password</b>.</li>
           <li>Copy the password WordPress shows (it appears only once) and paste it below.</li>
         </ol>
         <Field label="WordPress site address" hint="This account's registered website">
@@ -162,7 +162,7 @@ function ConnectFields({ method, form, setForm, website, toast }) {
     return (
       <>
         <ol className="list-decimal pl-4 text-slate-600 space-y-0.5">
-          <li>In Ghost open <b>Settings → Integrations → Add custom integration</b> and name it GrowZen.</li>
+          <li>In Ghost open <b>Settings → Integrations → Add custom integration</b> and name it bevisibe.</li>
           <li>Copy its <b>Admin API key</b> (two parts: <code className="font-mono">id:secret</code>), not the Content API key.</li>
         </ol>
         <Field label="Ghost site address"><input className={inputCls} value={form.url} onChange={set('url')} placeholder="https://blog.yoursite.com" /></Field>
@@ -174,7 +174,7 @@ function ConnectFields({ method, form, setForm, website, toast }) {
     return (
       <>
         <ol className="list-decimal pl-4 text-slate-600 space-y-0.5">
-          <li>In Shopify open <b>Settings → Apps and sales channels → Develop apps</b> and create an app named GrowZen.</li>
+          <li>In Shopify open <b>Settings → Apps and sales channels → Develop apps</b> and create an app named bevisibe.</li>
           <li>Under <b>Configuration</b> give it <b>read_content</b> and <b>write_content</b>, install it, and copy the <b>Admin API access token</b> (shown once).</li>
           <li>Use your store's <b>.myshopify.com</b> address (Settings → Domains), not your custom domain.</li>
         </ol>
@@ -186,9 +186,9 @@ function ConnectFields({ method, form, setForm, website, toast }) {
   return (
     <>
       <Help>
-        <p>GrowZen sends a signed POST to an endpoint you control (a small script, or a tool like Zapier or Make that creates the post). The <code className="font-mono">X-GrowZen-Signature</code> header is an HMAC-SHA256 of the body using the secret below.</p>
+        <p>bevisibe sends a signed POST to an endpoint you control (a small script, or a tool like Zapier or Make that creates the post). The <code className="font-mono">X-bevisibe-Signature</code> header is an HMAC-SHA256 of the body using the secret below.</p>
       </Help>
-      <Field label="Webhook endpoint URL"><input className={inputCls} value={form.url} onChange={set('url')} placeholder="https://yoursite.com/api/growzen" /></Field>
+      <Field label="Webhook endpoint URL"><input className={inputCls} value={form.url} onChange={set('url')} placeholder="https://yoursite.com/api/bevisibe" /></Field>
       <Field label="Signing secret" hint="Share it with whoever builds the endpoint.">
         <div className="flex gap-2">
           <input className={inputCls} value={form.secret} onChange={set('secret')} autoComplete="off" />
@@ -202,7 +202,8 @@ function ConnectFields({ method, form, setForm, website, toast }) {
 
 const canConnect = (method, f) => Boolean(f.secret && (method === 'github' ? f.repo : f.url) && (method !== 'wordpress' || f.username));
 
-export default function SitePublishPanel({ b, article, featured, toast, onPublished, onChanged, defaultWhen }) {
+/** lockMethod: pin the panel to one connection method (e.g. 'webhook' for the Next.js destination): no technology detection, no method picker. */
+export default function SitePublishPanel({ b, article, featured, toast, onPublished, onChanged, defaultWhen, lockMethod }) {
   const [integ, setInteg] = useState(null);
   // The article's post on the website (id, url, status), updated from publish/delete answers without a page reload
   const [post, setPost] = useState(article);
@@ -216,7 +217,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
   const [loadError, setLoadError] = useState('');
   const [detecting, setDetecting] = useState(false);
   const [detectUrl, setDetectUrl] = useState('');  // the address to read the technology from (editable; the account's website is not changed)
-  const [method, setMethod] = useState('wordpress');
+  const [method, setMethod] = useState(lockMethod || 'wordpress');
   const [form, setForm] = useState(EMPTY_FORM);
   const [connSteps, setConnSteps] = useState([]);
   const [connecting, setConnecting] = useState(false);
@@ -239,7 +240,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
     setInteg(d);
     setDetectUrl(u => u || d.detected?.url || d.website || '');
     const m = d.method || d.publishing?.method || d.detected?.method;
-    if (m && METHODS[m]) setMethod(m);
+    if (m && METHODS[m] && !lockMethod) setMethod(m);
     setForm(f => ({ ...f, url: f.url || d.base_url || d.detected?.url || d.website || '', username: f.username || d.username || '' }));
   };
 
@@ -304,7 +305,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
 
   const cancel = (id) => ask({ what: 'this scheduled post', effect: 'It will not be published to your website.', onConfirm: () => api(`/businesses/${b.id}/site-integration/scheduled/${id}`, { method: 'DELETE' }).then(() => { loadScheduled(); toast('Scheduled post cancelled.'); }).catch(e => toast(e.message)) });
 
-  const connected = integ?.status === 'connected';
+  const connected = integ?.status === 'connected' && (!lockMethod || integ.method === lockMethod);
   const det = integ?.detected;
   const pub = integ?.publishing || det?.publishing;
   const rec = pub?.method;
@@ -313,7 +314,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
   const modes = [
     { id: 'draft', title: 'Save as draft', hint: 'Review it on your website before it goes live' },
     { id: 'publish', title: 'Publish now', hint: heldByUs ? 'Committed now; your site rebuilds in a minute or two' : 'Goes live immediately' },
-    { id: 'schedule', title: 'Schedule', hint: heldByUs ? 'GrowZen publishes it at the chosen time' : 'The website publishes it at the chosen time' }
+    { id: 'schedule', title: 'Schedule', hint: heldByUs ? 'bevisibe publishes it at the chosen time' : 'The website publishes it at the chosen time' }
   ];
   const pending = scheduled.filter(s => s.status === 'pending');
   const postStatus = postStatusOf(post);
@@ -325,7 +326,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
       {confirmNode}
       {deleteNode}
       {/* 1 Detect */}
-      <section className="space-y-2">
+      {!lockMethod && <section className="space-y-2">
         <Num n={1} done={Boolean(det?.reachable)}>Your website&apos;s technology</Num>
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -364,11 +365,11 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
             </>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* 2 Connect */}
       <section className="space-y-2">
-        <Num n={2} done={connected}>Connect it</Num>
+        <Num n={lockMethod ? 1 : 2} done={connected}>Connect it</Num>
         {connected ? (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex flex-wrap items-center gap-2">
             <CheckCircle2 size={16} className="text-emerald-700" />
@@ -381,14 +382,14 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
           </div>
         ) : (
           <div className="rounded-xl border border-slate-200 p-3.5 space-y-3">
-            <div className="flex flex-wrap gap-2">
+            {!lockMethod && <div className="flex flex-wrap gap-2">
               {order.map(id => (
                 <button key={id} type="button" onClick={() => { setMethod(id); setConnSteps([]); }}
                   className={`h-8 px-3 rounded-lg border text-[11px] font-bold cursor-pointer ${method === id ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}>
                   {METHODS[id].label}{rec === id ? ' · recommended' : ''}
                 </button>
               ))}
-            </div>
+            </div>}
             <ConnectFields method={method} form={form} setForm={setForm} website={b.website} toast={toast} />
             <div className="flex items-center gap-2">
               <Button variant="primary" icon={Send} busy={connecting} disabled={!canConnect(method, form)} onClick={connect}>Test and connect</Button>
@@ -401,7 +402,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
 
       {/* 3 Publish */}
       <section className={`space-y-2 ${connected ? '' : 'opacity-50 pointer-events-none'}`}>
-        <Num n={3} done={Boolean(result) || post?.wp_status === 'publish'}>Publish this article</Num>
+        <Num n={lockMethod ? 2 : 3} done={Boolean(result) || post?.wp_status === 'publish'}>Publish this article</Num>
         <div className="grid grid-cols-3 gap-2">
           {modes.map(m => (
             <button key={m.id} type="button" onClick={() => selectMode(m.id)}
@@ -412,7 +413,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
           ))}
         </div>
         {mode === 'schedule' && (
-          <Field label="Publish at" hint={heldByUs ? 'GrowZen holds the post and publishes it at this time (your computer\'s time zone).' : undefined}>
+          <Field label="Publish at" hint={heldByUs ? 'bevisibe holds the post and publishes it at this time (your computer\'s time zone).' : undefined}>
             <DateTimeAmPm value={when} onChange={v => { whenTouched.current = true; setWhen(v); }} />
           </Field>
         )}
@@ -454,7 +455,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
               <div className="text-[11.5px]">
                 {deleted ? <>Permanently deleted from {where}{post.wp_deleted_at ? ` on ${fmtDateTime(post.wp_deleted_at)}` : ''} · post #{post.wp_post_id} · kept here in your history</>
                   : live ? <>Live on {where}{result && result.status === 'publish' ? ' · Published successfully' : ''}{post.wp_post_id ? ` · post #${post.wp_post_id}` : ''}</>
-                    : post.wp_status === 'scheduled' ? <>Held by GrowZen and published at the chosen time</>
+                    : post.wp_status === 'scheduled' ? <>Held by bevisibe and published at the chosen time</>
                       : <>{label} on {where}{post.wp_post_id ? ` · post #${post.wp_post_id}` : ''}{post.wp_status === 'future' ? ' · WordPress publishes it at the chosen time' : ''}</>}
               </div>
               {!deleted && (post.wp_url || canDeletePost(post)) && (
@@ -468,7 +469,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
         })()}
         {scheduled.length > 0 && (
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-            <div className="px-3 py-2 font-bold text-slate-700 flex items-center gap-1.5"><Clock size={13} /> Held by GrowZen for later</div>
+            <div className="px-3 py-2 font-bold text-slate-700 flex items-center gap-1.5"><Clock size={13} /> Held by bevisibe for later</div>
             {scheduled.slice(0, 6).map(s => (
               <div key={s.id} className="px-3 py-2 flex flex-wrap items-center gap-2">
                 <span className="text-slate-800 font-semibold truncate max-w-[220px]">{s.title || `Article ${s.article_id}`}</span>

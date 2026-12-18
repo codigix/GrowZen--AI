@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react';
+import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, RotateCcw, Search as SearchIcon } from 'lucide-react';
 import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList, Segmented } from './SeoUi';
 import { Act } from './TableBits';
 import DataTable from './DataTable';
 import { api, useApi, fmtDateTime } from './seoApi';
 
-const urlOf = (a) => a.wp_url || a.react_url || '';
+const urlOf = (a) => a.wp_url || a.react_url || a.view_url || '';  // view_url: the blog's own page, worked out from the site's blog address and its slug
 const where = (a) => ({ wordpress: 'WordPress', react: 'React website', existing: 'Added by you', ghost: 'Ghost', shopify: 'Shopify', github: 'GitHub', webhook: 'Webhook' }[a.publish_method] || (a.react_status === 'publish' ? 'React website' : 'Website'));
 
 /** Every blog that is posted on the website: open it, add one that is already live, take one down from the website, or remove it from the list. */
@@ -51,6 +51,15 @@ export default function PostedBlogs({ b, toast, onWrite }) {
       say('Taken down from the website'); list.reload(true);
     })
   });
+  // A blog that was taken down keeps its text here: it can be posted again to the connected website (a React.js post goes back through the React.js connection).
+  const repost = (a) => ask({
+    what: `"${a.title || a.keyword}" again on your website`, effect: 'It is published to your connected website again, with the text kept here, and moves back to Live.',
+    onConfirm: () => run(`p${a.id}`, async () => {
+      const react = a.react_status === 'deleted' && a.wp_status !== 'deleted';
+      const r = await api(`/businesses/${b.id}/articles/${a.id}/${react ? 'publish-react' : 'publish'}`, { method: 'POST', body: { mode: 'publish' }, timeout: 120000 });
+      say(r?.url || r?.article?.wp_url || r?.article?.react_url ? 'Published on your website again' : 'Sent to your website again'); list.reload(true);
+    })
+  });
   const isLive = (a) => a.wp_status === 'publish' || a.react_status === 'publish';
   const remove = (a) => ask({
     what: isLive(a) ? 'this blog from your website and from the list' : 'this blog from the list', effect: isLive(a) ? 'It is deleted from your connected website, so visitors can no longer read it, and it is removed from this list. This cannot be undone.' : 'The saved text and its history are removed from bevisibe.', onConfirm: () => run(`r${a.id}`, async () => {
@@ -62,7 +71,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
       await api(`/businesses/${b.id}/articles/${a.id}/with-website?list_only=true`, { method: 'DELETE' }); say('Removed from the list'); list.reload(true);
     })
   });
-  const canTakeDown = (a) => (a.publish_method || 'wordpress') === 'wordpress' && a.wp_status === 'publish' ? true : a.react_status === 'publish';
+  const canTakeDown = (a) => ['wordpress', 'webhook', 'existing'].includes(a.publish_method || 'wordpress') && a.wp_status === 'publish' ? true : a.react_status === 'publish';
 
   return (
     <div className="space-y-3">
@@ -106,7 +115,8 @@ export default function PostedBlogs({ b, toast, onWrite }) {
               {
                 id: 'actions', header: 'Actions', csv: false, right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', thClass: 'px-3 py-2.5', cell: a => (
                   <span className="inline-flex gap-1.5">
-                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip="Open the blog on your website." /></a>}
+                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip={`Open this blog's page: ${urlOf(a)}`}>View blog</Act></a>}
+                    {only === 'removed' && a.status === 'completed' && <Act icon={RotateCcw} tone="green" busy={busy === `p${a.id}`} tip="Post again: publish it to your connected website again. The text is kept here." onClick={() => repost(a)}>Post again</Act>}
                     {only === 'live' && canTakeDown(a) && <Act icon={EyeOff} tone="amber" busy={busy === `d${a.id}`} tip="Take down: delete it from your website but keep the text here, so you can post it again." onClick={() => takeDown(a)}>Take down</Act>}
                     <Act icon={Trash2} tone="rose" busy={busy === `r${a.id}`} tip={isLive(a) ? 'Delete: removes it from your connected website and from this list.' : 'Delete from the list.'} onClick={() => remove(a)}>Delete</Act>
                     {isLive(a) && <button type="button" onClick={() => removeListOnly(a)} disabled={busy === `l${a.id}`} title="Remove it from this list only. It stays live on your website." className="text-11.5 text-slate-500 hover:text-slate-800 underline cursor-pointer px-1">List only</button>}

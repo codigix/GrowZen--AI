@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer } from 'lucide-react';
+import { RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer, ShieldCheck, Link2 } from 'lucide-react';
 import { downloadFile } from './DataTable';
 import { Card, Badge, Button, ErrorNote, useAction, useToast, SkList, ScoreRing } from './SeoUi';
 import { api, useApi } from './seoApi';
@@ -23,6 +23,10 @@ const PARAM_ICON = {
   visibility: Search,
   geo_grid: Map,
   geogrid: Map,
+  hours: Clock,
+  listing: ShieldCheck,
+  profile: Link2,
+  posts: FileText,
 };
 
 function scoreBand(s) {
@@ -554,7 +558,7 @@ function AuditedProfileSnapshot({ b, d }) {
               <Badge tone="blue">Direct API Sync</Badge>
             </div>
             <p className="text-12 text-slate-500 mt-0.5">
-              Live Google Business Profile data fetched from Google API used to evaluate all 9 audit parameters
+              Live Google Business Profile data fetched from Google API used to evaluate every audit check
             </p>
           </div>
         </div>
@@ -571,11 +575,11 @@ function AuditedProfileSnapshot({ b, d }) {
 
       {/* Snapshot Content (Collapsible) */}
       {open && (
-        <div className="p-5 sm:p-6 bg-white space-y-5">
+        <div className="p-4 bg-white space-y-3">
           {/* ── 6 Core Pillars Grid (Row 1 & Row 2) ── */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="columns-1 md:columns-2 lg:columns-3 gap-3 [&>*]:break-inside-avoid [&>*]:mb-3">
             {/* Box 1: Official Business Name on Google */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                   <Building2 size={13} className="text-indigo-600" /> Business Name on Google
@@ -583,7 +587,7 @@ function AuditedProfileSnapshot({ b, d }) {
                 <div className="text-15 font-black text-slate-900 leading-snug break-words">
                   {b.name}
                 </div>
-                <div className="text-11 text-slate-500 mt-1">Official listing title registered on Google Maps & Search</div>
+                
                 {openingDate && (
                   <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-100 text-11.5 font-medium text-slate-700 shadow-sm">
                     <Calendar size={13} className="text-indigo-600 shrink-0" />
@@ -604,7 +608,7 @@ function AuditedProfileSnapshot({ b, d }) {
             </div>
 
             {/* Box 2: Primary & Secondary Categories */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                   <Tag size={13} className="text-indigo-600" /> Categories on Google
@@ -630,7 +634,7 @@ function AuditedProfileSnapshot({ b, d }) {
             </div>
 
             {/* Box 3: Real Service Areas Fetched Directly from Google */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1.5">
                   <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400">
@@ -666,7 +670,7 @@ function AuditedProfileSnapshot({ b, d }) {
             </div>
 
             {/* Box 4: Operating Hours on Google */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400">
@@ -725,7 +729,7 @@ function AuditedProfileSnapshot({ b, d }) {
             </div>
 
             {/* Box 5: Storefront Address & Contact (NAP) */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                   <MapPin size={13} className="text-indigo-600" /> Storefront Address (NAP)
@@ -752,7 +756,7 @@ function AuditedProfileSnapshot({ b, d }) {
             </div>
 
             {/* Box 6: Reputation, Reviews & Photos */}
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col justify-between space-y-3">
+            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
               <div>
                 <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                   <Star size={13} className="text-amber-500" /> Reputation & Photos
@@ -971,10 +975,10 @@ export default function GbpAudit({ b }) {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-18 font-extrabold text-slate-900 tracking-tight">GMB Audit Dashboard</h1>
-            <Badge tone="blue">Google Core Audit v4</Badge>
+            
           </div>
           <p className="text-12.5 text-slate-500 mt-0.5">
-            Real-time 9-pillar diagnostic analysis across your Google Business Profile & Local Search visibility
+            Real-time {d ? d.parameters.length : 13}-pillar diagnostic analysis across your Google Business Profile & Local Search visibility
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1012,7 +1016,7 @@ export default function GbpAudit({ b }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-2">
             {/* Tile 1: Profile Health Score */}
             <div className="ai-glass-card rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-center gap-4 min-h-[128px]">
-              <ScoreRing score={d.score ?? 0} size={78} label={band.grade} />
+              <ScoreRing score={d.score ?? 0} size={78} label={`Grade ${band.grade}`} />
               <div className="min-w-0 flex-1">
                 <span className="text-11 font-bold uppercase tracking-wider text-slate-400">Audit Score</span>
                 <div className="flex items-baseline gap-1.5 mt-1">
@@ -1221,7 +1225,7 @@ export default function GbpAudit({ b }) {
                     <Layers className="w-[18px] h-[18px] text-slate-700" />
                     <h3 className="text-14 font-bold text-slate-900">Score Breakdown by Pillar</h3>
                   </div>
-                  <span className="text-11.5 text-slate-400 font-semibold">9 Checks</span>
+                  <span className="text-11.5 text-slate-400 font-semibold">{allParams.length} Checks</span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-x-5 gap-y-3 pt-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">

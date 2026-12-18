@@ -1,0 +1,9 @@
+1. Home
+2. codigix.co
+3. Step 5 of 12: Check the website
+4. Default period
+5. Paste a page address, e.g. https://yoursite.com/some-page
+6. Check if indexed
+7. Every page
+8. Find a page
+9. 3 excluded

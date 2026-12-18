@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck, Star, Smartphone, Monitor, Eye } from 'lucide-react';
 import { SeoShell, Drawer, Card, Tabs, LinkTabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
 import GbpLive from './GbpLive';
 import GbpAudit from './GbpAudit';
@@ -43,35 +43,51 @@ function AuditTab({ b, onEditProfile }) {
   const s = useApi(`/businesses/${b.id}/gbp/score`);
   if (!s.data) return s.error ? <ErrorNote>{s.error.message}</ErrorNote> : <div className="grid grid-cols-1 xl:grid-cols-3 gap-4"><SkCard title="Profile score" subtitle="Google ranks local results on relevance, distance and prominence"><SkScore /></SkCard><SkCard title="Profile checklist" subtitle="Sorted by impact: category, reviews, proximity, website, then activity." className="xl:col-span-2"><SkLines n={6} /></SkCard></div>;
   const d = s.data;
+  const gain = (i) => i.weight * (1 - i.score);
+  const todo = d.items.filter(i => !i.ok).sort((x, y) => gain(y) - gain(x));
+  const done = d.items.filter(i => i.ok);
+  const maxGain = Math.max(1, ...todo.map(gain));
+  const pts = Math.round(todo.reduce((t, i) => t + gain(i), 0));
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-      <div className="space-y-4">
-        <Card title="Profile score" subtitle="Google ranks local results on relevance, distance and prominence">
-          <div className="flex items-center gap-5">
-            <ScoreRing score={d.score} label={scoreWord(d.score)} />
-            <div className="flex-1 space-y-2.5">
-              {[['Relevance', d.factors.relevance], ['Distance', d.factors.distance], ['Prominence', d.factors.prominence]].map(([n, v], i) => (
-                <div key={n}><div className="flex justify-between text-12 mb-1"><span className="text-gray-600">{n}</span><span className="font-medium">{v}/100</span></div><Meter value={v} color={SERIES[i]} /></div>
+    <div className="space-y-4">
+      <Card>
+        <div className="flex flex-col md:flex-row md:items-center gap-6">
+          <ScoreRing score={d.score} label={scoreWord(d.score)} />
+          <div className="flex-1 min-w-0">
+            <h3 className="text-16 font-semibold text-slate-900">{todo.length ? `${todo.length} thing${todo.length === 1 ? '' : 's'} to fix: up to ${pts} points to gain` : 'Everything on the checklist is done'}</h3>
+            <p className="text-12.5 text-slate-500 mt-0.5">Google ranks local results on relevance, distance and prominence. {done.length} of {d.items.length} checks pass.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+              {[['Relevance', d.factors.relevance, 'Category, services, description'], ['Distance', d.factors.distance, 'Address and service area'], ['Prominence', d.factors.prominence, 'Reviews, photos, activity']].map(([n, v, h], i) => (
+                <div key={n}><div className="flex justify-between text-12.5 mb-1"><span className="font-medium text-slate-700">{n}</span><span className="tabular-nums text-slate-600">{v}/100</span></div><Meter value={v} color={SERIES[i]} /><div className="text-11.5 text-slate-400 mt-1">{h}</div></div>
               ))}
             </div>
           </div>
-        </Card>
-        {d.alerts.length > 0 && (
-          <Card title="Alerts"><div className="space-y-2">{d.alerts.map(a => <div key={a.text} className="text-12 text-gray-700"><StatusPill level={a.level}>{a.level === 'critical' ? 'Critical' : 'Warning'}</StatusPill> <span className="ml-1">{a.text}</span></div>)}</div></Card>
-        )}
-      </div>
-      <Card title="Profile checklist" subtitle="Sorted by impact: category, reviews, proximity, website, then activity." className="xl:col-span-2" action={<Button size="sm" onClick={onEditProfile}>Edit profile</Button>}>
-        <div className="divide-y divide-gray-100">
-          {[...d.items].sort((a, c) => (c.weight * (1 - c.score)) - (a.weight * (1 - a.score))).map(i => (
-            <div key={i.key} className="flex items-start gap-3 py-2.5">
-              {i.ok ? <CheckCircle2 size={16} className="text-emerald-600 mt-0.5 shrink-0" /> : <Circle size={16} className="text-gray-300 mt-0.5 shrink-0" />}
-              <div className="flex-1 min-w-0"><div className="text-13 text-gray-900">{i.label}</div>{!i.ok && <div className="text-12 text-gray-500 mt-0.5">{i.fix}</div>}</div>
-              <Badge tone="gray">{i.factor}</Badge>
-              <span className="w-16 text-right text-12 tabular-nums text-gray-600">{Number((i.weight * i.score).toFixed(1))}/{i.weight}</span>
-            </div>
-          ))}
         </div>
       </Card>
+      {d.alerts.length > 0 && (
+        <div className="rounded-lg ring-1 ring-amber-200 bg-amber-50 px-4 py-3 space-y-1.5">{d.alerts.map(a => <div key={a.text} className="text-12.5 text-amber-900 flex items-start gap-2"><StatusPill level={a.level}>{a.level === 'critical' ? 'Critical' : 'Warning'}</StatusPill><span>{a.text}</span></div>)}</div>
+      )}
+      <Card title="Fix these first" subtitle="Biggest gain first" action={<Button size="sm" onClick={onEditProfile}>Edit profile</Button>}>
+        {!todo.length ? <p className="text-13 text-slate-500 py-3">Nothing left to fix.</p> : (
+          <ol className="divide-y divide-slate-100">
+            {todo.map((i, n) => (
+              <li key={i.key} className="flex items-start gap-3 py-3">
+                <span className="w-6 h-6 rounded-full bg-indigo-50 text-indigo-700 text-12 font-semibold flex items-center justify-center shrink-0">{n + 1}</span>
+                <div className="flex-1 min-w-0"><div className="text-13 font-medium text-slate-900">{i.label}</div><div className="text-12.5 text-slate-500 mt-0.5">{i.fix}</div>
+                  <div className="h-1 rounded-full bg-slate-100 mt-2 max-w-[220px]"><div className="h-1 rounded-full bg-indigo-400" style={{ width: `${Math.max(8, gain(i) / maxGain * 100)}%` }} /></div></div>
+                <div className="text-right shrink-0"><Badge tone="gray">{i.factor}</Badge><div className="text-12 tabular-nums text-emerald-700 font-medium mt-1">+{Number(gain(i).toFixed(1))} pts</div></div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Card>
+      {done.length > 0 && (
+        <Card title={`Already done (${done.length})`}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2">
+            {done.map(i => <div key={i.key} className="flex items-center gap-2 text-13 text-slate-700"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" /><span className="flex-1 min-w-0 truncate">{i.label}</span><span className="text-11.5 text-slate-400">{i.factor}</span></div>)}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
@@ -139,6 +155,7 @@ function ProfileTab({ b, toast }) {
   const countryRows = useCountries();
   const [p, setP] = useState(() => ({ name: b.name, primary_category: b.primary_category || '', secondary_categories: b.secondary_categories || [], phone: b.phone || '', website: b.website || '', address: b.address || '', area: b.area || '', city: b.city || '', country: b.country || 'IN', description: b.description || '', services: b.services || [], attributes: b.attributes || [], booking_url: b.booking_url || '', labels: b.labels || [], additional_phones: b.additional_phones || [], action_links: (b.action_links || []).filter(x => x.type !== 'APPOINTMENT'), lat: b.lat ?? '', lng: b.lng ?? '' }));
   const [attr, setAttr] = useState('');
+  const [report, setReport] = useState(null); // what the last save sent: [{label, value}]
   const linked = isLinked(b);
   const gsvc = useApi(b.place_id && !linked ? `/businesses/${b.id}/maps-public/profile` : null);
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -349,7 +366,7 @@ function ProfileTab({ b, toast }) {
                 <div key={i} className="grid grid-cols-12 gap-2">
                   <input className={`${inputCls} col-span-12 sm:col-span-4`} placeholder="Service" value={s.name || ''} onChange={e => set('services', p.services.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
                   <input className={`${inputCls} col-span-5 sm:col-span-2`} placeholder="Price" value={s.price || ''} onChange={e => set('services', p.services.map((x, j) => j === i ? { ...x, price: e.target.value } : x))} />
-                  <input className={`${inputCls} col-span-6 sm:col-span-5`} placeholder="One-line description" value={s.description || ''} onChange={e => set('services', p.services.map((x, j) => j === i ? { ...x, description: e.target.value } : x))} />
+                  <textarea rows={2} maxLength={300} className={`${areaCls} col-span-6 sm:col-span-5 resize-none`} placeholder="Short description (up to 300 characters)" value={s.description || ''} onChange={e => set('services', p.services.map((x, j) => j === i ? { ...x, description: e.target.value } : x))} />
                   <button onClick={() => set('services', p.services.filter((_, j) => j !== i))} className="col-span-1 flex items-center justify-center text-slate-400 hover:text-red-600 cursor-pointer" aria-label="Remove"><Trash2 size={14} /></button>
                   {(() => {
                     const was = savedServices.find(x => (x.name || '').trim() && (x.name || '').trim() === (s.name || '').trim());
@@ -403,15 +420,16 @@ function ProfileTab({ b, toast }) {
                   </li>
                 ))}
               </ul>
-              <p className="text-11.5 text-slate-500">✕ must be fixed before saving. ! is allowed but against Google's guidelines and may be removed or hurt the profile.</p>
+              <p className="text-11.5 text-slate-500">A red item must be fixed before saving. An amber item is allowed, but it goes against Google's guidelines and may be removed or hurt the profile.</p>
             </div>
           )}
 
+          {report && <div className="rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-4 py-3 text-13 text-emerald-900"><div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={14} />Saved{linked ? ' and sent to Google' : ''}: {report.rows.length ? `${report.rows.length} ${report.rows.length === 1 ? 'detail' : 'details'} updated` : 'nothing changed'}<button type="button" onClick={() => setReport(null)} className="ml-auto text-emerald-700 hover:underline text-12 cursor-pointer">Dismiss</button></div>{report.rows.length > 0 && <ul className="mt-1.5 space-y-0.5">{report.rows.map(r => <li key={r.label}><span className="font-medium">{r.label}:</span> <span className="break-words">{r.value.length > 160 ? r.value.slice(0, 160) + '…' : r.value}</span></li>)}</ul>}</div>}
           <div className={`sticky bottom-3 z-10 rounded-lg px-4 py-3 flex items-center gap-3 shadow-lg ring-1 transition-colors ${dirty ? 'bg-white ring-indigo-200' : 'bg-white/80 ring-slate-200'}`}>
             <span className={`w-2 h-2 rounded-full ${dirty ? 'bg-amber-500' : 'bg-emerald-500'}`} />
             <span className="flex-1 text-13 text-slate-600">{problems.any || ruleErrors.length ? <span className="text-red-600">Fix the highlighted fields to save</span> : dirty ? 'You have unsaved changes' : 'All changes saved'}</span>
             <Button disabled={!dirty} onClick={() => setP(JSON.parse(saved))}>Discard</Button>
-            <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!dirty || problems.any || ruleErrors.length > 0} title={problems.any ? 'Fix the highlighted phone numbers or links first' : ''} onClick={async () => { const ok = await save(); if (ok) setSaved(JSON.stringify(p)); }}>Save changes</Button>
+            <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!dirty || problems.any || ruleErrors.length > 0} title={problems.any ? 'Fix the highlighted phone numbers or links first' : ''} onClick={async () => { const before = JSON.parse(saved); const ok = await save(); if (ok) { setSaved(JSON.stringify(p)); const L = { name: 'Business name', phone: 'Phone', website: 'Website', description: 'Description', services: 'Services', attributes: 'Attributes', booking_url: 'Booking link', labels: 'Labels', additional_phones: 'Other phones', action_links: 'Action links', primary_category: 'Primary category', secondary_categories: 'Additional categories', address: 'Address', area: 'Area', city: 'City', country: 'Country', lat: 'Latitude', lng: 'Longitude' }; const show = (v) => Array.isArray(v) ? (v.map(x => typeof x === 'string' ? x : x?.name || x?.url || x?.label || JSON.stringify(x)).join(', ') || 'none') : (String(v ?? '').trim() || 'cleared'); setReport({ at: new Date(), rows: Object.keys(L).filter(k => !(linked && ['primary_category', 'secondary_categories', 'address', 'area', 'city', 'lat', 'lng', 'country'].includes(k)) && JSON.stringify(before[k]) !== JSON.stringify(p[k])).map(k => ({ label: L[k], value: show(p[k]) })) }); } }}>Save changes</Button>
           </div>
         </div>
 
@@ -421,6 +439,38 @@ function ProfileTab({ b, toast }) {
             <span className="text-11 text-emerald-600 font-medium inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live preview</span>
           </div>
           <GooglePreview b={b} p={p} stars={stars} pub={pub} />
+          {(() => {
+            const hours = (b.hours?.periods || []).length > 0;
+            const rows = [
+              ['Business name', Boolean(p.name?.trim()), 'details'],
+              ['Primary category', Boolean(p.primary_category || linked), 'details'],
+              ['Phone number', Boolean(p.phone?.trim()), 'contact'],
+              ['Website', Boolean(p.website?.trim()), 'contact'],
+              ['Booking link', Boolean(p.booking_url?.trim() || p.action_links.some(x => x.url?.trim())), 'contact'],
+              ['Address', Boolean(p.address || p.city || linked), 'location'],
+              ['Opening hours', hours, null],
+              ['Description (250+ characters)', (p.description || '').length >= 250, 'about'],
+              ['Services listed', p.services.some(x => x.name), 'services'],
+              ['Highlights / attributes', p.attributes.length > 0, 'highlights'],
+              ['Logo', Boolean(b.logo), null],
+              ['Cover photo', Boolean(b.cover_photo), null]
+            ];
+            const done = rows.filter(r => r[1]).length;
+            return (
+              <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4">
+                <div className="flex items-baseline justify-between gap-2"><div className="text-13 font-semibold text-slate-900">What customers will see</div><span className="text-12 text-slate-500 tabular-nums">{done} of {rows.length} filled in</span></div>
+                <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${(done / rows.length) * 100}%` }} /></div>
+                <ul className="mt-3 grid grid-cols-1 gap-y-1">
+                  {rows.map(([label, ok, step]) => (
+                    <li key={label} className="flex items-center gap-2 text-12.5">
+                      {ok ? <CheckCircle2 size={14} className="text-emerald-500 shrink-0" /> : <Circle size={14} className="text-slate-300 shrink-0" />}
+                      <span className={ok ? 'text-slate-600' : 'text-slate-900'}>{label}</span>
+                      {!ok && step && <button type="button" onClick={() => setSec(step)} className="ml-auto text-12 font-semibold text-indigo-600 hover:underline cursor-pointer">Add</button>}
+                      {!ok && !step && <span className="ml-auto text-11.5 text-slate-400">{label === 'Opening hours' ? 'Hours tab' : 'Photos & Media'}</span>}
+                    </li>))}
+                </ul>
+              </div>);
+          })()}
           <p className="text-11.5 text-slate-400 px-1">Built from the details you are editing; anything still empty is filled from the public Google listing. The buttons and tabs work like the real listing.</p>
         </aside>
       </div>
@@ -492,19 +542,22 @@ function GooglePreview({ b, p, stars, pub }) {
         <div className="grid grid-cols-4 gap-1 mt-5">
           {actions.map(([l, I, href, main]) => (href
             ? <a key={l} href={href} target={href.startsWith('tel:') ? undefined : '_blank'} rel="noreferrer" className="group flex flex-col items-center gap-1.5 cursor-pointer">
-              <span className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors ${main ? 'bg-blue-600 text-white group-hover:bg-blue-700' : 'ring-1 ring-slate-300 text-blue-700 group-hover:bg-blue-50'}`}><I size={17} /></span>
+              <span className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${main ? 'bg-blue-600 text-white group-hover:bg-blue-700' : 'ring-1 ring-slate-300 text-blue-700 group-hover:bg-blue-50'}`}><I size={17} /></span>
               <span className="text-12 text-blue-700">{l}</span>
             </a>
             : <div key={l} className="flex flex-col items-center gap-1.5" title={`Add ${l === 'Book' ? 'a booking link' : l === 'Call' ? 'a phone number' : 'a website'} to turn this on`}>
-              <span className="w-11 h-11 rounded-full flex items-center justify-center ring-1 ring-dashed ring-slate-200 text-slate-300"><I size={17} /></span>
-              <span className="text-12 text-slate-300">{l}</span>
+              <span className="w-10 h-10 rounded-full flex items-center justify-center ring-1 ring-dashed ring-slate-300 text-slate-400"><I size={16} /></span>
+              <span className="text-12 text-slate-400">{l}</span>
             </div>))}
         </div>
-        <Tabs label="Google Business Profile" className="mt-5 !mb-0 -mx-5 px-5" value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['reviews', 'Reviews'], ['photos', 'Photos'], ['about', 'About']]} />
+        <div role="tablist" aria-label="Google Business Profile" className="mt-5 -mx-5 px-5 grid grid-cols-4 border-b border-slate-200">
+          {[['overview', 'Overview', LayoutDashboard], ['reviews', 'Reviews', Star], ['photos', 'Photos', ImageIcon], ['about', 'About', FileText]].map(([id, label, I]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex items-center justify-center gap-1.5 py-2.5 text-13 font-medium border-b-2 -mb-px cursor-pointer transition-colors ${tab === id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}><I size={14} />{label}</button>))}
+        </div>
 
         {tab === 'overview' && (
           <div className="mt-4 divide-y divide-slate-100">
-            <div className="space-y-3.5 pb-4">
+            <div className="space-y-3 pb-4">
               <Line icon={MapPin}>{address || [p.area, p.city].filter(Boolean).join(', ') || <span className="text-slate-400">Add the address, or mark as a service-area business</span>}</Line>
               {hasHours && (
                 <Line icon={Clock}>
@@ -633,6 +686,7 @@ const postText = (e) => `${e.body.trim()}${e.tags?.length ? `\n\n${e.tags.join('
 
 /** The New post form: picture, text and hashtags on the left, how the post will look on Google on the right. */
 function PostEditor({ b, edit, setEdit, toast, error }) {
+  const [view, setView] = useState('mobile');
   const linked = isLinked(b);
   const live = useApi(linked ? `/businesses/${b.id}/gbp/live` : null);
   const photos = (live.data?.live?.media || []).filter(m => m.type !== 'VIDEO' && m.url).slice(0, 12);
@@ -653,14 +707,27 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
     const r = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: await readBase64(file), name: file.name } });
     setBroken(false); set({ image_url: r.url }); toast('Picture attached to this post'); autoWrite({ image_url: r.url });
   });
-  const makeCard = (style) => run('card', async () => {
+  // Every press makes a different design: the colours and the layout change unless one was picked (never the one just shown).
+  const makeCard = (style, ai = false, layout = null, text = null) => run(ai ? 'cardai' : 'card', async () => {
     const r = await api(`/businesses/${b.id}/posts/image`, {
       method: 'POST', body: {
-        title: edit.title || null, body: edit.body, post_type: edit.post_type, style: style || null, coupon_code: edit.coupon_code || null,
-        starts_on: edit.starts_on || null, ends_on: edit.ends_on || null, start_time: edit.start_time || null
-      }
+        layout, avoid_layout: card?.layout || null, avoid_style: card?.style || null,
+        title: (text ? text.title : edit.title) || null, body: text ? text.body : edit.body, post_type: edit.post_type, style: style || null, coupon_code: edit.coupon_code || null,
+        starts_on: edit.starts_on || null, ends_on: edit.ends_on || null, start_time: edit.start_time || null, ai_photo: ai
+      }, timeout: 150000
     });
     setCard(r);
+  });
+  // Topic first: the AI writes the heading, text and hashtags for the topic, then designs a picture for it.
+  const fromTopic = () => run('topic', async () => {
+    const r = await api(`/businesses/${b.id}/posts/compose`, { method: 'POST', timeout: 90000, body: { topic, post_type: edit.post_type, title: '', image_url: '' } });
+    set({ body: r.body, tags: r.hashtags, ...(r.title ? { title: r.title } : {}) });
+    const text = { title: r.title || '', body: r.body };
+    let pic;
+    try { pic = await api(`/businesses/${b.id}/posts/image`, { method: 'POST', timeout: 150000, body: { title: text.title || null, body: text.body, post_type: edit.post_type, ai_photo: true, avoid_layout: card?.layout || null, avoid_style: card?.style || null } }); }
+    catch { pic = await api(`/businesses/${b.id}/posts/image`, { method: 'POST', timeout: 60000, body: { title: text.title || null, body: text.body, post_type: edit.post_type, avoid_layout: card?.layout || null, avoid_style: card?.style || null } }); }
+    setCard(pic);
+    toast('Post and picture ready: read the text, then press "Use this picture"');
   });
   const useCard = () => card && run('up', async () => {
     const r = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: card.image_base64 } });
@@ -683,6 +750,14 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
       <div className="space-y-5 min-w-0">
+        <div className="rounded-xl bg-gradient-to-r from-indigo-50 to-violet-50 ring-1 ring-indigo-100 p-4">
+          <div className="text-13 font-semibold text-slate-800 flex items-center gap-1.5"><Sparkles size={14} className="text-indigo-600" />Start from a topic</div>
+          <p className="text-12 text-slate-500 mt-0.5 mb-2.5">Give a topic. The AI writes the post for it and designs a picture, with a different layout and colours every time.</p>
+          <div className="flex flex-wrap gap-2">
+            <input className={`${inputCls} flex-1 min-w-[220px]`} value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && topic.trim()) fromTopic(); }} placeholder="e.g. bridal makeup for the wedding season" />
+            <Button variant="ai" icon={Sparkles} busy={busy === 'topic'} disabled={!topic.trim()} onClick={fromTopic}>Create post and picture</Button>
+          </div>
+        </div>
         <div className="flex gap-1 p-1 bg-slate-100 rounded-lg w-fit">{['Update', 'Offer', 'Event'].map(t => <button key={t} type="button" onClick={() => set({ post_type: t })} className={`h-8 px-4 text-13 rounded-md cursor-pointer font-medium ${edit.post_type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{t === 'Update' ? 'What’s new' : t}</button>)}</div>
 
         <section>
@@ -710,15 +785,19 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
               <p className="text-11.5 text-slate-400 mt-2">Best: a clear JPG, PNG or WebP, 1200 × 900 px or larger, no phone numbers or links on it.</p>
               <div className="mt-3 pt-3 border-t border-slate-200">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="ai" icon={Sparkles} busy={busy === 'card'} disabled={!edit.body.trim() && !edit.title.trim()} title={edit.body.trim() || edit.title.trim() ? '' : 'Write the post first: the picture is made from its words'} onClick={() => makeCard(card?.style)}>{card ? 'Make it again' : 'Create a picture from this post'}</Button>
-                  <span className="text-12 text-slate-500">A 1200 × 900 card with the post's headline and your business name. Nothing is added that the post does not say.</span>
+                  <Button variant="ai" icon={Sparkles} busy={busy === 'card'} disabled={!edit.body.trim() && !edit.title.trim()} title={edit.body.trim() || edit.title.trim() ? '' : 'Write the post first: the picture is made from its words'} onClick={() => makeCard(null, Boolean(card?.ai_photo))}>{card ? 'Another design' : 'Create a picture from this post'}</Button>
+                  <Button icon={Sparkles} busy={busy === 'cardai'} disabled={!edit.body.trim() && !edit.title.trim()} title="NVIDIA draws a photo for this post; the headline is printed on it" onClick={() => makeCard(null, true)}>{card?.ai_photo ? 'Draw another photo' : 'Draw a photo with AI'}</Button>
+                  <span className="text-12 text-slate-500">A 1200 × 900 card with the post's headline and your business name. Nothing is added that the post does not say. "Draw a photo with AI" adds a photo drawn by NVIDIA behind the words (takes up to a minute).</span>
                 </div>
                 {card && (
                   <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,340px)_1fr]">
                     <img src={`data:image/jpeg;base64,${card.image_base64}`} alt="Picture made from the post" className="w-full aspect-[4/3] rounded-lg ring-1 ring-slate-200" />
                     <div className="space-y-2">
-                      <div className="text-12 font-semibold text-slate-600">Colours</div>
-                      <div className="flex flex-wrap gap-1.5">{card.styles.map(st => <button key={st} type="button" onClick={() => makeCard(st)} aria-pressed={card.style === st} className={`h-8 px-3 rounded-full text-12 capitalize cursor-pointer ring-1 ring-inset ${card.style === st ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{st}</button>)}</div>
+                      <div className="text-12 font-semibold text-slate-600">Layout</div>
+                      <div className="flex flex-wrap gap-1.5">{(card.ai_photo ? ['left', 'right', 'bottom', 'split', 'center'] : ['left', 'center']).map(l => <button key={l} type="button" onClick={() => makeCard(card.ai_photo ? null : card.style, card.ai_photo, l)} aria-pressed={card.layout === l} className={`h-8 px-3 rounded-full text-12 capitalize cursor-pointer ring-1 ring-inset ${card.layout === l ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l === 'left' ? 'Text left' : l === 'right' ? 'Text right' : l === 'bottom' ? 'Text below' : l === 'split' ? 'Split' : 'Centred'}</button>)}</div>
+                      {!card.ai_photo && <div className="text-12 font-semibold text-slate-600">Colours</div>}
+                      {card.ai_photo && <div className="text-12 text-slate-600">A photo drawn by AI. It is not a photo of your real studio, so check it fits before you use it.</div>}
+                      <div className="flex flex-wrap gap-1.5">{!card.ai_photo && card.styles.map(st => <button key={st} type="button" onClick={() => makeCard(st, false, card.layout)} aria-pressed={card.style === st} className={`h-8 px-3 rounded-full text-12 capitalize cursor-pointer ring-1 ring-inset ${card.style === st ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{st}</button>)}</div>
                       <div className="text-11.5 text-slate-500">{card.width} × {card.height} px · JPG · {Math.round(card.size / 1024)} KB</div>
                       <div className="flex gap-2 pt-1"><Button variant="primary" icon={Upload} busy={busy === 'up'} onClick={useCard}>Use this picture</Button><Button onClick={() => setCard(null)}>Discard</Button></div>
                       
@@ -735,7 +814,6 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
             <div className="text-13 font-semibold text-slate-800">2 · Description</div>
             <Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'ai'} onClick={() => compose(false)}>Write with AI</Button>
           </div>
-          <input className={inputCls} value={topic} onChange={e => setTopic(e.target.value)} placeholder="Optional: what is this post about? e.g. wedding season lehenga rentals" />
           <Field label={edit.post_type === 'Update' ? 'Heading (optional: written for you from the picture, and used on a picture made from the post)' : `Title (required for an ${edit.post_type.toLowerCase()})`}><input className={inputCls} value={edit.title} onChange={e => set({ title: e.target.value.slice(0, 58) })} onBlur={e => { if (e.target.value.trim()) autoWrite({ title: e.target.value.trim() }); }} placeholder={edit.post_type === 'Offer' ? 'e.g. 20% off this weekend' : edit.post_type === 'Event' ? 'e.g. Open day' : 'e.g. Wedding season is here'} /></Field>
           <textarea rows={7} className={areaCls} value={edit.body} onChange={e => set({ body: e.target.value.slice(0, 1400) })} placeholder="Tell customers what is new, what you offer, and what to do next." aria-label="Post description" />
           <p className="text-11.5 text-slate-400">No phone numbers or links in the text: the button below carries the link.</p>
@@ -809,8 +887,14 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
 
       <aside className="lg:sticky lg:top-0 self-start space-y-2">
         {!edit.image_url && <div className="text-12 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">This post has no picture yet. You can save it as a draft, but add one (or create one from the post) before you post it or schedule it.</div>}
-        <div className="text-12 font-semibold uppercase tracking-wide text-slate-400">How it will look on Google</div>
-        <div className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-12 font-semibold uppercase tracking-wide text-slate-400">How it will look on Google</div>
+          <div role="group" aria-label="Preview size" className="inline-flex rounded-lg bg-slate-100 p-0.5">
+            {[['mobile', 'Mobile', Smartphone], ['desktop', 'Desktop', Monitor]].map(([id, label, I]) => (
+              <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)} className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-12 font-semibold cursor-pointer ${view === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}><I size={13} />{label}</button>))}
+          </div>
+        </div>
+        <div className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden mx-auto w-full ${view === 'mobile' ? 'max-w-[340px]' : 'max-w-none'}`}>
           <div className="flex items-center gap-2.5 p-3"><BusinessAvatar name={b.name} src={b.logo} size="w-9 h-9" /><div className="min-w-0"><div className="text-13 font-medium text-slate-900 truncate">{b.name}</div><div className="text-11.5 text-slate-500">Just now · {edit.post_type === 'Update' ? 'Update' : edit.post_type}</div></div></div>
           {img ? <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" onError={() => setBroken(true)} /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex flex-col items-center justify-center gap-1 text-slate-400"><ImageIcon size={28} /><span className="text-12">Add a picture</span></div>}
           <div className="p-3.5">
@@ -840,20 +924,28 @@ function PostsTab({ b, toast }) {
   const live = useApi(linkedProfile ? `/businesses/${b.id}/gbp/live` : null);
   const clicks = useApi(linkedProfile ? `/businesses/${b.id}/posts/clicks` : null);
   const [liveEdit, setLiveEdit] = useState(null);
+  const [preview, setPreview] = useState(null); // a row of the table being previewed
+  const [pView, setPView] = useState('mobile');
   const auto = useApi(`/businesses/${b.id}/autopilot`); // the drafts the software prepared (and the ones approved for a time): each is a row of the table, edited in a window
   const [review, setReview] = useState(null);
   const taskOf = useMemo(() => Object.fromEntries([...(auto.data?.inbox || []), ...(auto.data?.scheduled || [])].filter(i => i.kind === 'gbp_post' && i.post_id != null).map(i => [String(i.post_id), i])), [auto.data]);
   const [edit, setEdit] = useState(null);
   const [busy, error, run, setError] = useAction();
   const openedFromKeyword = React.useRef(false);
-  const open = () => { setError(''); setEdit({ post_type: 'Update', title: '', body: '', tags: [], image_url: '', cta_type: 'LEARN_MORE', cta_url: b.booking_url || b.website || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: '', ends_on: '', start_time: '', end_time: '', coupon_code: '', redeem_url: '', terms: '' }); };
+  const open = () => { setError(''); setEdit({ post_type: 'Update', title: '', body: '', tags: [], image_url: '', cta_type: b.booking_url ? 'BOOK' : 'LEARN_MORE', cta_url: b.booking_url || b.website || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: '', ends_on: '', start_time: '', end_time: '', coupon_code: '', redeem_url: '', terms: '' }); };
+  const editDraft = (l) => { setError(''); setEdit({ id: l.id, post_type: l.post_type || 'Update', title: l.title || '', body: l.body || '', tags: [], image_url: l.image_url || '', cta_type: l.cta_type || '', cta_url: l.cta_url || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: l.starts_on || '', ends_on: l.ends_on || '', start_time: l.start_time || '', end_time: l.end_time || '', coupon_code: l.coupon_code || '', redeem_url: l.redeem_url || '', terms: l.terms || '' }); };
   useEffect(() => { if (!openedFromKeyword.current && new URLSearchParams(window.location.search).get('topic')) { openedFromKeyword.current = true; open(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => run('save', async () => {
     const mode = edit.timing;
-    const made = await api(`/businesses/${b.id}/posts`, { method: 'POST', body: cleanPost(edit) }); // a scheduled one is accepted for its time here, the server sends it then
+    let made;
+    if (edit.id) { // a draft being changed: save the new details, then post or schedule it if that was chosen
+      const body = cleanPost(edit);
+      made = await api(`/businesses/${b.id}/posts/${edit.id}`, { method: 'PUT', body });
+      if (mode === 'schedule' && body.scheduled_for) made = await api(`/businesses/${b.id}/posts/${edit.id}/schedule`, { method: 'POST', body: { scheduled_for: body.scheduled_for } });
+    } else made = await api(`/businesses/${b.id}/posts`, { method: 'POST', body: cleanPost(edit) }); // a scheduled one is accepted for its time here, the server sends it then
     if (mode === 'now') await api(`/businesses/${b.id}/gbp/posts/${made.id}/publish`, { method: 'POST' });
     setEdit(null); posts.reload(true);
-    toast(mode === 'now' ? 'Shared on your Google Business Profile' : mode === 'schedule' ? `Scheduled: it goes live on Google on ${fmtDateTime(made.scheduled_for)}, and not before` : 'Draft saved: share it or schedule it from the list');
+    toast(edit.id && mode === 'draft' ? 'Draft updated' : mode === 'now' ? 'Shared on your Google Business Profile' : mode === 'schedule' ? `Scheduled: it goes live on Google on ${fmtDateTime(made.scheduled_for)}, and not before` : 'Draft saved: share it or schedule it from the list');
   });
   const publish = (id) => run(`p${id}`, async () => { await api(`/businesses/${b.id}/gbp/posts/${id}/publish`, { method: 'POST' }); posts.reload(true); toast('Published on your Google Business Profile'); });
   const [reschedule, setReschedule] = useState(null); // an existing post being given a time: { id, date, time }
@@ -863,6 +955,21 @@ function PostsTab({ b, toast }) {
     const out = await api(`/businesses/${b.id}/posts/${reschedule.id}/schedule`, { method: 'POST', body: { scheduled_for: w.toISOString() } });
     setReschedule(null); posts.reload(true); toast(`Scheduled: it goes live on Google on ${fmtDateTime(out.scheduled_for)}, and not before`);
   });
+  const [pics, setPics] = useState(null); // progress of "Create pictures for the drafts": { made, left, error }
+  const draftPics = async (redo = false) => {
+    setPics({ made: 0, left: null, error: '' });
+    let made = 0;
+    try {
+      for (let i = 0; i < 20; i++) {
+        const r = await api(`/businesses/${b.id}/posts/draft-images`, { method: 'POST', body: { redo: redo && i === 0 }, timeout: 300000 });
+        made += r.made.length;
+        setPics({ made, left: r.left, error: r.failed[0]?.error || '' });
+        await posts.reload(true);
+        if (r.failed.length || !r.left || !r.made.length) break;
+      }
+    } catch (e) { setPics(x => ({ ...(x || { made }), error: e.message })); }
+    posts.reload(true);
+  };
   const aiDraft = () => run('draft', async () => { await api(`/businesses/${b.id}/posts/draft`, { method: 'POST' }); posts.reload(true); toast('AI drafted this week\'s post (in the approval queue)'); });
   const tableRows = useMemo(() => {
     const local = posts.data || [];
@@ -900,8 +1007,9 @@ function PostsTab({ b, toast }) {
       {confirmNode}
       <div className="mb-2"><AutopilotPanel bid={b.id} feature="posts" hideItems onChanged={() => { auto.reload(true); posts.reload(true); }} /></div>
       <Card pad={false} title={`Posts (${tableRows.length})`}
-        action={<div className="flex gap-2"><Button variant="ai" icon={Sparkles} busy={busy === 'draft'} onClick={aiDraft}>AI draft</Button><Button variant="primary" icon={Plus} onClick={open}>New post</Button></div>}>
+        action={<div className="flex gap-2"><Button icon={Sparkles} busy={pics && !pics.error && pics.left !== 0} disabled={Boolean(pics && !pics.error && pics.left !== 0)} title="Draws a picture for each draft that has none, from what that post says. Nothing is sent to Google." onClick={() => draftPics()}>Pictures for drafts</Button><Button variant="ai" icon={Sparkles} busy={busy === 'draft'} onClick={aiDraft}>AI draft</Button><Button variant="primary" icon={Plus} onClick={open}>New post</Button></div>}>
         <ErrorNote>{!edit && error}</ErrorNote>
+        {pics && <p className={`px-5 pb-2 text-12.5 ${pics.error ? 'text-red-700' : 'text-slate-600'}`} role="status">{pics.error ? `Pictures stopped: ${pics.error}` : pics.left === 0 ? (pics.made ? `Done: ${pics.made} picture${pics.made === 1 ? '' : 's'} made. Open a draft's Edit to see or change it.` : 'Every draft already has a picture.') : `Drawing pictures… ${pics.made} made${pics.left != null ? `, ${pics.left} to go` : ''}. Each takes about half a minute.`}</p>}
         {clicks.data && !clicks.data.available && <p className="px-5 pb-2 text-12 text-amber-800">{clicks.data.reason}</p>}
         {!posts.data ? <div className="px-5 pb-4"><SkList rows={4} thumb /></div> : (
           <DataTable bare rows={tableRows} rowKey={r => r.key} initialSort={{ key: 'date', dir: 'desc' }} pageSize={10} sizes={[10, 25, 50]} exportName="google-posts" label="posts" searchPlaceholder="Search posts" minWidth={980} columnsMenu={false}
@@ -934,8 +1042,10 @@ function PostsTab({ b, toast }) {
                 id: 'actions', header: 'Actions', right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', thClass: 'px-3 py-2.5',
                 cell: r => (
                   <span className="inline-flex flex-wrap justify-end gap-1.5">
+                    <Act icon={Eye} tone="slate" tip="Preview: see how this post looks on Google, on a phone or a computer." onClick={() => setPreview(r)}>Preview</Act>
                     {r.url && <a href={r.url} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip="Open on Google: see the post as customers see it." /></a>}
                     {(r.live || (r.status === 'live' && r.local?.external_id)) && <Act icon={Pencil} tone="indigo" tip="Edit: change this live post on Google." onClick={() => setLiveEdit(r.live || { id: r.local.external_id, summary: r.local.body, cta: r.local.cta_type, cta_url: r.local.cta_url, title: r.local.title, type: String(r.local.post_type || 'STANDARD').toUpperCase() })} />}
+                    {r.local && !r.task && !r.live && r.status !== 'live' && r.status !== 'scheduled' && <Act icon={Pencil} tone="indigo" tip="Edit: change the text, picture, button or type of this draft." onClick={() => editDraft(r.local)} />}
                     {r.task && <Act icon={Pencil} tone="violet" tip={r.status === 'scheduled' ? 'Open: see or change the text, picture and time of this scheduled post.' : 'Edit and approve: change the text, picture or time, then approve it for its time or publish it.'} onClick={() => setReview(r.task)}>{r.status === 'scheduled' ? 'Open' : 'Edit & approve'}</Act>}
                     {r.local && r.status !== 'live' && linkedProfile && <Act tone="green" busy={busy === `p${r.local.id}`} tip={r.status === 'scheduled' ? 'Post now: send it at once instead of at the scheduled time.' : 'Post now: put it on Google at once.'} onClick={() => publish(r.local.id)}>Post now</Act>}
                     {r.local && r.status !== 'live' && linkedProfile && <Act tone="indigo" tip={r.status === 'scheduled' ? 'Change time: move the time it goes live.' : 'Schedule: choose when it goes live.'} onClick={() => setReschedule({ id: r.local.id, date: dayStr(1), time: '09:00' })}>{r.status === 'scheduled' ? 'Change time' : 'Schedule'}</Act>}
@@ -950,8 +1060,30 @@ function PostsTab({ b, toast }) {
       <Modal open={Boolean(review)} title="Review post" onClose={() => setReview(null)} width="max-w-3xl">
         {review && <ItemCard key={review.id} it={review} bid={b.id} onChanged={async () => { setReview(null); await Promise.all([auto.reload(true), posts.reload(true), live.reload(true)]); }} />}
       </Modal>
+      <Modal open={Boolean(preview)} title="Post preview" onClose={() => setPreview(null)} width="max-w-xl">
+        {preview && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-12 text-slate-500">How this post looks on Google{preview.status !== 'live' ? ' once it is posted' : ''}.</div>
+              <div role="group" aria-label="Preview size" className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                {[['mobile', 'Mobile', Smartphone], ['desktop', 'Desktop', Monitor]].map(([id, label, I]) => (
+                  <button key={id} type="button" aria-pressed={pView === id} onClick={() => setPView(id)} className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-12 font-semibold cursor-pointer ${pView === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}><I size={13} />{label}</button>))}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-100 p-4">
+              <div className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden mx-auto w-full ${pView === 'mobile' ? 'max-w-[340px]' : 'max-w-none'}`}>
+                <div className="flex items-center gap-2.5 p-3"><BusinessAvatar name={b.name} src={b.logo} size="w-9 h-9" /><div className="min-w-0"><div className="text-13 font-medium text-slate-900 truncate">{b.name}</div><div className="text-11.5 text-slate-500">{preview.when ? fmtDateTime(preview.when) : 'Just now'} · {preview.type}</div></div></div>
+                {preview.image ? <img src={localPic(preview.image)} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex items-center justify-center text-12 text-slate-400">No picture on this post</div>}
+                <div className="p-3.5">
+                  <p className="text-13 text-slate-700 whitespace-pre-line break-words">{preview.text || <span className="text-slate-400">No text.</span>}</p>
+                  {preview.cta && <div className="mt-3"><span className="inline-flex h-8 px-4 items-center rounded-full ring-1 ring-slate-300 text-13 font-medium text-blue-700">{CTA[preview.cta] || preview.cta}</span></div>}
+                </div>
+              </div>
+            </div>
+          </div>)}
+      </Modal>
       {liveEdit && <LivePostEditor b={b} post={liveEdit} onClose={() => setLiveEdit(null)} onSaved={() => { setLiveEdit(null); toast('Post updated on Google'); live.reload(true); }} />}
-      <Modal open={Boolean(edit)} title="New post" onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || (edit?.timing !== 'draft' && !edit?.image_url) || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={edit?.timing !== 'draft' && !edit?.image_url ? 'Add a picture to post it or schedule it' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : 'Save draft'}</Button></>}>
+      <Modal open={Boolean(edit)} title={edit?.id ? 'Edit post' : 'New post'} onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || (edit?.timing !== 'draft' && !edit?.image_url) || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={edit?.timing !== 'draft' && !edit?.image_url ? 'Add a picture to post it or schedule it' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : edit?.id ? 'Save changes' : 'Save draft'}</Button></>}>
         {edit && <PostEditor b={b} edit={edit} setEdit={setEdit} toast={toast} error={error} />}
       </Modal>
       <Modal open={Boolean(reschedule)} title="When should it go live?" onClose={() => setReschedule(null)} width="max-w-sm"
@@ -1148,14 +1280,13 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
           )}
           {section === 'overview' && <AccessGate b={b} kind="gmb"><OverviewSection b={b} go={go} onOpen={setPanel} /></AccessGate>}
           {section === 'profile' && (
-            <>
-              <SectionHead title="Business Profile" subtitle="Name, categories, address, contact, hours, services, attributes and verification" sources={['google', 'manual']} />
+            <div className="mt-3 space-y-3">
               <Tabs value={sub} onChange={setSub} tabs={[{ id: 'live', label: 'Live from Google' }, { id: 'edit', label: 'Edit profile' }, { id: 'hours', label: 'Hours' }, { id: 'faq', label: 'Q&A / FAQs' }]} />
               {sub === 'live' && <AccessGate b={b} kind="gmb"><GbpLive b={b} toast={toast} onConnect={onConnect} /></AccessGate>}
               {sub === 'edit' && <div className="space-y-6"><ProfileTab b={b} toast={toast} /><EditExtras b={b} /></div>}
               {sub === 'hours' && <HoursTab b={b} toast={toast} />}
               {sub === 'faq' && <FaqTab b={b} toast={toast} />}
-            </>
+            </div>
           )}
           {section === 'performance' && (
             <>
@@ -1174,7 +1305,7 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
           {section === 'posts' && <><AccessGate b={b} kind="gmb"><div className="space-y-5"><PostsTab b={b} toast={toast} /></div></AccessGate></>}
           {section === 'photos' && <><SectionHead title="Photos & Media" subtitle="Logo, cover, photos and missing-media checks" sources={['google', 'calc']} /><AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel key={`ph${version}`} bid={b.id} feature="photos" /><PhotosTab b={b} toast={toast} onQueued={() => setVersion(v => v + 1)} /></div></AccessGate></>}
           {section === 'competitors' && <CompetitorSection b={b} />}
-          {section === 'gmb-audit' && <><SectionHead title="GMB Audit" subtitle="Nine checks of the Google Business Profile with the exact fix for each" sources={['google', 'calc']} /><AccessGate b={b} kind="gmb"><GbpAudit b={b} /></AccessGate></>}
+          {section === 'gmb-audit' && <><AccessGate b={b} kind="gmb"><GbpAudit b={b} /></AccessGate></>}
           {section === 'local-seo' && <LocalSeoSection b={b} />}
           {section === 'reports' && <GbpReportsSection b={b} toast={toast} />}
           {['aeo', 'geo'].includes(section) && <ToolSection id={section} go={go} />}
@@ -1211,26 +1342,27 @@ export default function GbpManagerPage({ initialTab = 'overview' }) {
   const [, setBusiness] = useSeoBusiness();
   const location = useLocation();
   const navigate = useNavigate();
+  const [sp] = useSearchParams();
+  const allProjectsView = (TAB_ALIAS[tab] || tab) === 'overview' && !sp.get('project'); // the all-projects dashboard has no single project in its header
   const [addOpen, setAddOpen] = useState(false); // find by email (public Maps data)
   const [createOpen, setCreateOpen] = useState(false); // create a new Google profile from the project's details
-  const [googleOpen, setGoogleOpen] = useState(false); // Google accounts: connect, then pick the businesses to add
   const addRef = useRef(null);
   const openAdd = () => { setAddOpen(true); setTimeout(() => addRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
   const [toast, toastNode] = useToast();
   // ?connect=1 (from the business switcher) opens the Google accounts window.
   useEffect(() => {
-    if (new URLSearchParams(location.search).get('connect')) { setGoogleOpen(true); navigate(location.pathname, { replace: true }); }
+    if (new URLSearchParams(location.search).get('connect')) navigate('/gmb-profile/onboarding', { replace: true });
   }, [location.search, location.pathname, navigate]);
   const account = Number(new URLSearchParams(location.search).get('account')) || null; // just connected (from Google sign-in)
   return (
     <>
-      <SeoShell step={["posts", "photos"].includes(tab) ? "publish" : tab === "reviews" ? "reviews" : "google"} title="Google Business Profile" subtitle="Each project's Google Business Profile, read live: profile, photos, posts, reviews and search data, plus its audit, hours and insights" needsBusiness={false}>
+      <SeoShell step={["posts", "photos"].includes(tab) ? "publish" : tab === "reviews" ? "reviews" : "google"} title="Google Business Profile" subtitle="Every business linked to Google, with its monthly results and a way into its dashboard, audit and reviews" needsBusiness={false} portfolio={allProjectsView} hideSwitcher={allProjectsView}>
         {(b) => (
           <div className="space-y-5">
             {!(b && isLinked(b)) && (
               <div className="ai-glass-card rounded px-5 py-3 flex flex-wrap items-center gap-3">
                 <span className="flex-1 min-w-[200px] text-13 text-slate-600">Add a project's Google Business Profile.</span>
-                <Button size="sm" variant="primary" icon={PlugZap} onClick={() => setGoogleOpen(true)}>Connect Google account</Button>
+                <Button size="sm" variant="primary" icon={PlugZap} onClick={() => navigate('/gmb-profile/onboarding')}>Start onboarding</Button>
                 <Button size="sm" icon={Search} onClick={() => (addOpen ? setAddOpen(false) : openAdd())}>Find by email</Button>
                 {b && <Button size="sm" icon={Plus} onClick={() => setCreateOpen(true)}>Create new profile</Button>}
               </div>
@@ -1239,15 +1371,11 @@ export default function GbpManagerPage({ initialTab = 'overview' }) {
               <GbpAccounts business={b} toast={toast} open={addOpen} onToggle={() => setAddOpen(false)}
                 onOpenBusiness={(id) => { setBusiness(id); setTab('overview'); setAddOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
             </div>
-            {b && <Manager key={b.id} b={b} tab={tab} setTab={setTab} toast={toast} onCreate={() => setCreateOpen(true)} onConnect={(mode) => (mode === 'email' ? openAdd() : setGoogleOpen(true))} />}
+            {b && <Manager key={b.id} b={b} tab={tab} setTab={setTab} toast={toast} onCreate={() => setCreateOpen(true)} onConnect={(mode) => (mode === 'email' ? openAdd() : navigate('/gmb-profile/onboarding'))} />}
           </div>
         )}
       </SeoShell>
       <SeoBusinessCreate open={createOpen} onClose={() => setCreateOpen(false)} toast={toast} />
-      <Modal open={googleOpen} onClose={() => setGoogleOpen(false)} width="max-w-3xl" title="Connect Google account">
-        <GoogleSignIn initialAccount={account} toast={toast}
-          onOpenBusiness={(id) => { setBusiness(id); setTab('overview'); setGoogleOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-      </Modal>
       {toastNode}
     </>
   );

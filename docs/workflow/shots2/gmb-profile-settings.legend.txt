@@ -1,0 +1,8 @@
+1. New profile
+2. Sync now
+3. Data source:
+4. Google API
+5. Manual input
+6. Connect another account / add locations
+7. All connected accounts
+8. Open integrations

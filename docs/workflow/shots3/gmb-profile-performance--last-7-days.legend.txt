@@ -1,0 +1,9 @@
+active: Last 7 days
+1. New profile
+2. Sync now
+3. Data source:
+4. Google API
+5. Last 7 days
+6. Last 28 days
+7. Search these keywords
+8. Keyword

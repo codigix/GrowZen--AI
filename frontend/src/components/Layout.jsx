@@ -80,7 +80,9 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   const isPlan = (i) => /^\/plan\//.test(i.to) || (i.to === '/growth' && i.label === 'Growth Plan');
   const shownGroups = (section?.groups || []).map(g => ({ ...g, items: g.items.filter(i => !isPlan(i)) })).filter(g => g.items.length); // Growth Plan is shown on its own at the top, not in the list
   useEffect(() => { if (section && section.id !== picked) setPicked(section.id); }, [section?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- remember what is shown, so a link inside a page keeps the section too
-  const openSection = (sec) => { setPicked(sec.id); setCollapsed(false); if (!holds(sec)) navigate(sec.groups[0].items[0].to); };
+  // A rail tab opens that section's dashboard (its "overview" or "dashboard" page), not the Growth Plan that is listed first.
+  const landingOf = (sec) => { const items = sec.groups.flatMap(g => g.items).filter(i => !isPlan(i)); return (items.find(i => /dashboard|overview/i.test(i.label)) || items[0] || sec.groups[0].items[0]).to; };
+  const openSection = (sec) => { setPicked(sec.id); setCollapsed(false); if (!holds(sec)) navigate(landingOf(sec)); };
 
   useEffect(() => { try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); } catch (e) { /* private mode */ } }, [collapsed]);
   useEffect(() => {

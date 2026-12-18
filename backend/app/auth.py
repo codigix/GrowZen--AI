@@ -82,7 +82,27 @@ def _project_claim(request: Request, user_id: int, settings: Settings) -> int | 
     return int(c["bid"]) if c.get("kind") == "project" and c.get("sub") == str(user_id) and str(c.get("bid", "")).isdigit() else None
 
 
+_seo_cache: dict[str, tuple[float, User]] = {}
+SEO_USER_TTL = 20.0  # seconds: the database is reached over the network, and every request used to spend one round trip just to find the user. A deactivated user or changed password takes effect within this time.
+
+
 def _seo_user(token: str, db: Session, settings: Settings) -> User | None:
+    import time
+    from dataclasses import replace
+    hit = _seo_cache.get(token)
+    if hit and hit[0] > time.monotonic():
+        return replace(hit[1])
+    u = _seo_user_fresh(token, db, settings)
+    if u is not None:
+        if len(_seo_cache) > 500:
+            _seo_cache.clear()
+        _seo_cache[token] = (time.monotonic() + SEO_USER_TTL, u)
+        return replace(u)
+    _seo_cache.pop(token, None)
+    return None
+
+
+def _seo_user_fresh(token: str, db: Session, settings: Settings) -> User | None:
     from .models import AppUser  # local import: models import db, which imports config
     try:
         claims = jwt.decode(token, settings.secret_key, algorithms=["HS256"])

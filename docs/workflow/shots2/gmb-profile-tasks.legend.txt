@@ -1,0 +1,8 @@
+1. New profile
+2. Sync now
+3. Open approvals
+4. Search tasks
+5. Export
+6. Task
+7. Type
+8. Created

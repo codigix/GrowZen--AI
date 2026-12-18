@@ -1,7 +1,9 @@
 import React from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, AlertTriangle, CircleDashed, Star, Search, Phone, Navigation, MousePointerClick, Eye } from 'lucide-react';
-import { SeoShell, Card, SkList } from './SeoUi';
+import { SeoShell, Card, SkList, Badge as Pill, Button, Segmented, useSeoBusiness } from './SeoUi';
+import { useNavigate } from 'react-router-dom';
+import { Plus } from 'lucide-react';
 import { useApi, fmt } from './seoApi';
 import SectorGrowth from './SectorGrowth';
 import { AREAS, AREA_ORDER, areaHealth } from './areas';
@@ -52,6 +54,36 @@ function Kpis({ b, area, a, unread }) {
   );
 }
 
+function StepsCard({ cfg, a, items }) {
+  return (
+  <div className="rounded-xl bg-white ring-1 ring-slate-200">
+    <div className="border-b border-slate-100 px-4 py-3"><div className="text-14 font-semibold text-slate-900">The steps</div><div className="text-12 text-slate-500">Work top to bottom. Each page shows its health.</div></div>
+    <ol className="px-4 py-3">
+      {cfg.steps.map((st, i) => {
+        const rows = a.rows.filter(x => x.step === i), state = stepState(rows), last = i === cfg.steps.length - 1;
+        return (
+          <li key={st.title} className="relative pb-4 pl-9 last:pb-0">
+            {!last && <span className="absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-px bg-slate-200" aria-hidden="true" />}
+            <span className={`absolute left-0 top-0 grid h-6 w-6 place-items-center rounded-full text-12 font-bold text-white ${DOT[state]}`}>{state === 'done' ? <CheckCircle2 size={14} /> : i + 1}</span>
+            <div className="flex items-baseline justify-between gap-2"><span className="text-13.5 font-semibold text-slate-900">{st.title}</span><span className="shrink-0 text-11.5 font-semibold text-slate-400">{rows.filter(x => x.h?.tone === 'good').length}/{rows.length}</span></div>
+            <ul className="mt-1 space-y-0.5">{st.pages.map(([to, label, hint]) => (
+              <li key={to}><Link to={to} title={hint} className="group -mx-2 flex items-center gap-2 rounded-md px-2 py-1 hover:bg-slate-50"><span className="min-w-0 flex-1 truncate text-13 text-slate-700 group-hover:text-slate-900">{label}</span><Badge h={items[to]} /></Link></li>))}</ul>
+          </li>);
+      })}
+    </ol>
+  </div>
+  );
+}
+
+/** The health of each GMB page, step by step (shown on the project overview). */
+export function GmbSteps({ b }) {
+  const r = useApi(`/businesses/${b.id}/sidebar-health`);
+  const cfg = AREAS.gmb;
+  if (!r.data) return <SkList rows={4} />;
+  const items = r.data.items || {};
+  return <StepsCard cfg={cfg} a={areaHealth('gmb', items)} items={items} />;
+}
+
 export function AreaHub({ b, area }) {
   const cfg = AREAS[area];
   const r = useApi(`/businesses/${b.id}/sidebar-health`);
@@ -93,24 +125,7 @@ export function AreaHub({ b, area }) {
             </Card>)}
         </div>
 
-        <aside className="min-w-0 xl:sticky xl:top-4" aria-label={`${cfg.name} steps`}>
-          <div className="rounded-xl bg-white ring-1 ring-slate-200">
-            <div className="border-b border-slate-100 px-4 py-3"><div className="text-14 font-semibold text-slate-900">The steps</div><div className="text-12 text-slate-500">Work top to bottom. Each page shows its health.</div></div>
-            <ol className="px-4 py-3">
-              {cfg.steps.map((st, i) => {
-                const rows = a.rows.filter(x => x.step === i), state = stepState(rows), last = i === cfg.steps.length - 1;
-                return (
-                  <li key={st.title} className="relative pb-4 pl-9 last:pb-0">
-                    {!last && <span className="absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-px bg-slate-200" aria-hidden="true" />}
-                    <span className={`absolute left-0 top-0 grid h-6 w-6 place-items-center rounded-full text-12 font-bold text-white ${DOT[state]}`}>{state === 'done' ? <CheckCircle2 size={14} /> : i + 1}</span>
-                    <div className="flex items-baseline justify-between gap-2"><span className="text-13.5 font-semibold text-slate-900">{st.title}</span><span className="shrink-0 text-11.5 font-semibold text-slate-400">{rows.filter(x => x.h?.tone === 'good').length}/{rows.length}</span></div>
-                    <ul className="mt-1 space-y-0.5">{st.pages.map(([to, label, hint]) => (
-                      <li key={to}><Link to={to} title={hint} className="group -mx-2 flex items-center gap-2 rounded-md px-2 py-1 hover:bg-slate-50"><span className="min-w-0 flex-1 truncate text-13 text-slate-700 group-hover:text-slate-900">{label}</span><Badge h={items[to]} /></Link></li>))}</ul>
-                  </li>);
-              })}
-            </ol>
-          </div>
-        </aside>
+        <aside className="min-w-0 xl:sticky xl:top-4" aria-label={`${cfg.name} steps`}><StepsCard cfg={cfg} a={a} items={items} /></aside>
       </div>
     </div>
   );
@@ -144,12 +159,92 @@ export function Overview({ b }) {
   );
 }
 
+
+const STATUS = { active: ['Onboarded', 'green'], needs_approval: ['Onboarded', 'green'], paused: ['Paused', 'gray'] };
+
+/** Every project that has the SEO service, with where its onboarding stands. Open one to work in it. */
+function SeoProjects() {
+  const list = useApi('/businesses/services');
+  const [cur, choose] = useSeoBusiness();
+  const navigate = useNavigate();
+  const [f, setF] = React.useState('all'); // every onboarded project
+  const [q, setQ] = React.useState('');
+  const [sort, setSort] = React.useState('score');
+  const rows = (list.data || []).filter(p => (p.modules || []).includes('seo'));
+  const scoreOf = (p) => p.stats?.seo?.score;
+  const scored = rows.filter(p => scoreOf(p) != null);
+  const avg = scored.length ? Math.round(scored.reduce((t, p) => t + scoreOf(p), 0) / scored.length) : null;
+  const weak = scored.filter(p => scoreOf(p) < 50).length;
+  const needle = q.trim().toLowerCase();
+  const shown = rows.filter(p => (f === 'all' || (f === 'onboarding' ? p.status === 'needs_approval' : p.status === f)) && (!needle || `${p.name} ${p.website || ''} ${p.city || ''}`.toLowerCase().includes(needle)))
+    .sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : sort === 'keywords' ? (b.stats?.seo?.keywords || 0) - (a.stats?.seo?.keywords || 0) : (scoreOf(a) ?? 101) - (scoreOf(b) ?? 101)));
+  const tiles = [['Onboarded projects', rows.filter(p => p.status !== 'paused').length, 'indigo'], ['Paused', rows.filter(p => p.status === 'paused').length, 'gray'], ['Average SEO score', avg == null ? '—' : avg, avg == null ? 'gray' : avg >= 70 ? 'green' : avg >= 40 ? 'amber' : 'red'], ['Need work (score under 50)', weak, weak ? 'red' : 'green']];
+  const tc = { indigo: 'text-indigo-700', amber: 'text-amber-600', green: 'text-emerald-600', red: 'text-red-600', gray: 'text-slate-400' };
+  const n = (k) => rows.filter(p => (k === 'onboarding' ? p.status === 'needs_approval' : p.status === k)).length;
+  const open = async (p, to) => { if (cur?.id === p.id || await choose(p.id)) navigate(to); };
+  return (<>
+    {list.data && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{tiles.map(([l, v, c]) => <div key={l} className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3"><div className="text-12 font-medium text-slate-500">{l}</div><div className={`text-24 font-bold tabular-nums ${tc[c]}`}>{v}</div></div>)}</div>}
+    <Card pad={false} title={`SEO projects (${rows.length})`} subtitle="Every project with SEO, and where its onboarding stands. Open one to work on it."
+      action={<div className="flex flex-wrap items-center gap-2"><Segmented size="sm" label="Show" value={f} onChange={setF} options={[['all', `All onboarded ${rows.length}`], ['paused', `Paused ${n('paused')}`]]} /><Link to="/onboarding"><Button size="sm" variant="primary" icon={Plus}>Onboard a project</Button></Link></div>}>
+      {list.data && rows.length > 3 && <div className="px-5 pb-3 flex flex-wrap items-center gap-2"><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search projects" className="h-9 w-56 rounded-lg ring-1 ring-slate-300 px-3 text-13 focus:outline-none focus:ring-2 focus:ring-indigo-400" /><label className="text-12 text-slate-500 flex items-center gap-1.5">Sort<select value={sort} onChange={e => setSort(e.target.value)} className="h-9 rounded-lg ring-1 ring-slate-300 bg-white px-2 text-13"><option value="score">Lowest score first</option><option value="keywords">Most keywords</option><option value="name">Name</option></select></label></div>}
+      {!list.data ? <div className="px-5 pb-4"><SkList rows={3} /></div> : shown.length === 0 ? <p className="border-t border-slate-100 py-10 text-center text-13 text-slate-500">{rows.length ? (f === 'active' ? 'No project in this group.' : 'No project in this group.') : 'No project has SEO yet. Onboard one to start.'}</p> : (
+        <div className="overflow-x-auto border-t border-slate-100">
+          <table className="w-full text-13">
+            <thead className="bg-slate-50 text-12 text-slate-500"><tr><th className="p-3 text-left font-semibold">Project</th><th className="p-3 text-left font-semibold">Onboarding</th><th className="p-3 text-right font-semibold">SEO score</th><th className="p-3 text-right font-semibold">Keywords</th><th className="p-3 text-right font-semibold">Audits</th><th className="p-3" /></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {shown.map(p => { const s = p.stats?.seo || {}; const [lbl, tone] = STATUS[p.status] || [p.status, 'gray']; return (
+                <tr key={p.id} className={cur?.id === p.id ? 'bg-indigo-50/40' : 'hover:bg-slate-50'}>
+                  <td className="p-3 min-w-[220px]"><button type="button" onClick={() => open(p, '/areas/seo')} className="text-left cursor-pointer"><span className="block font-semibold text-slate-900 hover:text-indigo-700">{p.name}</span><span className="block text-11.5 text-slate-500 truncate max-w-[260px]">{p.website ? p.website.replace(/^https?:\/\//, '') : 'No website'}{p.city ? ` · ${p.city}` : ''}</span></button></td>
+                  <td className="p-3"><Pill tone={tone}>{lbl}</Pill></td>
+                  <td className="p-3 text-right"><div className="inline-flex items-center gap-2 justify-end min-w-[110px]">{s.score == null ? <span className="text-slate-400" title="No audit yet">Not audited</span> : <><span className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden"><span className={`block h-full rounded-full ${s.score >= 70 ? 'bg-emerald-500' : s.score >= 40 ? 'bg-amber-500' : 'bg-red-500'}`} style={{ width: `${s.score}%` }} /></span><b className="tabular-nums text-slate-900 w-7 text-right">{s.score}</b></>}</div></td>
+                  <td className="p-3 text-right tabular-nums text-slate-700">{fmt(s.keywords || 0)}</td>
+                  <td className="p-3 text-right tabular-nums text-slate-700">{fmt(s.audits || 0)}</td>
+                  <td className="p-3 text-right whitespace-nowrap"><Button size="sm" variant="primary" onClick={() => open(p, '/areas/seo')}>Open</Button> <Button size="sm" onClick={() => open(p, '/website-audit')}>Audit</Button></td>
+                </tr>); })}
+            </tbody>
+          </table>
+        </div>)}
+    </Card>
+  </>);
+}
+
+/** The SEO workflow, every step and the page where each is done. Not tied to one project: the same order applies to all of them. */
+function StepsGuide({ cfg }) {
+  return (
+    <div className="rounded-xl bg-white ring-1 ring-slate-200">
+      <div className="border-b border-slate-100 px-4 py-3"><div className="text-14 font-semibold text-slate-900">The SEO steps</div><div className="text-12 text-slate-500">Work top to bottom, for each project. Click a page to open it.</div></div>
+      <ol className="px-4 py-3">
+        {cfg.steps.map((st, i) => (
+          <li key={st.title} className="relative pb-4 pl-9 last:pb-0">
+            {i < cfg.steps.length - 1 && <span className="absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-px bg-slate-200" aria-hidden="true" />}
+            <span className="absolute left-0 top-0 grid h-6 w-6 place-items-center rounded-full text-12 font-bold text-white" style={{ background: cfg.ring }}>{i + 1}</span>
+            <div className="text-13.5 font-semibold text-slate-900">{st.title}</div>
+            {st.why && <div className="text-12 text-slate-500">{st.why}</div>}
+            <ul className="mt-1 space-y-0.5">{st.pages.map(([to, label, hint]) => (
+              <li key={to}><Link to={to} title={hint} className="group -mx-2 flex items-center gap-2 rounded-md px-2 py-1 hover:bg-slate-50"><span className="min-w-0 flex-1 truncate text-13 text-slate-700 group-hover:text-indigo-700">{label}</span><ArrowRight size={12} className="text-slate-300 group-hover:text-indigo-600" /></Link></li>))}</ul>
+          </li>))}
+      </ol>
+    </div>
+  );
+}
+
 export default function AreasPage() {
   const { area } = useParams();
+  if (area === 'gmb') return <Navigate to="/gmb-profile/overview" replace />; // the GMB overview is now the GMB Dashboard
   if (area === 'sxo') return <Navigate to="/sxo" replace />; // the SXO overview now sits on the SXO dashboard
   if (area === 'aeo' || area === 'geo') return <Navigate to="/areas/ai" replace />; // AEO and GEO are one AI Search area
   if (area && !AREAS[area]) return <Navigate to="/areas" replace />;
   const cfg = area ? AREAS[area] : null;
+  if (area === 'seo') { // every SEO project at once: nothing here belongs to one project, so no project is chosen in the header
+    return (
+      <SeoShell hideSwitcher portfolio needsBusiness={false} title="SEO: all projects" subtitle="Every project with SEO, how each one stands, and where onboarding is. Open a project to work inside it.">
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 space-y-4"><SeoProjects /></div>
+          <aside className="min-w-0 xl:sticky xl:top-4" aria-label="SEO steps"><StepsGuide cfg={AREAS.seo} /></aside>
+        </div>
+      </SeoShell>
+    );
+  }
   return (
     <SeoShell title={cfg ? `${cfg.name}: ${cfg.long}` : 'SEO, SXO, AI Search and GMB'} subtitle={cfg ? cfg.question : 'The four areas of search visibility, how each stands, and how they work together.'}>
       {(b) => (cfg ? <AreaHub key={`${b.id}-${area}`} b={b} area={area} /> : <Overview key={b.id} b={b} />)}
