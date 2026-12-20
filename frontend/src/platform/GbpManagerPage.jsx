@@ -729,6 +729,17 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
     setCard(pic);
     toast('Post and picture ready: read the text, then press "Use this picture"');
   });
+  // A live post keeps the address it was written with: rewrite its text from the business's current details and draw a new picture, then attach it.
+  const refreshLive = () => run('refresh', async () => {
+    const r = await api(`/businesses/${b.id}/posts/compose`, { method: 'POST', timeout: 90000, body: { topic: `Rewrite this post, keeping its subject: ${edit.body.slice(0, 260)}`, post_type: edit.post_type, title: edit.title || '', image_url: '' } });
+    const text = { title: r.title || edit.title || '', body: r.body };
+    let pic;
+    try { pic = await api(`/businesses/${b.id}/posts/image`, { method: 'POST', timeout: 150000, body: { title: text.title || null, body: text.body, post_type: edit.post_type, avoid_layout: null, avoid_style: null } }); } catch { pic = null; }
+    let url = edit.image_url;
+    if (pic) { const up = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: pic.image_base64 } }); url = up.url; setBroken(false); }
+    set({ body: r.body, tags: r.hashtags, ...(r.title ? { title: r.title } : {}), image_url: url, ...(pic ? { timing: 'now' } : {}) });
+    toast(pic ? 'Text and picture rewritten with the current address. Google cannot swap a live post\'s picture, so "Repost now" is selected: read them, then save' : 'Text rewritten, but the new picture could not be drawn: try again');
+  });
   const useCard = () => card && run('up', async () => {
     const r = await api(`/businesses/${b.id}/gbp/post-picture`, { method: 'POST', body: { data_base64: card.image_base64 } });
     setBroken(false); set({ image_url: r.url }); setCard(null); toast('Picture attached to this post');
@@ -750,6 +761,12 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
       <div className="space-y-5 min-w-0">
+        {edit.live && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
+            {edit.image_url ? <img src={localPic(edit.image_url)} alt="" referrerPolicy="no-referrer" className="w-16 h-16 rounded-md object-cover bg-slate-100" /> : null}
+            <div className="min-w-0 flex-1 text-12.5 text-amber-900"><b>Editing a live post.</b> Choose below whether to update it in place, repost it now, or schedule the updated post. You can rewrite the text and replace the picture (press <b>Replace picture</b>, then upload one, draw one from the post or pick a profile photo). The post type and publish time cannot change on a live post. If your address or details changed since it was written, press <b>Refresh with current address</b>.</div>
+            <Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'refresh'} onClick={refreshLive}>Refresh with current address</Button>
+          </div>)}
         <div className="rounded-xl bg-gradient-to-r from-indigo-50 to-violet-50 ring-1 ring-indigo-100 p-4">
           <div className="text-13 font-semibold text-slate-800 flex items-center gap-1.5"><Sparkles size={14} className="text-indigo-600" />Start from a topic</div>
           <p className="text-12 text-slate-500 mt-0.5 mb-2.5">Give a topic. The AI writes the post for it and designs a picture, with a different layout and colours every time.</p>
@@ -758,7 +775,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
             <Button variant="ai" icon={Sparkles} busy={busy === 'topic'} disabled={!topic.trim()} onClick={fromTopic}>Create post and picture</Button>
           </div>
         </div>
-        <div className="flex gap-1 p-1 bg-slate-100 rounded-lg w-fit">{['Update', 'Offer', 'Event'].map(t => <button key={t} type="button" onClick={() => set({ post_type: t })} className={`h-8 px-4 text-13 rounded-md cursor-pointer font-medium ${edit.post_type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{t === 'Update' ? 'What’s new' : t}</button>)}</div>
+        <div style={edit.live ? { display: 'none' } : undefined} className="flex gap-1 p-1 bg-slate-100 rounded-lg w-fit">{['Update', 'Offer', 'Event'].map(t => <button key={t} type="button" onClick={() => set({ post_type: t })} className={`h-8 px-4 text-13 rounded-md cursor-pointer font-medium ${edit.post_type === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{t === 'Update' ? 'What’s new' : t}</button>)}</div>
 
         <section>
           <div className="text-13 font-semibold text-slate-800 mb-2">1 · Picture <span className="font-normal text-12 text-slate-500">Needed to post or schedule; a draft can wait. 1200 × 900 px is Google's recommended size.</span></div>
@@ -766,7 +783,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
             <div className="flex items-center gap-3 p-2 rounded-lg ring-1 ring-slate-200">
               <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-cover bg-slate-100" onError={() => setBroken(true)} />
               <div className="flex-1 min-w-0 text-12 text-slate-500 truncate">{edit.image_url}</div>
-              <Button size="sm" onClick={() => set({ image_url: '' })}>Remove</Button>
+              <Button size="sm" onClick={() => set({ image_url: '' })}>{edit.live ? 'Replace picture' : 'Remove'}</Button>
             </div>
           ) : (
             <div onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={dropped} onPaste={pasted} className={`rounded-lg border border-dashed p-4 transition-colors ${over ? 'border-indigo-500 bg-indigo-50' : 'border-slate-300'}`}>
@@ -837,7 +854,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Button"><Select className={inputCls} value={edit.cta_type} onChange={e => set({ cta_type: e.target.value })}>{Object.entries(CTA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
           </div>
-          <div>
+          <div style={edit.live ? { display: 'none' } : undefined}>
             <div className="text-12.5 font-semibold text-slate-700 mb-1.5">When should it go live?</div>
             <div role="radiogroup" aria-label="When it goes live" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {TIMING.map(([id, label, hint]) => {
@@ -857,6 +874,25 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
                 <p className="sm:col-span-2 text-11.5 text-slate-500">In your device's time ({Intl.DateTimeFormat().resolvedOptions().timeZone}). It is sent by the scheduler within a minute of this time, and never earlier.{timingProblem(edit, linked) && <span className="block text-red-600 mt-1">{timingProblem(edit, linked)}</span>}</p>
               </div>)}
           </div>
+          {edit.live && (
+            <div>
+              <div className="text-12.5 font-semibold text-slate-700 mb-1.5">After you save</div>
+              <div role="radiogroup" aria-label="What to do with the live post" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[['draft', 'Update this post', 'Changes the text and button in place. A new picture cannot be swapped this way: it is reposted.'], ['now', 'Repost now', 'Publishes the updated post as a new post and takes the old one down.'], ['schedule', 'Schedule it', 'Takes the old one down and publishes the updated post at the time you choose.']].map(([id, label, hint]) => (
+                  <button key={id} type="button" role="radio" aria-checked={edit.timing === id} onClick={() => set({ timing: id })}
+                    className={`text-left rounded-lg px-3 py-2.5 ring-1 ring-inset cursor-pointer ${edit.timing === id ? 'bg-indigo-50 ring-indigo-400' : 'bg-white ring-slate-200 hover:bg-slate-50'}`}>
+                    <span className={`block text-13 font-semibold ${edit.timing === id ? 'text-indigo-900' : 'text-slate-900'}`}>{label}</span>
+                    <span className="block text-11.5 text-slate-500 mt-0.5 leading-snug">{hint}</span>
+                  </button>))}
+              </div>
+              {edit.timing === 'schedule' && (
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
+                  <Field label="Date"><input type="date" className={inputCls} min={dayStr()} max={dayStr(180)} value={edit.sched_date} onChange={e => set({ sched_date: e.target.value })} /></Field>
+                  <Field label="Time"><input type="time" className={inputCls} value={edit.sched_time} onChange={e => set({ sched_time: e.target.value })} /></Field>
+                  <p className="sm:col-span-2 text-11.5 text-slate-500">The current live post is taken down when you save; the updated one goes live at this time ({Intl.DateTimeFormat().resolvedOptions().timeZone}).{timingProblem(edit, linked) ? ` ${timingProblem(edit, linked)}` : ''}</p>
+                </div>)}
+              {edit.timing === 'now' && <p className="mt-2 text-11.5 text-slate-500">Use this if Google will not accept a change to the live post: the updated post is published first, then the old one is deleted. The old post's likes and views are not carried over.</p>}
+            </div>)}
           {edit.cta_type !== 'CALL' && <Field label="Button link"><input className={inputCls} value={edit.cta_url} onChange={e => set({ cta_url: e.target.value })} placeholder="https://" /></Field>}
         </section>
 
@@ -933,9 +969,33 @@ function PostsTab({ b, toast }) {
   const [busy, error, run, setError] = useAction();
   const openedFromKeyword = React.useRef(false);
   const open = () => { setError(''); setEdit({ post_type: 'Update', title: '', body: '', tags: [], image_url: '', cta_type: b.booking_url ? 'BOOK' : 'LEARN_MORE', cta_url: b.booking_url || b.website || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: '', ends_on: '', start_time: '', end_time: '', coupon_code: '', redeem_url: '', terms: '' }); };
+  const splitTags = (text) => { // the hashtags at the end of a live post become the hashtag chips again, so they can be changed and are saved with the post
+    const m = String(text || '').match(/^([\s\S]*?)\s*((?:#[\p{L}\p{N}_]+\s*)+)$/u);
+    return m ? { body: m[1].trim(), tags: [...new Set(m[2].trim().split(/\s+/))].slice(0, 10) } : { body: String(text || ''), tags: [] };
+  };
+  const editLive = (lp) => { setError(''); setEdit({ live: true, live_id: lp.id, live_image: lp.image || '', post_type: { OFFER: 'Offer', EVENT: 'Event' }[lp.type] || 'Update', title: lp.title || '', ...splitTags(lp.summary), image_url: lp.image || '', cta_type: lp.cta || '', cta_url: lp.cta_url || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: lp.starts_on || '', ends_on: lp.ends_on || '', start_time: lp.start_time || '', end_time: lp.end_time || '', coupon_code: '', redeem_url: '', terms: '' }); };
   const editDraft = (l) => { setError(''); setEdit({ id: l.id, post_type: l.post_type || 'Update', title: l.title || '', body: l.body || '', tags: [], image_url: l.image_url || '', cta_type: l.cta_type || '', cta_url: l.cta_url || '', timing: 'draft', sched_date: tomorrow9().date, sched_time: tomorrow9().time, starts_on: l.starts_on || '', ends_on: l.ends_on || '', start_time: l.start_time || '', end_time: l.end_time || '', coupon_code: l.coupon_code || '', redeem_url: l.redeem_url || '', terms: l.terms || '' }); };
   useEffect(() => { if (!openedFromKeyword.current && new URLSearchParams(window.location.search).get('topic')) { openedFromKeyword.current = true; open(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => run('save', async () => {
+    const picChanged = !!(edit.live && edit.image_url && edit.image_url !== edit.live_image);
+    if (edit.live && picChanged && edit.timing === 'draft') edit.timing = 'now'; // Google will not swap the picture of a live post in place, so a new picture is always a repost
+    if (edit.live && edit.timing !== 'draft') { // repost or reschedule: the updated post is made as a new post, and the old live one is taken down once the new one is safely queued or live
+      const made = await api(`/businesses/${b.id}/posts`, { method: 'POST', body: cleanPost(edit) });
+      if (edit.timing === 'now') await api(`/businesses/${b.id}/gbp/posts/${made.id}/publish`, { method: 'POST' });
+      await api(`/businesses/${b.id}/gbp/live-post?name=${encodeURIComponent(edit.live_id)}`, { method: 'DELETE' });
+      setEdit(null); live.reload(true); posts.reload(true);
+      toast(edit.timing === 'now' ? 'Reposted: the updated post is live and the old one is removed' : `Scheduled: the old post is removed and the updated one goes live on Google on ${fmtDateTime(made.scheduled_for)}`);
+      return;
+    }
+    if (edit.live) { // a post that is already live: the changes go straight to Google
+      const dated = edit.post_type !== 'Update', ev = edit.post_type === 'Event';
+      const body = { name: edit.live_id, summary: postText(edit).trim(), ...(edit.image_url && edit.image_url !== edit.live_image ? { image_url: edit.image_url } : {}), cta_type: edit.cta_type || null, cta_url: edit.cta_type && edit.cta_type !== 'CALL' ? (edit.cta_url || '').trim() : null };
+      if (dated && (edit.starts_on || edit.ends_on)) Object.assign(body, { title: (edit.title || '').trim(), starts_on: edit.starts_on || null, ends_on: edit.ends_on || null, ...(ev ? { start_time: edit.start_time || null, end_time: edit.end_time || null } : {}) });
+      const res = await api(`/businesses/${b.id}/gbp/live-post`, { method: 'PATCH', body });
+      setEdit(null); live.reload(true);
+      toast(res?.picture_error ? 'Text and button saved. Google refused the new picture for this live post, so the old one stays. To change the picture, delete the post and make a new one.' : 'Post updated on Google');
+      return;
+    }
     const mode = edit.timing;
     let made;
     if (edit.id) { // a draft being changed: save the new details, then post or schedule it if that was chosen
@@ -1044,7 +1104,7 @@ function PostsTab({ b, toast }) {
                   <span className="inline-flex flex-wrap justify-end gap-1.5">
                     <Act icon={Eye} tone="slate" tip="Preview: see how this post looks on Google, on a phone or a computer." onClick={() => setPreview(r)}>Preview</Act>
                     {r.url && <a href={r.url} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip="Open on Google: see the post as customers see it." /></a>}
-                    {(r.live || (r.status === 'live' && r.local?.external_id)) && <Act icon={Pencil} tone="indigo" tip="Edit: change this live post on Google." onClick={() => setLiveEdit(r.live || { id: r.local.external_id, summary: r.local.body, cta: r.local.cta_type, cta_url: r.local.cta_url, title: r.local.title, type: String(r.local.post_type || 'STANDARD').toUpperCase() })} />}
+                    {(r.live || (r.status === 'live' && r.local?.external_id)) && <Act icon={Pencil} tone="indigo" tip="Edit: change this live post on Google." onClick={() => editLive(r.live || { id: r.local.external_id, summary: r.local.body, cta: r.local.cta_type, cta_url: r.local.cta_url, title: r.local.title, type: String(r.local.post_type || 'STANDARD').toUpperCase() })} />}
                     {r.local && !r.task && !r.live && r.status !== 'live' && r.status !== 'scheduled' && <Act icon={Pencil} tone="indigo" tip="Edit: change the text, picture, button or type of this draft." onClick={() => editDraft(r.local)} />}
                     {r.task && <Act icon={Pencil} tone="violet" tip={r.status === 'scheduled' ? 'Open: see or change the text, picture and time of this scheduled post.' : 'Edit and approve: change the text, picture or time, then approve it for its time or publish it.'} onClick={() => setReview(r.task)}>{r.status === 'scheduled' ? 'Open' : 'Edit & approve'}</Act>}
                     {r.local && r.status !== 'live' && linkedProfile && <Act tone="green" busy={busy === `p${r.local.id}`} tip={r.status === 'scheduled' ? 'Post now: send it at once instead of at the scheduled time.' : 'Post now: put it on Google at once.'} onClick={() => publish(r.local.id)}>Post now</Act>}
@@ -1083,7 +1143,7 @@ function PostsTab({ b, toast }) {
           </div>)}
       </Modal>
       {liveEdit && <LivePostEditor b={b} post={liveEdit} onClose={() => setLiveEdit(null)} onSaved={() => { setLiveEdit(null); toast('Post updated on Google'); live.reload(true); }} />}
-      <Modal open={Boolean(edit)} title={edit?.id ? 'Edit post' : 'New post'} onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || (edit?.timing !== 'draft' && !edit?.image_url) || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={edit?.timing !== 'draft' && !edit?.image_url ? 'Add a picture to post it or schedule it' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : edit?.id ? 'Save changes' : 'Save draft'}</Button></>}>
+      <Modal open={Boolean(edit)} title={edit?.live ? 'Edit live post on Google' : edit?.id ? 'Edit post' : 'New post'} onClose={() => setEdit(null)} width="max-w-5xl" footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" icon={Send} busy={busy === 'save'} disabled={!edit?.body.trim() || (edit?.timing !== 'draft' && !edit?.image_url) || postText(edit).length > 1500 || Boolean(postProblem(edit)) || Boolean(timingProblem(edit, isLinked(b)))} title={edit?.timing !== 'draft' && !edit?.image_url ? 'Add a picture to post it or schedule it' : timingProblem(edit, isLinked(b)) || ''} onClick={() => save()}>{edit?.live ? (edit.timing === 'now' ? 'Repost now' : edit.timing === 'schedule' ? 'Schedule updated post' : 'Save to Google') : edit?.timing === 'now' ? 'Post now' : edit?.timing === 'schedule' ? 'Schedule post' : edit?.id ? 'Save changes' : 'Save draft'}</Button></>}>
         {edit && <PostEditor b={b} edit={edit} setEdit={setEdit} toast={toast} error={error} />}
       </Modal>
       <Modal open={Boolean(reschedule)} title="When should it go live?" onClose={() => setReschedule(null)} width="max-w-sm"
@@ -1359,14 +1419,6 @@ export default function GbpManagerPage({ initialTab = 'overview' }) {
       <SeoShell step={["posts", "photos"].includes(tab) ? "publish" : tab === "reviews" ? "reviews" : "google"} title="Google Business Profile" subtitle="Every business linked to Google, with its monthly results and a way into its dashboard, audit and reviews" needsBusiness={false} portfolio={allProjectsView} hideSwitcher={allProjectsView}>
         {(b) => (
           <div className="space-y-5">
-            {!(b && isLinked(b)) && (
-              <div className="ai-glass-card rounded px-5 py-3 flex flex-wrap items-center gap-3">
-                <span className="flex-1 min-w-[200px] text-13 text-slate-600">Add a project's Google Business Profile.</span>
-                <Button size="sm" variant="primary" icon={PlugZap} onClick={() => navigate('/gmb-profile/onboarding')}>Start onboarding</Button>
-                <Button size="sm" icon={Search} onClick={() => (addOpen ? setAddOpen(false) : openAdd())}>Find by email</Button>
-                {b && <Button size="sm" icon={Plus} onClick={() => setCreateOpen(true)}>Create new profile</Button>}
-              </div>
-            )}
             <div ref={addRef} className="scroll-mt-24">
               <GbpAccounts business={b} toast={toast} open={addOpen} onToggle={() => setAddOpen(false)}
                 onOpenBusiness={(id) => { setBusiness(id); setTab('overview'); setAddOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />

@@ -742,7 +742,7 @@ function SavedKeywordPicker({ b, inUse, onAdd }) {
       </div>
       {!kws.data && !kws.error && <div className="text-12 text-slate-500"><RefreshCw size={12} className="mr-1 inline animate-spin" />Loading your keywords…</div>}
       {kws.error && <ErrorNote>{kws.error.message}</ErrorNote>}
-      {kws.data && !list.length && <p className="text-12 text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/ai" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
+      {kws.data && !list.length && <p className="text-12 text-slate-500">No keywords are saved yet. Save some on <Link to="/keyword-management/workspace" className="text-indigo-600 hover:underline">Find Keywords</Link>, or type the topic above and click Generate Keywords.</p>}
       {list.length > 0 && (<>
         <div className="flex flex-wrap items-center gap-2">
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search my keywords" aria-label="Search my keywords" className="h-8 w-48 rounded-lg px-3 text-13 ring-1 ring-inset ring-slate-300 outline-none focus:ring-2 focus:ring-indigo-500" />
@@ -1967,7 +1967,7 @@ export default function ContentStudioPage() {
   };
 
   return (
-    <SeoShell step="publish"
+    <SeoShell step="content"
       title="AI Blog Studio & Autonomous Content Engine"
       subtitle="Find topics people search for, write articles from real keywords, check them against the top Google results, and publish them to your website"
     >

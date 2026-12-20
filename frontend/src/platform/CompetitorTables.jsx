@@ -22,7 +22,7 @@ const DISTANCE = [['1000', 'Within 1 km'], ['2000', 'Within 2 km'], ['5000', 'Wi
 // ---------------------------------------------------------------------------------------------------------------------------------- Google Maps competitors
 /** The businesses Google Maps showed for your searches around the place, with how well each matches, how far it is and how it ranks. */
 export function MapsTable({ r }) {
-  const you = { name: `${r.business.name} (you)`, rating: r.business.rating, reviews: r.business.reviews || 0, appearances: r.summary.local_ranked, best: Math.min(...Object.values(r.you.local), Infinity), visibility: r.summary.local_visibility, mine: true };
+  const you = { name: `${r.business.name} (you)`, rating: r.business.rating, reviews: r.business.reviews || 0, appearances: r.summary.local_ranked, best: Math.min(...Object.values(r.you.local), Infinity), visibility: r.summary.local_visibility, mine: true, domain: r.business.domain || null, website: r.business.domain ? `https://${r.business.domain}` : null };
   const rows = useMemo(() => [you, ...r.local_competitors].map(e => ({ ...e, best: Number.isFinite(e.best) ? e.best : null })), [r]); // eslint-disable-line react-hooks/exhaustive-deps
   const total = r.keywords.length;
   const cols = [

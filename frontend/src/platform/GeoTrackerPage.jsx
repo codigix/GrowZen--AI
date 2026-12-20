@@ -80,13 +80,13 @@ function Geo({ b, tab, setTab, bare }) {
 
 /** One AI-area page: the same saved AI answers as the GEO dashboard, but only the one view, under its own title (no GEO dashboard around it). */
 export function AiView({ view, title, subtitle }) {
-  return <SeoShell title={title} subtitle={subtitle}>{(b) => <Geo key={b.id} b={b} tab={view} setTab={() => {}} bare />}</SeoShell>;
+  return <SeoShell step="ai" title={title} subtitle={subtitle}>{(b) => <Geo key={b.id} b={b} tab={view} setTab={() => {}} bare />}</SeoShell>;
 }
 
 export default function GeoTrackerPage() {
   const [tab, setTab] = useUrlTab('overview', ['overview', 'visibility', 'prompts', 'mentions', 'sources', 'competitors', 'content', 'entity', 'audit', 'recommendations', 'files']);
   return (
-    <SeoShell title="GEO Dashboard" subtitle="Generative Engine Optimization: track your brand visibility, mentions and citations across AI platforms">
+    <SeoShell step="ai" title="GEO Dashboard" subtitle="Generative Engine Optimization: track your brand visibility, mentions and citations across AI platforms">
       {(b) => (
         <>
           <Tabs value={tab} onChange={setTab} tabs={[{ id: 'overview', label: 'Overview' }, { id: 'visibility', label: 'AI visibility' }, { id: 'prompts', label: 'Prompt tracking' }, { id: 'mentions', label: 'Brand mentions' }, { id: 'sources', label: 'AI citations' }, { id: 'competitors', label: 'Competitors' }, { id: 'content', label: 'AI content' }, { id: 'entity', label: 'Entities' }, { id: 'audit', label: 'GEO audit' }, { id: 'recommendations', label: 'Recommendations' }, { id: 'files', label: 'llms.txt' }]} />

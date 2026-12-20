@@ -65,7 +65,20 @@ export function JourneyDrawer({ bid, name, open, onClose }) {
             {d.next && <Link to={d.next.link} onClick={close} className="mt-3 inline-flex"><span className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 text-white text-13 font-semibold hover:bg-indigo-700">Next: {d.next.title}<ArrowRight size={14} /></span></Link>}
           </div>
           {d.approvals_waiting > 0 && <p className="text-12.5 text-violet-800 bg-violet-50 border border-violet-100 rounded-lg px-3 py-2">{d.approvals_waiting} prepared item{d.approvals_waiting === 1 ? '' : 's'} wait for your approval. Nothing is published until you approve it.</p>}
+          {d.stage && <p className="text-13 text-slate-700"><span className="font-semibold text-slate-900">Where this profile is: </span>{d.stage}.</p>}
           <ol className="grid grid-cols-[minmax(0,1fr)] gap-2">{d.steps.map(st => <StepRow key={st.key} s={st} total={d.total} open={show === st.key} onToggle={() => setCur(show === st.key ? '' : st.key)} onClose={close} />)}</ol>
+          {d.rhythm?.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white p-3">
+              <div className="text-12 font-semibold uppercase tracking-wide text-slate-500">The rhythm: what to repeat, and when</div>
+              <ul className="mt-2 divide-y divide-slate-100">{d.rhythm.map(r => (
+                <li key={r.key} className="flex items-center gap-2 py-1.5 text-13">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${!r.unlocked ? 'bg-slate-300' : r.due ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                  <span className="min-w-0 flex-1"><span className="block text-slate-900">{r.title}</span><span className="block text-12 text-slate-500">Every {r.every_days} days · {r.last_days_ago == null ? 'never done' : r.last_days_ago === 0 ? 'done today' : `last ${r.last_days_ago} days ago`}</span></span>
+                  {r.unlocked ? <Link to={r.link} onClick={close} className={`shrink-0 text-12.5 font-semibold hover:underline ${r.due ? 'text-amber-700' : 'text-indigo-700'}`}>{r.due ? 'Due now' : 'Open'}</Link> : <span className="shrink-0 text-12 text-slate-400">After its step</span>}
+                </li>
+              ))}</ul>
+            </div>
+          )}
         </div>
       )}
     </Drawer>
@@ -92,8 +105,12 @@ export function StepBar({ bid, step }) {
   const f = useFlow(bid);
   const [panel, setPanel] = useState(false);
   const d = f.data;
+  const keys = String(step || '').split('|'); // "connect|track": the page serves the first of them that is not done yet
+  const here = d && (keys.map(k => arr(d.steps).find(x => x.key === k)).find(x => x && x.status !== 'done') || arr(d.steps).find(x => x.key === keys[keys.length - 1]));
+  step = here?.key || keys[0];
   const s = d && arr(d.steps).find(x => x.key === step);
   if (!s) return null;
+  const upNext = d.next && d.next.key !== step ? d.next : null;
   const tone = s.status === 'done' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : s.status === 'blocked' ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100';
   return (
     <>
@@ -101,6 +118,7 @@ export function StepBar({ bid, step }) {
         className={`h-8 px-3 rounded-lg border inline-flex items-center gap-1.5 text-12.5 font-semibold cursor-pointer ${tone}`}>
         <MapIcon size={13} />Step {s.order} of {d.total}: {s.title}
       </button>
+      {upNext && <Link to={upNext.link} title={upNext.detail} className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-12.5 font-semibold text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50">Next: {upNext.title}<ArrowRight size={13} /></Link>}
       {panel && <JourneyDrawer bid={bid} open onClose={() => setPanel(false)} />}
     </>
   );

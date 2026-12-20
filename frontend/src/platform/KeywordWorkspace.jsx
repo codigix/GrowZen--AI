@@ -6,6 +6,7 @@ import { Card, Button, Badge, ErrorNote, Modal, SkList, useAction, useToast, Tab
 import { api, useApi } from './seoApi';
 import { Head } from './TableBits';
 import PlacePicker from './PlacePicker';
+import { FindTabs, prepareUrl } from './keywordFlow';
 import Select from '../components/Select';
 
 const TAG_HELP = { gap: 'Competitors use it, you do not', win: 'You already rank in the top 3', almost: 'You are on page 2 of Google', shared: 'You and a competitor both use it', yours: 'Only your own places mention it', idea: 'Suggested by Google or AI' };
@@ -294,13 +295,14 @@ export default function KeywordWorkspace({ b, onUse }) {
     toast(`Google gave ${res.found} ideas: ${res.added} new added${res.left_out ? `, ${res.left_out} left out as not about your business` : ''}`);
   });
   // Picking opens Prepare Keywords, so every saved keyword is worded the way customers search it and has a role and a priority before it reaches My Keywords
-  const pick = (list) => { const names = rows.filter(i => list.includes(i.id)).map(i => i.keyword).slice(0, 12); if (names.length) navigate(`/keyword-management/prepare?k=${names.map(encodeURIComponent).join('|')}`); };
+  const pick = (list) => { const names = rows.filter(i => list.includes(i.id)).map(i => i.keyword); if (names.length) navigate(prepareUrl(names)); };
   const go = (v) => { setView(v); setLimit(PAGE); setSel(new Set()); };
   const empty = d.totals.all === 0;
   const sourcesWith = d.sources.filter(s => s.count);
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pb-20">
+      <FindTabs active="workspace" />
       <ErrorNote>{error}</ErrorNote>
       {fit.busy && <div className="flex items-center gap-2 rounded-lg bg-indigo-50 ring-1 ring-indigo-200 px-3 py-2 text-13 text-indigo-900"><Loader2 size={14} className="animate-spin" />Checking which keywords belong to {b.name || 'this project'}…</div>}
       {!fit.busy && fit.hidden > 0 && <div className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-13 text-slate-700">{fit.hidden} keyword{fit.hidden === 1 ? '' : 's'} did not belong to this project (another company's brand, service or place) and {fit.hidden === 1 ? 'was' : 'were'} put under Set aside, with the reason. You can put any back.</div>}
@@ -314,7 +316,7 @@ export default function KeywordWorkspace({ b, onUse }) {
             <div className="text-12.5 text-slate-500">{empty ? 'Collect them from your website, Google and your competitors.' : `Collected from ${sourcesWith.length} place${sourcesWith.length === 1 ? '' : 's'}. ${d.totals.picked} picked, ${d.totals.open} still to look at.`}</div>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Link to="/keyword-management/ai"><Button size="sm">Find more ideas</Button></Link>
+            <Link to="/keyword-management/workspace"><Button size="sm">Find more ideas</Button></Link>
             {!empty && <Button size="sm" icon={Download} onClick={() => exportCsv(rows, b.name)} disabled={!rows.length} title="Download every keyword in this list (all pages, with the search and view applied) as a CSV file">Export CSV</Button>}
             <Button size="sm" variant="primary" icon={RefreshCw} onClick={() => setCollecting(true)}>{empty ? 'Collect keywords' : 'Collect again'}</Button>
           </div>

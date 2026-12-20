@@ -192,6 +192,13 @@ def latest(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     }
 
 
+@router.get("/businesses/{business_id}/competitor-table")
+def competitor_table(place: str | None = None, rate: bool = True, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The competitor list as one finished table (research + saved + distance and match for `place`): see competitors/table.py."""
+    from . import table  # noqa: PLC0415
+    return table.build(db, b, place, rate)  # rate=false: the rows at once, without the distances and match scores (a second call with rate=true adds them)
+
+
 @router.post("/businesses/{business_id}/competitor-research", status_code=202)
 def start(body: ResearchIn, tasks: BackgroundTasks, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     if not intel.places_enabled():

@@ -229,6 +229,7 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
         raise HTTPException(503, "AI is not set up on the SEO platform.")
     profile = ai.profile_text(b)
     bid = b.id
+    b_address = (b.address or "").strip()
     release_connection(db)  # nothing more is read from the database: no connection is held while the AI writes
     kind = body.post_type if body.post_type in ("Update", "Offer", "Event") else "Update"
     topic, heading = body.topic.strip(), body.title.strip()
@@ -240,6 +241,8 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
         given.append(f"The post is about: {topic}.")
     if pic:
         given.append("A picture is attached to the post. Look at it: write a heading and text about what it really shows (the product, service, place, people or occasion). Do not describe things that are not in it, and do not invent prices, dates or offers.")
+    if b_address:
+        given.append(f"If the post says where the business is, use exactly this current address and no other spelling: {b_address}.")
     if not given:
         given.append("The post is about one main service.")
     system = f"You write Google Business Profile posts.\n{ai.RULES}\n- Do not put hashtags inside the text; return them separately."

@@ -8,22 +8,27 @@ A step is "blocked" only when an earlier step it truly depends on is not done ye
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
-from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, GrowthAction, GrowthReport, Keyword, Post, Review
+from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, GoogleConnection, GrowthAction, GrowthReport, GeoResult, IndexPage, Keyword, PagePlan, Post, Review
 
 STEPS: list[dict[str, Any]] = [
-    # The order of a project's SEO: 1 business analysis, 2 competitors, 3 keywords, 4 keyword mapping, 5 website audit and fixes, 6 content, links and tracking.
+    # The order of a project's SEO: details, Search Console, website audit and fixes, competitors, keywords, mapping, the main pages one by one, then content, links and the weekly report.
     # A step with "module" only exists for a project that uses that service (a project that does SEO only never sees the Google profile steps).
     {"key": "details", "title": "Business details", "why": "What the business sells, to whom, where and why: every other step starts from it.", "link": "/onboarding", "requires": []},
+    {"key": "connect", "title": "Connect Search Console", "why": "Google's own data on what the site ranks for and the clicks it gets. Without it positions and traffic are only estimates.", "link": "/search-insights", "requires": ["details"]},
+    {"key": "website", "title": "Check the website", "why": "A site audit finds what search engines cannot read or trust.", "link": "/website-audit", "requires": ["details"]},
+    {"key": "fix", "title": "Fix the problems found", "why": "Open issues hold back rankings and trust. Each one has an exact fix.", "link": "/fix-plan", "requires": ["website"]},
+    {"key": "indexing", "title": "Get pages indexed", "why": "A page Google has not indexed cannot rank. Read the sitemap, find what blocks a page, and send new pages to the search engines.", "link": "/page-indexing", "requires": ["website"]},
     {"key": "competitors", "title": "Know your competitors", "why": "Competitors show which searches and links you are missing.", "link": "/competitor-finder", "requires": ["details"]},
     {"key": "keywords", "title": "Choose keywords", "why": "Keywords decide what content, pages and rankings aim at.", "link": "/keyword-management/workspace", "requires": ["details"]},
     {"key": "mapping", "title": "Map keywords to pages", "why": "Every keyword needs one page, and every page one main keyword; the rest are missing pages or blog posts.", "link": "/keyword-management/mapping", "requires": ["keywords", "website"]},
-    {"key": "website", "title": "Check the website", "why": "A site audit finds what search engines cannot read or trust.", "link": "/website-audit", "requires": ["details"]},
-    {"key": "fix", "title": "Fix the problems found", "why": "Open issues hold back rankings and trust. Each one has an exact fix.", "link": "/fix-plan", "requires": ["website"]},
-    {"key": "content", "title": "Write content", "why": "Blog posts and pages from your keywords bring the searches in.", "link": "/ai-content-generation/blog", "requires": ["keywords"]},
+    {"key": "pages", "title": "Optimise the main pages", "why": "The pages in your header menu come first: each gets its title, description, H1, keywords and head code, one page at a time, before blogs and links.", "link": "/page-seo", "requires": ["mapping"]},
+    {"key": "content", "title": "Write content", "why": "Blog posts and pages from your keywords bring the searches in.", "link": "/ai-content-generation/blog", "requires": ["keywords", "pages"]},
     {"key": "links", "title": "Build and check backlinks", "why": "Links from real websites raise authority; broken or nofollow ones do not.", "link": "/backlink-checker", "requires": ["website"]},
+    {"key": "track", "title": "Track rankings", "why": "Positions show whether the work is paying off: check them on a schedule and watch the movers.", "link": "/rank-tracking/landscape", "requires": ["keywords"]},
+    {"key": "ai", "title": "Check AI search visibility", "why": "ChatGPT, Gemini and others now answer many searches: see whether they name the business and who they cite.", "link": "/ai/visibility", "requires": ["details"]},
     {"key": "report", "title": "Follow the weekly report", "why": "The report shows what moved and what to do next.", "link": "/growth#reports", "requires": ["details"]},
     {"key": "google", "module": "gmb", "title": "Connect the Google profile", "why": "Needed to read reviews and performance and to publish posts, replies and photos.", "link": "/gmb-profile/profile", "requires": ["details"]},
     {"key": "publish", "module": "gmb", "title": "Post and add photos", "why": "Fresh posts and photos keep the Google profile active.", "link": "/google-posts", "requires": ["google"]},
@@ -58,6 +63,11 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
 
     linked = bool(b.connection_id and b.gbp_account and b.gbp_location)
     state["google"] = {"done": linked, "detail": "The Google profile is connected." if linked else "Not connected yet.", "metric": "connected" if linked else "not connected"}
+
+    conn = db.get(GoogleConnection, b.connection_id) if b.connection_id else None
+    from . import gsc as _gsc
+    sc_ok = bool(conn and conn.status == "active" and _gsc.has_scope(conn))
+    state["connect"] = {"done": sc_ok, "detail": "Search Console is connected." if sc_ok else "Not connected: positions and clicks cannot be read from Google.", "metric": "connected" if sc_ok else "not connected"}
 
     # Only the score of the last site audit is needed here: not its crawl `result` (large). The crawl is read below, once, and only when there are keywords to map.
     onpage = db.execute(select(Audit.score).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done", Audit.data_source != "sample").order_by(Audit.id.desc()).limit(1)).first()
@@ -122,6 +132,7 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
     state["report"] = {"done": bool(emailed), "detail": ("The latest report was emailed " + emailed.date().isoformat() + ".") if emailed else ("A report exists but was not emailed." if rep is not None else "No report yet: it is made every Monday."), "metric": "emailed" if emailed else "none"}
 
     from . import keyword_mapping
+    crawl: dict = {}
     if kw_rows:
         # The crawl is only needed to match keywords to pages. It is the newest finished site audit of the project (the same one `audits.latest` picks), read alone:
         # `audits.latest` would read the large result of every kind of audit. A sample crawl counts as no crawl, as before.
@@ -137,7 +148,22 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
         state["mapping"] = {"done": False, "detail": "Scan the website first, so keywords can be matched to its pages.", "metric": "website not scanned"}
     else:
         state["mapping"] = {"done": mp["unmapped"] == 0 and primaries > 0, "detail": f"{mp['mapped']} of {mp['keywords']} keywords have a page; {len(mp['missing_pages'])} pages and {len(mp['blog_opportunities'])} posts are missing." + ("" if primaries else " Save the mapping to set each page's primary keyword."), "metric": f"{mp['mapped']}/{mp['keywords']} mapped"}
+    import re as _re
+    legal = _re.compile(r"privacy|terms|refund|return|cookie|disclaimer|policy|legal|sitemap", _re.I)
+    top = [p.get("url", "") for p in (crawl.get("pages") or []) if p.get("url", "").rstrip("/").count("/") <= 3 and not legal.search(p.get("url", ""))]
+    plans_done = _n(db, select(func.count(PagePlan.id)).where(PagePlan.business_id == b.id, PagePlan.status == "done"))
+    need = len(top)
+    state["pages"] = {"done": need > 0 and plans_done >= need, "detail": (f"{plans_done} of {need} main pages have a finished SEO plan." if need else "Scan the website first, so the main pages are known."), "metric": f"{plans_done}/{need} pages" if need else "not scanned"}
     state["content"] = {"done": arts >= 1, "detail": f"{arts} article{'s' if arts != 1 else ''} written." if arts else "No article yet: write one from your keywords.", "metric": f"{arts} articles"}
+
+    idx = db.execute(select(func.count(IndexPage.id), func.count(IndexPage.submitted_at), func.sum(func.cast(IndexPage.g_state == "indexed", Integer)))
+                     .where(IndexPage.business_id == b.id)).one()
+    n_idx, n_sent, n_ok = int(idx[0] or 0), int(idx[1] or 0), int(idx[2] or 0)
+    state["indexing"] = {"done": n_idx > 0 and (n_ok > 0 or n_sent > 0), "detail": (f"{n_idx} pages known, {n_ok} indexed in Google, {n_sent} sent to other engines." if n_idx else "Read the sitemap on the Page Indexing page."), "metric": f"{n_ok} indexed" if n_idx else "not read"}
+    fresh = _n(db, select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.rank_checked_at >= _now() - timedelta(days=14)))
+    state["track"] = {"done": fresh > 0, "detail": f"{fresh} keywords checked in the last 14 days." if fresh else "No position check in the last 14 days.", "metric": f"{fresh} checked"}
+    geo = _n(db, select(func.count(GeoResult.id)).where(GeoResult.business_id == b.id))
+    state["ai"] = {"done": geo > 0, "detail": f"{geo} AI answers checked." if geo else "No AI search check run yet.", "metric": f"{geo} answers" if geo else "not run"}
 
     active = [x for x in STEPS if x.get("module") is None or x["module"] in mods]
     steps, done_keys = [], {x["key"] for x in active if state[x["key"]]["done"]}
@@ -148,6 +174,26 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
         status = "done" if st["done"] else ("blocked" if waiting else "todo")
         steps.append({"key": spec["key"], "order": i, "title": spec["title"], "why": spec["why"], "link": spec["link"], "status": status, "detail": st["detail"], "metric": st["metric"],
                       "requires": [{"key": r, "title": by_key[r]["title"], "done": r in done_keys} for r in spec["requires"] if r in by_key and any(a["key"] == r for a in active)], "waiting_for": [{"key": r, "title": by_key[r]["title"], "link": by_key[r]["link"]} for r in waiting]})
+    last = lambda q: (db.scalar(q) if q is not None else None)  # noqa: E731
+    RHYTHM = [("audit", "Run the website audit again", 30, select(func.max(Audit.finished_at)).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done"), "/website-audit", "website"),
+              ("ranks", "Check keyword positions", 7, select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id), "/rank-tracking/landscape", "keywords"),
+              ("competitors", "Refresh competitors", 30, select(func.max(Competitor.updated_at)).where(Competitor.business_id == b.id), "/competitor-finder", "competitors"),
+              ("pages", "Review the page SEO plans", 60, select(func.max(PagePlan.updated_at)).where(PagePlan.business_id == b.id), "/page-seo", "pages"),
+              ("content", "Publish a new blog post", 14, select(func.max(Article.updated_at)).where(Article.business_id == b.id), "/ai-content-generation/blog", "content"),
+              ("links", "Check backlinks", 30, select(func.max(BacklinkCheck.updated_at)).where(BacklinkCheck.business_id == b.id), "/backlink-checker", "links")]
+    now_ = _now()
+    rhythm = []
+    for key, title, days, q, link, after in RHYTHM:
+        if not any(a_["key"] == after for a_ in active):
+            continue
+        at = last(q)
+        if at is not None and not isinstance(at, datetime):  # a plain date
+            at = datetime(at.year, at.month, at.day, tzinfo=timezone.utc)
+        age = (now_ - (at if at.tzinfo else at.replace(tzinfo=timezone.utc))).days if at else None
+        rhythm.append({"key": key, "title": title, "every_days": days, "last_days_ago": age, "due": age is None or age >= days, "link": link, "unlocked": after in done_keys or age is not None})
+    STAGES = [("details", "Setting up"), ("website", "Auditing the site"), ("fix", "Fixing problems"), ("competitors", "Researching competitors"), ("indexing", "Getting pages indexed"), ("keywords", "Choosing keywords"), ("mapping", "Mapping keywords to pages"), ("pages", "Optimising the main pages"), ("content", "Growing content"), ("links", "Building authority")]
+    first_open = next((s_ for s_ in steps if s_["status"] != "done"), None)
+    stage = next((lab for k, lab in STAGES if first_open and first_open["key"] == k), "Keeping up the rhythm" if not first_open else "Growing")
     nxt = next((s for s in steps if s["status"] == "todo"), None) or next((s for s in steps if s["status"] == "blocked"), None)
     return {"steps": steps, "done": len(done_keys), "total": len(steps), "percent": round(len(done_keys) / len(steps) * 100), "next": {"key": nxt["key"], "title": nxt["title"], "link": nxt["link"], "detail": nxt["detail"],
-            "blocked_by": nxt["waiting_for"]} if nxt else None, "approvals_waiting": pending}
+            "blocked_by": nxt["waiting_for"]} if nxt else None, "approvals_waiting": pending, "stage": stage, "rhythm": rhythm}

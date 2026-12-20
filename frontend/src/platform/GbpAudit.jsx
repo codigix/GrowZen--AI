@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer, ShieldCheck, Link2 } from 'lucide-react';
 import { downloadFile } from './DataTable';
+import GmbDevLink from './GmbDevLink';
 import { Card, Badge, Button, ErrorNote, useAction, useToast, SkList, ScoreRing } from './SeoUi';
 import { api, useApi } from './seoApi';
 
@@ -919,7 +920,8 @@ export default function GbpAudit({ b }) {
 
   const slug = String(b.name || 'business').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const saveReport = () => downloadFile(`gmb-audit-${slug}-${new Date().toISOString().slice(0, 10)}.html`, buildReport(b, d), 'text/html');
-  const printReport = () => { const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to open the report'); return; } w.document.write(buildReport(b, d)); w.document.close(); w.focus(); (w.document.fonts?.ready || Promise.resolve()).then(() => setTimeout(() => w.print(), 300)); };
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const printReport = async () => { setPdfBusy(true); try { await (await import('./gbpAuditPdf')).downloadGbpAuditPdf(b, d); } catch (e) { toast(e.message || 'The PDF could not be created'); } finally { setPdfBusy(false); } };
 
   const write = () => run('ai', async () => {
     const x = await api(`/businesses/${b.id}/gbp-audit/suggestions`, { method: 'POST' });
@@ -992,8 +994,8 @@ export default function GbpAudit({ b }) {
           >
             Auto-optimize with AI
           </Button>
-          <Button size="sm" variant="secondary" icon={Download} disabled={!d} onClick={saveReport} title="Download the whole audit as a page you can open, share or print">Download report</Button>
-          <Button size="sm" variant="secondary" icon={Printer} disabled={!d} onClick={printReport} title="Open the report and print it or save it as a PDF">PDF</Button>
+          <GmbDevLink business={b} toast={toast} onChanged={() => r.reload(true)} />
+          <Button size="sm" variant="secondary" icon={Printer} busy={pdfBusy} disabled={!d} onClick={printReport} title="Download the whole audit as a PDF report: every check, problem, fix and suggestion">Download PDF</Button>
           <Button
             size="sm"
             variant="secondary"

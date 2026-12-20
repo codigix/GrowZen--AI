@@ -214,5 +214,5 @@ function Body({ b }) {
 }
 
 export function SavedKeywordsPage() {
-  return <SeoShell title="Saved Keywords" subtitle="Manage your saved keyword lists and track their performance">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
+  return <SeoShell step="keywords" title="Saved Keywords" subtitle="Manage your saved keyword lists and track their performance">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
 }

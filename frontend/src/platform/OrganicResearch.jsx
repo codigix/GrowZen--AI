@@ -577,7 +577,7 @@ function Page({ b }) {
 }
 
 export const OrganicRankingsPage = function OrganicRankingsPage() {
-  return <SeoShell title="Organic Rankings" subtitle="Keywords, traffic, positions, SERP features, pages and competitors for the site on Google">{(b) => <div className="space-y-4"><SearchPerfNav /><Page key={b.id} b={b} /></div>}</SeoShell>;
+  return <SeoShell step="track" title="Organic Rankings" subtitle="Keywords, traffic, positions, SERP features, pages and competitors for the site on Google">{(b) => <div className="space-y-4"><SearchPerfNav /><Page key={b.id} b={b} /></div>}</SeoShell>;
 };
 
 export { Overview, Positions, ChangesTab, Competitors, PagesTab, SubdomainsCard, Changes, FeatureGrid, FeatureTrend, FeatureChanges, Headline };

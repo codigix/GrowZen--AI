@@ -1,6 +1,7 @@
+import { prepareUrl, prepareLabel } from './keywordFlow';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, History, Loader2, RefreshCw, Search, Send, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, History, Loader2, RefreshCw, Search, Send, Sparkles, Wand2, X } from 'lucide-react';
 import { SeoShell, Card, Button, ErrorNote, useAction, useToast, Segmented } from './SeoUi';
 import { usePager, Pager, downloadCsv } from './DataTable';
 import { api, useApi, fmt } from './seoApi';
@@ -45,6 +46,59 @@ function Stat({ label, value, sub }) {
   return <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3"><div className="text-12 text-slate-500">{label}</div><div className="text-24 font-bold tabular-nums text-slate-900 leading-tight">{value}</div>{sub && <div className="text-11.5 text-slate-500 mt-0.5">{sub}</div>}</div>;
 }
 
+
+const INTENT_TONE = { transactional: 'bg-emerald-50 text-emerald-700 ring-emerald-200', commercial: 'bg-sky-50 text-sky-700 ring-sky-200', local: 'bg-amber-50 text-amber-800 ring-amber-200', informational: 'bg-slate-100 text-slate-600 ring-slate-200' };
+const vol = (v) => (v == null ? <span className="text-slate-400" title="Google Keyword Planner could not measure it">not measured</span> : v < 10 ? <span className="text-slate-500" title="Fewer than 10 searches a month">under 10</span> : fmt(v));
+
+/** A keyword plan written by AI for this business (its profile, the hint and the target places): primary keywords with intent, keywords by category, local keywords and which page each belongs on.
+ *  Searches a month are Google Keyword Planner's for the first target place. Nothing is saved: the ticked keywords go to the Prepare page. */
+function AiPlan({ b, hint, areas, country, navigate }) {
+  const [state, setState] = useState(null); // null | 'loading' | { plan } | { error }
+  const [view, setView] = useState('primary');
+  const [sel, setSel] = useState(() => new Set());
+  const ask = async () => {
+    setState('loading'); setSel(new Set());
+    try { setState({ plan: await api(`/businesses/${b.id}/seo/ai-keyword-plan`, { method: 'POST', body: { hint, places: areas, country: country || null }, timeout: 180000 }) }); }
+    catch (e) { setState({ error: e.message }); }
+  };
+  const plan = state && state.plan;
+  const toggle = (k) => setSel(x => { const n = new Set(x); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const allOf = (list) => list.map(r => r.keyword);
+  const Check = ({ k }) => <input type="checkbox" aria-label={`Select ${k}`} checked={sel.has(k)} onChange={() => toggle(k)} className="h-4 w-4 cursor-pointer rounded accent-indigo-600" />;
+  const Row = ({ r, extra }) => <tr className={sel.has(r.keyword) ? 'bg-indigo-50/50' : 'hover:bg-slate-50'}><td className="w-9 py-2 pl-3"><Check k={r.keyword} /></td><td className="px-3 py-2 font-medium text-slate-900">{r.keyword}</td>{extra}<td className="px-3 py-2 text-right tabular-nums text-slate-700">{vol(r.volume)}</td></tr>;
+  const Table = ({ head, rows, extra }) => (
+    <div className="overflow-x-auto rounded-lg ring-1 ring-slate-200"><table className="w-full text-13"><thead className="bg-slate-50 text-12 text-slate-500"><tr><th className="w-9 py-2 pl-3 text-left"><input type="checkbox" aria-label="Select all in this table" checked={rows.length > 0 && rows.every(r => sel.has(r.keyword))} onChange={e => setSel(x => { const n = new Set(x); allOf(rows).forEach(k => (e.target.checked ? n.add(k) : n.delete(k))); return n; })} className="h-4 w-4 cursor-pointer rounded accent-indigo-600" /></th><th className="px-3 py-2 text-left font-semibold">Keyword</th>{head}<th className="px-3 py-2 text-right font-semibold">Searches / month</th></tr></thead>
+      <tbody className="divide-y divide-slate-100">{rows.map(r => <Row key={r.keyword} r={r} extra={extra ? extra(r) : null} />)}</tbody></table></div>
+  );
+  const tabs = plan ? [['primary', `Primary (${plan.primary.length})`], ['categories', `By category (${plan.categories.length})`], ['local', `Local (${plan.local.length})`], ['pages', `By page (${plan.pages.length})`]] : [];
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1"><h3 className="flex items-center gap-2 text-15 font-semibold text-slate-900"><Sparkles size={16} className="text-indigo-600" />AI keyword plan</h3>
+          <p className="text-12.5 text-slate-500">Primary keywords, keywords by category, local keywords and which page each belongs on, written for this business from its profile{areas.length ? `, for ${areas.map(a => a.split(',')[0]).join(', ')}` : ''}{hint ? ` and your hint "${hint}"` : ''}.</p></div>
+        <Button variant="primary" icon={Sparkles} busy={state === 'loading'} onClick={ask}>{plan ? 'Write it again' : 'Suggest with AI'}</Button>
+      </div>
+      {state === 'loading' && <p className="mt-3 inline-flex items-center gap-2 text-13 text-slate-500"><Loader2 size={15} className="animate-spin" />Writing the plan, then measuring the searches on Google Keyword Planner… about 20 seconds.</p>}
+      {state && state.error && <div className="mt-3"><ErrorNote>{state.error}</ErrorNote></div>}
+      {plan && (
+        <div className="mt-3 space-y-3">
+          {plan.note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-12.5 text-amber-800 ring-1 ring-amber-200">{plan.note}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="group" aria-label="Plan view">{tabs.map(([id, l]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)} className={`h-8 cursor-pointer rounded-md px-3 text-12.5 font-medium ${view === id ? 'bg-white font-semibold text-indigo-700 shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900'}`}>{l}</button>)}</div>
+            <span className="text-12 text-slate-500">Searches a month: Google Keyword Planner{plan.places[0] ? `, ${plan.places[0].split(',').slice(0, 2).join(',')}` : ''}. Nothing here is saved.</span>
+            <Button className="ml-auto" size="sm" variant="primary" icon={Send} disabled={!sel.size} onClick={() => navigate(prepareUrl(sel))}>{prepareLabel(sel.size)}</Button>
+          </div>
+          {view === 'primary' && <Table rows={plan.primary} head={<><th className="px-3 py-2 text-left font-semibold">Search intent</th><th className="px-3 py-2 text-left font-semibold">Why</th></>}
+            extra={r => <><td className="px-3 py-2"><span className={`inline-block rounded-full px-2 py-px text-11.5 font-semibold ring-1 ring-inset ${INTENT_TONE[(r.intent || '').toLowerCase()] || INTENT_TONE.informational}`}>{r.intent || '-'}</span></td><td className="px-3 py-2 text-12.5 text-slate-500">{r.why}</td></>} />}
+          {view === 'categories' && plan.categories.map(c => <div key={c.name}><div className="mb-1.5 text-13 font-semibold text-slate-800">{c.name}</div><Table rows={c.keywords} /></div>)}
+          {view === 'local' && <Table rows={plan.local} head={<th className="px-3 py-2 text-left font-semibold">Priority</th>} extra={r => <td className="px-3 py-2"><span className={`inline-block rounded-full px-2 py-px text-11.5 font-semibold ring-1 ring-inset ${r.priority === 'High' ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{r.priority}</span></td>} />}
+          {view === 'pages' && plan.pages.map(p => <div key={p.page}><div className="mb-1.5 text-13 font-semibold text-slate-800">{p.page}</div><Table rows={p.keywords} /></div>)}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Body({ b }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -78,6 +132,13 @@ function Body({ b }) {
   const [toast, toastNode] = useToast();
   const mine = useRef(0);
   useEffect(() => setTyped(keyword), [keyword]);
+  // A changed hint applies by itself once typing stops: nothing to press (the place and the country apply the moment they are chosen)
+  useEffect(() => {
+    const q = typed.trim();
+    if (q.length < 3 || q === keyword) return undefined;
+    const t = setTimeout(() => goToRef.current(q), 900);
+    return () => clearTimeout(t);
+  }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setType(view === 'questions' ? 'questions' : 'all'); setMatch(view === 'related' ? 'related' : view === 'similar' ? 'broad' : 'all'); }, [view, keyword]);
 
   useEffect(() => {
@@ -141,11 +202,9 @@ function Body({ b }) {
     try { const r = await api(`/businesses/${b.id}/seo/keyword-difficulty/batch`, { method: 'POST', body: { keywords: [k], country: data?.country || null, places: areas }, timeout: 240000 }); setKdMap(m => ({ ...m, [k]: r.results?.[0]?.score ?? null })); } catch { setKdMap(m => ({ ...m, [k]: null })); }
   };
   const askShown = async () => { const todo = pager.rows.filter(r => kdMap[r.keyword] === undefined).slice(0, 10).map(r => r.keyword); for (let n = 0; n < todo.length; n += 3) await Promise.all(todo.slice(n, n + 3).map(askKd)); };
-  const sendKeywords = (list) => run('ws', async () => {
-    const r = await api(`/businesses/${b.id}/keyword-workspace/add`, { method: 'POST', body: { ideas: list.slice(0, 500).map(i => ({ keyword: i.keyword, volume: i.volume, detail: `Keyword Magic Tool: ${seed}` })), label: 'Keyword Magic Tool' } });
-    toast(r.added ? `${r.added} keyword${r.added === 1 ? '' : 's'} sent to the Keyword Workspace` : 'Already in the Keyword Workspace');
-  });
+  const goToRef = useRef(null);
   const goTo = (k, c = country) => { const q = k.trim(); if (q.length > 1) navigate(`/keyword-management/magic?tab=ideas&q=${encodeURIComponent(q)}${c ? `&c=${c}` : ''}${areas.length && c === country ? `&a=${encodeURIComponent(areas.join('|'))}` : ''}`); };
+  goToRef.current = goTo;
   const toggle = (k) => setSel(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const toggleOpen = (w) => setOpen(s => { const n = new Set(s); n.has(w) ? n.delete(w) : n.add(w); return n; });
   const pageAll = pager.rows.length > 0 && pager.rows.every(r => sel.has(r.keyword));
@@ -168,6 +227,8 @@ function Body({ b }) {
         </div>
         {recent.length > 0 && <div className="mt-2.5 flex flex-wrap items-center gap-1.5"><span className="inline-flex items-center gap-1 text-12 font-medium text-slate-500"><History size={13} />Recent</span>{recent.map(k => <button key={k} type="button" onClick={() => goTo(k)} className="rounded-full bg-slate-100 hover:bg-indigo-50 px-2.5 py-0.5 text-12 text-slate-700 cursor-pointer">{k}</button>)}</div>}
       </Card>
+
+      <AiPlan b={b} hint={(typed || keyword).trim()} areas={areas} country={data?.country || country} navigate={navigate} />
 
       {keyword.length < 2 && (
         <Card><div className="py-10 text-center max-w-xl mx-auto"><Wand2 size={28} className="mx-auto text-indigo-500" /><h3 className="mt-3 text-16 font-semibold text-slate-900">Find every keyword for a topic</h3>
@@ -222,8 +283,8 @@ function Body({ b }) {
                   {anyFilter && <button type="button" onClick={clearAll} className="text-12.5 font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1 cursor-pointer"><X size={12} />Clear filters</button>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" icon={Wand2} disabled={!sel.size} onClick={() => navigate(`/keyword-management/prepare?k=${[...sel].slice(0, 12).map(encodeURIComponent).join('|')}`)}>Prepare</Button>
-                  <Button size="sm" variant="primary" icon={Send} busy={busy === 'ws'} disabled={!rows.length} onClick={() => sendKeywords(sel.size ? rows.filter(r => sel.has(r.keyword)) : rows)}>{sel.size ? `Send ${sel.size} selected` : `Send ${Math.min(rows.length, 500)} keywords`}</Button>
+                  <Button size="sm" variant="primary" icon={Send} disabled={!sel.size} onClick={() => navigate(prepareUrl(sel))}
+                    title="Opens the Prepare page with the keywords you ticked. Nothing is saved to My Keywords until you finish there.">{prepareLabel(sel.size)}</Button>
                   <Button size="sm" onClick={askShown} disabled={!pager.rows.some(r => kdMap[r.keyword] === undefined)} title="Read the top 10 on Google for the first 10 keywords shown without a KD and work out their difficulty (about 15 seconds each)">Check KD for 10 shown</Button>
                   <Button size="sm" icon={RefreshCw} onClick={() => setReload(x => x + 1)} title="Ask Google again">Update</Button>
                   <Button size="sm" icon={Download} disabled={!rows.length} onClick={() => downloadCsv(`keyword-magic-${seed}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'), ['Keyword', 'Intent', 'Volume', 'KD %', 'Index', 'CPC'], rows.map(r => [r.keyword, r.intent, r.volume ?? '', typeof kdMap[r.keyword] === 'number' ? kdMap[r.keyword] : '', r.index ?? '', r.cpc ?? '']))}>Export CSV</Button>

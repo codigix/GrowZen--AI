@@ -23,6 +23,7 @@ const LandingPage = lazy(() => import('./public/LandingPage'));
 const LegalPage = lazy(() => import('./public/LegalPage'));
 const ClientReportPage = lazy(() => import('./platform/ClientReportPage'));
 const DevAuditPage = lazy(() => import('./platform/DevAuditPage'));
+const GmbDevAuditPage = lazy(() => import('./platform/GmbDevAuditPage'));
 const PublicReviewPage = lazy(() => import('./platform/ReviewLink').then(m => ({ default: m.PublicReviewPage })));
 import LoginPage from './pages/LoginPage';
 const DataSourcesPage = lazy(() => import('./platform/DataSourcesPage'));
@@ -37,6 +38,7 @@ const KeywordResearchPage = lazy(() => import('./platform/KeywordResearchPage'))
 const CompetitorFinderPage = lazy(() => import('./platform/CompetitorFinderPage'));
 const ContentStudioPage = lazy(() => import('./platform/ContentStudioPage'));
 const SiteAuditPage = lazy(() => import('./platform/SiteAuditPage'));
+const PageSeoPage = lazy(() => import('./platform/PageSeoPage'));
 const GrowthPlanPage = lazy(() => import('./platform/GrowthPlanPage'));
 function XRayRedirect() {
   const { search, hash } = useLocation();
@@ -99,7 +101,6 @@ const DomainOverviewPage = toolkit('DomainOverviewPage');
 const KeywordOverviewPage = toolkit('KeywordOverviewPage');
 const PrepareKeywordsPage = lazy(() => import('./platform/PrepareKeywords').then(m => ({ default: m.PrepareKeywordsPage })));
 const KeywordUsePage = lazy(() => import('./platform/KeywordUsePage').then(m => ({ default: m.KeywordUsePage })));
-const KeywordMagicTool2Page = lazy(() => import('./platform/KeywordMagicTool2').then(m => ({ default: m.KeywordMagicTool2Page })));
 /** A moved page: the address it had, with its ?q= and other choices kept. */
 const KeepSearch = ({ to }) => { const { search } = useLocation(); const [path, own = ''] = to.split('?'); const p = new URLSearchParams(own); new URLSearchParams(search).forEach((v, k) => p.set(k, v)); return <Navigate to={`${path}?${p}`} replace />; };
 const KeywordStrategyBuilderPage = lazy(() => import('./platform/KeywordStrategyBuilder').then(m => ({ default: m.KeywordStrategyBuilderPage })));
@@ -155,6 +156,7 @@ export default function App() {
   if (publicPath === '/privacy') return <Suspense fallback={<PageLoading />}><LegalPage kind="privacy" /></Suspense>;
   if (/^\/report\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><ClientReportPage token={decodeURIComponent(publicPath.slice(8))} /></Suspense>; // a client's live report: no sign-in
   if (/^\/dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><DevAuditPage token={decodeURIComponent(publicPath.slice(11))} /></Suspense>; // the developer's audit page: no sign-in
+  if (/^\/gmb-dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><GmbDevAuditPage token={decodeURIComponent(publicPath.slice(15))} /></Suspense>; // the profile developer's fix list: no sign-in
   if (/^\/r\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><PublicReviewPage token={decodeURIComponent(publicPath.slice(3))} /></Suspense>; // a customer's review page: no sign-in
   if (publicPath === '/terms') return <Suspense fallback={<PageLoading />}><LegalPage kind="terms" /></Suspense>;
 
@@ -226,8 +228,6 @@ export default function App() {
         <Route path="keyword-management/magic" element={<KeywordHubPage />} />
         <Route path="keyword-management/tracked" element={<SavedKeywordsPage />} />
         <Route path="keyword-management/strategy" element={<KeywordStrategyBuilderPage />} />
-        {['ai', 'discover', 'planner', 'explorer'].map(t => <Route key={t} path={`keyword-management/${t}`} element={<KeepSearch to="/keyword-management/workspace" />} />)}
-        <Route path="keyword-management/magic2" element={<KeywordMagicTool2Page />} />
         <Route path="keyword-management/prepare" element={<PrepareKeywordsPage />} />
         <Route path="competitor-keywords" element={<Navigate to="/competitor-finder?tab=keywords" replace />} />
         <Route path="keyword-overview/ideas" element={<KeepSearch to="/keyword-management/magic?tab=ideas" />} />
@@ -243,6 +243,7 @@ export default function App() {
         <Route path="ai-content-generation/:tab" element={<ContentStudioPage />} />
         <Route path="content-calendar" element={<Navigate to="/ai-content-generation/calendar" replace />} />
         <Route path="website-audit" element={<SiteAuditPage />} />
+        <Route path="page-seo" element={<PageSeoPage />} />
         <Route path="page-xray" element={<XRayRedirect />} />
         <Route path="serp-xray" element={<Navigate to="/keyword-overview" replace />} />
         <Route path="growth" element={<GrowthPlanPage />} />

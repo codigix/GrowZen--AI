@@ -68,6 +68,8 @@ class Business(TimestampMixin, Base):
     services: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # [{name, price, description}]
     business_brief: Mapped[dict | None] = mapped_column(JSON)  # the business understanding: what it is, sells, to whom, its customers' search words, competitors (services/business_understanding.py)
     dev_key: Mapped[str | None] = mapped_column(String(40))  # the secret in the developer's audit link; empty = link off (routers/dev_audit.py)
+    gmb_dev_key: Mapped[str | None] = mapped_column(String(40))  # the secret in the Google profile developer link; empty = link off (routers/gmb_dev_audit.py)
+    gmb_fix_state: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # {fix key: {done, done_at, verified, checked_at}}: the fixes ticked off on that link, and what the re-check found
     report_key: Mapped[str | None] = mapped_column(String(40))  # the secret in the client's live report link; empty = link off (routers/client_report.py)
     google_watch: Mapped[dict | None] = mapped_column(JSON)  # an edit sent to Google that is still under its review: {since, fields, last_check} (services/google_changes.py)
     products: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # the Products tab of the profile: [{name, price, description, category, url, image_url}]; kept here, Google has no API for it
@@ -1035,6 +1037,17 @@ class IndexPage(TimestampMixin, Base):
     g_canonical: Mapped[str | None] = mapped_column(String(1000))
     g_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     g_link: Mapped[str | None] = mapped_column(String(1000))  # Google's own link to this page's inspection in Search Console (the API gives it; it cannot be built from the page address)
+
+
+class PagePlan(TimestampMixin, Base):
+    """The SEO plan written for one page of a project's site (Page SEO): the keywords it should target and the title, meta description and H1 to use. Saved only when the user saves it."""
+    __tablename__ = "page_plans"
+    __table_args__ = (UniqueConstraint("business_id", "url"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(1000))
+    plan: Mapped[dict | None] = mapped_column(JSON)  # {primary, secondary[], title, description, h1, intent, notes}
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | done (the user has put it on the page)
 
 
 class SearchSnapshot(TimestampMixin, Base):

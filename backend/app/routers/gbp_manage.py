@@ -196,7 +196,14 @@ def get_address(b: Business = Depends(get_business)):
 @router.put("/address")
 def set_address(body: AddressIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = _client(b)
-    cur = _google(c.location, b.gbp_location).get("storefrontAddress")
+    loc = _google(c.location, b.gbp_location)
+    meta = loc.get("metadata") or {}
+    if meta.get("hasPendingEdits") or meta.get("hasGoogleUpdated"):
+        # Google refuses an address change ("invalid argument") while an earlier change is still being reviewed or Google has changed the profile itself and the owner has not accepted it.
+        raise HTTPException(409, "Google is still reviewing an earlier change to this profile" + (", and has also updated it itself" if meta.get("hasGoogleUpdated") else "")
+                            + ", so it will not take an address change yet. Open the profile in Google Maps or Google Business Profile, go to Edits (or accept or reject Google's update), then try again. "
+                            "Other fields such as the description, hours and phone can still be saved.")
+    cur = loc.get("storefrontAddress")
     try:
         new = gbp.address_body(cur, body.model_dump())
     except gbp.GbpError as exc:
@@ -467,9 +474,30 @@ def edit_google_post(body: LivePostEditIn, b: Business = Depends(get_business), 
     """Change a post that is already on the profile (text, button, and the dates of an offer or event), including ones made outside this software."""
     if not body.name.startswith(f"{b.gbp_account}/{b.gbp_location}/localPosts/"):
         raise HTTPException(400, "That post does not belong to this client's profile.")
-    post = {"body": body.summary, "cta_type": body.cta_type, "cta_url": body.cta_url, "title": body.title, "starts_on": body.starts_on, "ends_on": body.ends_on, "start_time": body.start_time, "end_time": body.end_time, "image_url": body.image_url}
-    _google(_client(b).update_post, body.name, post)
-    fields = {"summary": body.summary, "cta": body.cta_type, "cta_url": body.cta_url, **({"image": body.image_url} if body.image_url else {}),
+    image = body.image_url
+    if image:
+        from ..services import post_image_host as ph
+        if not (ph.is_public_address(image) or ph._is_profile_photo(image)):  # a picture made or uploaded here: Google fetches a post's picture from a public address, so it is put in the profile's Photos first
+            try:
+                image = ph._host_on_google(db, b, Post(business_id=b.id, post_type="Update", body=body.summary, image_url=image)) or image
+            except ph.HostError as exc:
+                raise HTTPException(502, str(exc)) from exc
+    post = {"body": body.summary, "cta_type": body.cta_type, "cta_url": body.cta_url, "title": body.title, "starts_on": body.starts_on, "ends_on": body.ends_on, "start_time": body.start_time, "end_time": body.end_time, "image_url": image}
+    picture_error = None
+    try:
+        _client(b).update_post(body.name, post)
+    except gbp.GbpError as exc:
+        # Google answers "no permission" when it will not take the new picture for a live post (or the address it was given). The text and button are still saved, and the reason is returned.
+        if image and any(w in str(exc).lower() for w in ("permission", "invalid argument")):
+            picture_error = str(exc)
+            image = None
+            try:
+                _client(b).update_post(body.name, {**post, "image_url": None})
+            except gbp.GbpError as exc2:
+                raise HTTPException(502, f"Google did not accept this: {exc2}. If the button link is only your home page or a link Google cannot open, change it to a full page address and try again.") from exc2
+        else:
+            raise HTTPException(502, f"Google did not accept this: {exc}") from exc
+    fields = {"summary": body.summary, "cta": body.cta_type, "cta_url": body.cta_url, **({"image": image} if image else {}),
               **({"title": body.title, "starts_on": body.starts_on.isoformat() if body.starts_on else None, "ends_on": body.ends_on.isoformat() if body.ends_on else None,
                   "start_time": body.start_time, "end_time": body.end_time} if (body.starts_on or body.ends_on) else {})}
     _patch_snapshot(b, "posts", body.name, fields)
@@ -477,7 +505,7 @@ def edit_google_post(body: LivePostEditIn, b: Business = Depends(get_business), 
         p.body, p.cta_type, p.cta_url = body.summary, body.cta_type, body.cta_url
     log(db, user.name, "gbp_post_edited", b.id)
     db.commit()
-    return {"id": body.name, **fields}
+    return {"id": body.name, **fields, **({"picture_error": picture_error} if picture_error else {})}
 
 
 # Review replies

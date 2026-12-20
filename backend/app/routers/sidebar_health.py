@@ -29,8 +29,20 @@ _refreshing: set[int] = set()
 router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
 
 
+def _own_website_audits(b: Business):
+    """The finished website audits of this project's own site. A Website Audit page scan is stored against the project it was run from (workspace_id) and carries the audited address,
+    so it counts when that address is the project's website; scheduled audits are stored with business_id."""
+    from urllib.parse import urlparse  # noqa: PLC0415
+    from sqlalchemy import or_  # noqa: PLC0415
+    host = (urlparse(b.website if (b.website or "").startswith("http") else f"https://{b.website or ''}").hostname or "").removeprefix("www.")
+    mine = Audit.business_id == b.id
+    if host:
+        mine = or_(mine, (Audit.workspace_id == b.id) & Audit.target.ilike(f"%{host}%"))
+    return select(Audit).where(mine, Audit.kind == "website", Audit.status == "done")
+
+
 def _website_audit(db: Session, b: Business) -> dict[str, Any] | None:
-    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "website", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
+    a = db.scalars(_own_website_audits(b).order_by(Audit.id.desc()).limit(1)).first()
     if a is None:
         return {"tone": "warn", "label": "Not run", "tip": "The website audit has not been run yet."}
     crit = sum(1 for i in (a.issues or []) if i.get("level") in ("critical", "serious"))
@@ -212,18 +224,21 @@ def _checker(db: Session, b: Business) -> dict[str, Any] | None:
 
 
 def _backlinks(db: Session, b: Business) -> dict[str, Any] | None:
-    h = _kept_health(db, b)
-    if not h:
+    from ..backlinks import hub  # noqa: PLC0415
+    if not hub.own_domain(db, b.id):
         return None
-    if not h.get("risk") and not h.get("links"):
+    c = hub.counts(db, b)  # the same figures as the Backlink Overview
+    if not c["backlinks"]:
         return {"tone": "warn", "label": "No links yet", "tip": "Our crawler has not found backlinks for this site yet."}
-    return {"tone": "good", "label": f"{h.get('links', 0)} links", "tip": f"{h.get('links', 0)} live backlinks from {h.get('domains', 0)} sites."}
+    return {"tone": "good", "label": f"{c['backlinks']} links", "tip": f"{c['backlinks']} live backlinks from {c['referring_domains']} sites."}
 
 
 def _domains(db: Session, b: Business) -> dict[str, Any] | None:
-    h = _kept_health(db, b)
-    n = (h or {}).get("domains")
-    return None if n is None else {"tone": "good" if n else "warn", "label": f"{n} sites", "tip": f"{n} sites link to you."}
+    from ..backlinks import hub  # noqa: PLC0415
+    if not hub.own_domain(db, b.id):
+        return None
+    n = hub.counts(db, b)["referring_domains"]
+    return {"tone": "good" if n else "warn", "label": f"{n} sites", "tip": f"{n} sites link to you."}
 
 
 def _score(label: str, score: int | None, none_tip: str) -> dict[str, Any]:
@@ -329,13 +344,18 @@ def _crawler_sync(db: Session, b: Business):
     return db.scalar(select(BiBotConfig.last_run_at).where(BiBotConfig.business_id == b.id))
 
 
+def _website_audit_at(db: Session, b: Business):
+    a = db.scalars(_own_website_audits(b).order_by(Audit.id.desc()).limit(1)).first()
+    return (a.finished_at or a.created_at) if a else None
+
+
 def _audit_at(kind: str):
     return lambda db, b: db.scalar(select(func.max(func.coalesce(Audit.finished_at, Audit.created_at))).where(Audit.business_id == b.id, Audit.kind == kind, Audit.status == "done"))
 
 
 # When each page's figures were last read, so the page heading can say "Updated <date>". A page not listed here shows no date (nothing is guessed).
 STAMPS = {
-    "/website-audit": _audit_at("website"), "/on-page-seo": _audit_at("onpage"), "/gmb-profile/gmb-audit": _audit_at("gbp"), "/off-page-seo/citations": _audit_at("citations"),
+    "/website-audit": _website_audit_at, "/on-page-seo": _audit_at("onpage"), "/gmb-profile/gmb-audit": _audit_at("gbp"), "/off-page-seo/citations": _audit_at("citations"),
     "/page-indexing": lambda db, b: db.scalar(select(func.max(IndexPage.g_checked_at)).where(IndexPage.business_id == b.id)),
     "/backlinks/overview": _crawler_sync, "/backlinks/domains": _crawler_sync, "/backlink-audit": _crawler_sync,
     "/backlink-checker": lambda db, b: db.scalar(select(func.max(BacklinkCheck.updated_at)).where(BacklinkCheck.business_id == b.id)),

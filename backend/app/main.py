@@ -192,8 +192,11 @@ app.include_router(sector_plan_router.router, prefix=settings.api_prefix)
 from .routers import page_xray_lighthouse  # noqa: E402
 app.include_router(page_xray_lighthouse.router, prefix=settings.api_prefix)
 from .routers import dev_audit  # noqa: E402
+from .routers import gmb_dev_audit  # noqa: E402
 app.include_router(dev_audit.router, prefix=settings.api_prefix)
 app.include_router(dev_audit.public_router, prefix=settings.api_prefix)
+app.include_router(gmb_dev_audit.router, prefix=settings.api_prefix)
+app.include_router(gmb_dev_audit.public_router, prefix=settings.api_prefix)
 from .routers import audit_shot  # noqa: E402
 app.include_router(audit_shot.router, prefix=settings.api_prefix)
 from .routers import page_xray  # noqa: E402
@@ -245,6 +248,10 @@ from .routers.rnd_report import router as rnd_report_router  # noqa: E402
 app.include_router(rnd_report_router, prefix=settings.api_prefix)
 from .routers.apify_usage import router as apify_usage_router  # noqa: E402
 app.include_router(apify_usage_router, prefix=settings.api_prefix)
+from .routers.keyword_ideas import router as keyword_ideas_router  # noqa: E402
+app.include_router(keyword_ideas_router, prefix=settings.api_prefix)
+from .routers.page_seo import router as page_seo_router  # noqa: E402
+app.include_router(page_seo_router, prefix=settings.api_prefix)
 
 # Keyword Explorer endpoints (/api/keywords)
 # Signed-in users only: it calls external suggestion engines on our server's behalf, so it must not be open to the internet.

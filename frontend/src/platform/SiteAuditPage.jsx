@@ -1,20 +1,15 @@
 import AuditReportView from './AuditReportView';
-import { useCrumb } from './crumbs';
-import React, { useEffect, useState } from 'react';
-import { useSearchParams, useLocation } from 'react-router-dom';
-import { Globe, Loader2, Search, Check, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Globe, Loader2, Search, Check, ScanSearch, ShieldCheck, SlidersHorizontal, Download } from 'lucide-react';
+import { api } from './seoApi';
 import { SeoShell, Card, Button, Tabs } from './SeoUi';
 import { useSiteAudit, ReportStep, LiveScan } from './WebsiteAuditTool';
 import SchemaStudio from './SchemaStudio';
-import SiteAuditTable from './SiteAuditTable';
-import SiteAuditOverview from './SiteAuditOverview';
-import WebsiteSnapshot from './WebsiteSnapshot';
 import BusinessUnderstanding from './BusinessUnderstanding';
-import MergedFindings from './MergedFindings';
 import { XRay } from './PageXRayPage';
 import Select from '../components/Select';
 import NewAuditModal from './NewAuditModal';
-import { api } from './seoApi';
 
 const OLD_TABS = { site: 'report', business: 'report', check: 'audit', lighthouse: 'report', 'page-xray': 'xray', audit: null };
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return String(u || ''); } };
@@ -33,16 +28,21 @@ const Pill = ({ state, label, sub }) => (
 
 export function SiteAudit({ b, openFold }) {
   const sa = useSiteAudit(b);
-  const [overview, setOverview] = useState(null); // that project's audit Overview replaces the page until closed
   const [trigger, setTrigger] = useState({ n: 0, url: '' });
   const [xrayBusy, setXrayBusy] = useState(false);
   const [xrayTick, setXrayTick] = useState(0);
-  const [picked, setView] = useState(openFold || 'overview'); // the tab on show: the overview first, or the section a link asked for
+  const [picked, setView] = useState(openFold || 'audit'); // the tab on show: the site audit first, or the section a link asked for
   const [formError, setFormError] = useState('');
-  const location = useLocation();
-  useCrumb(overview ? 'Overview' : undefined);
-  useEffect(() => { setOverview(null); }, [location.key]);
 
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfErr, setPdfErr] = useState('');
+  const downloadClient = async () => { // one PDF: the site audit report with the Page X-Ray findings merged in
+    setPdfBusy(true); setPdfErr('');
+    try {
+      const [r, merged] = await Promise.all([api(`/website-audits/${sa.report.id}/report`), b?.id && b.website ? api(`/businesses/${b.id}/flow/website-health`).catch(() => null) : null]);
+      await (await import('./quickAuditPdf')).downloadMergedPdf(r, merged);
+    } catch (e) { setPdfErr(e.message || 'The report could not be created.'); } finally { setPdfBusy(false); }
+  };
   const [setup, setSetup] = useState(false); // the audit settings window (crawl limits, exclusions, user agent)
   const check = (cfg) => {
     const target = clean(sa.url);
@@ -56,12 +56,11 @@ export function SiteAudit({ b, openFold }) {
     setTrigger(t => ({ n: t.n + 1, url: target })); // … and the Page X-Ray of the homepage, from the same click
   };
 
-  const view = picked === 'report' && !sa.report ? 'overview' : picked; // the report tab exists once there is a report
+  const view = !sa.report && (picked === 'report' || picked === 'audit') ? 'overview' : picked === 'audit' && sa.report?.fromBusiness ? 'report' : picked; // the audit tabs exist once there is a report
   const loading = !sa.history.data || (sa.current && !sa.audit.data);
   const failed = !sa.running && sa.audit.data?.status === 'failed';
   const busy = sa.running || sa.busy === 'start' || xrayBusy;
   const own = b.website && hostOf(clean(sa.url)) === hostOf(b.website);
-  if (overview) return <SiteAuditOverview key={`${overview.id}-${overview.initial?.tab}-${overview.initial?.category || overview.initial?.severity || ''}`} projectId={overview.id} initial={overview.initial} onBack={() => setOverview(null)} />;
   return (
     <div className="space-y-5">
       <Card>
@@ -99,22 +98,28 @@ export function SiteAudit({ b, openFold }) {
 
       {sa.running && <LiveScan audit={sa.audit.data} startedAt={sa.startedAt} />}
 
+      {sa.report && !sa.report.fromBusiness && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
+          <div className="min-w-0"><div className="text-14 font-semibold text-slate-900">Client report</div><div className="text-12.5 text-slate-500">Site audit, technical problems, Page X-Ray and what is working, merged in one PDF to share.</div></div>
+          <Button variant="primary" icon={Download} busy={pdfBusy} onClick={downloadClient}>Download client report (PDF)</Button>
+          {pdfErr && <div className="w-full text-12.5 text-rose-600">{pdfErr}</div>}
+        </div>)}
+
       <Tabs value={view} onChange={setView} tabs={[
-        { id: 'overview', label: 'Overview' },
-        ...(sa.report ? [{ id: 'report', label: 'Site audit report' }] : []),
+        ...(sa.report && !sa.report.fromBusiness ? [{ id: 'audit', label: 'Site audit' }] : []),
+        { id: 'overview', label: 'Business overview' },
+        ...(sa.report ? [{ id: 'report', label: 'Action plan' }] : []),
         { id: 'xray', label: 'Page X-Ray' },
-        { id: 'schema', label: 'Schema' },
-        { id: 'sites', label: 'Other audits' }
+        { id: 'schema', label: 'Schema' }
       ]} />
 
+      {view === 'audit' && sa.report && !sa.report.fromBusiness && <ReportStep key={`rs-${sa.report.id}`} sa={sa} business={b} onNext={() => setView('schema')} />}
       {view === 'overview' && (
         <div className="space-y-5">
         <BusinessUnderstanding key={`bu-${b.id}-${sa.report?.id || 'none'}`} b={b} />
 
         {loading && !sa.running ? <div className="h-24 rounded-xl bg-slate-100 animate-pulse" role="status" aria-busy="true" /> : (
           <>
-            <WebsiteSnapshot b={b} sa={sa} tick={xrayTick} />
-            {b.website && <MergedFindings report key={`${b.id}-${sa.report?.id || 'none'}-${xrayTick}`} bid={b.id} />}
             {!sa.report && !sa.running && !busy && <Card><div className="py-6 text-center text-13 text-slate-500"><ScanSearch size={18} className="inline mr-1.5 -mt-0.5" /><ShieldCheck size={18} className="inline mr-1.5 -mt-0.5" />Press <b>Check website</b> to run the audit and Page X-Ray. The scores and what to fix appear here.</div></Card>}
           </>
         )}
@@ -123,17 +128,12 @@ export function SiteAudit({ b, openFold }) {
       {sa.report && view === 'report' && (sa.report.fromBusiness ? <ReportStep sa={sa} business={b} onNext={() => {}} /> : (
         <div className="space-y-5">
           <AuditReportView key={sa.report.id} auditId={sa.report.id} onRecheck={() => sa.launch(sa.report.target)} />
-          <details className="group rounded-xl bg-white ring-1 ring-slate-200">
-            <summary className="cursor-pointer select-none px-5 py-3.5 text-14 font-semibold text-slate-800 hover:text-indigo-700">Issue explorer: every issue, page and speed detail <span className="ml-1 text-12 font-normal text-slate-500">(open to explore, filter and export)</span></summary>
-            <div className="border-t border-slate-100 p-4"><ReportStep sa={sa} business={b} onNext={() => {}} /></div>
-          </details>
         </div>))}
       {/* the Page X-Ray works whichever tab is on show (it runs from the Check button), so it stays in the page and is only hidden */}
       <div hidden={view !== 'xray'}>
         <XRay key={b.id} b={b} embedded trigger={trigger} onBusy={setXrayBusy} onSaved={() => setXrayTick(t => t + 1)} />
       </div>
       {view === 'schema' && (<SchemaStudio b={b} report={sa.report} />)}
-      {view === 'sites' && (<SiteAuditTable projectId={b.id} onOverview={(id, initial) => setOverview({ id, initial })} />)}
     </div>
   );
 }
@@ -145,7 +145,7 @@ export function SiteAudit({ b, openFold }) {
 export default function SiteAuditPage() {
   const [params] = useSearchParams();
   const raw = params.get('tab');
-  const fold = ['report', 'xray', 'schema', 'sites'].includes(raw) ? raw : OLD_TABS[raw] || null;
+  const fold = ['audit', 'report', 'xray', 'schema'].includes(raw) ? raw : OLD_TABS[raw] || null;
   return (
     <SeoShell step="website" title="Website Audit & Page X-Ray" subtitle="Check the website once: the whole-site audit and the homepage X-Ray run together and show on this page.">
       {(b) => <SiteAudit key={b.id} b={b} openFold={fold} />}

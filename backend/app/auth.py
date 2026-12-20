@@ -161,7 +161,7 @@ def _crm_user(token: str, settings: Settings) -> User | None:
 
 
 # POSTs that only read or compute (search, ask, look up): a viewer may use them. Everything else that writes is for editors and admins.
-READ_ONLY_POSTS = ("/assistant", "/seo/keyword-overview", "/discover", "/discover/assist", "/discover/resolve", "/auth/logout", "/auth/change-password", "/ai/preview", "/auth/switch-project", "/auth/2fa/setup", "/auth/2fa/enable", "/auth/2fa/disable")
+READ_ONLY_POSTS = ("/assistant", "/seo/keyword-overview", "/seo/ai-keyword-plan", "/page-seo/suggest", "/discover", "/discover/assist", "/discover/resolve", "/auth/logout", "/auth/change-password", "/ai/preview", "/auth/switch-project", "/auth/2fa/setup", "/auth/2fa/enable", "/auth/2fa/disable")
 
 
 def _enforce_role(request: Request, user: User) -> User:

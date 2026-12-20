@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Download, CheckCircle2, AlertTriangle, CircleDashed, Clock, Globe, Gauge, ShieldCheck, FileText, Link2, Sparkles, ListChecks, LayoutDashboard } from 'lucide-react';
-import { Card, Button, ErrorNote, SkList, useToast } from './SeoUi';
-import { useApi, fmtDateTime } from './seoApi';
+import React, { createContext, useContext, useState } from 'react';
+import { CheckCircle2, AlertTriangle, CircleDashed, Link2, Sparkles, ListChecks } from 'lucide-react';
+import { Card, ErrorNote, SkList } from './SeoUi';
+import { useApi } from './seoApi';
 
 /**
  * The website audit report on screen, section by section in the same order and with the same figures as the PDF (see quickAuditPdf.js):
@@ -79,9 +79,12 @@ function Table({ cols, rows, empty }) {
   );
 }
 
-const SECTIONS = [['summary', 'Summary', LayoutDashboard], ['speed', 'Speed', Gauge], ['technical', 'Technical', ShieldCheck], ['onpage', 'On-page', FileText], ['offpage', 'Off-page', Link2], ['ai', 'AI search', Sparkles], ['plan', 'Action plan', ListChecks]];
+const SECTIONS = [['plan', 'Action plan', ListChecks], ['offpage', 'Off-page', Link2], ['ai', 'AI search', Sparkles]];
+
+const ActiveSection = createContext('plan'); // the report shows one section at a time
 
 function Section({ id, title, sub, children }) {
+  if (useContext(ActiveSection) !== id) return null;
   return (
     <section id={`rep-${id}`} className="scroll-mt-24">
       <Card title={title} subtitle={sub}><div className="space-y-5">{children}</div></Card>
@@ -92,108 +95,24 @@ const H = ({ children }) => <h4 className="text-14 font-semibold text-slate-900 
 
 export default function AuditReportView({ auditId, onRecheck }) {
   const rep = useApi(auditId ? `/website-audits/${auditId}/report` : null);
-  const [busy, setBusy] = useState(false);
-  const [toast, toastNode] = useToast();
+  const [sec, setSec] = useState('plan');
   const r = rep.data;
   if (rep.error) return <Card><ErrorNote>{rep.error.message}</ErrorNote></Card>;
   if (!r) return <Card><SkList rows={6} /></Card>;
 
-  const perf = r.performance || {};
-  const dev = perf[perf.primary] || null;
-  const cat = Object.fromEntries((r.categories || []).map(c => [c.key, c]));
-  const facts = r.technical?.facts || {};
-  const content = r.onpage?.content || {};
   const issues = r.technical?.issues || [];
   const au = r.offpage?.authority;
   const lk = r.offpage?.linking || {};
   const ai = r.ai || {};
   const big = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US'));
-  const download = async () => { setBusy(true); try { const m = await import('./quickAuditPdf'); await m.downloadPdf(r); toast('Report downloaded'); } catch (e) { toast(e.message || 'The report could not be created'); } finally { setBusy(false); } };
-  const go = (id) => document.getElementById(`rep-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const th = T[tone(r.health)];
+  const counts = { technical: issues.length, plan: (r.roadmap || []).reduce((n, w) => n + (w.tasks?.length || 0), 0) };
 
   return (
+    <ActiveSection.Provider value={sec}>
     <div className="space-y-4">
-      {toastNode}
-      <Card pad={false}>
-        <div className="px-6 py-5 flex flex-wrap items-center gap-4">
-          <span className="w-12 h-12 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center shrink-0"><Globe size={22} /></span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2"><h2 className="text-20 font-bold text-slate-900 truncate">{r.host || r.target}</h2><Pill cls={`${th.bg} ${th.text} ${th.soft}`}>{verdict(r.health)} · {num(r.health)}/100</Pill></div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 text-12.5 text-slate-500"><span className="inline-flex items-center gap-1"><Clock size={12} />Audited {fmtDateTime(r.finished_at)}</span><span>{r.crawled} page{r.crawled === 1 ? '' : 's'} checked</span></div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" icon={Download} busy={busy} onClick={download}>Download report (PDF)</Button>
-            {onRecheck && <Button onClick={onRecheck}>Re-check</Button>}
-          </div>
-        </div>
-        <nav className="px-4 pb-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3" aria-label="Report sections">
-          {SECTIONS.map(([id, l, I]) => <button key={id} type="button" onClick={() => go(id)} className="h-8 px-3 rounded-full text-12.5 font-semibold text-slate-600 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 inline-flex items-center gap-1.5 cursor-pointer"><I size={13} />{l}</button>)}
-        </nav>
-      </Card>
-
-      <Section id="summary" title="Executive summary" sub="Technical health, SEO, content, speed, user experience and AI search readiness. Every figure comes from this audit's own page checks and speed tests.">
-        <Verdict score={r.health} headline={verdict(r.health)} body={`${r.errors} problem${r.errors === 1 ? '' : 's'} to fix now and ${r.warnings} to improve across ${r.crawled} page${r.crawled === 1 ? '' : 's'}.${r.previous?.health != null ? ` The previous audit scored ${r.previous.health}.` : ''}`} />
-        <H>Score by category</H>
-        <div className="space-y-2">
-          {(r.categories || []).map(c => { const t = T[tone(c.score)]; return (
-            <div key={c.key} className="flex items-center gap-3 rounded-lg bg-slate-50 px-4 py-2.5">
-              <span className="w-44 shrink-0 text-13 font-semibold text-slate-900">{c.label}</span>
-              <span className="flex-1 h-2.5 rounded-full bg-slate-200 overflow-hidden"><span className={`block h-full rounded-full ${t.bar}`} style={{ width: `${c.score || 0}%` }} /></span>
-              <span className={`w-24 text-right text-13 font-bold tabular-nums ${t.text}`}>{c.score == null ? 'Not measured' : `${c.score}/100`}</span>
-            </div>); })}
-        </div>
-        <H>At a glance</H>
-        <Tiles items={[['Problems to fix', r.errors, null, '#dc2626'], ['To improve', r.warnings, null, '#d97706'], ['Pages checked', r.crawled, null, '#2563eb'], ['Missing pages', facts.missing || 0, null, facts.missing ? '#dc2626' : '#16a34a']]} />
-        {(r.trend || []).length > 1 && (<><H>Health over time</H><Table cols={[{ label: 'Audit date' }, { label: 'Health', center: true }, { label: 'Errors', center: true }, { label: 'Warnings', center: true }]} rows={r.trend.slice(-6).reverse().map(t => [t.date || '—', num(t.health), num(t.errors), num(t.warnings)])} /></>)}
-      </Section>
-
-      <Section id="speed" title="Website performance" sub="How fast the site loads and how stable and responsive it feels, measured with Google Lighthouse, plus how quickly the crawled pages answered.">
-        <Tiles items={[['Mobile score', perf.mobile ? num(perf.mobile.scores.performance) : '—', '/100', '#16a34a'], ['Desktop score', perf.desktop ? num(perf.desktop.scores.performance) : '—', '/100', '#16a34a'], ['Largest content', num(dev?.metrics?.lcp), 'LCP', '#2563eb'], ['Server response', facts.response_ms != null ? `${facts.response_ms} ms` : '—', 'average', '#2563eb']]} />
-        {dev ? (<>
-          <H>Core Web Vitals ({perf.primary})</H>
-          <Table cols={[{ label: 'Metric' }, { label: 'Result', center: true }, { label: 'Recommended', center: true }, { label: 'Status', center: true }]}
-            rows={dev.vitals.map(v => [`${v.name}  ${v.label}`, num(v.value), v.target, v.status && VITAL[v.status] ? <Pill cls={VITAL[v.status][1]}>{VITAL[v.status][0]}</Pill> : 'Not measured'])} />
-          {perf.mobile && perf.desktop && (<><H>Mobile and desktop scores</H><Table cols={[{ label: 'Lighthouse category' }, { label: 'Mobile', center: true }, { label: 'Desktop', center: true }]} rows={[['Performance', 'performance'], ['Accessibility', 'accessibility'], ['Best practices', 'best_practices'], ['SEO', 'seo']].map(([l, k]) => [l, num(perf.mobile.scores[k]), num(perf.desktop.scores[k])])} /></>)}
-          <H>Performance insights</H>
-          <Bullets items={(() => {
-            const out = []; const g = (k) => dev.vitals.find(v => v.key === k);
-            if (g('lcp')?.value) out.push([g('lcp').status === 'good', `The main content appears in ${g('lcp').value} on ${perf.primary} (target ${g('lcp').target}).`]);
-            if (g('tbt')?.value) out.push([g('tbt').status === 'good', `Total blocking time is ${g('tbt').value}: ${g('tbt').status === 'good' ? 'pages respond quickly to taps and clicks.' : 'scripts delay how fast pages react.'}`]);
-            if (g('cls')?.value) out.push([g('cls').status === 'good', `Layout shift is ${g('cls').value}: ${g('cls').status === 'good' ? 'the layout stays steady while loading.' : 'content moves around while the page loads.'}`]);
-            (dev.opportunities || []).slice(0, 4).forEach(o => out.push([false, `${o.title}${o.savings_ms ? ` (could save about ${(o.savings_ms / 1000).toFixed(1)} s)` : ''}.`]));
-            return out.length ? out : [[null, 'No performance insights were returned for this audit.']];
-          })()} />
-        </>) : <Bullets items={[[null, 'Speed was not measured for this audit: the Lighthouse test could not be completed for this site.']]} />}
-      </Section>
-
-      <Section id="technical" title="Technical SEO" sub="How search engines crawl and index the site, and the problems found, most serious first.">
-        <Verdict score={cat.technical?.score} headline={`Technical health: ${verdict(cat.technical?.score)}`} body={`${facts.status?.ok ?? 0} of ${facts.pages} pages answered normally; ${facts.missing || 0} address${facts.missing === 1 ? '' : 'es'} returned an error and ${facts.noindex || 0} page${facts.noindex === 1 ? ' is' : 's are'} blocked from indexing.`} />
-        <H>Key technical findings</H>
-        <Table cols={[{ label: 'Issue' }, { label: 'Pages', center: true }, { label: 'Priority', center: true }]} empty="No problems were found on the pages that were checked." rows={issues.map(i => [i.title, num(i.pages), <Pill cls={PRIO[i.priority] || PRIO.Low}>{i.priority}</Pill>])} />
-        <H>Crawling and security</H>
-        <Table cols={[{ label: 'Check' }, { label: 'Result', center: true }]} rows={[
-          ['HTTPS on every page', facts.https ? <Pill cls={PRIO.Low}>Yes</Pill> : <Pill cls={PRIO.High}>No</Pill>],
-          ['XML sitemap', facts.sitemap ? <Pill cls={PRIO.Low}>Found ({facts.sitemap_pages} URLs)</Pill> : <Pill cls={PRIO.Medium}>Not found</Pill>],
-          ['robots.txt', !facts.robots ? <Pill cls={PRIO.Medium}>Not found</Pill> : facts.robots_blocks_all ? <Pill cls={PRIO.High}>Blocks everything</Pill> : <Pill cls={PRIO.Low}>Allows crawling</Pill>],
-          ['Pages with a canonical tag', `${facts.with_canonical} of ${facts.pages}`], ['Pages missing a mobile viewport tag', num(facts.no_viewport, '0')], ['Redirecting pages', num(facts.status?.redirect, '0')],
-        ]} />
-        {(r.missing_pages || []).length > 0 && (<><H>Missing pages (not counted as pages of the site)</H><Table cols={[{ label: 'Address' }, { label: 'Where it was found' }]} rows={r.missing_pages.slice(0, 25).map(m => [pathOf(m.url), `${m.found} (error ${m.status})`])} /></>)}
-      </Section>
-
-      <Section id="onpage" title="On-page SEO" sub="The titles, descriptions, headings, images and content of the pages that were crawled.">
-        <Verdict score={cat.onpage?.score} headline={`On-page score: ${verdict(cat.onpage?.score)}`} body={`Average page length is ${num(content.avg_words)} words. ${content.thin || 0} page${content.thin === 1 ? ' is' : 's are'} thin (under 300 words).`} />
-        <H>Highlights</H>
-        <Bullets items={[
-          [content.with_title === 100, `Title tag present: ${pc(content.with_title)}; length within 25–60 characters: ${pc(content.title_ok)}.`],
-          [content.with_meta === 100, `Meta description present: ${pc(content.with_meta)}; length within 70–160 characters: ${pc(content.meta_ok)}.`],
-          [content.one_h1 === 100, `Exactly one H1 heading: ${pc(content.one_h1)}.`],
-          [content.alt_ok == null ? null : content.alt_ok === 100, content.alt_ok == null ? 'No images were found on the crawled pages.' : `${facts.images_missing_alt} of ${facts.images} images are missing alt text.`],
-          [!content.duplicate_titles, `${content.duplicate_titles || 0} pages share a duplicate title and ${content.duplicate_meta || 0} share a duplicate meta description.`],
-        ]} />
-        <H>Pages that need work</H>
-        <Table cols={[{ label: 'Page' }, { label: 'Words', center: true }, { label: 'Problems' }]} empty="No page has problems that need work." rows={(r.onpage?.pages_to_fix || []).map(p => [<span className="break-all">{pathOf(p.url)}</span>, num(p.words), p.items.join('; ')])} />
-      </Section>
+      <nav className="flex flex-wrap gap-1.5" aria-label="Report sections">
+        {SECTIONS.map(([id, l, I]) => <button key={id} type="button" aria-current={sec === id} onClick={() => setSec(id)} className={`h-8 px-3 rounded-full text-12.5 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${sec === id ? 'bg-indigo-600 text-white' : 'text-slate-600 bg-white ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-700'}`}><I size={13} />{l}{counts[id] ? <span className={`rounded-full px-1.5 text-11 ${sec === id ? 'bg-white/25' : 'bg-slate-200 text-slate-600'}`}>{counts[id]}</span> : null}</button>)}
+      </nav>
 
       <Section id="offpage" title="Off-page and authority" sub="How strong the domain is outside its own pages, and how well its pages are connected inside.">
         <Tiles items={[['Domain authority', au ? num(au.da) : '—', au ? '/100' : 'not measured', '#2563eb'], ['Page authority', au ? num(au.pa) : '—', au ? '/100' : 'not measured', '#2563eb'], ['Referring domains', au ? big(au.rd) : '—', au ? 'sites linking here' : 'not measured', '#2563eb'], ['Ranking keywords', au ? big(au.rk) : '—', au ? 'in Google' : 'not measured', '#2563eb']]} />
@@ -226,6 +145,7 @@ export default function AuditReportView({ auditId, onRecheck }) {
       </Section>
 
       <Section id="plan" title="Key recommendations and action plan" sub="The problems found, in the order to fix them. Built from this audit's findings.">
+        {(r.trend || []).length > 1 && (<><H>Health over time</H><Table cols={[{ label: 'Audit date' }, { label: 'Health', center: true }, { label: 'Errors', center: true }, { label: 'Warnings', center: true }]} rows={r.trend.slice(-6).reverse().map(t => [t.date || '—', num(t.health), num(t.errors), num(t.warnings)])} /></>)}
         {(r.roadmap || []).map(w => (
           <div key={w.week} className="rounded-xl ring-1 ring-slate-200 overflow-hidden">
             <div className="flex items-center gap-3 bg-slate-50 px-4 py-2.5"><span className="rounded-lg bg-blue-600 px-3 py-1 text-12 font-bold text-white">{w.week}</span><span className="text-14 font-semibold text-slate-900">{w.title}</span><span className="ml-auto text-12 text-slate-500">{w.tasks.length} task{w.tasks.length === 1 ? '' : 's'}</span></div>
@@ -236,5 +156,8 @@ export default function AuditReportView({ auditId, onRecheck }) {
         {!(r.roadmap || []).length && <p className="text-13 text-slate-500 flex items-center gap-2"><AlertTriangle size={14} />No action plan was built for this audit.</p>}
       </Section>
     </div>
+    </ActiveSection.Provider>
   );
 }
+
+

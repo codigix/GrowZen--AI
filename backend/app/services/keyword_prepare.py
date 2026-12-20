@@ -3,6 +3,7 @@ with a primary/secondary role and a priority for each, and secondary ideas aroun
 from __future__ import annotations
 
 import re
+import threading
 from typing import Any
 
 from sqlalchemy import select
@@ -51,6 +52,7 @@ def _saved(db: Session, b: Business) -> set[str]:
 # Words that say what the customer does with the thing (rent, buy, hire...), not what the thing is. They belong to many businesses, so alone they do not make a phrase about THIS one.
 _ACTION = {"rent", "rental", "rentals", "renting", "hire", "hiring", "buy", "buying", "sale", "shop", "shops", "store", "stores", "online", "near", "nearby", "price", "prices", "pricing", "cost", "rates",
            "service", "services", "best", "top", "cheap", "affordable", "company", "agency", "zone", "available", "open", "now", "today", "india", "me", "for", "in", "on", "at", "of", "the", "a"}
+_ai_down: dict[int, float] = {}  # project -> until when the AI screening is skipped after it failed (a page must not wait on it each time)
 _screened: dict[tuple[int, str], bool] = {}  # (project, phrase) -> kept; the AI verdicts are kept for the run of the server so a phrase is judged once
 
 
@@ -72,25 +74,37 @@ def off_topic(db: Session, b: Business, seed: str, phrases: list[str], trusted: 
         drop |= {p for p in rest if base not in p and not ({stem(w) for w in p.split()} & topic)}  # no word of what the business sells, and not a variant of the picked keyword
     left = [p for p in rest if p not in drop]
     from . import ai  # noqa: PLC0415
-    if left and ai.is_configured():
+    import time as _t  # noqa: PLC0415
+    if left and ai.is_configured() and _ai_down.get(b.id, 0) < _t.time():
         todo = [p for p in left if (b.id, p) not in _screened][:60]
         if todo:
             try:
                 from . import keyword_fit  # noqa: PLC0415
                 ctx = keyword_fit._context(db, b)
+            except Exception:  # noqa: BLE001
+                ctx = None
+            if ctx is not None:
                 system = ("You decide which search phrases belong to ONE business. Use ONLY the facts given. A phrase belongs when a customer of THIS business could type it to find what it sells, in the area it serves. "
-                          "It does not belong when it is about another product or service that only shares a word (bike rent or car rent for a clothing rental), another company's brand, a place outside the area it "
-                          "serves, a job, a complaint, or nothing the business offers. Reply with JSON only.")
+                              "It does not belong when it is about another product or service that only shares a word (bike rent or car rent for a clothing rental), another company's brand, a place outside the area it "
+                              "serves, a job, a complaint, or nothing the business offers. Reply with JSON only.")
                 user = (f"The business:\n{ctx}\n\nThe keyword they picked to work on: {seed}\n\nPhrases:\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(todo)) +
                         '\n\nAnswer exactly: {"results": [{"i": 0, "belongs": true}]}')
-                data = ai.complete_json(system, user, temperature=0.1, max_tokens=min(3000, 40 * len(todo) + 200))
-                for r in data.get("results") or []:
+
+                def work() -> None:
                     try:
-                        _screened[(b.id, todo[int(r["i"])])] = bool(r.get("belongs"))
-                    except (KeyError, ValueError, TypeError, IndexError):
-                        continue
-            except Exception:  # noqa: BLE001 -- without the AI the words of the business decide alone
-                pass
+                        data = ai.complete_json(system, user, temperature=0.1, max_tokens=min(3000, 40 * len(todo) + 200))
+                        for r in data.get("results") or []:
+                            try:
+                                _screened[(b.id, todo[int(r["i"])])] = bool(r.get("belongs"))
+                            except (KeyError, ValueError, TypeError, IndexError):
+                                continue
+                    except Exception:  # noqa: BLE001 -- without the AI the words of the business decide alone
+                        _ai_down[b.id] = _t.time() + 120
+                th = threading.Thread(target=work, daemon=True)
+                th.start()
+                th.join(4)  # the page never waits longer than this for the AI; a slow answer still lands in the cache for next time
+                if th.is_alive():
+                    _ai_down[b.id] = _t.time() + 60  # the other keywords of this page do not wait for it again
         drop |= {p for p in left if _screened.get((b.id, p)) is False}
     return drop
 

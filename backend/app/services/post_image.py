@@ -276,8 +276,17 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
     return data
 
 
+def card_place(b: Any) -> str:
+    """The address line printed on a post picture: the business's current street address (without the postcode), else its area and city."""
+    addr = re.sub(r"[,\s]*\b\d{5,6}\b\s*$", "", str(getattr(b, "address", None) or "")).strip(" ,")
+    city = getattr(b, "city", None)
+    if addr:
+        return addr if not city or city.lower() in addr.lower() else f"{addr}, {city}"
+    return ", ".join(x for x in (getattr(b, "area", None), city) if x)
+
+
 def for_business(b: Any, *, title: str | None, body: str | None, post_type: str = "Update", style: str | None = None, **extra: Any) -> bytes:
-    place = ", ".join(x for x in (getattr(b, "area", None), getattr(b, "city", None)) if x)
+    place = card_place(b)
     return render(business_name=b.name or "", place=place or None, title=title, body=body, post_type=post_type, style=style, **extra)
 
 

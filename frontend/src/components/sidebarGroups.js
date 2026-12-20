@@ -36,7 +36,6 @@ export const SIDEBAR_GROUPS = [
     title: 'Keyword Research',
     items: [
       { to: '/keyword-management/magic', label: 'Keyword Magic Tool', icon: Wand2, also: ['/keyword-overview'] },
-      { to: '/keyword-management/magic2', label: 'Keyword Magic Tool 2.0', icon: Wand2, badge: 'New' },
       { to: '/keyword-management/strategy', label: 'Keyword Strategy Builder', icon: Layers },
       { to: '/keyword-management/tracked', label: 'Saved Keywords', icon: Bookmark }
     ]
@@ -104,31 +103,30 @@ const link = (to, label) => ({ to, label });
 const go = (to, label, section) => ({ to, label, elsewhere: section });
 
 const RAW_SECTIONS = [
-  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), link('/quick-audit', 'Quick Audit'), page('/onboarding')] }] },
+  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), link('/quick-audit', 'SEO Quick Audit'), link('/gmb-quick-audit', 'GMB Quick Audit'), page('/onboarding')] }] },
   {
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
       { items: [link('/plan/seo', 'Growth Plan')] },
       { items: [link('/areas/seo', 'SEO overview')] },
-      { title: 'On-page · Audit', items: [page('/website-audit', { label: 'Website audit' }), link('/page-indexing', 'Page Indexing')] },
-      { title: 'Competitors', items: [page('/competitor-finder'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },
+      { title: 'Audit & fix', items: [page('/website-audit', { label: 'Website audit' }), link('/fix-plan/seo', 'Fix Plan'), link('/page-indexing', 'Page Indexing')] },
+      { title: 'Research · Competitors', items: [page('/competitor-finder'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },
       {
-        title: 'Keywords', items: [
-          { to: '/keyword-management/workspace', label: 'Find Keywords', also: ['/keyword-management/ai', '/keyword-management/discover', '/keyword-management/planner', '/keyword-management/explorer'] },
+        title: 'Research · Keywords', items: [
+          { to: '/keyword-management/workspace', label: 'Find Keywords' },
           { to: '/keyword-management/magic', label: 'Keywords Magic Tool', also: ['/keyword-overview'] },
-          { to: '/keyword-management/magic2', label: 'Keywords Magic Tool 2.0', badge: 'New' },
           link('/keyword-management/prepare', 'Prepare Keywords'),
-          link('/keyword-management/strategy', 'Strategy Builder'),
           page('/keyword-management/tracked', { label: 'My Keywords' }),
-          link('/keyword-management/topics', 'Keyword Topics'),
-          { to: '/keyword-management/mapping', label: 'Keyword Mapping', also: ['/keyword-management/use'] }]
+          link('/keyword-management/strategy', 'Strategy Builder'),
+          link('/keyword-management/topics', 'Keyword Topics')]
       },
-      { title: 'Tracking', items: [page('/rank-tracking/landscape', { label: 'Position Tracking', also: ['/rank-tracking'] }), link('/keyword-management/status', 'Keyword Status'), link('/search-insights', 'Search & Visitor Insights')] },
+      { title: 'Optimise · Pages', items: [{ to: '/keyword-management/mapping', label: 'Keyword Mapping', also: ['/keyword-management/use'] }, link('/page-seo', 'Page SEO')] },
+      { title: 'Track', items: [page('/rank-tracking/landscape', { label: 'Position Tracking', also: ['/rank-tracking'] }), link('/keyword-management/status', 'Keyword Status'), link('/search-insights', 'Search & Visitor Insights')] },
       { title: 'Off-page · Links', items: [{ to: '/backlinks/overview', label: 'Backlinks', also: ['/backlinks/links', '/backlinks/graph', '/backlinks/dr', '/backlinks/anchors', '/backlinks/pages', '/backlinks/outbound', '/backlinks/sites'] }, link('/backlinks/domains', 'Referring Domains'), link('/backlink-audit', 'Backlink Audit'), link('/backlinks/opportunities', 'Link Opportunities'), link('/backlinks/gap', 'Competitor Gap'), page('/off-page-seo/outreach'), page('/backlink-checker')] },
     ]
   },
   {
     id: 'GMB', label: 'GMB', title: 'GMB', icon: MapPin, groups: [
-      { items: [link('/gmb-profile/onboarding', 'GMB Onboarding'), link('/gmb-quick-audit', 'GMB Quick Audit'), link('/gmb-profile/overview', 'GMB Dashboard')] },
+      { items: [link('/gmb-profile/onboarding', 'GMB Onboarding'), link('/gmb-profile/overview', 'GMB Dashboard')] },
       { items: [link('/plan/gmb', 'Growth Plan')] },
       {
         items: [{ to: '/gmb-profile/project', label: 'Project Overview', also: ['/gmb-profile/gmb-audit', '/gmb-profile/profile'] }, link('/gmb-profile/performance', 'Performance'),

@@ -89,8 +89,9 @@ export const useSeoBusiness = () => {
     window.dispatchEvent(new Event('seo-business'));
     return true;
   }, []);
-  // A remembered project that is not in this account's list (someone else's, or deleted) falls back to the first one the account owns.
-  const business = list ? (list.find(b => b.id === id) || list[0] || null) : null;
+  // A remembered project that is in this account's list is used. With none remembered (the first visit, or the remembered one is gone) and several projects, none is picked for the
+  // person: they choose (SeoShell shows the list). An account with a single project uses it.
+  const business = list ? (list.find(b => b.id === id) || (list.length === 1 ? list[0] : null)) : null;
   return [business, choose];
 };
 
@@ -215,6 +216,27 @@ export const BackendDown = ({ error, onRetry }) => (
   </div>
 );
 
+/** No project is picked for the person: they choose which one to work on (nothing is opened or read before that). */
+const ChooseProject = ({ list, onPick }) => {
+  const [busy, setBusy] = useState(null);
+  const pick = async (id) => { setBusy(id); try { await onPick(id); } finally { setBusy(null); } };
+  return (
+    <div className="mx-auto max-w-3xl py-10">
+      <h2 className="text-center text-20 font-bold text-slate-900">Choose a project</h2>
+      <p className="mt-1 text-center text-13 text-slate-500">Pick the business you want to work on. Nothing is opened or checked until you choose.</p>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        {list.map(b => (
+          <button key={b.id} type="button" disabled={busy != null} onClick={() => pick(b.id)} className="cursor-pointer rounded-xl bg-white p-4 text-left ring-1 ring-slate-200 hover:ring-indigo-300 hover:bg-indigo-50/40 disabled:opacity-60">
+            <div className="text-14 font-semibold text-slate-900">{b.name}</div>
+            <div className="mt-0.5 truncate text-12.5 text-slate-500">{[b.website, b.city || b.area].filter(Boolean).join(' · ') || 'No website yet'}</div>
+            {busy === b.id && <div className="mt-1 text-12 text-indigo-600">Opening…</div>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const NoBusinesses = ({ onCreated }) => {
   const navigate = useNavigate();
   const path = useModulePath();
@@ -335,6 +357,7 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
   let body;
   if (error && !list) body = <BackendDown error={error} onRetry={refresh} />;
   else if (!list && needsBusiness) body = <SkPage header={false} />; // the title, subtitle and breadcrumb above are static, so they stay on screen
+  else if (needsBusiness && !business && list?.length > 0) body = <ChooseProject list={list} onPick={setBusiness} />;
   else if (needsBusiness && !business) body = <NoBusinesses onCreated={setBusiness} />;
   else body = typeof children === 'function' ? children(business) : children;
 

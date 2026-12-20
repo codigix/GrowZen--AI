@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { FocusBar, sameSite } from './TableBits';
-import { Link } from 'react-router-dom';
-import { ExternalLink, Eye, Gauge, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import { Check, ExternalLink, Eye, Gauge, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
 import { Button, Badge, ErrorNote, Modal, useAction, useToast } from './SeoUi';
 import DataTable from './DataTable';
 import MultiSelect from '../components/MultiSelect';
@@ -199,6 +198,16 @@ export function KeywordGapTab({ b, focus = '' }) {
   const gap = useCompetitorGap(b);
   const [status, setStatus] = useState('missing');
   const [fh, setFh] = useState(focus);
+  const [added, setAdded] = useState([]); // keywords whose Prepare button was pressed: saved to My Keywords, which is what the Prepare page opens on
+  const [adding, setAdding] = useState('');
+  const prepare = async (r) => {
+    setAdding(r.keyword);
+    try {
+      await api(`/businesses/${b.id}/keyword-workspace/add`, { method: 'POST', body: { ideas: [{ keyword: r.keyword, volume: r.volume, detail: `Keyword gap: ${r.best?.domain || 'competitor'} ranks #${r.best?.position ?? '?'}` }], label: 'Keyword gap' } });
+      setAdded(a => [...a, r.keyword]);
+      toast(`"${r.keyword}" added to the Prepare keywords page`);
+    } catch (e) { toast(e.message || 'It could not be added.'); } finally { setAdding(''); }
+  };
   const viewRef = useRef([]); // the rows the table shows now (kept in a ref: the table reports them on every render)
   const [wsBusy, , wsRun] = useAction();
   const [toast, toastNode2] = useToast();
@@ -229,7 +238,9 @@ export function KeywordGapTab({ b, focus = '' }) {
     { id: 'yours', header: 'You', right: true, value: r => r.yours ?? null, cell: r => (r.yours ? `#${r.yours}` : <span className="text-slate-400">Not ranking</span>) },
     { id: 'diff', header: 'Difference', right: true, value: r => r.difference ?? null, cell: r => (r.difference == null ? '—' : <span className={r.difference > 0 ? 'text-rose-600 font-semibold' : 'text-emerald-600 font-semibold'}>{r.difference > 0 ? `${r.difference} behind` : `${Math.abs(r.difference)} ahead`}</span>) },
     { id: 'fit', header: 'Useful', value: r => FIT[r.fit]?.[0] || '', className: 'px-3 py-1.5', cell: r => <span title={r.why}><Badge tone={FIT[r.fit][1]}>{FIT[r.fit][0]}</Badge></span> },
-    { id: 'go', header: '', csv: false, right: true, className: 'px-3 py-1.5 text-right whitespace-nowrap', cell: r => ((r.fit === 'yes' || r.fit === 'maybe') ? <Link className="text-12.5 font-semibold text-indigo-600 hover:underline" to={`/keyword-management/prepare?k=${encodeURIComponent(r.keyword)}`}>Prepare</Link> : null) },
+    { id: 'go', pin: true, header: '', csv: false, right: true, className: 'px-3 py-1.5 text-right whitespace-nowrap', cell: r => ((r.fit === 'yes' || r.fit === 'maybe') ? (added.includes(r.keyword)
+      ? <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-12.5 font-semibold text-emerald-700 ring-1 ring-emerald-200"><Check size={13} />Added</span>
+      : <button type="button" disabled={adding === r.keyword} onClick={() => prepare(r)} title="Add it to the Prepare keywords page: you stay on this page" className="cursor-pointer rounded-md px-2 py-0.5 text-12.5 font-semibold text-indigo-600 ring-1 ring-indigo-200 hover:bg-indigo-50 disabled:opacity-60">{adding === r.keyword ? 'Adding…' : 'Prepare'}</button>) : null) },
   ];
   const filters = [
     { id: 'fit', label: 'Useful', options: [['worth', 'Useful or maybe'], ['yes', 'Useful'], ['maybe', 'Maybe'], ['no', 'Not useful'], ['have', 'You have it']], test: (r, v) => (v === 'worth' ? r.fit === 'yes' || r.fit === 'maybe' : r.fit === v) },

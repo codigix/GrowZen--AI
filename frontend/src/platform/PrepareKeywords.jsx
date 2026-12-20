@@ -62,7 +62,7 @@ function EditableKeyword({ text, onSave, children }) {
 }
 /** Every suggestion for one picked keyword in ONE table (the wordings, near me, places, your services, rising searches, what people type, buying words, related searches and your own): sort, filter
  *  by any column or by kind, reword with the pencil, and tick the ones that become your keywords. Their role is set in Our keywords, below. */
-function Suggestions({ g, state, set, ways, mine, addMine, edit }) {
+function Suggestions({ places, country, g, state, set, ways, mine, addMine, edit }) {
   const [kind, setKind] = useState('all');
   const shown = React.useRef([]);
   const all = useMemo(() => {
@@ -116,7 +116,7 @@ function Suggestions({ g, state, set, ways, mine, addMine, edit }) {
   ];
   const chosenHere = all.filter(r => sel(r).on).length;
   return (
-    <Card title={`Suggestions for “${g.keyword}”`} subtitle="Pencil to reword, select the ones that become your keywords. Nothing is saved until Add to My Keywords." pad={false}>
+    <Card title={`Suggestions for “${g.keyword}”`} subtitle={`Pencil to reword, tick the ones that become your keywords; nothing is saved until Add to My Keywords. Places: ${places?.length ? places.join(', ') : 'none set on the project'} · monthly searches from Keyword Planner, ${country}.`} pad={false}>
       <div className="px-4 pt-2 pb-1.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Kind of suggestion">
         {[['all', 'All', all.length], ...KINDS.map(([id, l]) => [id, l, counts[id]]).filter(x => x[2] > 0)].map(([id, l, n]) => (
           <button key={id} type="button" aria-pressed={kind === id} onClick={() => setKind(id)} className={`h-7 px-3 rounded-full text-12.5 font-medium cursor-pointer ring-1 ring-inset ${kind === id ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{l} <span className={kind === id ? 'text-indigo-100' : 'text-slate-400'}>{n}</span></button>
@@ -265,7 +265,15 @@ function Body({ b }) {
     <div className="space-y-3">
       <div className="rounded-xl bg-white ring-1 ring-slate-200 px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <span className="text-12.5 font-semibold text-slate-500 mr-1">Keywords to prepare</span>
-          {picked.map(k => <span key={k} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-indigo-50 text-indigo-700 text-12.5 font-medium">{k}<button type="button" aria-label={`Remove ${k}`} onClick={() => remove(k)} className="h-5 w-5 rounded-full hover:bg-indigo-100 inline-flex items-center justify-center cursor-pointer"><X size={12} /></button></span>)}
+          {picked.map(k => {
+            const g = data?.groups.find(x => x.keyword === k);
+            const cur = stage === 'pick' && data && (data.groups.find(x => x.keyword === sp.get('kw')) || data.groups[0])?.keyword === k;
+            const n = g ? [...g.rows, ...(g.ideas || [])].filter(r => state[r.keyword]?.on).length : 0;
+            const pick = () => { if (!g) return; const nx = new URLSearchParams(sp); nx.set('kw', k); setSp(nx, { replace: true }); };
+            return <span key={k} className={`inline-flex items-center gap-1 h-8 pl-3 pr-1 rounded-full text-13 font-medium ring-1 ring-inset ${cur ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-indigo-50 text-indigo-700 ring-indigo-100'}`}>
+              <button type="button" onClick={pick} aria-pressed={cur} title="Show the suggestions for this keyword" className="cursor-pointer">{k}{n > 0 && <span className={`ml-1.5 rounded-full px-1.5 text-11.5 tabular-nums ${cur ? 'bg-white/25' : 'bg-indigo-100'}`}>{n}</span>}</button>
+              <button type="button" aria-label={`Remove ${k}`} onClick={() => remove(k)} className={`h-5 w-5 rounded-full inline-flex items-center justify-center cursor-pointer ${cur ? 'hover:bg-white/25' : 'hover:bg-indigo-100'}`}><X size={12} /></button></span>;
+          })}
           <form onSubmit={e => { e.preventDefault(); addPicked(); }} className="inline-flex items-center gap-2">
             <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="Add a keyword, e.g. digital marketing" aria-label="Add a keyword" className="ai-glass-input h-7 w-56 px-3 text-13 rounded" />
             <Button size="sm" icon={Plus} type="submit" disabled={!typed.trim()}>Add</Button>
@@ -279,8 +287,13 @@ function Body({ b }) {
 
       {data && (
         <>
-          <div className="text-12 text-slate-500 px-1 -mt-2 truncate" title="Wordings use these places. Volumes are Google Keyword Planner's monthly searches.">Places: {data.areas.length ? data.areas.join(', ') : 'none set on the project'} · searches a month from Keyword Planner, {data.country}</div>
-          {stage === 'pick' && data.groups.map(g => <Suggestions key={g.keyword} g={g} state={state} set={set} ways={ways[g.keyword]} mine={mine[g.keyword]} addMine={addMine} edit={edit} />)}
+          {stage === 'pick' && (() => {
+            // One keyword's table at a time: four stacked tables made the page very long.
+            const cur = data.groups.find(g => g.keyword === sp.get('kw')) || data.groups[0];
+            return <>
+              <Suggestions key={cur.keyword} g={cur} places={data.areas} country={data.country} state={state} set={set} ways={ways[cur.keyword]} mine={mine[cur.keyword]} addMine={addMine} edit={edit} />
+            </>;
+          })()}
 
           {stage === 'roles' && <>
           <div className="rounded-xl bg-indigo-50 ring-1 ring-indigo-100 px-4 py-3 text-13 text-indigo-900">
@@ -337,5 +350,5 @@ function Body({ b }) {
 }
 
 export function PrepareKeywordsPage() {
-  return <SeoShell title="Prepare Keywords" subtitle="Turn a picked keyword into the wording customers search (near me, in your areas), choose primary and secondary keywords with a priority, then add them all to My Keywords">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
+  return <SeoShell step="keywords" title="Prepare Keywords" subtitle="Turn a picked keyword into the wording customers search (near me, in your areas), choose primary and secondary keywords with a priority, then add them all to My Keywords">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
 }

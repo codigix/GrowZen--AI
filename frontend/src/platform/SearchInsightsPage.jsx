@@ -790,7 +790,7 @@ function Insights({ b }) {
 
 export default function SearchInsightsPage() {
   return (
-    <SeoShell step="track" title="Search & Visitor Insights" subtitle="What Google Search Console and Google Analytics 4 know about your site that a crawl and a rank tracker cannot see.">
+    <SeoShell step="connect|track" title="Search & Visitor Insights" subtitle="What Google Search Console and Google Analytics 4 know about your site that a crawl and a rank tracker cannot see.">
       {(b) => <Insights key={b.id} b={b} />}
     </SeoShell>
   );

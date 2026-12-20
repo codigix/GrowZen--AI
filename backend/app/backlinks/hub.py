@@ -640,6 +640,27 @@ def audit(db: Session, b: Business) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the summary and where the data is used
+_counted: dict[int, tuple[float, dict[str, int]]] = {}
+
+
+def counts(db: Session, b: Business) -> dict[str, int]:
+    """THE backlink figures of the project's own site, the same everywhere (overview, audit, sidebar, dashboard, assistant): live backlinks (a link counted once, noise pages and
+    link-directory entries left out), the sites with at least one live link (directory and submission sites count here: they are real referring sites) and the lost links.
+    Kept for a minute because several panels ask for it at once."""
+    import time as _t  # noqa: PLC0415
+    hit = _counted.get(b.id)
+    if hit and _t.time() - hit[0] < 60:
+        return hit[1]
+    got = links(db, b, status="all", limit=MAX_LINKS)
+    if got.get("state") != "ok":
+        return {"backlinks": 0, "referring_domains": 0, "lost": 0, "crawler_verified": 0}
+    live = [x for x in got["links"] if x["is_live"]]
+    doms = {x["source_domain"] for x in live} | {x["source_domain"] for x in got.get("referral_only", []) if x["is_live"]}
+    out = {"backlinks": len(live), "referring_domains": len(doms), "lost": len(got["links"]) - len(live), "crawler_verified": sum(1 for x in live if x["verified"])}
+    _counted[b.id] = (_t.time(), out)
+    return out
+
+
 def summary(db: Session, b: Business) -> dict[str, Any]:
     from ..config import get_settings
     from ..models import AgentTask, GrowthAction
@@ -660,7 +681,7 @@ def summary(db: Session, b: Business) -> dict[str, Any]:
     new30 = sum(1 for x in live if x["first_seen"] and datetime.fromisoformat(x["first_seen"]) >= since)
     lost30 = sum(1 for x in rows if not x["is_live"] and x["last_seen"] and datetime.fromisoformat(x["last_seen"]) >= since)
     das = [(x["metrics"] or {}).get("da") for x in live if (x["metrics"] or {}).get("da") is not None]
-    doms = {x["source_domain"] for x in live}
+    doms = {x["source_domain"] for x in live} | {x["source_domain"] for x in data.get("referral_only", []) if x["is_live"]}  # the same sites as everywhere: see counts()
     follow = Counter(x["follow"] for x in live)
     useful = Counter(x["useful"] for x in live)
     anchors = Counter(x["anchor_type"] for x in live)
@@ -669,7 +690,7 @@ def summary(db: Session, b: Business) -> dict[str, Any]:
     outreach = db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.agent == "outreach", AgentTask.status.in_(("pending", "approved")))).all() if hasattr(AgentTask, "status") else []
     used = [
         {"where": "Growth Plan", "what": f"{len(bl_tasks)} open backlink task{'s' if len(bl_tasks) != 1 else ''}: ask sites that link to competitors, grow referring domains, fix risky links.", "to": "/growth#issues"},
-        {"where": "Journey, step 9", "what": "“Build and check backlinks” turns green when working backlinks are confirmed by the crawler.", "to": "/dashboard"},
+        {"where": "Journey, Build and check backlinks", "what": "“Build and check backlinks” turns green when working backlinks are confirmed by the crawler.", "to": "/dashboard"},
         {"where": "Weekly and monthly reports", "what": "Referring domains and links gained or lost are part of the report that is emailed.", "to": "/growth#reports"},
         {"where": "Outreach and approvals", "what": f"{len(outreach)} removal or outreach draft{'s' if len(outreach) != 1 else ''} waiting for your approval. Nothing is sent without it.", "to": "/google-posts"},
         {"where": "Backlink Checker", "what": "Check any list of links: is it working, follow or nofollow, the anchor, DA / PA / spam score.", "to": "/backlink-checker"},

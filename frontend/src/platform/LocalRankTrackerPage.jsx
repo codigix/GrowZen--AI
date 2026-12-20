@@ -375,7 +375,7 @@ export default function LocalRankTrackerPage() {
   // Without a tab the page opens the Landscape of the selected project (the table of every project is on the Dashboard and on Tracking Overview)
   if (!routeTab && !params.get('tab')) return <Navigate to="/rank-tracking/landscape" replace />;
   return (
-    <SeoShell title="Position Tracking" subtitle="Visibility, estimated traffic and positions of your tracked keywords on Google, and how you rank in the Maps pack">
+    <SeoShell step="track" title="Position Tracking" subtitle="Visibility, estimated traffic and positions of your tracked keywords on Google, and how you rank in the Maps pack">
       {(b) => (params.get('kw') ? <KeywordPosition key={`${b.id}|${params.get('kw')}`} b={b} keyword={params.get('kw').trim().toLowerCase()} /> : <Page key={b.id} b={b} />)}
     </SeoShell>
   );

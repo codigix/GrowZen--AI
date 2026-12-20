@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Check, Clock, Settings, CheckCircle2, ExternalLink, Eye, Layers, Loader2, MapPin, Plus, Search, Trash2, Users, X } from 'lucide-react';
@@ -243,7 +244,7 @@ export function AnalysisStats({ rows, status, isChosen, metrics }) {
   const discovered = uniq(rows);
   const analyzed = uniq(rows.filter(c => status(c) === 'analyzed'));
   const items = [
-    [Users, discovered, 'discovered', `${discovered} unique domains found`, 'Unique competitor websites found on Google Maps or added by hand. A business seen twice counts once. Found does not mean selected.', 'text-indigo-600'],
+    [Users, discovered, 'discovered', `${discovered} unique domains found`, 'Unique competitor websites found on Google Maps or added by hand. A business seen twice counts once. Found means a search showed it; it is only saved when you save it, and chosen when you tick it (see the words at the top of the page).', 'text-indigo-600'],
     [BarChart3, analyzed, 'analyzed', `${discovered - analyzed} not fully read`, 'Competitors whose Domain Authority and ranked keywords were both read. Reading only one of them is Partly read and does not count here.', 'text-sky-600'],
   ];
   return (
@@ -262,7 +263,7 @@ export function AnalysisStats({ rows, status, isChosen, metrics }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------- the table
-export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setScope, nearCount, allCount, radius, placeName, isChosen, metrics, reload, onChoose, onRemove, onAdd, onDetail, onGo, addBusy, addError, onFindMaps, findBusy }) {
+export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setScope, nearCount, allCount, radius, placeName, isChosen, metrics, reload, onChoose, onRemove, onAdd, onDetail, onGo, addBusy, addError, onFindMaps, findBusy, actionsHost }) {
   const [toast, toastNode] = useToast();
   const [sel, setSel] = useState(() => new Set());
   const [running, setRunning] = useState({}); // host -> 'running' | 'failed'
@@ -273,18 +274,32 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
   const [why, setWhy] = useState(null); // the competitor whose Match score is open
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
-  const viewRef = useRef([]); // the rows the table shows now (filtered, sorted): the header checkbox selects these
-  const view = viewRef.current;
+  const [nameBusy, setNameBusy] = useState(false);
+  const nameTyped = useRef(false); // a name the person typed is never overwritten by the one read from the site
+  useEffect(() => { // the business name is read from the website once its address stops changing
+    const u = url.trim();
+    if (!adding || nameTyped.current || !/^(https?:\/\/)?[^\s/]+\.[a-z]{2,}/i.test(u)) return undefined;
+    let live = true;
+    const t = setTimeout(async () => {
+      setNameBusy(true);
+      try { const r = await api(`/competitors/site-name?url=${encodeURIComponent(u)}`); if (live && !nameTyped.current && r?.name) setName(r.name); } catch { /* the name stays empty: it can be typed */ }
+      if (live) setNameBusy(false);
+    }, 700);
+    return () => { live = false; clearTimeout(t); setNameBusy(false); };
+  }, [url, adding]);
+  const [viewKeys, setViewKeys] = useState(null); // the keys of the rows the table shows now (filtered, sorted): the header checkbox selects these
 
   const queue = auto?.prog?.queue || [];
   const failedBy = auto?.prog?.failed || {};
   const noSite = (c) => !c.host && Boolean(c.reg?.id); // no website: its Google Maps and Business Profile listing is read instead
   const st = (c) => (noSite(c) ? (running[`listing:${c.reg.id}`] ? 'running' : c.reg.listing_done ? 'listing' : 'pending') : null) || running[c.host] || (auto?.prog?.running && auto.prog.current === c.host ? 'running' : auto?.prog?.running && queue.includes(c.host) ? 'queued' : metrics[c.host]?.status || 'pending');
-  const data = useMemo(() => rows.map(c => ({ ...c, m: metrics[c.host] || {}, status: st(c), chosen: isChosen(c) })), [rows, metrics, running, auto?.prog, isChosen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [flip, setFlip] = useState({}); // a tick shows at once, and is undone if the server refuses
+  const data = useMemo(() => rows.map(c => ({ ...c, m: metrics[c.host] || {}, status: st(c), chosen: c.key in flip ? flip[c.key] : isChosen(c) })), [rows, metrics, running, auto?.prog, isChosen, flip]); // eslint-disable-line react-hooks/exhaustive-deps
   const [onlyChosen, setOnlyChosen] = useState(false); // show every competitor found, or only the ones you chose
   const shown = onlyChosen ? data.filter(c => c.chosen) : data;
   const picked = data.filter(c => sel.has(c.key));
   const toggle = (k) => setSel(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const view = viewKeys ? data.filter(c => viewKeys.has(c.key)) : data; // read from the current data, so the ticks it holds are never out of date
   const allOn = view.length > 0 && view.every(c => c.chosen);
   const chosenRows = data.filter(c => c.chosen);
 
@@ -343,12 +358,17 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
     toast(`${done} competitor${done === 1 ? '' : 's'} processed${failed ? `, ${failed} could not be read fully` : ''}.`);
   };
   const choose = async (list, on) => {
-    for (const c of list) await onChoose({ ...(c.reg || {}), id: c.reg?.id, name: c.name, website: c.website, maps: c.maps }, on);
+    const keys = list.map(c => c.key);
+    setFlip(f => ({ ...f, ...Object.fromEntries(keys.map(k => [k, on])) }));
+    let failed = 0;
+    for (const c of list) { try { await onChoose({ ...(c.reg || {}), id: c.reg?.id, name: c.name, website: c.website, maps: c.maps }, on); } catch { failed += 1; } }
+    setFlip(f => { const n = { ...f }; keys.forEach(k => delete n[k]); return n; });
     setSel(new Set());
+    if (failed) { toast(`${failed} could not be ${on ? 'chosen' : 'taken out'}: the list was not changed for ${failed === 1 ? 'it' : 'them'}.`); return; }
     toast(on ? `${list.length === 1 ? list[0].name : `${list.length} competitors`} chosen: now followed in Competitor Watch.` : `${list.length === 1 ? list[0].name : `${list.length} competitors`} taken out of Competitor Watch.`);
   };
   const remove = async () => { for (const c of picked.filter(x => x.reg)) await onRemove(c.reg); setSel(new Set()); setConfirm(false); };
-  const submitAdd = async (e) => { e.preventDefault(); if (await onAdd(url.trim(), name.trim())) { setUrl(''); setName(''); setAdding(false); } };
+  const submitAdd = async (e) => { e.preventDefault(); if (await onAdd(url.trim(), name.trim())) { setUrl(''); setName(''); nameTyped.current = false; setAdding(false); } };
   const city = (c) => (c.maps?.address || '').split(',').slice(-3, -1).map(x => x.trim()).filter(Boolean).join(', ') || (c.maps?.address || '').split(',')[0];
   // A figure that is a link: pressing it lands on the page that explains it, and a sentence says where.
   const Go = ({ tip, onClick, children }) => (
@@ -361,8 +381,8 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
 
   const cols = [
     {
-      id: 'sel', header: <input type="checkbox" aria-label="Choose every competitor shown" title="Tick to choose every competitor shown: they are followed in Competitor Watch" checked={allOn} onChange={e => choose(view.filter(c => c.chosen !== e.target.checked), e.target.checked)} className="accent-indigo-600" />, csv: false,
-      cell: c => <input type="checkbox" aria-label={`Choose ${c.name} for Competitor Watch`} title={c.chosen ? 'Chosen: followed in Competitor Watch. Untick to take it out.' : 'Tick to choose it: it is then followed in Competitor Watch'} checked={c.chosen} onChange={() => choose([c], !c.chosen)} className="accent-indigo-600" />, className: 'pl-3 pr-1 py-2.5 w-8', thClass: 'pl-3 pr-1 py-3 w-8'
+      id: 'sel', header: <input type="checkbox" aria-label="Choose every competitor shown" title="Tick to choose every competitor shown: they are followed in Competitor Watch" checked={allOn} onChange={e => choose(view.filter(c => c.chosen !== e.target.checked), e.target.checked)} className="h-5 w-5 cursor-pointer rounded accent-indigo-600" />, csv: false,
+      cell: c => <input type="checkbox" disabled={c.key in flip} aria-label={`Choose ${c.name} for Competitor Watch`} title={c.chosen ? 'Chosen: followed in Competitor Watch. Untick to take it out.' : 'Tick to choose it: it is then followed in Competitor Watch'} checked={c.chosen} onChange={() => choose([c], !c.chosen)} className="h-5 w-5 cursor-pointer rounded accent-indigo-600 disabled:opacity-60" />, className: 'pl-3 pr-2 py-2.5 w-10', thClass: 'pl-3 pr-2 py-3 w-10'
     },
     {
       id: 'name', header: 'Competitor', first: 'asc', value: c => [c.name, c.host, city(c), c.maps?.distance_m != null ? `${(c.maps.distance_m / 1000).toFixed(1)} km` : ''].filter(Boolean).join(' · '), className: 'px-3 py-1.5 min-w-[220px] max-w-[280px]',
@@ -371,7 +391,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
         <div className="flex items-center gap-2.5">
           <Logo host={c.host} name={c.name} />
           <div className="min-w-0">
-            <button type="button" onClick={() => onDetail(c)} className="block max-w-full text-left font-semibold text-slate-900 hover:text-indigo-700 hover:underline truncate cursor-pointer" title={`Open the full profile of ${c.name}: rankings, strategy, Google Maps listing, site and links`}>{c.name}{c.chosen && <span className="ml-2 text-11 font-semibold text-emerald-700">Selected</span>}</button>
+            <button type="button" onClick={() => onDetail(c)} className="block max-w-full text-left font-semibold text-slate-900 hover:text-indigo-700 hover:underline truncate cursor-pointer" title={`Open the full profile of ${c.name}: rankings, strategy, Google Maps listing, site and links`}>{c.name}{c.chosen && <span className="ml-2 text-11 font-semibold text-emerald-700">Chosen</span>}</button>
             {c.host && !sameAsHost(c) ? <a href={`https://${c.host}`} target="_blank" rel="noreferrer" title={`Open ${c.host} in a new tab`} className="text-12.5 text-blue-700 hover:underline inline-flex items-center gap-1 max-w-full"><span className="truncate">{c.host}</span><ExternalLink size={10} className="shrink-0" /></a> : c.host ? <a href={`https://${c.host}`} target="_blank" rel="noreferrer" title={`Open ${c.host} in a new tab`} className="text-12 text-slate-400 hover:text-blue-700 hover:underline inline-flex items-center gap-1">Visit website<ExternalLink size={10} className="shrink-0" /></a> : <span className="block text-12 text-slate-400">no website</span>}
             <span className="flex items-center gap-1 text-12 text-slate-500 min-w-0"><MapPin size={11} className="text-slate-400 shrink-0" />{c.maps?.address ? <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${c.name} ${c.maps.address}`)}`} target="_blank" rel="noreferrer" title={`${c.maps.address}. Open it on Google Maps in a new tab`} className="truncate hover:text-indigo-700 hover:underline">{city(c)}</a> : <span className="truncate text-slate-400">location not available</span>}{c.maps?.distance_m != null && <span className="shrink-0 text-slate-400">· {c.maps.distance_m < 1000 ? `${c.maps.distance_m} m` : `${(c.maps.distance_m / 1000).toFixed(1)} km`}</span>}</span>
           </div>
@@ -420,7 +440,7 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
         return <Go tip={tip} onClick={() => (c.status === 'listing' ? onDetail(c) : done ? onGo('traffic', c.host) : busy || (!c.host && !noSite(c)) ? null : analyze([c], true))}><Badge tone={failedBy[c.host] && c.status !== 'analyzed' ? 'amber' : (STATUS[c.status] || STATUS.pending)[1]}>{c.status === 'running' && <Loader2 size={11} className="animate-spin" />}{(STATUS[c.status] || STATUS.pending)[0]}</Badge></Go>;
       }
     },
-    { id: 'chosen', header: 'Selected', value: c => (c.chosen ? 'Yes' : 'No'), hide: true },
+    { id: 'chosen', header: 'Chosen', value: c => (c.chosen ? 'Yes' : 'No'), hide: true },
     {
       id: 'actions', header: 'Actions', right: true, csv: false, className: 'px-2 py-1.5 text-right whitespace-nowrap',
       cell: c => (
@@ -429,34 +449,55 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
           <Icon label={c.status === 'analyzed' ? 'Refresh: read it again (uses Apify credit). Its figures are already saved and shown.' : (noSite(c) ? 'Read its Google Maps and Business Profile listing: rating, reviews, phone, hours, services' : 'Analyze now: Domain Authority and ranked keywords')} disabled={(!c.host && !noSite(c)) || c.status === 'running'} onClick={() => analyze([c], true)}><BarChart3 size={16} /></Icon>
           <Icon label="Its keywords" onClick={() => onGo('keywords', c.host)}><Layers size={16} /></Icon>
           <Icon label="Analysis history: every earlier read of this competitor" disabled={!c.host} onClick={() => openHistory(c)}><Clock size={16} /></Icon>
-          <Icon label={c.chosen ? 'Remove from selected competitors' : 'Select as a competitor'} onClick={() => choose([c], !c.chosen)} tone={c.chosen ? 'text-emerald-600 hover:text-emerald-800' : 'text-slate-500 hover:text-emerald-700'}><CheckCircle2 size={16} /></Icon>
+          <Icon label={c.chosen ? 'Remove from chosen competitors' : 'Choose as a competitor'} onClick={() => choose([c], !c.chosen)} tone={c.chosen ? 'text-emerald-600 hover:text-emerald-800' : 'text-slate-500 hover:text-emerald-700'}><CheckCircle2 size={16} /></Icon>
           {c.reg && <Icon label="Remove this competitor" onClick={() => { setSel(new Set([c.key])); setConfirm(true); }} tone="text-slate-400 hover:text-rose-600"><Trash2 size={16} /></Icon>}
         </span>)
     },
   ];
-  const toolbar = (
-    <>
-      <div className="inline-flex rounded-lg ring-1 ring-inset ring-slate-300 overflow-hidden" role="group" aria-label="Which competitors">
-        {[[false, `All (${data.length})`], [true, `Chosen (${data.filter(c => c.chosen).length})`]].map(([v, l]) => <button key={String(v)} type="button" aria-pressed={onlyChosen === v} onClick={() => setOnlyChosen(v)} className={`h-8 px-3 text-12 font-medium cursor-pointer ${onlyChosen === v ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
+  const Seg = ({ label, value, onChange, options }) => (
+    <div className="flex items-center gap-2">
+      {label && <span className="text-12 font-semibold uppercase tracking-wide text-slate-500">{label}</span>}
+      <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="group" aria-label={label}>
+        {options.map(([v, l, n, tip]) => <button key={String(v)} type="button" aria-pressed={value === v} onClick={() => onChange(v)} title={tip}
+          className={`h-8 cursor-pointer rounded-md px-3 text-12.5 font-medium whitespace-nowrap ${value === v ? 'bg-white text-indigo-700 font-semibold shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900'}`}>{l}{n != null && <span className={`ml-1.5 tabular-nums ${value === v ? 'text-indigo-500' : 'text-slate-400'}`}>{n}</span>}</button>)}
       </div>
+    </div>
+  );
+  const showDistance = Boolean(setScope && allCount > nearCount);
+  const actions = (<>
+    {showDistance && <Seg label="" value={scope} onChange={setScope}
+        options={[['near', `Near ${placeName || 'this place'}`, nearCount, `Only competitors within ${Math.round((radius || 5000) / 1000)} km of the place searched, and the ones you chose`], ['all', 'Any distance', allCount, 'Every competitor found, including earlier searches in other places']]} />}
       <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
       <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
-    </>
-  );
+  </>);
+  const toolbar = actionsHost ? createPortal(<>{actions}</>, actionsHost) : <div className="mb-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>;
 
   return (
     <div className="space-y-3">
-      {adding && (
-        <form onSubmit={submitAdd} className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3 flex flex-wrap items-center gap-2">
-          <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Website or domain, e.g. competitor.com" aria-label="Competitor website" className="h-10 flex-1 min-w-[220px] rounded-lg ring-1 ring-inset ring-slate-300 px-3 text-13 focus:ring-2 focus:ring-indigo-500 outline-none" />
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="Name (optional)" aria-label="Competitor name" className="h-10 w-52 rounded-lg ring-1 ring-inset ring-slate-300 px-3 text-13 focus:ring-2 focus:ring-indigo-500 outline-none" />
-          <Button type="submit" variant="primary" busy={addBusy} disabled={url.trim().length < 3}>Add</Button>
-          <Button type="button" onClick={() => setAdding(false)}>Cancel</Button>
-          {addError && <div className="w-full"><ErrorNote>{addError}</ErrorNote></div>}
-        </form>
-      )}
-      <DataTable columnsKey="competitors" compactTools dense columns={cols} rows={shown} rowKey={c => c.key} toolbar={toolbar} initialSort={{ key: 'match', dir: 'desc' }} pageSize={15} serial minWidth={900} label="competitors"
-        exportName="competitors" searchPlaceholder="Search competitors" onState={s => { viewRef.current = s.rows; }}
+      {adding && createPortal(
+        <div className="fixed inset-0 z-[80] grid place-items-center p-4" role="presentation">
+          <div className="absolute inset-0 bg-slate-900/40" onClick={() => setAdding(false)} />
+          <form onSubmit={submitAdd} role="dialog" aria-modal="true" aria-label="Add a competitor" className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-16 font-semibold text-slate-900">Add a competitor</h2>
+              <button type="button" onClick={() => setAdding(false)} aria-label="Close" className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 text-18 leading-none">×</button>
+            </div>
+            <div className="space-y-3 px-5 py-4">
+              <label className="block text-12.5 font-medium text-slate-700">Website or domain
+                <input autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="e.g. competitor.com" aria-label="Competitor website" className="mt-1 h-10 w-full rounded-lg ring-1 ring-inset ring-slate-300 px-3 text-13 font-normal focus:ring-2 focus:ring-indigo-500 outline-none" /></label>
+              <label className="block text-12.5 font-medium text-slate-700">Name <span className="font-normal text-slate-400">{nameBusy ? '(reading it from the website…)' : '(filled from the website, you can change it)'}</span>
+                <input value={name} onChange={e => { nameTyped.current = e.target.value !== ''; setName(e.target.value); }} placeholder={nameBusy ? 'Reading the website…' : 'The business name'} aria-label="Competitor name" className="mt-1 h-10 w-full rounded-lg ring-1 ring-inset ring-slate-300 px-3 text-13 font-normal focus:ring-2 focus:ring-indigo-500 outline-none" /></label>
+              {addError && <ErrorNote>{addError}</ErrorNote>}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 rounded-b-2xl">
+              <Button type="button" onClick={() => setAdding(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" busy={addBusy} disabled={url.trim().length < 3}>Add competitor</Button>
+            </div>
+          </form>
+        </div>, document.body)}
+      {toolbar}
+      <DataTable columnsKey="competitors" compactTools dense columns={cols} rows={shown} rowKey={c => c.key} initialSort={{ key: 'match', dir: 'desc' }} pageSize={15} serial minWidth={900} label="competitors"
+        exportName="competitors" searchPlaceholder="Search competitors" onState={s => setViewKeys(prev => { const k = new Set(s.rows.map(r => r.key)); return prev && prev.size === k.size && [...k].every(x => prev.has(x)) ? prev : k; })}
         rowClass={c => (sel.has(c.key) ? 'bg-indigo-50/50' : c.chosen ? 'bg-emerald-50/30 hover:bg-emerald-50/60' : 'hover:bg-slate-50')}
         empty={rows.length ? 'No competitor matches these filters.' : scope === 'near' ? `No competitor found within ${radius >= 1000 ? `${radius / 1000} km` : `${radius} m`} of ${placeName || 'this place'}. Try Everywhere, a larger distance or Find more.` : 'No competitors yet. Find them on Google Maps or add one by its website.'} />
       <p className="text-12 text-slate-500">Ranking keywords, Top 3, Top 10, average position and traffic are for the market of this project{rating?.market ? ` (${rating.market})` : ''}, read from each competitor's ranked keywords. Distance and Match are for {placeName || 'the chosen place'}.</p>

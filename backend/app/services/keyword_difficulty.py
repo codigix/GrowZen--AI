@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import apify_metrics, apify_usage, countries
+from . import apify_metrics, apify_usage, countries, paid
 
 log = logging.getLogger("seo.difficulty")
 SERP_ACTOR = "apify~google-search-scraper"
@@ -136,10 +136,11 @@ LOFO_URL = "https://api.apify.com/v2/acts/lofomachines~google-serp-scraper/run-s
 def _lofo(keyword: str, country: str, n: int = 20) -> list[dict[str, Any]] | None:
     """The top results of Google with their real addresses, through Apify's `lofomachines/google-serp-scraper` (about 5 seconds, up to 20 results, no place setting). The faster `scrape.badger`
     reader hides most result addresses behind Google redirects, so this one gives the results themselves. None when it fails."""
-    for _i, tok in apify_metrics.keys():
+    for _i, tok in paid.usable_keys():
         try:
             r = httpx.post(LOFO_URL, params={"token": tok, "timeout": 60}, json={"query": [keyword], "maxItems": max(20, n), "scrapingMode": "economy", "country": countries.gl(country).lower(), "language": "en"}, timeout=70)
             apify_usage.log_call("apify_serp", keyword, r.status_code in (200, 201), "lofo" if r.status_code in (200, 201) else f"HTTP {r.status_code}")
+            paid.note_status(_i, r.status_code)
             items = r.json() if r.status_code in (200, 201) and isinstance(r.json(), list) else None
         except (httpx.HTTPError, ValueError):
             continue
@@ -153,10 +154,11 @@ def _lofo(keyword: str, country: str, n: int = 20) -> list[dict[str, Any]] | Non
 def _badger(keyword: str, country: str, location: str | None = None, num: int = 10) -> dict[str, Any] | None:
     """The same page through Apify's `scrape.badger/google-search-scraper`: about 7 seconds instead of 60+, and it also reports the local pack, knowledge panel, videos, shopping and forums.
     None when it fails (the slower scraper is used then)."""
-    for _i, tok in apify_metrics.keys():
+    for _i, tok in paid.usable_keys():
         try:
             r = httpx.post(BADGER_URL, params={"token": tok, "timeout": 60}, json={"q": keyword, "gl": countries.gl(country).lower(), "hl": "en", "num": num, **({"location": location} if location else {})}, timeout=70)
             apify_usage.log_call("apify_serp", keyword, r.status_code in (200, 201), "badger" if r.status_code in (200, 201) else f"HTTP {r.status_code}")
+            paid.note_status(_i, r.status_code)
             j = r.json()[0] if r.status_code in (200, 201) and isinstance(r.json(), list) and r.json() else None
         except (httpx.HTTPError, ValueError):
             continue
@@ -204,7 +206,7 @@ def serp(keyword: str, country: str, location: str | None = None) -> dict[str, A
         return {**base, "organic": organic[:10], "location_applied": applied}
     if page and len(usable) >= 3:
         return {**page, "organic": usable[:10], "location_applied": applied}
-    tokens = [t for _i, t in apify_metrics.keys()]
+    tokens = [t for _i, t in paid.usable_keys()]
     if not tokens:
         raise DifficultyError("Apify is not connected (APIFY_KEY): the Google results cannot be read.")
     last = ""

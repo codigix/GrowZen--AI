@@ -21,7 +21,7 @@ from ..services import inflight
 from ..services.crawler import homepage
 from ..services.fanout import ThreadPoolExecutor
 from ..services.url_safety import SSRFValidationError, validate_url_shape
-from . import hygiene, service
+from . import hygiene, service, table
 
 router = APIRouter(prefix="/competitors", tags=["competitors"], dependencies=[Depends(current_user)])
 
@@ -196,6 +196,35 @@ def _host(url: str | None) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+def _read_name(website: str) -> str:
+    """The business name a website calls itself: its og:site_name, else the brand in its page title (as "Clothing Rental in Pune | Vastrbhushan"), else the domain's name. '' when the page cannot be read."""
+    from bs4 import BeautifulSoup
+
+    from ..services import backlink_checker as bc
+    from ..services.site_preview_brand import _site_name
+    status, html, _final, _ms, _err = bc._fetch(website)
+    if not html or (status or 0) >= 400:
+        return ""
+    soup = BeautifulSoup(html[:300_000], "html.parser")
+    og = soup.find("meta", attrs={"property": "og:site_name"}) or soup.find("meta", attrs={"name": "application-name"})
+    name = (og.get("content") or "").strip() if og else ""
+    if not name:
+        name = _site_name(soup.title.get_text(" ", strip=True) if soup.title else "", _host(website))
+    return name[:120]
+
+
+@router.get("/site-name")
+def site_name(url: str, user: User = Depends(current_user)):
+    """The name of the business behind a website, read from the site itself, so adding a competitor needs only its address."""
+    try:
+        website = validate_url_shape(homepage(url.strip().lower()))
+    except SSRFValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if "." not in _host(website):
+        raise HTTPException(400, "Enter a full domain, e.g. example.com")
+    return {"website": website, "name": _read_name(website) or None}
+
+
 @router.post("/manual", status_code=201)
 def add_manual(body: CompetitorManualIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Register a competitor from a URL or domain the user typed. Returns the existing one when
@@ -221,7 +250,7 @@ def add_manual(body: CompetitorManualIn, db: Session = Depends(get_db), user: Us
             _apply_found(c, body.found)
             db.commit()
             return row(c)
-    c = Competitor(business_id=b.id, website=website, name=body.name.strip() or host, source="manual", selected=True, domain=host, discovery=["manual"])
+    c = Competitor(business_id=b.id, website=website, name=body.name.strip() or _read_name(website) or host, source="manual", selected=True, domain=host, discovery=["manual"])
     _apply_found(c, body.found)
     db.add(c)
     db.commit()
@@ -444,12 +473,4 @@ def list_for_business(business_id: int, db: Session = Depends(get_db), user: Use
         _ca.backfill_snapshots(db, b)
     except Exception:  # noqa: BLE001 -- the list must open
         db.rollback()
-    q = select(Competitor).where(Competitor.business_id == business_id).order_by(Competitor.name)
-    out = []
-    for c in db.scalars(q):
-        r = row(c, {"listing"})
-        r["name"] = hygiene.clean_name(c.name) or c.name  # saved names that carry a business's keywords are shown as the business name only
-        r["listing_done"] = bool(c.listing)
-        r["listing_score"] = (c.listing or {}).get("score")
-        out.append(r)
-    return out
+    return table.registered_rows(db, b)

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Send, Search as SearchIcon, ShieldCheck, Download, CheckCircle2, AlertTriangle, ExternalLink, Play, Eye, Loader2 } from 'lucide-react';
-import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast, SkList } from './SeoUi';
+import { SeoShell, Card, Button, Badge, ErrorNote, useAction, useToast, SkList, Tabs } from './SeoUi';
 import { Act, OpenAct } from './TableBits';
 import PageDetail from './PageDetail';
 import Select from '../components/Select';
@@ -64,6 +64,7 @@ function Indexing({ b }) {
   const [detail, setDetail] = useState(null); // the address of the page whose details are open
   const [linkText, setLinkText] = useState('');
   const [linkErr, setLinkErr] = useState('');
+  const [view, setView] = useState('pages'); // pages | setup
   const [notice, setNotice] = useState(null); // what the last Index it / Check press did
   const d = o.data;
   const tried = useRef(false);
@@ -163,6 +164,7 @@ function Indexing({ b }) {
         );
       })()}
 
+      <Tabs label="Page indexing" className="!mb-0" value={view} onChange={setView} tabs={[{ id: 'pages', label: 'Pages', count: c.total }, { id: 'setup', label: 'Setup & automation', count: (!d.key.ready ? 1 : 0) + (gs && gs.state !== 'ok' ? 1 : 0) || undefined }]} />
       {notice && (
         <div role="status" className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-4 py-2.5 text-13 ring-1 ${notice.tone === 'warn' ? 'bg-amber-50 text-amber-900 ring-amber-200' : notice.tone === 'ok' ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-indigo-50 text-indigo-900 ring-indigo-200'}`}>
           {notice.tone === 'warn' ? <AlertTriangle size={15} className="shrink-0" /> : <CheckCircle2 size={15} className="shrink-0" />}
@@ -172,6 +174,7 @@ function Indexing({ b }) {
           <button type="button" onClick={() => setNotice(null)} aria-label="Close this message" className="ml-auto cursor-pointer text-lg leading-none opacity-60 hover:opacity-100">&times;</button>
         </div>)}
       <ErrorNote>{error}</ErrorNote>
+      {view === 'pages' && <>
       <form className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-2.5 flex flex-wrap items-center gap-2" onSubmit={e => {
         e.preventDefault();
         let u = linkText.trim();
@@ -200,6 +203,8 @@ function Indexing({ b }) {
         </div>
         <IndexTable pages={d.pages} d={d} gs={gs} busy={busy} goGoogle={goGoogle} onDetails={setDetail} total={c.total} resetKey={`${status}|${q}`} />
       </Card>
+      </>}
+      {view === 'setup' && <>
       <Card title="Automatic indexing" subtitle="Every day the software reads your sitemap, finds new and changed pages, sends them to the other search engines, and asks Google how each page is doing."
         action={<span className="flex gap-2"><Button size="sm" icon={Play} busy={busy === 'run'} onClick={runNow}>Run it now</Button>{d.auto ? <Button size="sm" onClick={() => auto(false)} busy={busy === 'auto'}>Turn off</Button> : <Button size="sm" variant="primary" onClick={() => auto(true)} busy={busy === 'auto'}>Turn on</Button>}</span>}>
         <ErrorNote>{error}</ErrorNote>
@@ -239,6 +244,7 @@ function Indexing({ b }) {
         </Card>
       </div>
 
+      </>}
       {toastNode}
       <PageDetail bid={b.id} url={detail} onClose={() => setDetail(null)} onChanged={() => o.reload(true)} />
     </div>
@@ -247,7 +253,7 @@ function Indexing({ b }) {
 
 export default function PageIndexingPage() {
   return (
-    <SeoShell step="website" title="Page Indexing" subtitle="Which pages of your site Google and the other search engines know, and getting new pages found sooner.">
+    <SeoShell step="indexing" title="Page Indexing" subtitle="Which pages of your site Google and the other search engines know, and getting new pages found sooner.">
       {(b) => <Indexing key={b.id} b={b} />}
     </SeoShell>
   );

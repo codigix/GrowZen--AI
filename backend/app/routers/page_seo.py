@@ -1,0 +1,348 @@
+"""Page SEO: every page of the site with what it carries now (title, meta description, H1, canonical, keywords found in its text) and an SEO plan for it:
+the keywords to target, a title, a meta description and an H1, written by AI from the page's own text and the business profile, with Google Keyword Planner
+searches a month. A plan is stored only when the user saves it."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import httpx
+from bs4 import BeautifulSoup
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..auth import User, current_user
+from ..db import get_db, release_connection
+from ..deps import get_business
+from ..models import Audit, Business, Keyword, PagePlan
+from ..services import ai, keyword_metrics, market
+
+router = APIRouter(prefix="/businesses/{business_id}/page-seo", tags=["page-seo"])
+
+
+def _path(url: str) -> str:
+    m = re.match(r"https?://[^/]+(/[^?#]*)?", url or "")
+    return (m.group(1) if m and m.group(1) else "/")
+
+
+def _norm(url: str) -> str:
+    return (url or "").split("#")[0].rstrip("/") or url
+
+
+def _latest_pages(db: Session, b: Business) -> tuple[list[dict], Any]:
+    a = db.scalar(select(Audit).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done").order_by(Audit.id.desc()))
+    return ((a.result or {}).get("pages", []) if a else []), (a.finished_at if a else None)
+
+
+def _row(p: dict, plan: PagePlan | None, mapped: list[Keyword]) -> dict:
+    return {
+        "url": p["url"], "path": _path(p["url"]), "status": p.get("status"), "noindex": bool(p.get("noindex")),
+        "title": p.get("title") or "", "title_length": p.get("title_length") or 0,
+        "description": p.get("meta_description") or "", "description_length": p.get("meta_description_length") or 0,
+        "h1": p.get("h1") or "", "h1_count": p.get("h1_count"), "h2_count": p.get("h2_count"), "canonical": p.get("canonical"),
+        "og_title": p.get("og_title"), "og_image": bool(p.get("og_image")), "schema": p.get("schema_types") or [], "words": p.get("word_count"),
+        "images_missing_alt": p.get("images_missing_alt"), "lang": p.get("lang"), "issues": len(p.get("issues") or []),
+        "issue_list": [{"level": i.get("level"), "title": i.get("title")} for i in (p.get("issues") or [])][:12], "viewport": p.get("has_viewport"), "robots": p.get("robots_meta") or "",
+        "html_kb": round((p.get("html_bytes") or 0) / 1024), "internal_in": p.get("inbound"), "js_only": bool(p.get("javascript_only")),
+        "found_keywords": [k.get("keyword") or k.get("phrase") or str(k) for k in (p.get("top_keywords") or [])][:8] if p.get("top_keywords") and isinstance(p["top_keywords"][0], dict) else (p.get("top_keywords") or [])[:8],
+        "tracked": [{"keyword": k.keyword, "rank": k.rank} for k in mapped],
+        "plan": (plan.plan if plan else None), "plan_status": (plan.status if plan else None), "checked": not p.get("_unchecked"),
+    }
+
+
+_LEGAL = re.compile(r"privacy|terms|refund|return|cookie|disclaimer|policy|legal|sitemap", re.I)
+_nav_cache: dict[int, tuple[float, list[dict]]] = {}
+_SKIP_EXT = re.compile(r"\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|mp4)$", re.I)
+
+
+def _primary(b: Business) -> list[dict]:
+    """The pages in the site's header menu, in menu order: [{url, label}]. Read from the live homepage (cached 30 minutes). These are the primary pages: Home, Services, About, Contact..."""
+    import time  # noqa: PLC0415
+    from urllib.parse import urldefrag, urljoin, urlparse  # noqa: PLC0415
+    from ..services import crawler  # noqa: PLC0415
+    hit = _nav_cache.get(b.id)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    home = crawler.homepage(b.website or "")
+    try:
+        r = httpx.get(home, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        soup = BeautifulSoup(r.text, "html.parser")
+    except Exception:  # noqa: BLE001 -- the menu could not be read: no page is marked primary
+        return []
+    root = soup.find("header") or soup.find("nav") or soup.find(attrs={"role": "navigation"})
+    host = urlparse(str(r.url)).netloc.lower().removeprefix("www.")
+    out: list[dict] = [{"url": crawler._norm_url(home), "label": "Home"}]
+    seen = {out[0]["url"]}
+    for a in (root.find_all("a", href=True) if root else []):
+        href = urldefrag(urljoin(str(r.url), a["href"]))[0]
+        u = urlparse(href)
+        if u.scheme not in ("http", "https") or u.netloc.lower().removeprefix("www.") != host or _SKIP_EXT.search(u.path):
+            continue
+        n = crawler._norm_url(href)
+        if n in seen:
+            continue
+        seen.add(n)
+        out.append({"url": n, "label": a.get_text(" ", strip=True)[:40] or _path(n)})
+    out = out[:20]
+    _nav_cache[b.id] = (time.time(), out)
+    return out
+
+
+def _live_page(url: str) -> dict | None:
+    from ..services import crawler  # noqa: PLC0415
+    try:
+        r = httpx.get(url, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        p = crawler.analyse_html(str(r.url), r.status_code, r.text)
+        p["issues"] = crawler.page_issues(p)
+        return p
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.get("")
+def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Each crawled page with its current SEO data and its saved plan. Run a site audit first to crawl the pages."""
+    crawled, at = _latest_pages(db, b)
+    plans = {_norm(p.url): p for p in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id))}
+    kws = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id)))
+    release_connection(db)
+    nav = _primary(b)
+    menu_read = len(nav) > 1
+    if not menu_read:  # the menu is drawn by JavaScript or has no links in the HTML: the primary pages are the top-level ones (one path segment), without the legal pages and the blog's own posts
+        top = [p["url"] for p in crawled if p["url"].rstrip("/").count("/") <= 3 and not _LEGAL.search(_path(p["url"]))]
+        nav = [{"url": u, "label": "Home" if _path(u) == "/" else _path(u).strip("/").replace("-", " ").title()} for u in top]
+    order = {_norm(n["url"]): (i, n["label"]) for i, n in enumerate(nav)}
+    have = {_norm(p["url"]) for p in crawled}
+    crawled = list(crawled) + [{"url": n["url"], "_unchecked": True} for n in nav if _norm(n["url"]) not in have]  # a menu page the crawl did not reach: listed, read only when it is opened (Check this page)
+    out = []
+    for p in crawled:
+        path = _path(p["url"])
+        row = _row(p, plans.get(_norm(p["url"])), [k for k in kws if k.target_url and _path(k.target_url) == path])
+        pos = order.get(_norm(p["url"]))
+        row["primary"], row["menu_label"], row["menu_order"] = pos is not None, (pos[1] if pos else None), (pos[0] if pos else 999)
+        out.append(row)
+    out.sort(key=lambda r: (r["menu_order"], r["path"]))
+    from .seo import _crawl_running  # noqa: PLC0415
+    return {"pages": out, "crawled_at": at.isoformat() if at else None, "ai": ai.is_configured(), "crawling": _crawl_running(db, b), "menu_read": menu_read}
+
+
+@router.get("/check")
+def check_page(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Read ONE page now (a page the crawl did not reach) and return its row. Pages are read one at a time, when opened."""
+    saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == url))
+    release_connection(db)
+    p = _live_page(url)
+    if not p:
+        raise HTTPException(502, "The page could not be read.")
+    row = _row(p, saved, [])
+    for i in _primary(b):
+        if _norm(i["url"]) == _norm(url):
+            row["primary"], row["menu_label"] = True, i["label"]
+    return row
+
+
+class SuggestIn(BaseModel):
+    url: str = Field(min_length=4, max_length=1000)
+    focus: str = Field(default="", max_length=120)  # a keyword the user wants the page to target; empty = AI decides
+
+
+def _read_text(url: str) -> dict:
+    try:
+        r = httpx.get(url, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"The page could not be read: {str(exc)[:120]}") from exc
+    if r.status_code >= 400:
+        raise HTTPException(502, f"The page answers {r.status_code}, so it cannot be planned.")
+    soup = BeautifulSoup(r.text, "html.parser")
+    for t in soup(["script", "style", "noscript", "nav", "footer", "header"]):
+        t.decompose()
+    heads = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2", "h3"])][:25]
+    return {"headings": heads, "text": " ".join(soup.get_text(" ", strip=True).split())[:3500]}
+
+
+def _clean(v: Any, n: int) -> str:
+    return " ".join(str(v or "").replace("\n", " ").split())[:n]
+
+
+@router.post("/suggest")
+def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """An SEO plan for one page, not saved. Written from what the page says now and the business profile; the figures are Keyword Planner's, or marked not measured."""
+    if not ai.is_configured():
+        raise HTTPException(503, "AI is not set up, so a plan cannot be written.")
+    crawled, _ = _latest_pages(db, b)
+    p = next((x for x in crawled if _norm(x["url"]) == _norm(body.url)), None) or {"url": body.url}
+    profile = ai.profile_text(b)
+    tracked = [k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id).limit(60))]
+    country = market.serp_country(b)
+    release_connection(db)  # the page and the AI are slow: the database connection is not held meanwhile
+    page = _read_text(p["url"])
+    system = ("You are a senior SEO. Plan ONE web page of a business: which search the page should win, and the title, meta description and H1 that do it. Base it only on what the page really "
+              "says and what the business really offers; never promise or invent services, prices or places that are not in the text or profile. The title is at most 60 characters, the meta "
+              "description 140 to 160 characters with a reason to click, one H1. Put the main keyword near the start of the title. Do not give search volumes. Reply with JSON only.")
+    user_msg = (f"BUSINESS PROFILE\n{profile}\n\nPAGE {p['url']}\nCURRENT TITLE: {p.get('title') or '(none)'}\nCURRENT META DESCRIPTION: {p.get('meta_description') or '(none)'}\nCURRENT H1: {p.get('h1') or '(none)'}\n"
+                f"HEADINGS: {' | '.join(page['headings']) or '(none)'}\nPAGE TEXT: {page['text'] or '(no readable text)'}\nKEYWORDS THE BUSINESS ALREADY TRACKS: {', '.join(tracked) or 'none'}\n"
+                f"{('WANTED KEYWORD: ' + body.focus) if body.focus else ''}\n\n"
+                'Return {"primary": "the one keyword this page should rank for", "secondary": ["4 to 8 related keywords the page can also cover"], "intent": "informational|commercial|transactional|local", '
+                '"title": "...", "description": "...", "h1": "...", "notes": ["2 to 4 short, concrete things to add or fix on the page"]}')
+    try:
+        out = ai.complete_json(system, user_msg, temperature=0.3, max_tokens=1500)
+    except ai.AiUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    primary = _clean(body.focus or out.get("primary"), 90).lower()
+    secondary = [k for k in dict.fromkeys(_clean(x, 90).lower() for x in (out.get("secondary") or [])) if k and k != primary][:8]
+    figures: dict = {}
+    note = None
+    if keyword_metrics.enabled():
+        figures, why = keyword_metrics.lookup([primary, *secondary], country)
+        note = why
+    else:
+        note = "Searches a month are not measured: Google Keyword Planner is not set up."
+
+    def fig(k: str) -> dict:
+        m = figures.get(k)
+        return {"keyword": k, "volume": m.get("volume") if m else None, "competition": m.get("competition") if m else None}
+
+    title, desc, h1 = _clean(out.get("title"), 90), _clean(out.get("description"), 260), _clean(out.get("h1"), 160)
+    return {"url": p["url"], "primary": fig(primary), "secondary": [fig(k) for k in secondary], "intent": _clean(out.get("intent"), 20).lower(),
+            "title": title, "description": desc, "h1": h1, "notes": [_clean(x, 200) for x in (out.get("notes") or [])][:4],
+            "limits": {"title_ok": 25 <= len(title) <= 60, "description_ok": 120 <= len(desc) <= 160}, "volume_note": note,
+            "source": "AI, from the page text and the business profile; searches a month from Google Keyword Planner"}
+
+
+class SaveIn(BaseModel):
+    url: str = Field(min_length=4, max_length=1000)
+    plan: dict
+    status: str = Field(default="draft", pattern="^(draft|done)$")
+
+
+@router.put("/plan")
+def save_plan(body: SaveIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Keep the plan for a page (the user's own edits included)."""
+    row = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == body.url))
+    if row is None:
+        row = PagePlan(business_id=b.id, url=body.url)
+        db.add(row)
+    row.plan, row.status = body.plan, body.status
+    db.commit()
+    return {"ok": True, "status": row.status}
+
+
+@router.delete("/plan")
+def delete_plan(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    row = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == url))
+    if row is not None:
+        db.delete(row)
+        db.commit()
+    return {"ok": True}
+
+
+@router.get("/tags")
+def tags(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Every SEO tag the live page has now, each with its status, how much it matters, what it is for and the exact line to add when it is missing."""
+    from ..services import page_tags  # noqa: PLC0415
+    now, out = _read_and_build(db, b, url)
+    return page_tags.annotate(now, out["html"], out["type"] == "article", out.get("lang", "en"))
+
+
+def _read_and_build(db: Session, b: Business, url: str):
+    from ..services import page_tags  # noqa: PLC0415
+    crawled, _ = _latest_pages(db, b)
+    p = next((x for x in crawled if _norm(x["url"]) == _norm(url)), None) or {"url": url}
+    saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url.in_([url, url.rstrip("/"), url.rstrip("/") + "/"])))
+    row = _row(p, saved, [])
+    ctx = None
+    release_connection(db)
+    try:
+        now = page_tags.inspect(url)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"The page could not be read: {str(exc)[:120]}") from exc
+    ctx = _context(db, b, url, now)
+    return now, {**page_tags.build_head(b, row, saved.plan if saved else None, now, ctx), "from_plan": bool(saved and saved.plan)}
+
+
+def _context(db: Session, b: Business, url: str, now: dict) -> dict:
+    """Real facts to fill the tags with: the best image we have (the page's own share image or an image on the page; the Google profile photo is only the background of the made share image), the dates the page was first seen and last changed in the sitemap."""
+    from ..models import IndexPage  # noqa: PLC0415
+    from ..services import page_tags  # noqa: PLC0415
+    ctx: dict = {}
+    have = next((i["value"] for g in now["groups"] for i in g["items"] if i["key"] == "og:image" and i["present"]), "")
+    pics = [(have, "the page's own share image")] if have else []
+    pics += [(u, "an image on the page") for u in (now.get("context") or {}).get("images", [])]
+    for u, why in pics[:6]:
+        dims = page_tags.measure(u)
+        if dims and dims[0] >= 600 and dims[1] >= 315:
+            ctx.update(image=u, image_dims=dims, image_from=why)
+            break
+    row = db.scalar(select(IndexPage).where(IndexPage.business_id == b.id, IndexPage.url.in_([url, url.rstrip("/"), url.rstrip("/") + "/"])))
+    if row:
+        first = row.first_seen_at.isoformat() if row.first_seen_at else None
+        ctx["published"] = (row.lastmod and None) or first
+        ctx["modified"] = row.lastmod or (row.changed_at.isoformat() if row.changed_at else first)
+    return ctx
+
+
+@router.get("/share-image")
+def share_image(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """A 1200x630 share image for the page, made from its headline and the business name (on the Google profile photo when there is one). Download it and upload it to the website."""
+    from fastapi.responses import Response  # noqa: PLC0415
+    from ..services import page_tags  # noqa: PLC0415
+    crawled, _ = _latest_pages(db, b)
+    p = next((x for x in crawled if _norm(x["url"]) == _norm(url)), None) or {}
+    saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url.in_([url, url.rstrip("/"), url.rstrip("/") + "/"])))
+    headline = ((saved.plan or {}).get("h1") if saved and saved.plan else None) or p.get("h1") or p.get("title") or b.name
+    photo = None
+    if b.cover_photo and str(b.cover_photo).startswith("http"):
+        try:
+            photo = httpx.get(b.cover_photo, timeout=12, follow_redirects=True).content
+        except Exception:  # noqa: BLE001
+            photo = None
+    host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+    name = b.name or host
+    release_connection(db)
+    return Response(page_tags.share_card(name, headline, host, photo), media_type="image/jpeg", headers={"Content-Disposition": 'attachment; filename="share-image.jpg"'})
+
+
+@router.get("/head")
+def head(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The <head> code to paste on the page: from its saved plan when there is one, else from what the page has now, with the business's real details."""
+    _now, out = _read_and_build(db, b, url)
+    return out
+
+
+def _page_row(db: Session, b: Business, url: str):
+    crawled, _ = _latest_pages(db, b)
+    p = next((x for x in crawled if _norm(x["url"]) == _norm(url)), None) or {"url": url}
+    saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url.in_([url, url.rstrip("/"), url.rstrip("/") + "/"])))
+    return _row(p, saved, []), saved
+
+
+@router.get("/keywords")
+def page_keywords(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The keywords that matter for one page, with where each comes from (Search Console, tracked, plan, the page's own words), searches a month, and where on the page it is used; plus Google
+    figures for the page and the AI answers that cite it."""
+    from ..services import page_insight  # noqa: PLC0415
+    row, saved = _page_row(db, b, url)
+    q = page_insight.gsc_queries(db, b, url)
+    ai_ = page_insight.ai_citations(db, b, url)
+    release_connection(db)
+    try:
+        text = _read_text(url)["text"]
+    except HTTPException:
+        text = ""
+    rows = page_insight.keywords(db, b, row, saved.plan if saved else None, q, text)
+    tot = {"clicks": sum(r["clicks"] for r in q["rows"]), "impressions": sum(r["impressions"] for r in q["rows"])} if q.get("rows") else None
+    return {"keywords": rows, "gsc": {"state": q["state"], "message": q.get("message"), "days": q.get("days"), "totals": tot, "queries": len(q.get("rows", []))}, "ai": ai_}
+
+
+@router.get("/readiness")
+def page_readiness(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """AEO (answer engines), GEO (AI assistants) and SXO (visitor experience) checks of one page, read live."""
+    from ..services import page_insight  # noqa: PLC0415
+    row, _ = _page_row(db, b, url)
+    release_connection(db)
+    try:
+        return page_insight.readiness(b, url, bool(row.get("js_only")))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"The page could not be checked: {str(exc)[:140]}") from exc

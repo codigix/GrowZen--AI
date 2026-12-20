@@ -39,6 +39,12 @@ def keys() -> list[tuple[int, str]]:
     return [(n, k) for n, k in found if k]
 
 
+def set_aside(n: int) -> None:
+    """A key Apify refused (no credit, limit reached, invalid) rests for COOLDOWN seconds."""
+    with _lock:
+        _cool[n] = time.time() + COOLDOWN
+
+
 def configured() -> bool:
     return bool(keys())
 
@@ -86,16 +92,14 @@ def lookup(domains: list[str]) -> list[dict[str, Any]]:
     ks = keys()
     if not ks:
         raise ApifyError("APIFY_KEY is not set in the backend settings.")
-    now = time.time()
-    with _lock:
-        ready = [(n, k) for n, k in ks if _cool.get(n, 0) <= now]
+    from . import paid  # noqa: PLC0415 (paid imports this module)
+    ready = paid.usable_keys()  # not resting, with credit left, the most credit first
     why: list[str] = []
     for n, token in ready:
         try:
             return _run(token, domains)
         except _Refused as e:
-            with _lock:
-                _cool[n] = time.time() + COOLDOWN
+            paid.note_status(n, e.code)
             why.append(f"key {n or 'main'}: " + {401: "invalid token", 402: "out of credit", 403: "limit reached or not allowed", 429: "too many requests"}[e.code])
             log.warning("Apify key %s refused (HTTP %s); trying the next key", n, e.code)
     if not ready:

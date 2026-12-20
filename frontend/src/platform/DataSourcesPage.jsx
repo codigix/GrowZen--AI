@@ -71,5 +71,5 @@ function Page() {
 }
 
 export default function DataSourcesPage() {
-  return <SeoShell title="Data sources" subtitle="Where every value comes from and which pages show it" needsBusiness={false} hideSwitcher portfolio>{() => <Page />}</SeoShell>;
+  return <SeoShell step="connect" title="Data sources" subtitle="Where every value comes from and which pages show it" needsBusiness={false} hideSwitcher portfolio>{() => <Page />}</SeoShell>;
 }

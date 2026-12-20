@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { SeoShell, LinkTabs } from './SeoUi';
+import { SeoShell } from './SeoUi';
+import { FindTabs } from './keywordFlow';
 import { KeywordMagicBody } from './KeywordMagicTool';
 
 const Overview = lazy(() => import('./SeoToolkit').then(m => ({ default: m.KeywordOverviewBody })));
@@ -13,10 +14,10 @@ export function KeywordHubPage() {
   const tab = params.get('tab') === 'ideas' ? 'ideas' : 'overview';
   const rest = Object.fromEntries([...params].filter(([k]) => k !== 'tab' && k !== 'view'));
   return (
-    <SeoShell title="Keyword Magic Tool" subtitle="Look at one keyword in depth, then browse every keyword idea around it">
+    <SeoShell step="keywords" title="Keyword Magic Tool" subtitle="Look at one keyword in depth, then browse every keyword idea around it">
       {(b) => (
         <div className="space-y-4">
-          <LinkTabs label="Keyword Magic Tool" className="!mb-0" active={tab} tabs={TABS.map(([id, l, hint]) => ({ id, label: l, title: hint, replace: true, to: `/keyword-management/magic?${new URLSearchParams({ ...rest, tab: id })}` }))} />
+          <FindTabs active={tab} extra={rest} />
           <Suspense fallback={null}>{tab === 'ideas' ? <KeywordMagicBody key={b.id} b={b} /> : <Overview key={b.id} b={b} />}</Suspense>
         </div>
       )}

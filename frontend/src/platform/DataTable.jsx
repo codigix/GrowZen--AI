@@ -217,6 +217,11 @@ export function downloadCsv(name, head, body) {
  * columns: [{ id, header, value?(row) for sorting, search and export, cell?(row) to draw it, right?, first?: 'asc'|'desc', tip?: {what, why, from}, className?, hide?: false to start hidden, csv?: false }]
  * filters: [{ id, label, options: [[value, label]], test(row, value) }]
  */
+// The action column stays at the right edge while the table scrolls sideways (a column asks for it with `pin: true`, or is called actions / act).
+const pinned = (c) => c.pin === true || (c.pin !== false && ['actions', 'act'].includes(c.id));
+const PIN_TH = 'sticky right-0 z-[2] bg-slate-50 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)]';
+const PIN_TD = 'sticky right-0 z-[1] bg-white shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)]';
+
 export default function DataTable({
   columns, rows, rowKey = (r, i) => r.id ?? i, initialSort, pageSize = 25, search = true, searchPlaceholder = 'Search this table', filters = [], exportName = '',
   empty = 'Nothing to show.', minWidth = 640, rowClass, toolbar = null, label = 'rows', columnsMenu = true, compactTools = false, bare = false, sizes = SIZES, serial = true, headClass = 'bg-slate-50 text-slate-500', onState, initialSearch = '', initialFilters = {}, collapseFilters = false, filtersExtra = null, columnsKey = '', dense = false
@@ -295,8 +300,8 @@ export default function DataTable({
         <table className={`w-full text-13 ${dense ? '[&_td]:!px-2 [&_th]:!px-2' : ''}`} style={{ minWidth }}>
           <thead className={`${headClass} text-12 shadow-[0_1px_0_0_rgb(226_232_240)]`}>
             <tr>{serial && <th scope="col" className="pl-4 pr-1 py-2 w-10 text-left font-semibold" title="Row number">#</th>}{cols.map(c => (c.value
-              ? <SortTh key={c.id} id={c.id} sort={sort} onSort={onSort} right={c.right} first={c.first} tip={c.tip} className={c.thClass || 'px-3 py-2'} filterNode={null}>{c.header}</SortTh>
-              : <th key={c.id} scope="col" className={`${c.thClass || 'px-3 py-2'} font-semibold ${c.right ? 'text-right' : 'text-left'}`}><Head right={c.right} {...(c.tip || {})}>{c.header}</Head></th>))}</tr>
+              ? <SortTh key={c.id} id={c.id} sort={sort} onSort={onSort} right={c.right} first={c.first} tip={c.tip} className={`${c.thClass || 'px-3 py-2'}${pinned(c) ? ` ${PIN_TH}` : ''}`} filterNode={null}>{c.header}</SortTh>
+              : <th key={c.id} scope="col" className={`${c.thClass || 'px-3 py-2'} font-semibold ${c.right ? 'text-right' : 'text-left'}${pinned(c) ? ` ${PIN_TH}` : ''}`}><Head right={c.right} {...(c.tip || {})}>{c.header}</Head></th>))}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {pager.rows.map((r, i) => (
@@ -310,7 +315,7 @@ export default function DataTable({
                   else if (c.cell) content = c.cell(r);
                   else if (looksLikeUrl(v)) content = <UrlLink href={v}>{v}</UrlLink>;
                   else content = c.value ? (v ?? '—') : '';
-                  return <td key={c.id} className={c.className || `px-3 py-3 ${c.right ? ' tabular-nums' : ''}`}>{content}</td>;
+                  return <td key={c.id} className={`${c.className || `px-3 py-3 ${c.right ? ' tabular-nums' : ''}`}${pinned(c) ? ` ${PIN_TD}` : ''}`}>{content}</td>;
                 })}
               </tr>))}
             {!pager.rows.length && <tr><td colSpan={Math.max(1, cols.length + (serial ? 1 : 0))} className="px-5 py-10 text-center text-13 text-slate-500">{active ? <>Nothing matches. <button type="button" onClick={() => { setQ(''); setFv({}); setHf({}); }} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Clear filters</button></> : empty}</td></tr>}

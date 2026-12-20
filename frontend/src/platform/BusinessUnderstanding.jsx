@@ -222,7 +222,7 @@ export default function BusinessUnderstanding({ b }) {
       <div className="pt-3 mt-1 border-t border-slate-100 flex flex-wrap items-center gap-2">
         <span className="text-12.5 font-semibold text-slate-600 mr-1">Next:</span>
         <Link to="/competitor-finder"><Button size="sm" variant="primary" icon={Swords}>Find competitors <ArrowRight size={13} className="inline ml-1" /></Button></Link>
-        <Link to="/keyword-management/ai"><Button size="sm" icon={Search}>Find keywords</Button></Link>
+        <Link to="/keyword-management/workspace"><Button size="sm" icon={Search}>Find keywords</Button></Link>
         <Link to="/keyword-management/workspace"><Button size="sm">Keyword workspace</Button></Link>
       </div>
     </Card>

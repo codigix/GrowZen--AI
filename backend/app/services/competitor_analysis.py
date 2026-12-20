@@ -125,10 +125,20 @@ def _retryable(msg: str) -> bool:
 
 
 def _paused(provider: str) -> str | None:
+    """When a provider rests (HH:MM), or None. A pause for Apify ends by itself as soon as one of its keys can be used again (credit added, a limit raised, a key's rest over)."""
     until = _cooldown.get(provider, 0)
     if until > time.time():
+        if provider.startswith("apify"):
+            from . import paid  # noqa: PLC0415
+            if paid.usable_keys():
+                _cooldown.pop(provider, None)
+                return None
         return time.strftime("%H:%M", time.localtime(until))
     return None
+
+
+def paused_providers() -> dict[str, str]:
+    return {p: w for p in ("apify_moz", "apify_ranked") if (w := _paused(p))}
 
 
 def _latest_runs(db: Session, b: Business, domain: str, n: int = 12) -> list[Any]:
@@ -597,7 +607,7 @@ def ratings(db: Session, b: Business, location: str | None) -> dict[str, Any]:
     authority: dict[str, int] = {}
     try:
         from ..backlinks.models import BiDomainMetric  # noqa: PLC0415
-        authority = {m.domain.lower().removeprefix("www."): m.da for m in db.scalars(select(BiDomainMetric)) if m.da is not None}
+        authority = {d.lower().removeprefix("www."): da for d, da in db.execute(select(BiDomainMetric.domain, BiDomainMetric.da).where(BiDomainMetric.da.is_not(None))) if d}  # two columns, not every full row
     except Exception:  # noqa: BLE001
         pass
     try:

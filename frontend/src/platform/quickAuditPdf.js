@@ -60,7 +60,8 @@ export async function buildPdf(r, opts = {}) {
     FAM = 'Barlow';
   }
   const rnd = opts.rnd || null;
-  const REPORT = rnd ? 'SEO R&D Audit & 90-Day Plan' : 'Website Audit Report';
+  const merged = opts.merged || null; // the site audit and Page X-Ray merged by topic (GET /businesses/{id}/flow/website-health)
+  const REPORT = rnd ? 'SEO R&D Audit & 90-Day Plan' : merged ? 'Website Audit & Page X-Ray Report' : 'Website Audit Report';
   let y = 0;
   let title = '';
 
@@ -266,6 +267,29 @@ export async function buildPdf(r, opts = {}) {
     if (hl.problems.length > 14) bullets([[null, `${hl.problems.length - 14} more are listed in the Technical SEO section.`]]);
     h2(`What is working (${hl.wins.length})`);
     bullets(hl.wins.length ? hl.wins.slice(0, 16).map(w => [true, w]) : [[null, 'Nothing stands out yet.']]);
+  }
+
+  // ── Page X-Ray and the site audit, merged by topic: each problem once, what both tools found, and what passes
+  if (merged && (merged.topics || []).length) {
+    const topics = merged.topics;
+    const need = topics.filter(t => t.status !== 'ok');
+    const ST = { fail: ['Needs fixing', C.red], warn: ['Check', C.amber], ok: ['Fine', C.green] };
+    const failedPage = topics.flatMap(t => (t.page || []).filter(x => !x.passed));
+    const passedPage = topics.flatMap(t => (t.page || []).filter(x => x.passed));
+    section('Site Audit and Page X-Ray: Merged Findings', `The whole-site audit and the homepage X-Ray read together, one line per topic. ${need.length} of ${topics.length} topics need attention. A problem found by both tools is listed once.`, 90);
+    tiles([['Topics checked', topics.length, null, C.blue], ['Need attention', need.length, null, need.length ? C.red : C.green], ['Homepage checks passed', passedPage.length, `of ${passedPage.length + failedPage.length}`, C.green], ['Homepage checks failed', failedPage.length, null, failedPage.length ? C.red : C.green]]);
+    h2('Findings by Topic');
+    table([{ label: 'Topic', w: 40 }, { label: 'Status', w: 32, align: 'center' }, { label: 'What was found', w: 110 }],
+      topics.slice().sort((a, b) => ({ fail: 0, warn: 1, ok: 2 }[a.status] ?? 3) - ({ fail: 0, warn: 1, ok: 2 }[b.status] ?? 3)).map(t => {
+        const site = (t.site || []).map(x => `${x.title}${x.count > 1 ? ` (${x.count})` : ''}`);
+        const pg = (t.page || []).filter(x => !x.passed).map(x => x.label);
+        const found = [site.length ? `Whole site: ${site.join('; ')}` : '', pg.length ? `Homepage: ${pg.join('; ')}` : ''].filter(Boolean).join('. ') || 'No problem found by either tool.';
+        const [lab, colr] = ST[t.status] || ST.ok;
+        return [{ t: t.label, bold: true }, { pill: lab, color: colr }, clip(found, 260)];
+      }));
+    h2(`What passes on the homepage (${passedPage.length})`);
+    bullets(passedPage.length ? passedPage.slice(0, 24).map(x => [true, x.label]) : [[null, 'No homepage check passed, or Page X-Ray has not read the homepage yet.']]);
+    if (!merged.xray?.has) bullets([[null, 'Page X-Ray has not checked the homepage yet, so only the site audit is shown.']]);
   }
 
   if (rnd) {
@@ -539,4 +563,11 @@ export async function downloadPdf(r) {
   const doc = await buildPdf(r);
   const day = new Date().toISOString().slice(0, 10);
   doc.save(`website-audit-${String(r.host || 'site').replace(/[^a-z0-9.-]/gi, '-')}-${day}.pdf`);
+}
+
+/** The client report: the whole-site audit with the Page X-Ray findings merged in, one PDF. */
+export async function downloadMergedPdf(r, merged) {
+  const doc = await buildPdf(r, { merged });
+  const day = new Date().toISOString().slice(0, 10);
+  doc.save(`website-audit-xray-${String(r.host || 'site').replace(/[^a-z0-9.-]/gi, '-')}-${day}.pdf`);
 }

@@ -372,8 +372,14 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
         site["robots_blocks_all"] = bool(re.search(r"(?im)^user-agent:\s*\*\s*$[\s\S]*?^disallow:\s*/\s*$", robots.text)) if robots.status_code == 200 else False
         report({"step": "robots", "found": site["robots_txt"], "blocks_all": site["robots_blocks_all"]})
         sitemap_urls = re.findall(r"(?im)^sitemap:\s*(\S+)", robots.text) if robots.status_code == 200 else []
-        sm = _soft(client, sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"))
-        site["sitemap"] = sm.status_code == 200 and ("<urlset" in sm.text or "<sitemapindex" in sm.text)
+        # robots.txt may list something that is not an XML sitemap (an RSS feed, a wrong address): try each listed address, then the usual places, and keep the first real one.
+        sm_first = None
+        site["sitemap"] = False
+        for cand in dict.fromkeys([*sitemap_urls[:5], *(urljoin(start, p) for p in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml", "/sitemap-index.xml"))]):
+            sm = _soft(client, cand)
+            if sm.status_code == 200 and ("<urlset" in sm.text or "<sitemapindex" in sm.text):
+                sm_first, site["sitemap"] = cand, True
+                break
         site["https"] = start.startswith("https")
         try:  # AI / GEO: a /llms.txt for AI assistants, and whether robots.txt shuts the AI crawlers out
             site["llms_txt"] = client.get(urljoin(start, "/llms.txt")).status_code == 200
@@ -386,7 +392,7 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
                 blocked.append(bot)
         site["ai_bots_blocked"] = blocked
         report({"step": "sitemap", "found": site["sitemap"]})
-        listed = [clean(u) for u in _sitemap_urls(client, sitemap_urls[0] if sitemap_urls else urljoin(start, "/sitemap.xml"), host, max_pages * 2, host_ok) if permitted(u)] if site["sitemap"] else []
+        listed = [clean(u) for u in _sitemap_urls(client, sm_first, host, max_pages * 2, host_ok) if permitted(u)] if site["sitemap"] else []
         site["sitemap_pages"] = len(listed)
         site["sitemap_urls"] = listed[:300]
         seen: set[str] = set()  # URLs already queued or dequeued, so the same link isn't crawled twice

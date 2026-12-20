@@ -23,7 +23,7 @@ def _now() -> datetime:
 def recover_stale(db: Session, startup: bool = False) -> int:
     """Mark runs whose worker is gone as failed so pages stop waiting for them. At start-up nothing that this
     process did not start can be running (one instance only), so every unfinished run is dead."""
-    q = select(Audit).where(Audit.status.in_(("queued", "running")))
+    q = select(Audit).where(Audit.status.in_(("queued", "running"))).with_for_update(skip_locked=True)  # a row another transaction is writing right now belongs to a live worker: skip it instead of waiting on its lock
     n = 0
     try:
         live = durable.live_refs()  # an audit that a job in ANY backend process is running (or is about to take over) is not dead

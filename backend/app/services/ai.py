@@ -164,7 +164,7 @@ def _complete_openai_compatible(provider: str, system: str, user: str, *, json_m
     except (APITimeoutError, APIConnectionError) as exc:
         raise AiUnavailable(f"{provider} is unreachable: {exc}", retryable=True) from exc
     except RateLimitError as exc:
-        raise AiUnavailable(f"{provider} rate limit reached", retryable=True) from exc
+        raise AiUnavailable(f"{provider} rate limit reached", retryable=False) from exc  # waiting a few seconds does not lift a rate limit: the next provider answers instead
     except APIStatusError as exc:
         raise AiUnavailable(f"{provider} API error ({exc.status_code})", retryable=exc.status_code >= 500 or exc.status_code in (408, 409)) from exc
     return (r.choices[0].message.content or "").strip()
@@ -189,12 +189,17 @@ def _with_retries(provider: str, system: str, user: str, sleep=time.sleep, **kw:
     raise AiUnavailable("unreachable")  # pragma: no cover
 
 
+_cooling: dict[str, float] = {}  # provider -> when it may be tried again after a rate limit
+
+
 def complete(system: str, user: str, *, json_mode: bool = False, temperature: float = 0.5, max_tokens: int = 1500, sleep=time.sleep) -> str:
     chain = provider_chain()
     if not chain:
         raise AiUnavailable(f"AI is not set up: add the API key for '{get_settings().ai_provider}' to .env")
     last: AiUnavailable | None = None
-    for provider in chain:
+    now = time.monotonic()
+    ready = [p for p in chain if _cooling.get(p, 0) <= now]
+    for provider in ready or chain:  # a provider that just said "rate limit" is skipped for a minute, so a page does not wait on it again and again
         started = time.monotonic()
         try:
             out = _with_retries(provider, system, user, sleep=sleep, json_mode=json_mode, temperature=temperature, max_tokens=max_tokens)
@@ -202,6 +207,8 @@ def complete(system: str, user: str, *, json_mode: bool = False, temperature: fl
             return out
         except AiUnavailable as exc:
             last = exc
+            if "rate limit" in str(exc):
+                _cooling[provider] = time.monotonic() + 60
             log.warning("AI provider %s failed: %s%s", provider, exc, "; trying the next provider" if provider != chain[-1] else "")
     raise last or AiUnavailable("AI is unavailable")
 

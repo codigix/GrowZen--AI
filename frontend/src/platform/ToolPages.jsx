@@ -211,8 +211,8 @@ function Questions({ b }) {
   );
 }
 
-const shell = (title, subtitle, Body) => function ToolPage() { return <SeoShell title={title} subtitle={subtitle}>{(b) => <Body key={b.id} b={b} />}</SeoShell>; };
-export const SeoBriefPage = shell('SEO Brief Generator', 'A content brief for any keyword: what ranks, what people ask, and an outline to beat it', Brief);
+const shell = (title, subtitle, Body, step) => function ToolPage() { return <SeoShell step={step} title={title} subtitle={subtitle}>{(b) => <Body key={b.id} b={b} />}</SeoShell>; };
+export const SeoBriefPage = shell('SEO Brief Generator', 'A content brief for any keyword: what ranks, what people ask, and an outline to beat it', Brief, 'content');
 export const SocialPosterPage = shell('Social Poster', 'Draft posts for each network from one idea, kept inside every network\'s length limit', Social);
 export const AdsAssistantPage = shell('Ads Launch Assistant', 'A Google Ads search campaign plan for your business: ad groups, keywords and ads to review and build', Ads);
 export const AiQuestionsPage = shell('Prompt Research', 'The questions people ask Google about your business, to answer on your site and track in AI assistants', Questions);

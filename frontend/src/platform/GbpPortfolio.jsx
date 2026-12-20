@@ -6,7 +6,6 @@ import DataTable from './DataTable';
 import { api, useApi } from './seoApi';
 import { Delta, Spark } from './StatBits';
 import { BusinessAvatar } from './GbpWorkspace';
-import GmbProcessOverview from './GmbProcessOverview';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
 const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
@@ -96,20 +95,18 @@ export default function GbpPortfolio({ onOpen }) {
   const go = (id, path) => { pickBusiness(id); navigate(path); window.scrollTo({ top: 0 }); };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 mr-auto"><h2 className="text-15 font-semibold text-slate-900">Overview</h2><p className="text-12 text-slate-500">Last 30 days across every business linked to Google.</p></div>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="mr-auto" />
         {d && <span className="text-12 text-slate-400">Updated {ago(d.generated_at)}</span>}
         {live.busy && <span className="text-12 text-indigo-600">Reading Google…</span>}
         <Button size="sm" icon={RefreshCw} disabled={live.busy} onClick={() => syncNow(true)}>Refresh from Google</Button>
-        <Button size="sm" variant="primary" icon={Plus} onClick={() => navigate('/gmb-profile/onboarding')}>Onboard business</Button>
       </div>
       <ErrorNote>{data.error?.message}</ErrorNote>
       {live.failed.length > 0 && <div role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-12.5 text-amber-800 ring-1 ring-amber-200">Google could not be read for {live.failed.length} project{live.failed.length === 1 ? '' : 's'}; their figures are from the last successful sync. {live.failed[0].error}</div>}
 
       {!d ? <Card><SkList rows={5} /></Card> : (
         <>
-          <GmbProcessOverview projects={(d.projects || []).length} connected={t.projects} />
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <Tile icon={Layers} label="Connected businesses" value={t.projects} color="#6366f1" sub="linked to Google" />
             <Tile icon={AlertTriangle} label="Need attention" value={t.needs_attention} color={t.needs_attention ? '#f59e0b' : '#10b981'} sub={t.needs_attention ? 'click to list them' : 'all clear'} onClick={t.needs_attention ? () => setOnly(only === 'attention' ? 'all' : 'attention') : undefined} active={only === 'attention'} />

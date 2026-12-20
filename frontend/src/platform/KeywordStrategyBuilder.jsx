@@ -167,5 +167,5 @@ function Body({ b }) {
 }
 
 export function KeywordStrategyBuilderPage() {
-  return <SeoShell title="Keyword Strategy Builder" subtitle="From a few seed keywords to a content plan: topics, a pillar page and subpages for each, and the keywords every page should target">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
+  return <SeoShell step="keywords" title="Keyword Strategy Builder" subtitle="From a few seed keywords to a content plan: topics, a pillar page and subpages for each, and the keywords every page should target">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
 }

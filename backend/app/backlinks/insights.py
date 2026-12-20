@@ -83,7 +83,8 @@ def explain_changes(db: Session, b: Business, domain: str, days: int = 30, now: 
     kinds: dict[str, list] = {}
     for kind, at, dom, url, anchor in evs:
         kinds.setdefault(kind, []).append((dom, url, anchor))
-    now_counts = analytics.counts(db, domain)
+    from . import hub  # noqa: PLC0415
+    now_counts = hub.counts(db, b) if hub.own_domain(db, b.id) == domain else analytics.counts(db, domain)
     facts = {"domain": domain, "window_days": days, "live_links_now": now_counts["backlinks"], "referring_domains_now": now_counts["referring_domains"],
              "new": len(kinds.get("NEW", [])), "lost_confirmed": len(kinds.get("LOST_CONFIRMED", [])), "lost_pending": len(kinds.get("LOST_PENDING", [])),
              "restored": len(kinds.get("RESTORED", [])), "anchor_changed": len(kinds.get("ANCHOR_CHANGED", [])), "rel_changed": len(kinds.get("REL_CHANGED", [])),

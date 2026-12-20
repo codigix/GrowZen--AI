@@ -114,5 +114,5 @@ function Body({ b }) {
 }
 
 export function KeywordUsePage() {
-  return <SeoShell title="Use a keyword" subtitle="The exact text to use one keyword in the right place: a page, an FAQ, meta data, a blog post, a Google post, your Google profile or AI questions">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
+  return <SeoShell step="mapping" title="Use a keyword" subtitle="The exact text to use one keyword in the right place: a page, an FAQ, meta data, a blog post, a Google post, your Google profile or AI questions">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
 }

@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Download } from 'lucide-react';
+import { ArrowLeft, Download, Search } from 'lucide-react';
 import { Card, Badge, ErrorNote, SkList } from './SeoUi';
 import { useApi } from './seoApi';
-import { downloadCsv, usePager, Pager } from './DataTable';
+import { downloadCsv, usePager, Pager, useSorted, SortTh } from './DataTable';
 
 /**
  * DR tab: the Domain Rating of every website that links to you, read from our backlink crawler, set beside the Domain Authority (Moz) of the same site and the link counts
@@ -26,6 +26,7 @@ const tone = (v) => (v == null ? 'text-slate-400' : v >= 50 ? 'text-emerald-700'
 export default function DrTab({ b }) {
   const r = useApi(`/businesses/${b.id}/backlink-hub/domains?limit=300&sort=links`);
   const [only, setOnly] = useState('all'); // all | differs | far | norating
+  const [q, setQ] = useState('');
   const d = r.data;
   const rows = useMemo(() => (d?.domains || []).filter(x => x.live > 0).map(x => {
     const dr = drOf(x), da = daOf(x), [ck, ckLabel, ckTone] = linkCheck(x);
@@ -37,9 +38,10 @@ export default function DrTab({ b }) {
   const far = rows.filter(v => v.gap != null && Math.abs(v.gap) >= 20).length;
   const differs = rows.filter(v => v.ck === 'differs').length;
   const matches = rows.filter(v => v.ck === 'match').length;
-  const shown = rows.filter(v => only === 'all' || (only === 'differs' && v.ck === 'differs') || (only === 'far' && v.gap != null && Math.abs(v.gap) >= 20) || (only === 'norating' && v.dr == null))
-    .sort((p, q) => (q.dr ?? -1) - (p.dr ?? -1) || q.ours - p.ours);
-  const pager = usePager(shown, { size: 25, resetKey: `${only}-${rows.length}` });
+  const needle = q.trim().toLowerCase();
+  const filtered = rows.filter(v => (only === 'all' || (only === 'differs' && v.ck === 'differs') || (only === 'far' && v.gap != null && Math.abs(v.gap) >= 20) || (only === 'norating' && v.dr == null)) && (!needle || v.domain.toLowerCase().includes(needle)));
+  const { sorted: shown, sort, onSort } = useSorted(filtered, (v, k) => (k === 'domain' ? v.domain : k === 'dr' ? v.dr : k === 'da' ? v.da : k === 'gap' ? v.gap : k === 'ours' ? v.ours : k === 'theirs' ? v.theirs : v.ckLabel), { key: 'dr', dir: 'desc' });
+  const pager = usePager(shown, { size: 25, resetKey: `${only}-${rows.length}-${needle}-${sort?.key}-${sort?.dir}` });
   const biggest = Math.max(1, ...BUCKETS.map(([lo, hi]) => rated.filter(v => v.dr >= lo && v.dr <= hi).length));
 
   if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
@@ -66,26 +68,26 @@ export default function DrTab({ b }) {
               <li key={lo} className="grid grid-cols-[64px_1fr_40px] items-center gap-2 text-13"><span className="text-slate-700">{lo}–{hi}</span>
                 <span className="h-2.5 rounded bg-slate-100 overflow-hidden"><span className="block h-full bg-indigo-400" style={{ width: `${(n * 100) / biggest}%` }} /></span><span className="tabular-nums text-right text-slate-600">{n}</span></li>); })}</ul>)}
         </Card>
-        <Card title="Cross-check" subtitle="Where the sources disagree">
+        <Card title="How to read this" subtitle="DR is our crawler's rating; Domain Authority is Moz's">
           <ul className="space-y-2 text-13 text-slate-700">
-            <li className="flex items-center justify-between gap-3"><span>Link count in our list differs from the crawler's</span><Badge tone={differs ? 'amber' : 'green'}>{differs}</Badge></li>
-            <li className="flex items-center justify-between gap-3"><span>DR and Domain Authority are 20 or more points apart</span><Badge tone={far ? 'amber' : 'green'}>{far}</Badge></li>
-            <li className="flex items-center justify-between gap-3"><span>Sites the crawler has not rated</span><Badge tone={rows.length - rated.length ? 'gray' : 'green'}>{rows.length - rated.length}</Badge></li>
+            <li>The two are different scales built from different link data, so some gap is normal.</li>
+            <li>A gap of 20 points or more, or a very different link count, is worth opening on the site: use the filters above the table.</li>
+            <li>A site the crawler has not rated shows “—”: nothing is estimated.</li>
           </ul>
-          <p className="mt-3 text-12 text-slate-500">DR (our crawler) and Domain Authority (Moz) are different scales built from different link data, so some gap is normal. A large gap or a very different link count is worth opening on the site.</p>
         </Card>
       </div>
 
       <Card pad={false}>
         <div className="flex flex-wrap items-center gap-2 p-4 border-b border-slate-100">
-          {[['all', 'All'], ['differs', 'Link count differs'], ['far', 'DR and DA far apart'], ['norating', 'Not rated']].map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setOnly(k)} aria-pressed={only === k} className={`h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ${only === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l}</button>))}
+          {[['all', 'All', rows.length], ['differs', 'Link count differs', differs], ['far', 'DR and DA far apart', far], ['norating', 'Not rated', rows.length - rated.length]].map(([k, l, n]) => (
+            <button key={k} type="button" onClick={() => setOnly(k)} aria-pressed={only === k} className={`h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ${only === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l} <span className="opacity-70 tabular-nums">{n}</span></button>))}
+          <div className="relative ml-auto"><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a website" aria-label="Find a website" className="h-8 w-48 rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-12.5" /></div>
           <button type="button" onClick={() => downloadCsv('domain-rating', ['Domain', 'DR', 'Domain Authority', 'DR minus DA', 'Links (our list)', 'Links (crawler)', 'Link check'], shown.map(v => [v.domain, v.dr ?? '', v.da ?? '', v.gap ?? '', v.ours, v.theirs ?? '', v.ckLabel]))}
-            className="ml-auto inline-flex h-8 items-center gap-1.5 rounded px-2.5 text-12.5 font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer"><Download size={13} />Download CSV</button>
+            className="inline-flex h-8 items-center gap-1.5 rounded px-2.5 text-12.5 font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer"><Download size={13} />Download CSV</button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-13 min-w-[760px]">
-            <thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-2.5 text-left font-medium">Website</th><th className="px-3 py-2.5 text-right font-medium">DR</th><th className="px-3 py-2.5 text-right font-medium">Domain Authority</th><th className="px-3 py-2.5 text-right font-medium">Gap</th><th className="px-3 py-2.5 text-right font-medium">Links (our list)</th><th className="px-3 py-2.5 text-right font-medium">Links (crawler)</th><th className="px-3 py-2.5 text-left font-medium">Link check</th></tr></thead>
+            <thead className="bg-slate-50 text-11.5 uppercase tracking-wide text-slate-500"><tr>{[['domain', 'Website', false], ['dr', 'DR', true], ['da', 'Domain Authority', true], ['gap', 'Gap', true], ['ours', 'Links (our list)', true], ['theirs', 'Links (crawler)', true], ['ck', 'Link check', false]].map(([k, l, r]) => <SortTh key={k} id={k} sort={sort} onSort={onSort} right={r} first={r ? 'desc' : 'asc'} className={`${k === 'domain' ? 'px-5' : 'px-3'} py-2.5`}>{l}</SortTh>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {pager.rows.map(v => (
                 <tr key={v.domain} className="hover:bg-slate-50">

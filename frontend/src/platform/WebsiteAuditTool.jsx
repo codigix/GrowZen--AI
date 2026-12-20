@@ -572,7 +572,6 @@ export function ReportStep({ sa, business, onNext }) {
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-5 gap-3">
             {CATEGORIES.map(([k, l, I]) => <CategoryTile key={k} label={l} icon={I} score={ps?.scores?.[k] ?? null} />)}
-            <CategoryTile label="On-page" icon={FileText} score={crawl?.score ?? null} sub={crawl ? `${pages.length} pages` : null} />
           </div>
           {ps?.screenshot && (
             <a href={a.target} target="_blank" rel="noreferrer" className="hidden xl:block rounded overflow-hidden border border-slate-200 bg-white shadow-card hover:shadow-card-hover transition-shadow" title="What Google's Chrome saw">

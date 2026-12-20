@@ -28,7 +28,7 @@ export default function KeywordStatus({ b }) {
   const pager = usePager(sorted, { size: 25, resetKey: `${f}|${q}` });
   if (r.error) return <Card><ErrorNote>{r.error.message}</ErrorNote></Card>;
   if (!d) return <SkList rows={6} />;
-  if (!d.total) return <Card><p className="py-8 text-center text-13 text-slate-500">No keywords are tracked yet. Pick some in the <Link to="/keyword-management/workspace" className="font-semibold text-indigo-600 hover:underline">Keyword Workspace</Link> or save some in <Link to="/keyword-management/ai" className="font-semibold text-indigo-600 hover:underline">Find Keywords</Link>, and their status appears here.</p></Card>;
+  if (!d.total) return <Card><p className="py-8 text-center text-13 text-slate-500">No keywords are tracked yet. Pick some in the <Link to="/keyword-management/workspace" className="font-semibold text-indigo-600 hover:underline">Keyword Workspace</Link> or save some in <Link to="/keyword-management/workspace" className="font-semibold text-indigo-600 hover:underline">Find Keywords</Link>, and their status appears here.</p></Card>;
   const c = d.counts;
   const pill = (on) => `h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ring-1 ring-inset ${on ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`;
   return (

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Business, Keyword
-from . import apify_metrics, keyword_quality, market
+from . import apify_metrics, keyword_quality, market, paid
 from . import google_ads_client as ads
 
 ACTOR = "santhej~ranked-keywords-checker"
@@ -120,7 +120,7 @@ def ranked(db: Session, b: Business, domain: str, limit: int = 100, min_volume: 
     code = LOCATION_CODES.get(market.serp_country(b).upper(), "2840")
     items: list[dict[str, Any]] | None = None
     last = None
-    for _i, tok in apify_metrics.keys():
+    for _i, tok in paid.usable_keys():  # keys with credit left, the one with most first; a key refused a moment ago is skipped
         try:
             r = httpx.post(f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items", params={"token": tok, "timeout": 120},
                            json={"target": domain, "limit": limit, "minVolume": min_volume, "locationCode": code}, timeout=130)
@@ -131,6 +131,7 @@ def ranked(db: Session, b: Business, domain: str, limit: int = 100, min_volume: 
             items = r.json()
             break
         last = f"Apify answered {r.status_code}"
+        paid.note_status(_i, r.status_code)
     if items is None:
         return {"rows": [], "cost": 0, "note": f"Real rankings could not be read ({last or 'no Apify key'})."}
     rows = []
@@ -212,18 +213,6 @@ def kd_known(db: Session, b: Business, keywords: list[str]) -> dict[str, int]:
         return out
     for c in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id, KeywordCandidate.norm.in_(list(keys)), KeywordCandidate.kd.is_not(None))):
         out[keys[c.norm]] = c.kd
-    missing = [k for k in keywords if k not in out]
-    if missing:  # the Keyword Magic Tool keeps the difficulty it reads as a report, not on the keyword: it counts here too (the newest report of the keyword, any market)
-        from ..models import KeywordReport  # noqa: PLC0415
-        from .report_cache import _key  # noqa: PLC0415
-        norm = {_key(k, None, None)[0]: k for k in missing}
-        newest: dict[str, tuple[Any, int]] = {}
-        for r in db.scalars(select(KeywordReport).where(KeywordReport.business_id == b.id, KeywordReport.kind == "difficulty", KeywordReport.keyword.in_(list(norm)))):
-            score = (r.payload or {}).get("score") if isinstance(r.payload, dict) else None
-            if isinstance(score, (int, float)) and (r.keyword not in newest or r.fetched_at > newest[r.keyword][0]):
-                newest[r.keyword] = (r.fetched_at, int(round(score)))
-        for nk, (_at, score) in newest.items():
-            out[norm[nk]] = score
     return out
 
 

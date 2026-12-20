@@ -584,7 +584,7 @@ def toxicity_report(db: Session, b: Business) -> dict[str, Any]:
     ordered = sorted(doms.values(), key=lambda d: (-(d["toxicity"] if d["toxicity"] is not None else -1), -d["links"]))
     return {
         "state": "ok", "domain": domain,
-        "totals": {"referring_domains": n_doms, "backlinks": n_links, "toxic_links": toxic_links, "potential_links": band_links["potential"], "clean_links": band_links["clean"], "unknown_links": band_links["unknown"],
+        "totals": {"referring_domains": hub.counts(db, b)["referring_domains"], "backlinks": n_links, "toxic_links": toxic_links, "potential_links": band_links["potential"], "clean_links": band_links["clean"], "unknown_links": band_links["unknown"],
                    "toxic_domains": sum(1 for d in doms.values() if d["band"] == "toxic"), "potential_domains": sum(1 for d in doms.values() if d["band"] == "potential"), "judged_domains": judged,
                    "overall": overall, "risk": None if overall is None else "High" if overall >= 60 else "Medium" if overall >= 30 else "Low", "new_30d": new30,
                    "domains_change": round(100 * sum(1 for d in doms.values() if d["first"] and d["first"] >= since) / max(1, n_doms - sum(1 for d in doms.values() if d["first"] and d["first"] >= since))) if n_doms > sum(1 for d in doms.values() if d["first"] and d["first"] >= since) else None,
@@ -616,13 +616,15 @@ def _visits(domain: str) -> dict[str, Any] | None:
 
 
 def _visits_live(domain: str, apify_metrics: Any, httpx: Any) -> dict[str, Any] | None:
-    for _i, tok in apify_metrics.keys():
+    from ..services import paid  # noqa: PLC0415
+    for _i, tok in paid.usable_keys():
         try:
             r = httpx.post("https://api.apify.com/v2/acts/trakk~similarweb-scraper/run-sync-get-dataset-items", params={"token": tok, "timeout": 22}, json={"domains": [domain]}, timeout=28)  # a small site has no figures and the actor then keeps trying: it is not waited for
             items = r.json() if r.status_code in (200, 201) and isinstance(r.json(), list) else None
         except (httpx.HTTPError, ValueError):
             return None
-        if r.status_code in (401, 402, 403):
+        paid.note_status(_i, r.status_code)
+        if r.status_code in (401, 402, 403, 429):
             continue  # this key has no credit: the next one
         if items:
             x = items[0]

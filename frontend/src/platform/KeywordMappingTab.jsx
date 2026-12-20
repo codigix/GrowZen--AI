@@ -173,7 +173,7 @@ export default function KeywordMappingTab({ b }) {
               },
               {
                 id: 'status', header: 'Status', tip: { what: 'Saved: written on the keywords already. Suggested: our proposal, not saved yet.', why: 'Press Save the mapping to save the suggestions.' }, thClass: 'px-3 py-2', value: p => (!p.primary ? 'No keyword' : p.saved ? 'Saved' : 'Suggested'), className: 'px-3 py-2.5 whitespace-nowrap',
-                cell: p => (!p.primary ? <Link to={`/keyword-management/discover?q=${guessQ(p)}`} className="text-12.5 font-semibold text-amber-700 hover:underline">Find a keyword</Link>
+                cell: p => (!p.primary ? <Link to={`/keyword-management/magic?tab=ideas&q=${guessQ(p)}`} className="text-12.5 font-semibold text-amber-700 hover:underline">Find a keyword</Link>
                   : p.saved ? <span title="Written on the keyword: it is saved"><Badge tone="green">Saved</Badge></span> : <span title="Our proposal. Press Save the mapping to keep it"><Badge tone="amber">Suggested</Badge></span>)
               },
               {
@@ -183,7 +183,7 @@ export default function KeywordMappingTab({ b }) {
                     <Act icon={Eye} tone="indigo" tip="Overview: read this page and see where each picked keyword is used and where to add it." onClick={() => setOpen({ url: p.url })}>Overview</Act>
                     <a href={p.url} target="_blank" rel="noreferrer"><Act icon={ExternalLink} tone="slate" tip="Open: show this page on your website in a new tab." /></a>
                     {p.primary ? <Link to={`/keyword-overview?q=${encodeURIComponent(p.primary)}`}><Act icon={Search} tone="sky" tip="Check keyword: open the searches, cost and related ideas for its main keyword." /></Link>
-                      : <Link to={`/keyword-management/discover?q=${guessQ(p)}`}><Act icon={Lightbulb} tone="indigo" tip="Find a keyword: search for keywords this page could rank for." /></Link>}
+                      : <Link to={`/keyword-management/magic?tab=ideas&q=${guessQ(p)}`}><Act icon={Lightbulb} tone="indigo" tip="Find a keyword: search for keywords this page could rank for." /></Link>}
                   </span>)
               },
             ]} />
