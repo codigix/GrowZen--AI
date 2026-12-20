@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, RotateCcw, Search as SearchIcon } from 'lucide-react';
-import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList, Segmented } from './SeoUi';
+import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, RotateCcw, CheckCircle2, FileText, Globe, Archive, Loader2 } from 'lucide-react';
+import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList } from './SeoUi';
 import { Act } from './TableBits';
 import DataTable from './DataTable';
 import { api, useApi, fmtDateTime } from './seoApi';
@@ -16,7 +16,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ title: '', url: '', keyword: '' });
   const [only, setOnly] = useState('live');
-  const site = useApi(only === 'site' ? `/businesses/${b.id}/articles/site-blogs` : null); // read only when that list is opened: it reads the website's sitemap
+  const site = useApi(`/businesses/${b.id}/articles/site-blogs`); // read once when the page opens (the website's post list or sitemap), so the "Found on my website" tile has its count
   const [picked, setPicked] = useState([]);
   const all = list.data?.articles || [];
   const live = useMemo(() => all.filter(a => a.wp_status === 'publish' || a.react_status === 'publish'), [all]);
@@ -31,7 +31,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
     try {
       const r = await api(`/businesses/${b.id}/articles/sync-from-website`, { method: 'POST', timeout: 90000 });
       setNote(`${r.found} blog${r.found === 1 ? '' : 's'} found on your WordPress website${r.added ? `, ${r.added} new in the list` : ', all already in the list'}.`);
-      if (r.added || r.linked) { if (!quiet) say(`${r.added} added${r.linked ? `, ${r.linked} linked to their website post` : ''}`); await list.reload(true); } else if (!quiet) say('Already up to date');
+      if (r.added || r.linked) { if (!quiet) say(`${r.added} added${r.linked ? `, ${r.linked} linked to their website post` : ''}`); await list.reload(true); site.reload(true); } else if (!quiet) say('Already up to date');
     } catch (e) { setNote(e.message || 'Could not fetch the blogs from your website.'); }
   });
   const first = useRef(false);
@@ -39,16 +39,17 @@ export default function PostedBlogs({ b, toast, onWrite }) {
 
   const add = () => run('add', async () => {
     await api(`/businesses/${b.id}/articles/existing`, { method: 'POST', body: { title: form.title.trim(), url: form.url.trim(), keyword: form.keyword.trim() || null } });
-    setAdding(false); setForm({ title: '', url: '', keyword: '' }); say('Blog added to the list'); list.reload(true);
+    setAdding(false); setForm({ title: '', url: '', keyword: '' }); say('Blog added to the list'); list.reload(true); site.reload(true);
   });
   const addPicked = (urls) => run('bulk', async () => {
-    const r = await api(`/businesses/${b.id}/articles/existing/bulk`, { method: 'POST', body: { urls }, timeout: 120000 });
+    const titles = Object.fromEntries(found.filter(x => urls.includes(x.url) && x.title).map(x => [x.url, x.title]));  // the titles the website's own list gave
+    const r = await api(`/businesses/${b.id}/articles/existing/bulk`, { method: 'POST', body: { urls, titles }, timeout: 120000 });
     setPicked([]); say(`${r.added} blog${r.added === 1 ? '' : 's'} added to the list`); await list.reload(true); site.reload(true);
   });
   const takeDown = (a) => ask({
     what: 'this blog from your website', effect: 'It is deleted from your website, so visitors can no longer read it. The text stays in bevisibe and you can post it again.', onConfirm: () => run(`d${a.id}`, async () => {
       await api(`/businesses/${b.id}/articles/${a.id}/${a.react_status === 'publish' && a.wp_status !== 'publish' ? 'react-post' : 'website-post'}`, { method: 'DELETE' });
-      say('Taken down from the website'); list.reload(true);
+      say('Unpublished: removed from your website, the text is kept here'); list.reload(true);
     })
   });
   // A blog that was taken down keeps its text here: it can be posted again to the connected website (a React.js post goes back through the React.js connection).
@@ -78,48 +79,94 @@ export default function PostedBlogs({ b, toast, onWrite }) {
       {confirmNode}
       <ErrorNote>{error || list.error?.message}</ErrorNote>
       {note && <p className="text-12.5 text-slate-600">{note}</p>}
-      <Card pad={false} title={`Posted blogs (${live.length})`} subtitle="Every blog that is live on your website. Delete removes it from your connected website and from this list."
+      <Card pad={false} title={`Posted blogs (${live.length})`} subtitle="Every blog that is live on your website. Unpublish removes it from your website only; Delete everywhere removes it from your website and from this list."
         action={<div className="flex flex-wrap items-center gap-2">
-          <Segmented size="sm" label="Show" value={only} onChange={setOnly} options={[['live', `Live ${live.length}`], ['drafts', `Not posted yet ${drafts.length}`], ['site', `Found on my website${site.data ? ` ${found.length}` : ''}`], ['removed', `Removed ${removed.length}`]]} />
           <Button size="sm" icon={RefreshCw} busy={busy === 'sync'} onClick={() => fetchPosted(false)} title="Fetch the posts of your connected WordPress website into this list">Fetch from my website</Button>
           <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>Add a blog already on my site</Button>
           <Button size="sm" variant="primary" icon={PenLine} onClick={onWrite}>Write a new blog</Button>
         </div>}>
+        {/* what to show: one tile per list, with its count */}
+        <div className="px-5 pt-4 pb-3 grid grid-cols-2 lg:grid-cols-4 gap-3" role="tablist" aria-label="Show" data-testid="posted-tiles">
+          {[
+            ['live', 'Live on my website', live.length, CheckCircle2, 'emerald'],
+            ['drafts', 'Not posted yet', drafts.length, FileText, 'amber'],
+            ['site', 'Found on my website', site.data ? found.length : null, Globe, 'indigo'],
+            ['removed', 'Removed', removed.length, Archive, 'slate'],
+          ].map(([id, label, count, Icon, c]) => {
+            const on = only === id;
+            const tone = { emerald: 'bg-emerald-50 text-emerald-700', amber: 'bg-amber-50 text-amber-700', indigo: 'bg-indigo-50 text-indigo-700', slate: 'bg-slate-100 text-slate-600' }[c];
+            return (
+              <button key={id} type="button" role="tab" aria-selected={on} onClick={() => setOnly(id)}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left cursor-pointer transition-all ${on ? 'border-indigo-500 ring-1 ring-indigo-500 bg-indigo-50/40 shadow-sm' : 'border-slate-200 bg-white hover:border-indigo-300'}`}>
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${tone}`}><Icon size={17} /></span>
+                <span className="min-w-0">
+                  <span className="block text-[20px] font-bold leading-6 text-slate-900 tabular-nums" title={id === 'site' && site.error ? site.error.message : undefined}>
+                    {count ?? (id === 'site' && !site.error ? <Loader2 size={17} className="my-0.5 animate-spin text-slate-400" aria-label="Reading your website" /> : '—')}
+                  </span>
+                  <span className={`block text-[12px] font-semibold truncate ${on ? 'text-indigo-700' : 'text-slate-600'}`}>{label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
         {only === 'site' && (
           <div className="px-5 pb-3">
-            {site.error ? <ErrorNote>{site.error.message}</ErrorNote> : !site.data ? <p className="text-13 text-slate-500 flex items-center gap-2"><SearchIcon size={14} />Reading your website for its blogs…</p> : (
-              <div className="flex flex-wrap items-center gap-2"><span className="text-13 text-slate-600">{found.length ? `${found.length} blog${found.length === 1 ? '' : 's'} on your website are not in the list yet. Tick the ones to add.` : 'Every blog the sitemap lists is already in the list.'}</span>
-                {found.length > 0 && <><Button size="sm" variant="primary" busy={busy === 'bulk'} disabled={!picked.length} onClick={() => addPicked(picked)}>Add {picked.length || ''} ticked</Button><Button size="sm" busy={busy === 'bulk'} onClick={() => addPicked(found.slice(0, 40).map(x => x.url))}>Add all (up to 40)</Button></>}</div>)}
+            {site.error ? <ErrorNote>{site.error.message}</ErrorNote> : !site.data ? (
+              <p className="text-13 text-slate-500 flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 p-3"><Loader2 size={14} className="animate-spin" />Reading your website for its blogs…</p>
+            ) : (
+              /* what was found, and adding them: one clear bar above the table */
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3" data-testid="site-bar">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-indigo-600 ring-1 ring-indigo-200"><Globe size={17} /></span>
+                <div className="min-w-[220px] flex-1">
+                  <div className="text-13 font-semibold text-slate-900">{found.length ? `${found.length} blog${found.length === 1 ? ' is' : 's are'} on your website but not in this list yet` : 'Every blog on your website is already in this list'}</div>
+                  <div className="text-12 text-slate-500">{found.length ? `Read from ${site.data.source === 'react' ? "your website's own blog list" : site.data.source === 'wordpress' ? 'your WordPress posts' : 'your sitemap'}. Adding only lists them here; nothing changes on your website.` : 'Nothing to add.'}</div>
+                </div>
+                {found.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {picked.length > 0 && <button type="button" className="text-12 font-semibold text-slate-500 hover:text-slate-800 cursor-pointer" onClick={() => setPicked([])}>Clear</button>}
+                    <Button size="sm" busy={busy === 'bulk'} onClick={() => addPicked(found.slice(0, 40).map(x => x.url))}>Add all{found.length > 40 ? ' (first 40)' : ` ${found.length}`}</Button>
+                    <Button size="sm" variant="primary" icon={Plus} busy={busy === 'bulk'} disabled={!picked.length} onClick={() => addPicked(picked)}>{picked.length ? `Add ${picked.length} ticked` : 'Tick blogs to add'}</Button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>)}
-        {!list.data ? <div className="px-5 pb-4"><SkList rows={4} avatar={false} /></div> : only === 'site' ? (
-          <DataTable bare rows={found} rowKey={x => x.url} pageSize={10} sizes={[10, 25, 50]} exportName="blogs-on-website" label="blogs" searchPlaceholder="Search blogs" minWidth={700} columnsMenu={false} headClass="bg-slate-100 text-slate-700" empty={site.data ? 'Nothing new was found in the sitemap.' : 'Reading the sitemap…'}
-            columns={[
-              { id: 'pick', header: <span className="sr-only">Select</span>, csv: false, className: 'pl-4 pr-1 py-2 w-8', thClass: 'pl-4 pr-1 py-2.5 w-8', cell: x => <input type="checkbox" checked={picked.includes(x.url)} onChange={e => setPicked(p => (e.target.checked ? [...p, x.url] : p.filter(u => u !== x.url)))} aria-label={`Select ${x.title}`} /> },
-              { id: 'title', header: 'Blog', value: x => x.title, className: 'px-3 py-2.5 min-w-[260px]', cell: x => <div><div className="text-13 font-semibold text-slate-900">{x.title}</div><a href={x.url} target="_blank" rel="noreferrer noopener" className="block text-11.5 text-indigo-600 hover:underline truncate max-w-[420px]">{x.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div> },
-              { id: 'lastmod', header: 'Changed', first: 'desc', value: x => Date.parse(x.lastmod) || null, className: 'px-3 py-2.5 whitespace-nowrap text-12 text-slate-500', cell: x => (x.lastmod ? String(x.lastmod).slice(0, 10) : '—') },
-              { id: 'add', header: 'Action', csv: false, right: true, className: 'px-3 py-2.5 text-right', thClass: 'px-3 py-2.5', cell: x => <Act icon={Plus} tone="indigo" busy={busy === 'bulk'} tip="Add this blog to the list." onClick={() => addPicked([x.url])}>Add</Act> },
-            ]} />
-        ) : (
+        {!list.data ? <div className="px-5 pb-4"><SkList rows={4} avatar={false} /></div> : only === 'site' ? (() => {
+          const pickable = found.slice(0, 40).map(x => x.url);  // the website takes 40 at a time
+          const allTicked = pickable.length > 0 && pickable.every(u => picked.includes(u));
+          const hasDates = found.some(x => x.lastmod);
+          return (
+            <DataTable bare rows={found} rowKey={x => x.url} pageSize={10} sizes={[10, 25, 50]} exportName="blogs-on-website" label="blogs" searchPlaceholder="Search blogs" minWidth={700} columnsMenu={false} headClass="bg-slate-100 text-slate-700" empty={site.data ? 'Nothing new was found on your website.' : 'Reading your website…'}
+              columns={[
+                { id: 'pick', header: <input type="checkbox" checked={allTicked} onChange={e => setPicked(e.target.checked ? pickable : [])} aria-label="Tick all" title={found.length > 40 ? 'Tick the first 40' : 'Tick all'} />, csv: false, className: 'pl-4 pr-1 py-2 w-8', thClass: 'pl-4 pr-1 py-2.5 w-8', cell: x => <input type="checkbox" checked={picked.includes(x.url)} onChange={e => setPicked(p => (e.target.checked ? [...p, x.url] : p.filter(u => u !== x.url)))} aria-label={`Select ${x.title}`} /> },
+                { id: 'title', header: 'Blog', value: x => x.title, className: 'px-3 py-2.5 min-w-[260px]', cell: x => (
+                  <div className="min-w-0"><div className="text-13 font-semibold text-slate-900">{x.title}</div>
+                    <a href={x.url} target="_blank" rel="noreferrer noopener" className="mt-0.5 inline-flex max-w-full items-center gap-1 text-11.5 text-indigo-600 hover:underline" title={x.url}><Globe size={11} className="shrink-0" /><span className="truncate max-w-[520px]">{x.url.replace(/^https?:\/\/(www\.)?/, '')}</span></a></div>) },
+                ...(hasDates ? [{ id: 'lastmod', header: 'Date', first: 'desc', value: x => Date.parse(x.lastmod) || null, className: 'px-3 py-2.5 whitespace-nowrap text-12 text-slate-500', cell: x => (x.lastmod ? new Date(`${String(x.lastmod).slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—') }] : []),
+                { id: 'add', header: 'Action', csv: false, right: true, className: 'px-3 py-2.5 text-right', thClass: 'px-3 py-2.5', cell: x => <Act icon={Plus} tone="indigo" busy={busy === 'bulk'} tip="Add this blog to the list." onClick={() => addPicked([x.url])}>Add</Act> },
+              ]} />
+          );
+        })() : (
           <DataTable bare rows={rows} rowKey={a => a.id} pageSize={10} sizes={[10, 25, 50]} exportName="posted-blogs" label="blogs" searchPlaceholder="Search blogs" minWidth={900} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
             empty={only === 'live' ? 'No blog is posted yet. Write one, or press Found on my website to add the ones already there.' : only === 'drafts' ? 'No written blog is waiting to be posted.' : 'Nothing was taken down.'}
             columns={[
               {
                 id: 'title', header: 'Blog', value: a => a.title || a.keyword, className: 'px-3 py-2.5 min-w-[260px] max-w-[420px]', cell: a => (
                   <div className="min-w-0"><div className="text-13 font-semibold text-slate-900 truncate" title={a.title || a.keyword}>{a.title || a.keyword}</div>
-                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener" className="block text-11.5 text-indigo-600 hover:underline truncate" title={urlOf(a)}>{urlOf(a).replace(/^https?:\/\/(www\.)?/, '')}</a>}</div>)
+                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener" className="mt-0.5 inline-flex max-w-full items-center gap-1 text-11.5 text-indigo-600 hover:underline" title={urlOf(a)}><Globe size={11} className="shrink-0" /><span className="truncate">{urlOf(a).replace(/^https?:\/\/(www\.)?/, '')}</span></a>}</div>)
               },
-              { id: 'keyword', header: 'Keyword', value: a => a.keyword || '', className: 'px-3 py-2.5 text-12.5 text-slate-700', cell: a => a.keyword || '—' },
+              { id: 'keyword', header: 'Keyword', value: a => a.keyword || '', className: 'px-3 py-2.5 max-w-[200px]', cell: a => (a.keyword ? <span className="inline-block max-w-full truncate rounded-full bg-slate-100 px-2.5 py-0.5 text-12 font-medium text-slate-700 align-middle" title={a.keyword}>{a.keyword}</span> : '—') },
               { id: 'where', header: only === 'drafts' ? 'Status' : 'Posted on', value: a => (only === 'drafts' ? (a.publishing_status || 'draft') : where(a)), className: 'px-3 py-2.5 whitespace-nowrap', cell: a => (only === 'drafts' ? <Badge tone="amber">{a.publishing_status === 'scheduled' ? 'Scheduled' : a.publishing_status === 'failed' ? 'Failed' : 'Written, not posted'}</Badge> : <Badge tone={a.publish_method === 'existing' ? 'gray' : 'blue'}>{where(a)}</Badge>) },
-              { id: 'words', header: 'Words', right: true, first: 'desc', value: a => (a.body ? a.body.split(/\s+/).length : (a.stats?.words ?? null)), className: 'px-3 py-2.5  tabular-nums text-12.5', cell: a => a.stats?.words ?? '—' },
+              { id: 'words', header: 'Words', right: true, first: 'desc', value: a => (a.body ? a.body.split(/\s+/).length : (a.stats?.words ?? null)), className: 'px-3 py-2.5 tabular-nums text-12.5 font-semibold text-slate-700', cell: a => (a.stats?.words != null ? Number(a.stats.words).toLocaleString('en-IN') : '—') },
               { id: 'added', header: 'Added', first: 'desc', value: a => Date.parse(a.created_at) || null, className: 'px-3 py-2.5 whitespace-nowrap text-12 text-slate-500', cell: a => fmtDateTime(a.created_at) },
               {
                 id: 'actions', header: 'Actions', csv: false, right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', thClass: 'px-3 py-2.5', cell: a => (
                   <span className="inline-flex gap-1.5">
-                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip={`Open this blog's page: ${urlOf(a)}`}>View blog</Act></a>}
+                    {urlOf(a) && <a href={urlOf(a)} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip="Open the blog on your website.">Open</Act></a>}
                     {only === 'removed' && a.status === 'completed' && <Act icon={RotateCcw} tone="green" busy={busy === `p${a.id}`} tip="Post again: publish it to your connected website again. The text is kept here." onClick={() => repost(a)}>Post again</Act>}
-                    {only === 'live' && canTakeDown(a) && <Act icon={EyeOff} tone="amber" busy={busy === `d${a.id}`} tip="Take down: delete it from your website but keep the text here, so you can post it again." onClick={() => takeDown(a)}>Take down</Act>}
-                    <Act icon={Trash2} tone="rose" busy={busy === `r${a.id}`} tip={isLive(a) ? 'Delete: removes it from your connected website and from this list.' : 'Delete from the list.'} onClick={() => remove(a)}>Delete</Act>
-                    {isLive(a) && <button type="button" onClick={() => removeListOnly(a)} disabled={busy === `l${a.id}`} title="Remove it from this list only. It stays live on your website." className="text-11.5 text-slate-500 hover:text-slate-800 underline cursor-pointer px-1">List only</button>}
+                    {only === 'live' && canTakeDown(a) && <Act icon={EyeOff} tone="amber" busy={busy === `d${a.id}`} tip="Unpublish: delete it from your website but keep the text here, so you can post it again." onClick={() => takeDown(a)}>Unpublish</Act>}
+                    <Act icon={Trash2} tone="rose" busy={busy === `r${a.id}`} tip={isLive(a) ? 'Delete everywhere: removes it from your connected website and from this list.' : 'Delete from the list.'} onClick={() => remove(a)}>{isLive(a) ? 'Delete everywhere' : 'Delete'}</Act>
+                    {isLive(a) && <button type="button" onClick={() => removeListOnly(a)} disabled={busy === `l${a.id}`} title="Remove it from this list only. It stays live on your website." className="text-11.5 text-slate-500 hover:text-slate-800 underline cursor-pointer px-1 whitespace-nowrap">Remove from list</button>}
                   </span>)
               },
             ]} />

@@ -115,7 +115,7 @@ def test_publishing_creates_the_promotion_plan_and_a_task_and_the_task_is_verifi
     assert st["published"] and st["url"] == BLOG
     li = next(x for x in st["items"] if x["platform"] == "linkedin")
     ov = client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{li['id']}/overview", json={}).json()
-    assert ov["overview"]["method"] == "rules" and BLOG in ov["overview"]["text"] and len(ov["overview"]["text"]) <= 1300
+    assert ov["overview"]["method"] == "rules" and BLOG in ov["overview"]["text"] and len(ov["overview"]["text"]) <= 3000
     xid = next(x["id"] for x in st["items"] if x["platform"] == "x")
     assert len(client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{xid}/overview", json={}).json()["overview"]["text"]) <= 250
 
@@ -152,6 +152,32 @@ def test_overview_with_ai_keeps_the_real_link_and_the_size(client, biz, monkeypa
     x = db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == "x"))
     ov = client.post(f"/api/v1/businesses/{bid}/blog-flow/promo/{a.id}/{x.id}/overview", json={}).json()["overview"]
     assert ov["method"] == "ai" and ov["text"].endswith(BLOG) and len(ov["text"]) <= 250 and ov["hashtags"] == ["#dental"]
+
+
+def test_overview_is_a_full_post_and_as_long_as_the_platform_allows(client, biz, monkeypatch):
+    """Every platform gets a full summary post (several paragraphs); where the platform caps the text (Flipboard ~500) it is as long as fits."""
+    bid, db = biz
+    a = _article(db, bid)
+    _publish(db, a)
+    blog_flow.after_published(db, b := db.get(Business, bid), a)
+    for key in ("flipboard", "blogger"):
+        if not db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == key)):
+            db.add(BlogPromotion(business_id=bid, article_id=a.id, platform=key, name=blog_promo.CATALOG[key]["name"], status="planned"))
+    db.commit()
+    asks = []
+    monkeypatch.setattr(ai, "is_configured", lambda: True)
+    monkeypatch.setattr(ai, "complete_json", lambda s, u, **k: (asks.append((u, k)), {"text": "Wedding season in Pune fills up fast. " * 80, "hashtags": ["#pune"]})[1])
+    row = lambda key: db.scalar(select(BlogPromotion).where(BlogPromotion.article_id == a.id, BlogPromotion.platform == key))  # noqa: E731
+    fl = blog_promo.overview(db, b, a, row("flipboard"))
+    bl = blog_promo.overview(db, b, a, row("blogger"))
+    assert "full summary post" not in asks[0][0] and "Never more than" in asks[0][0]
+    assert "full summary post of about 1800 characters" in asks[1][0] and asks[1][1]["max_tokens"] >= 1200
+    assert 350 < len(fl["text"]) <= 500 and len(bl["text"]) > 1500 and bl["text"].endswith(BLOG)
+    # without AI the backup text follows the same sizes
+    monkeypatch.setattr(ai, "is_configured", lambda: False)
+    fl2 = blog_promo.overview(db, b, a, row("flipboard"), force=True)["text"]
+    bl2 = blog_promo.overview(db, b, a, row("blogger"), force=True)["text"]
+    assert len(fl2) <= 500 and len(fl2) <= len(bl2)
 
 
 def test_saved_competitors_that_cannot_be_read_are_explained_and_one_can_be_switched_on(client, biz, monkeypatch):
@@ -468,6 +494,41 @@ def test_a_wordpress_site_lists_its_own_posts_with_titles_even_when_they_are_not
     monkeypatch.setattr(ar, "_wordpress_posts", lambda w: [{"url": "https://wp.example/what-digital-marketing-do/", "lastmod": "2026-11-23", "title": "What Digital Marketing Do? A Simple Guide"}, {"url": "https://wp.example/", "lastmod": None, "title": "Home"}])
     r = client.get(f"/api/v1/businesses/{bid}/articles/site-blogs").json()
     assert r["source"] == "wordpress" and [x["title"] for x in r["blogs"]] == ["What Digital Marketing Do? A Simple Guide"]  # the home page is never a blog
+
+
+def test_a_connected_react_site_lists_its_posts_from_its_own_blog_list_and_they_keep_their_titles(client, monkeypatch):
+    """A React.js site draws its blog page with JavaScript and its sitemap may hold no posts: its own blog list is read instead.
+    Drafts are left out, posts already in the list too, and "Add" keeps the title from that list (the page's HTML only has the site-wide title)."""
+    from app.models import ReactSiteConnection
+    from app.routers import articles as ar
+    from app.services import react_site as rs, sitemap
+    bid = client.post("/api/v1/businesses", json={"name": "React Co", "website": "https://shop.example/"}).json()["id"]
+    with SessionLocal() as db:
+        db.add(ReactSiteConnection(business_id=bid, website_url="https://shop.example", api_base_url="https://shop.example", publish_endpoint="/api/blogs", status="connected"))
+        db.commit()
+    monkeypatch.setattr(rs, "list_posts", lambda conn: [
+        {"id": 1, "slug": "wedding-lehenga-on-rent", "title": "Wedding Lehenga on Rent", "status": "published", "created_at": "2026-11-02T10:00:00Z"},
+        {"id": 2, "slug": "draft-one", "title": "Not yet", "status": "draft"},
+        {"id": 3, "slug": "bridal-trends-2024", "title": "Bridal Trends 2024", "url": "https://shop.example/blog/bridal-trends-2024"},
+    ])
+    monkeypatch.setattr(ar, "_wordpress_posts", lambda w: (_ for _ in ()).throw(AssertionError("WordPress is not asked when the React site answers")))
+    monkeypatch.setattr(sitemap, "discover_site_entries", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the sitemap is not read either")))
+    base = f"/api/v1/businesses/{bid}/articles"
+    r = client.get(f"{base}/site-blogs").json()
+    assert r["source"] == "react" and [(x["title"], x["url"], x["lastmod"]) for x in r["blogs"]] == [
+        ("Wedding Lehenga on Rent", "https://shop.example/blog/wedding-lehenga-on-rent", "2026-11-02"), ("Bridal Trends 2024", "https://shop.example/blog/bridal-trends-2024", None)]
+
+    class Client:  # the page's HTML only has the site-wide title: it must not be used
+        def get(self, url):
+            return type("P", (), {"status_code": 200, "text": "<html><head><title>Clothing Rental in Pune | shop</title></head><body><div id='root'></div></body></html>"})()
+
+        def close(self):
+            pass
+    monkeypatch.setattr("app.services.net.site_client", lambda t=10: Client())
+    url = "https://shop.example/blog/wedding-lehenga-on-rent"
+    assert client.post(f"{base}/existing/bulk", json={"urls": [url], "titles": {url: "Wedding Lehenga on Rent"}}).json() == {"added": 1, "skipped": 0}
+    assert [a["title"] for a in client.get(base).json()["articles"]] == ["Wedding Lehenga on Rent"]
+    assert [x["title"] for x in client.get(f"{base}/site-blogs").json()["blogs"]] == ["Bridal Trends 2024"]  # the added one is no longer "found"
 
 
 def test_a_site_with_a_sitemap_of_posts_takes_everything_in_it(client, monkeypatch):

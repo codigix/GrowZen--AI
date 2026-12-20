@@ -203,6 +203,28 @@ export function LayoutCheckCard({ b, article }) {
 const ST = { planned: ['To do', 'gray'], posted: ['Posted', 'blue'], verified: ['Link confirmed', 'green'], problem: ['Link not found', 'red'], skipped: ['Skipped', 'gray'] };
 const ST_ACCENT = { planned: 'bg-slate-300', posted: 'bg-blue-400', verified: 'bg-emerald-500', problem: 'bg-rose-500', skipped: 'bg-slate-200' };
 
+/** Shows a just-written overview word by word, as if it is being typed (about 5 seconds whatever its length). Display only: the full text is
+ * already there (Copy copies all of it). Shown at once when `animate` is false or the user prefers reduced motion. */
+function TypingText({ text, animate }) {
+  const parts = React.useMemo(() => text.split(/(\s+)/), [text]);
+  const still = !animate || (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const [n, setN] = useState(still ? parts.length : 0);
+  useEffect(() => {
+    if (still) { setN(parts.length); return undefined; }
+    setN(0);
+    const step = Math.max(2, Math.ceil(parts.length / 170));
+    const id = setInterval(() => setN(c => { if (c + step >= parts.length) { clearInterval(id); return parts.length; } return c + step; }), 30);
+    return () => clearInterval(id);
+  }, [parts, still]);
+  const typing = n < parts.length;
+  return (
+    <>
+      {typing ? parts.slice(0, n).join('') : text}
+      {typing && <span className="inline-block w-[2px] h-[1.05em] -mb-[0.15em] ml-0.5 bg-indigo-500 animate-pulse" aria-hidden="true" />}
+    </>
+  );
+}
+
 function PlatformRow({ b, article, p, reload }) {
   const base = `/businesses/${b.id}/blog-flow/promo/${article.id}/${p.id}`;
   const [open, setOpen] = useState(false);
@@ -211,7 +233,8 @@ function PlatformRow({ b, article, p, reload }) {
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
   const [st, tone] = ST[p.status] || ST.planned;
-  const write = (refresh = false) => run('ov', async () => { setOv((await api(`${base}/overview`, { method: 'POST', body: { refresh } })).overview); setOpen(true); });
+  // `at` marks each fetch, so the text is typed out again after every Write / Write it again
+  const write = (refresh = false) => run('ov', async () => { setOv({ ...(await api(`${base}/overview`, { method: 'POST', body: { refresh } })).overview, at: Date.now() }); setOpen(true); });
   const copy = () => { try { navigator.clipboard.writeText(ov.text + (ov.hashtags?.length ? `\n\n${ov.hashtags.join(' ')}` : '')); toast('Copied'); } catch { toast('Select the text and copy it'); } };
   const posted = () => run('posted', async () => { await api(`${base}/posted`, { method: 'POST', body: { url } }); reload(true); });
   const recheck = () => run('check', async () => { await api(`${base}/check`, { method: 'POST' }); reload(true); });
@@ -233,9 +256,14 @@ function PlatformRow({ b, article, p, reload }) {
         </span>
       </div>
       {p.gives && <p className="text-12.5 text-slate-600">{p.gives}</p>}
-      {open && ov && (
+      {busy === 'ov' && (
+        <div className="rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 p-3 text-12.5 text-indigo-700 inline-flex items-center gap-2" data-testid="overview-writing">
+          <Sparkles size={13} className="animate-pulse" />Writing the overview for {p.name}…
+        </div>
+      )}
+      {open && ov && busy !== 'ov' && (
         <div className="grid gap-2">
-          <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 p-3 text-12.5 text-slate-700 font-sans">{ov.text}{ov.hashtags?.length ? `\n\n${ov.hashtags.join(' ')}` : ''}</pre>
+          <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 p-3 text-12.5 text-slate-700 font-sans" aria-live="polite" data-testid="overview-text"><TypingText key={ov.at} animate text={`${ov.text}${ov.hashtags?.length ? `\n\n${ov.hashtags.join(' ')}` : ''}`} /></pre>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" icon={Copy} onClick={copy}>Copy</Button>
             {p.open_url && (p.internal ? <Link to={p.open_url}><Button size="sm" variant="primary" icon={ExternalLink}>Open Posts</Button></Link>

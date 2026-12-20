@@ -211,9 +211,13 @@ def blogs_on_the_website(b: Business = Depends(get_business), db: Session = Depe
     if not b.website:
         raise HTTPException(409, "Add the project's website first.")
     have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).where(Article.business_id == b.id)) if x.wp_status != "deleted" and (x.wp_url or x.react_url)}
+    # 0. a connected React.js website lists its own posts (its blog page is drawn by JavaScript and its sitemap may hold no posts);
     # 1. a WordPress site says exactly which pages are posts, with their titles and dates; 2. else the sitemap of posts (post-sitemap.xml, blog-sitemap.xml...); 3. else addresses that look like a blog
-    found = _wordpress_posts(b.website)
-    source = "wordpress"
+    found = _react_posts(db, b)
+    source = "react"
+    if not found:
+        found = _wordpress_posts(b.website)
+        source = "wordpress"
     if not found:
         try:
             everything = sitemap.discover_site_entries(b.website, 400)
@@ -235,6 +239,36 @@ def blogs_on_the_website(b: Business = Depends(get_business), db: Session = Depe
                     found.append({"url": url, "lastmod": lastmod, "title": parts[-1].replace("-", " ").replace("_", " ").strip().capitalize()})
     out = [x for x in found if urlsplit(x["url"]).path.strip("/") and _norm_url(x["url"]) not in have]
     return {"blogs": out[:200], "found": len(out), "source": source}
+
+
+def _react_posts(db: Session, b: Business) -> list[dict]:
+    """The posts of the connected React.js website, from its own blog list (read only): address, title and date of each published one.
+    The address is the one publishing gives a post: the post's own url, else the blog page + its slug. Empty when no React website is connected or it cannot be read."""
+    from ..models import ReactSiteConnection
+    from ..services import react_site as rs
+    conn = db.scalar(select(ReactSiteConnection).where(ReactSiteConnection.business_id == b.id))
+    if not conn or conn.status != "connected":
+        return []
+    try:
+        rows = rs.list_posts(conn)
+    except Exception:  # noqa: BLE001 - a website that cannot be read falls back to WordPress / the sitemap
+        return []
+    blog = (conn.blog_url or "").rstrip("/") or rs.normalize_base(conn.website_url or conn.api_base_url or b.website or "") + "/blog"
+    out: list[dict] = []
+    for x in rows:
+        status = str(x.get("status") or "publish").lower()
+        if status not in ("publish", "published", "active", "live", "1", "true"):
+            continue  # drafts and scheduled posts are not on the website yet
+        url = next((str(x[k]) for k in ("url", "link", "permalink") if str(x.get(k) or "").startswith("http")), "")
+        slug = str(x.get("slug") or "").strip("/")
+        if not url and slug:
+            url = f"{blog}/{slug}"
+        if not url:
+            continue
+        date = next((str(x[k])[:10] for k in ("published_at", "updated_at", "created_at", "date") if x.get(k)), None)
+        title = str(x.get("title") or x.get("name") or slug.replace("-", " ").capitalize()).strip()
+        out.append({"url": url, "lastmod": date, "title": title})
+    return out
 
 
 def _wordpress_posts(website: str | None) -> list[dict]:
@@ -923,6 +957,9 @@ def sync_from_website(b: Business = Depends(get_business), db: Session = Depends
 
 class BulkIn(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=40)
+    # the title "Found on my website" already knows for an address (a React.js site's own list): used as is, because such a site's
+    # page is drawn by JavaScript and its HTML only holds the site-wide title
+    titles: dict[str, str] | None = None
 
 
 @router.post("/existing/bulk", status_code=201)
@@ -941,15 +978,16 @@ def add_existing_bulk(body: BulkIn, b: Business = Depends(get_business), db: Ses
             if p.scheme not in ("http", "https") or (p.hostname or "").lower().removeprefix("www.") != site or _norm_url(url) in have:
                 skipped.append(url)
                 continue
-            title = ""
-            try:
-                r = client.get(url)
-                if r.status_code < 400:
-                    soup = BeautifulSoup(r.text, "html.parser")
-                    h1 = soup.find("h1")
-                    title = ((h1.get_text(" ", strip=True) if h1 else "") or (soup.title.string if soup.title and soup.title.string else "")).strip()
-            except Exception:  # noqa: BLE001 - the address is still listed, with its words as the title
-                title = ""
+            title = " ".join(str((body.titles or {}).get(url) or "").split())[:255]  # known already: the page is not read
+            if not title:
+                try:
+                    r = client.get(url)
+                    if r.status_code < 400:
+                        soup = BeautifulSoup(r.text, "html.parser")
+                        h1 = soup.find("h1")
+                        title = ((h1.get_text(" ", strip=True) if h1 else "") or (soup.title.string if soup.title and soup.title.string else "")).strip()
+                except Exception:  # noqa: BLE001 - the address is still listed, with its words as the title
+                    title = ""
             slug = p.path.rstrip("/").rsplit("/", 1)[-1]
             title = (title or slug.replace("-", " ").capitalize() or url)[:255]
             a = Article(business_id=b.id, keyword=title, title=title, status="completed", body="", wp_url=url, wp_status="publish", publish_method="existing", slug=slug or None, generated_at=datetime.now(timezone.utc))
@@ -989,6 +1027,64 @@ def add_existing(body: ExistingIn, b: Business = Depends(get_business), db: Sess
     db.add(a)
     db.commit()
     return row(a, exclude={"body"})
+
+
+class ManualIn(BaseModel):
+    title: str = Field(min_length=3, max_length=255)  # the Blog title (H1); also the SEO title until it is changed in the editor
+    keyword: str = Field(min_length=2, max_length=255)  # primary keyword
+    secondary_keywords: list[str] = Field(default_factory=list, max_length=20)
+    meta_description: str | None = Field(default=None, max_length=500)
+    body: str = Field(min_length=20)  # the pasted blog: HTML (headings, paragraphs, lists) or plain text
+    slug: str | None = Field(default=None, max_length=120)  # from the title; empty = from the primary keyword
+    blog_title: str | None = Field(default=None, max_length=255)  # the heading on the page (H1); empty = the title
+
+
+class ManualExtractIn(BaseModel):
+    body: str = Field(min_length=20, max_length=400_000)
+
+
+@router.post("/manual/extract")
+def extract_manual(body: ManualExtractIn, b: Business = Depends(get_business)):
+    """Read the title, primary and secondary keywords, meta description and slug from a pasted blog. Nothing is saved and the text is not rewritten."""
+    from ..services import manual_blog
+    return manual_blog.extract(_manual_html(body.body.strip()), b)
+
+
+def _manual_html(text: str) -> str:
+    """Plain text (no tags) becomes paragraphs: a blank line or a new line starts the next one."""
+    import html as _html
+    if re.search(r"<(p|h[1-6]|ul|ol|li|div|br)\b", text, re.I):
+        return text
+    return "\n".join(f"<p>{_html.escape(p.strip(), quote=False)}</p>" for p in re.split(r"\n+", text) if p.strip())
+
+
+@router.post("/manual", status_code=201)
+def add_manual(body: ManualIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """A blog the user wrote themselves, pasted in: saved as a draft (no AI writing), then checked and opened in the editor like a written one.
+    Publishing and scheduling are the existing steps; nothing is sent to the website here."""
+    import html as _html
+    from ..services import manual_blog
+    title = " ".join(body.title.split())
+    heading = " ".join((body.blog_title or "").split()) or title
+    keyword = " ".join(body.keyword.lower().split())
+    text = manual_blog.strip_labels(_manual_html(body.body.strip())).strip()  # "Meta description: ..." lines went into the fields
+    text = manual_blog.promote_h1(text, heading)  # the heading line of the paste becomes the H1 (not shown twice)
+    if not re.search(r"<h1\b", text, re.I):
+        text = f"<h1>{_html.escape(heading, quote=False)}</h1>\n{text}"
+    base = svc.slugify(body.slug or "", 100) or svc.slugify(keyword, 100) or None
+    slug = base
+    for n in range(2, 50):  # never clashes with another article's address
+        if not slug or not db.scalar(select(Article.id).where(Article.business_id == b.id, Article.slug == slug)):
+            break
+        slug = f"{base[:95]}-{n}"
+    a = Article(business_id=b.id, topic=heading, keyword=keyword, title=title, slug=slug, status="completed", body="",
+                stats={"blog_title": heading, "source": "manual"}, generated_at=datetime.now(timezone.utc))
+    db.add(a)
+    db.commit()
+    out = edit(a.id, ArticleEdit(secondary_keywords=body.secondary_keywords, meta_description=(body.meta_description or "").strip() or None, body=text), b, db)  # the editor's own save: cleaned, keywords marked, schema, checks
+    a.stats = {**(a.stats or {}), "words": len(svc._text(a.body or "").split())}
+    db.commit()
+    return {**out, "stats": a.stats}
 
 
 @router.delete("/{article_id}/with-website")

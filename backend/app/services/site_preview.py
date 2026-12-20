@@ -424,6 +424,11 @@ def _prune_empty(root: Tag) -> None:
 
 
 CONTENT_KINDS = ("heading", "text-editor")
+# The post's own parts as any Elementor add-on names its widgets (theme-post-title, jkit_post_title, ...): these stay; the old article's headings and text go.
+POST_TITLE_KIND = re.compile(r"post[-_]?title", re.I)
+FEATURED_KIND = re.compile(r"featured[-_]?image", re.I)
+POST_PART_KIND = re.compile(r"post[-_]?(title|info|date|meta|terms|author|list|categor|tags)|featured[-_]?image|theme-post-content|posts?[-_]?(list|grid|carousel)", re.I)
+ACCORDION_KIND = re.compile(r"accordion|faq|toggle", re.I)
 
 
 def _kind(el) -> str:
@@ -435,7 +440,7 @@ def _content_column(root: Tag) -> Tag | None:
     best, score = None, 0
     for el in root.find_all(True):
         kids = el.find_all(recursive=False)
-        n = sum(1 for k in kids if _kind(k) in CONTENT_KINDS) + (2 if any(_kind(k) == "theme-post-featured-image" for k in kids) else 0)
+        n = sum(1 for k in kids if _kind(k) in CONTENT_KINDS) + (2 if any(FEATURED_KIND.search(_kind(k)) for k in kids) else 0)
         if n > score:
             best, score = el, n
     return best if score >= 2 else None
@@ -448,7 +453,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
     import html as html_lib
 
     from . import elementor_layout as lay
-    root = next((r for r in soup.select('[data-elementor-type="wp-post"]') if r.select_one('[data-widget_type^="theme-post-title"]')), None)
+    root = next((r for r in soup.select('[data-elementor-type="wp-post"]') if any(POST_TITLE_KIND.search(_kind(w)) for w in r.select("[data-widget_type]"))), None)
     col = _content_column(root) if root is not None else None
     if col is None:
         return False
@@ -531,6 +536,14 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
                 top = top.parent
             if top is not accordion and top is not col and col not in top.descendants:
                 top.decompose()
+    # an accordion of another add-on (ElementsKit, ...) cannot be filled: it holds the old post's questions, so it goes and this article's FAQs show as its own sections
+    for w in [w for w in root.select("[data-widget_type]") if ACCORDION_KIND.search(_kind(w)) and not _kind(w).startswith("nested-accordion") and not _inside(w, ("header", "footer", "nav"))]:
+        if getattr(w, "attrs", None) is None:
+            continue
+        top = w  # its whole block (the old FAQ heading and intro too), unless that block also holds the article
+        while top.parent is not None and top.parent is not root:
+            top = top.parent
+        (top if top.parent is root and top is not col and col not in top.descendants else w).decompose()
     notes.append(f"Built in your site's Elementor post layout: {sum(1 for w in widgets if _kind(w) == 'heading')} sections{faq_note}. Its sidebar, reviews and footer are kept as they are.")
     return True
 
@@ -650,9 +663,9 @@ def render_post(page: str, base: str, *, title: str, body_html: str, image: str 
             if getattr(el, "attrs", None) is None:  # already removed together with a widget that held it
                 continue
             kind = (el.get("data-widget_type") or "").split(".")[0]
-            if kind in ("theme-post-title", "theme-post-featured-image", "post-info", "theme-post-content") or el is title_el or _inside(el, ("header", "footer", "nav")):
+            if POST_PART_KIND.search(kind) or kind == "post-info" or el is title_el or _inside(el, ("header", "footer", "nav")):
                 continue
-            if el.find(attrs={"data-widget_type": re.compile("theme-post-title|theme-post-featured-image|post-info")}):
+            if el.find(attrs={"data-widget_type": POST_PART_KIND}):
                 continue
             el.decompose()
         if scope is not None:

@@ -317,3 +317,54 @@ def test_the_layout_post_can_be_chosen_and_must_be_on_the_projects_own_site(clie
     assert chosen["reference_url"] == "https://site.example/my-favourite-post/" and "Elementor" in " ".join(chosen["notes"]) and "Recent Blogs" in chosen["html"]
     other = client.post(url, json={"view": "post", "reference_url": "https://someone-else.example/post/"})
     assert other.status_code == 422 and "own website" in other.json()["detail"]  # no reading of other people's pages
+
+
+# A post whose title and picture sit in the post's own <header> (React/Tailwind sites); the site's header (logo) is another <header>.
+HERO_IN_HEADER = """<html><body><header class="site"><img src="/logo.png" alt="Logo"><nav>Menu</nav></header>
+<div><header class="post-head"><div class="grid"><div><h1 class="text-4xl">Old post title</h1><p>An old intro line that is long enough to be the lead of the post.</p></div>
+<figure><div class="aspect"><img src="https://cdn.example/old-photo.jpg" alt="Old post title" class="w-full"></div></figure></div></header>
+<article><div class="blog-content"><p>Old body text that is long enough to be the post content area, with a good many words in it, more than one hundred and fifty characters for sure. It goes on with a second sentence so the area is clearly the post text.</p></div></article></div>
+<footer>Footer</footer></body></html>"""
+
+
+def test_no_featured_image_shows_a_placeholder_not_the_copied_posts_photo():
+    out = BeautifulSoup(sp.render_post(HERO_IN_HEADER, "https://site.example/blog/old/", title="New Title", body_html=BODY, image=None, notes=[]), "html.parser")
+    srcs = [i.get("src") for i in out.find_all("img")]
+    assert "https://cdn.example/old-photo.jpg" not in srcs
+    hero = out.select_one("figure img")
+    assert hero["src"].startswith("data:image/svg+xml") and hero["alt"] == "Featured image not added yet"
+    assert "/logo.png" in " ".join(srcs)  # the site's own logo stays
+
+
+def test_an_uploaded_featured_image_replaces_the_photo_in_the_posts_own_header():
+    out = BeautifulSoup(sp.render_post(HERO_IN_HEADER, "https://site.example/blog/old/", title="New Title", body_html=BODY, image="https://site.example/mine.webp", notes=[]), "html.parser")
+    hero = out.select_one("figure img")
+    assert hero["src"] == "https://site.example/mine.webp" and hero["alt"] == "New Title"
+    assert out.select_one("header.site img")["src"].endswith("/logo.png")
+
+
+def test_blog_list_card_without_a_featured_image_shows_the_placeholder():
+    html = sp.render_list(LIST_PAGE, "https://site.example/blog/", title="Brand New Post", excerpt="The excerpt of the new post that is long enough.", image=None, url="https://site.example/blog/new-post/", notes=[])
+    card = next(a for a in BeautifulSoup(html, "html.parser").find_all("article") if "Brand New Post" in a.get_text())
+    img = card.find("img")
+    assert img["src"].startswith("data:image/svg+xml") and not img.get("srcset")
+
+def test_an_elementor_post_built_with_add_on_post_widgets_keeps_its_layout_and_shows_only_the_new_article():
+    """Post title, picture, date and recent posts from an add-on (Jeg Kit, ...) stay in place; the old text and the old FAQ block of another add-on go."""
+    from app.services import site_preview as sp
+    w = lambda kind, inner: f'<div class="elementor-element elementor-widget" data-widget_type="{kind}.default"><div class="elementor-widget-container">{inner}</div></div>'  # noqa: E731
+    page = ('<html><head><title>Old</title></head><body><header><nav><a href="/">Home</a></nav></header>'
+            '<div data-elementor-type="wp-post" data-elementor-id="1">'
+            '<div class="e-con">' + w("jkit_post_title", '<h1 class="post-title">Old post title</h1>') + w("jkit_post_date", "<span>December 1, 2026</span>") + '</div>'
+            '<div class="e-con"><div class="col">' + w("jkit_post_featured_image", '<img class="wp-post-image" src="/old.jpg">')
+            + w("text-editor", "<p>Old intro text.</p>") + w("heading", '<h2 class="elementor-heading-title">Old section</h2>') + w("text-editor", "<p>Old section text.</p>") + '</div>'
+            '<aside>' + w("jkit_post_list", "<a href='/a'>Recent one</a>") + '</aside></div>'
+            '<div class="e-con faqs">' + w("heading", "<h2>Frequently Asked Questions</h2>") + w("elementskit-accordion", "<div>Old question? Old answer.</div>") + '</div>'
+            '</div><footer>Footer</footer></body></html>')
+    notes: list[str] = []
+    out = sp.render_post(page, "https://site.test/old/", title="New title", body_html="<p>New intro.</p><h2>New section</h2><p>New text.</p>", image="https://site.test/new.jpg", notes=notes)
+    assert "Elementor post layout" in notes[0]
+    assert "New title" in out and "Old post title" not in out
+    assert "New section" in out and "New intro." in out
+    assert "Old intro text" not in out and "Old section" not in out and "Old question" not in out
+    assert "Recent one" in out and "jkit_post_date" in out and 'src="https://site.test/new.jpg"' in out
