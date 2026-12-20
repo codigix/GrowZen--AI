@@ -3,12 +3,14 @@ import { ExternalLink, Plus, Trash2, PenLine, EyeOff, RefreshCw, RotateCcw, Chec
 import { Card, Badge, Button, Modal, Field, ErrorNote, inputCls, useAction, useDoubleConfirm, SkList } from './SeoUi';
 import { Act } from './TableBits';
 import DataTable from './DataTable';
-import { api, useApi, fmtDateTime } from './seoApi';
+import { api, useApi } from './seoApi';
 
 const urlOf = (a) => a.wp_url || a.react_url || a.view_url || '';  // view_url: the blog's own page, worked out from the site's blog address and its slug
 const where = (a) => ({ wordpress: 'WordPress', react: 'React website', existing: 'Added by you', ghost: 'Ghost', shopify: 'Shopify', github: 'GitHub', webhook: 'Webhook' }[a.publish_method] || (a.react_status === 'publish' ? 'React website' : 'Website'));
 
 /** Every blog that is posted on the website: open it, add one that is already live, take one down from the website, or remove it from the list. */
+const fmtAmPm = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/, m => m.toUpperCase()) : '—');
+
 export default function PostedBlogs({ b, toast, onWrite }) {
   const list = useApi(`/businesses/${b.id}/articles`);
   const [busy, error, run] = useAction();
@@ -158,7 +160,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
               { id: 'keyword', header: 'Keyword', value: a => a.keyword || '', className: 'px-3 py-2.5 max-w-[200px]', cell: a => (a.keyword ? <span className="inline-block max-w-full truncate rounded-full bg-slate-100 px-2.5 py-0.5 text-12 font-medium text-slate-700 align-middle" title={a.keyword}>{a.keyword}</span> : '—') },
               { id: 'where', header: only === 'drafts' ? 'Status' : 'Posted on', value: a => (only === 'drafts' ? (a.publishing_status || 'draft') : where(a)), className: 'px-3 py-2.5 whitespace-nowrap', cell: a => (only === 'drafts' ? <Badge tone="amber">{a.publishing_status === 'scheduled' ? 'Scheduled' : a.publishing_status === 'failed' ? 'Failed' : 'Written, not posted'}</Badge> : <Badge tone={a.publish_method === 'existing' ? 'gray' : 'blue'}>{where(a)}</Badge>) },
               { id: 'words', header: 'Words', right: true, first: 'desc', value: a => (a.body ? a.body.split(/\s+/).length : (a.stats?.words ?? null)), className: 'px-3 py-2.5 tabular-nums text-12.5 font-semibold text-slate-700', cell: a => (a.stats?.words != null ? Number(a.stats.words).toLocaleString('en-IN') : '—') },
-              { id: 'added', header: 'Added', first: 'desc', value: a => Date.parse(a.created_at) || null, className: 'px-3 py-2.5 whitespace-nowrap text-12 text-slate-500', cell: a => fmtDateTime(a.created_at) },
+              { id: 'added', header: 'Added', first: 'desc', value: a => Date.parse(a.created_at) || null, className: 'px-3 py-2.5 whitespace-nowrap text-12 text-slate-500', cell: a => fmtAmPm(a.created_at) },
               {
                 id: 'actions', header: 'Actions', csv: false, right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', thClass: 'px-3 py-2.5', cell: a => (
                   <span className="inline-flex gap-1.5">
