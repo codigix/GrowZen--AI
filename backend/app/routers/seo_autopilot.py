@@ -43,6 +43,39 @@ def get_overview(b: Business = Depends(get_business), db: Session = Depends(get_
     return sa.overview(db, b)
 
 
+@router.get("/code-fixes")
+def code_fixes(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import fix_agent
+    return {"items": fix_agent.plan(db, b), "undo": bool((((b.seo_autopilot or {}).get("fixes") or {}).get("_undo")))}
+
+
+@router.post("/code-fixes/undo")
+def code_fixes_undo(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from ..services import fix_agent
+    try:
+        return {"note": fix_agent.undo(db, b)}
+    except (fix_agent.Skip, Exception) as exc:  # noqa: BLE001
+        raise HTTPException(400, str(exc)[:300])
+
+
+class LinkActIn(BaseModel):
+    domain: str
+    what: str  # send | skip
+
+
+@router.post("/link-drafts")
+def link_draft_act(body: LinkActIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from ..services import link_agent
+    if body.what not in ("send", "skip"):
+        raise HTTPException(400, "Choose send or skip.")
+    try:
+        return link_agent.act(db, b, body.domain, body.what)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.put("")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     sa.save_settings(db, b, body.model_dump())

@@ -12,6 +12,7 @@ const STATUS = {
   done: ['Done', 'green', CheckCircle2], skipped: ['Nothing to do', 'gray', MinusCircle], failed: ['Failed', 'red', AlertTriangle],
   off: ['Switched off', 'gray', MinusCircle], coming: ['Not available yet', 'amber', Clock],
 };
+const linkify = (t) => String(t || '').split(/(https?:\/\/\S+?)(?=[:,;]?\s|$)/).map((x, i) => (/^https?:/.test(x) ? <a key={i} href={x} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline">open it on GitHub</a> : x));
 const TONE = { green: 'text-emerald-600', red: 'text-red-600', amber: 'text-amber-600', gray: 'text-slate-400' };
 const when = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const KPI = [['tracked_keywords', 'Keywords tracked', false], ['top10', 'Keywords in the top 10', false], ['avg_position', 'Average position', true], ['backlinks', 'Backlinks', false], ['referring_domains', 'Referring domains', false], ['indexed_pages', 'Pages indexed', false], ['organic_clicks_28d', 'Search clicks (28 days)', false]];
@@ -51,7 +52,7 @@ function Step({ n, s, busy, save }) {
       <div className="min-w-0 flex-1 basis-72">
         <div className="text-14 font-semibold text-slate-900 flex flex-wrap items-center gap-2">{s.label}{!s.live && <Badge tone="amber">Coming</Badge>}</div>
         <div className="text-13 text-indigo-800 mt-0.5"><b>This week:</b> {s.will}</div>
-        {s.last_note && <div className="text-12.5 text-slate-600 mt-0.5 flex items-start gap-1.5"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span><b>{lab}:</b> {s.last_note}</span></div>}
+        {s.last_note && <div className="text-12.5 text-slate-600 mt-0.5 flex items-start gap-1.5"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span><b>{lab}:</b> {linkify(s.last_note)}</span></div>}
         <details className="mt-1"><summary className="cursor-pointer text-12 text-slate-500">What this step does</summary><p className="mt-1 text-12.5 text-slate-600">{s.why}</p></details>
       </div>
       <Select value={s.mode} disabled={busy === s.key} onChange={e => save({ policy: { [s.key]: e.target.value } }, s.key)} aria-label={s.label} className="h-9 w-40 rounded-lg border border-slate-300 bg-white px-2.5 text-13">
@@ -73,6 +74,31 @@ function Attention({ ov }) {
           <ul className="mt-1 space-y-1 text-13 text-slate-700">{ov.critical.map((c, i) => <li key={i} className="flex gap-2"><AlertTriangle size={14} className="mt-0.5 shrink-0 text-red-600" /><span><b>{c.title}</b>{c.area ? <span className="text-slate-500"> · {c.area}</span> : null}</span></li>)}</ul></div>}
         {ov.problems.filter(p => !/autopilot is off/i.test(p.what)).length > 0 && <ul className="space-y-1 text-13 text-red-700">{ov.problems.filter(p => !/autopilot is off/i.test(p.what)).map((p, i) => <li key={i}>{p.what}{p.why ? `: ${String(p.why).slice(0, 160)}` : ''}</li>)}</ul>}
       </div>
+    </Card>
+  );
+}
+
+function LinkDrafts({ b, ov, reload }) {
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  if (!ov.link_drafts?.length) return null;
+  const act = async (domain, what) => {
+    if (what === 'send' && !window.confirm(`Send this email to ${domain} from the connected Google account?`)) return;
+    setBusy(domain + what); setErr('');
+    try { await api(`/businesses/${b.id}/seo-autopilot/link-drafts`, { method: 'POST', body: { domain, what } }); await reload(); } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  };
+  return (
+    <Card title="Backlink outreach waiting for you" subtitle="Sites that link to your competitors but not to you. Each address was published by the site itself. Read it, then send or skip.">
+      <ul className="divide-y divide-slate-100">{ov.link_drafts.map(d => (
+        <li key={d.domain} className="py-3 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2"><b className="text-14 text-slate-900">{d.domain}</b><Badge tone="gray">{d.kind.replace('_', ' ')}</Badge><span className="text-12.5 text-slate-500">to {d.to}</span><span className="flex-1" />
+            <Button size="sm" variant="primary" busy={busy === d.domain + 'send'} onClick={() => act(d.domain, 'send')}>Send</Button>
+            <Button size="sm" busy={busy === d.domain + 'skip'} onClick={() => act(d.domain, 'skip')}>Skip</Button></div>
+          <div className="text-12.5 text-slate-500">{d.why}</div>
+          <details><summary className="cursor-pointer text-13 font-medium text-indigo-700">{d.subject}</summary><pre className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-13 text-slate-700 ring-1 ring-slate-200">{d.body}</pre></details>
+          {d.error && <p className="text-12.5 text-red-600">{d.error}</p>}
+        </li>))}</ul>
+      <ErrorNote>{err}</ErrorNote>
     </Card>
   );
 }
@@ -135,6 +161,7 @@ function Body({ b }) {
 
       {view === 'plan' && <>
         <Attention ov={ov} />
+        <LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
         {ov.phases.map(p => (
           <Card key={p.id} title={p.title} subtitle={p.subtitle}>
             <ul className="divide-y divide-slate-100">{p.steps.map(s => <Step key={s.key} n={++n} s={s} busy={busy} save={save} />)}</ul>

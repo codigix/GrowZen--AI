@@ -33,7 +33,8 @@ ACTIONS: dict[str, dict[str, Any]] = {
     "indexing": {"label": "Get new pages indexed", "step": "indexing", "modes": ("auto", "never"), "default": "auto", "live": True, "why": "Reads the sitemap and sends new and changed pages to the search engines."},
     "website_changes": {"label": "Apply SEO changes to the website", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                         "why": "Title and description from each page plan, set on the live page, read back, and undoable. Needs the website connection (see Website changes below). Up to 3 pages per run."},
-    "blog_publish": {"label": "Publish blog posts", "step": "content", "modes": ("ask", "never"), "default": "ask", "live": False, "why": "Posts go out only after approval."},
+    "blog_publish": {"label": "Write and publish blog posts", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                     "why": "Takes the next topic of the content plan, writes the article with the Blog Studio pipeline, and keeps at most one open at a time. Ask: it waits in Blog Studio for you to publish. Automatic: it is published to the connected website when it has 500+ words and at most 2 warnings."},
     "social": {"label": "Post to social networks", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                "why": "Writes up to 2 posts per connected network each run, from your profile and latest blog post. Ask first: they wait as drafts. Automatic: they are scheduled on weekday mornings. Connect the networks below first."},
 }
@@ -55,7 +56,15 @@ ACTIONS.update({
     "content_research": {"label": "Research what to publish (AI)", "step": "content", "modes": ("auto", "never"), "default": "auto", "live": True,
                          "why": "The AI reads the services found, the keywords, the search terms and the competitor gaps, and writes a content plan: topics with the keyword, the reader's intent and why it should work. Stored as the plan the posts below draw from."},
 })
-ORDER = ["audit", "fix_critical", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "indexing", "backlinks", "content_research", "social", "weekly_plan", "blog_publish"]
+ACTIONS.update({
+    "code_fixes": {"label": "Fix problems in the site's code", "step": "fix", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                   "why": "Edits the site's own files through GitHub for audit problems that are code (business structured data, loading each page's code only when opened). Ask: each fix goes to its own branch for you to merge. Automatic: committed to the main branch, the host rebuilds, and it can be undone. Problems it cannot fix safely are listed with the reason."},
+})
+ACTIONS.update({
+    "link_building": {"label": "Earn new backlinks (outreach)", "step": "links", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                      "why": "Finds sites that link to your competitors but not to you, reads their public contact address, and writes a short email (guest post, listing or link request). Ask: drafts wait here to send or skip. Automatic: sent from the connected Google account, at most 5 a week, nobody twice. Never paid or swapped links."},
+})
+ORDER = ["audit", "fix_critical", "code_fixes", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "indexing", "backlinks", "link_building", "content_research", "blog_publish", "social", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -94,6 +103,14 @@ def _approve_pending(db: Session, b: Business, kind: str, cap: int) -> tuple[int
     for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == kind, AgentTask.status == "pending", AgentTask.requires_approval.is_(True)).order_by(AgentTask.id).limit(cap)):
         if (t.detail or {}).get("source") != "autopilot":
             continue  # only what the autopilot itself prepared; anything a person or another agent wrote still waits for a person
+        if kind == "keyword_add":
+            from . import guards
+            ok, why_not = guards.keyword_ok(b, str((t.detail or {}).get("keyword") or ""))
+            if not ok:
+                t.detail = {**(t.detail or {}), "held": f"Not tracked automatically: {why_not}."}
+                db.commit()
+                why = f"“{(t.detail or {}).get('keyword')}” was held for you: {why_not}"
+                continue
         try:
             autopilot.approve(db, b, t, "autopilot")
             n += 1
@@ -196,7 +213,8 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
     from . import site_changes as sc
     mode = settings(b)["policy"]["website_changes"]
     caps = sc.capabilities(db, b)
-    made = applied = 0
+    made = applied = held = 0
+    undone = sc.watchdog(db, b)
     for plan in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id).order_by(PagePlan.id)):
         if made >= 3:
             break
@@ -208,7 +226,14 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
             continue
         made += 1
         if mode == "auto" and caps["can_apply"]:
-            applied += int(sc.apply(db, b, ch).status == "verified")
+            from . import guards
+            ok, why_not = guards.meta_ok(ch.fields or {})
+            if not ok:
+                ch.note = f"Held for you by the safety check: {why_not}."
+                db.commit()
+                held += 1
+                continue
+            applied += int(sc.apply(db, b, ch).status in ("verified", "applied"))
     if not made:
         return {"skipped": "No page plan has a change waiting."}
     return {"done": made, "note": f"{made} change{'s' if made != 1 else ''} prepared" + (f", {applied} applied and confirmed on the live page." if mode == "auto" and caps["can_apply"] else ": they wait for your approval in Website changes." if caps["can_apply"] else f": {caps['needs'][0] if caps['needs'] else 'the site has no connection that can apply them'}")}
@@ -262,6 +287,24 @@ def _step_fix_critical(db: Session, b: Business) -> dict[str, Any]:
     tasks = agent.plan_from_audits(db, b, iss)
     crit = sum(1 for i in iss if i.get("level") == "critical")
     return {"done": len(tasks), "note": f"{len(tasks)} fix tasks are ready for approval, starting with {crit} critical problem{'s' if crit != 1 else ''}: " + "; ".join(t.title for t in tasks[:3])}
+
+
+def _step_code_fixes(db: Session, b: Business) -> dict[str, Any]:
+    from . import fix_agent
+    try:
+        return fix_agent.run(db, b, settings(b)["policy"]["code_fixes"])
+    except fix_agent.Skip as exc:
+        return {"skipped": str(exc)}
+
+
+def _step_blog(db: Session, b: Business) -> dict[str, Any]:
+    from . import blog_agent
+    return blog_agent.run(db, b, settings(b)["policy"]["blog_publish"])
+
+
+def _step_links(db: Session, b: Business) -> dict[str, Any]:
+    from . import link_agent
+    return link_agent.run(db, b, settings(b)["policy"]["link_building"])
 
 
 def _step_services(db: Session, b: Business) -> dict[str, Any]:
@@ -329,8 +372,8 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
     return {"done": 1, "note": "This week's plan is ready: " + ", ".join(f"{k} {v}" for k, v in (st or {}).items() if isinstance(v, int))[:160]}
 
 
-_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "indexing": _step_indexing, "backlinks": _step_backlinks, "content_research": _step_content_research, "social": _step_social, "weekly_plan": _step_weekly_plan}
+_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping,
+      "page_plans": _step_page_plans, "website_changes": _step_website, "indexing": _step_indexing, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -371,10 +414,10 @@ def run(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------------------------ the overview page
 PHASES = [
-    ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "services"]),
+    ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "code_fixes", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
     ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "indexing"]),
-    ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks"]),
+    ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
     ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish"]),
     ("review", "6. Weekly plan", "The week's work list and review", ["weekly_plan"]),
 ]
@@ -392,6 +435,15 @@ def _week_text(db: Session, b: Business, key: str) -> str:
     if key == "fix_critical":
         n = len([i for i in _issues(db, b) if i.get("level") in ("critical", "serious")])
         return f"Will turn the {n} critical and serious audit problems into fix tasks (up to 10 per run)." if n else "Nothing critical or serious to fix."
+    if key == "code_fixes":
+        from . import fix_agent
+        try:
+            pl = fix_agent.plan(db, b)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            pl = []
+        can = [p for p in pl if p["can_fix"] and not p["done"]]
+        return f"{len(can)} problem{'s' if len(can) != 1 else ''} can be fixed in the code now; {sum(1 for p in pl if not p['can_fix'])} need a developer or the server." if pl else "No critical or serious problems to fix."
     if key == "services":
         rows = ((b.seo_autopilot or {}).get("services") or {}).get("rows")
         return "Will read the site and list the services." if rows is None else f"Services known: {len(rows)}. It re-reads the site monthly."
@@ -413,6 +465,10 @@ def _week_text(db: Session, b: Business, key: str) -> str:
     if key == "backlinks":
         a = age("backlinks")
         return "Will audit the backlinks now." if a is None else (f"Will re-check the backlinks: the last audit is {int(a)} days old." if a >= 6 else f"Backlinks were audited {int(a)} days ago: nothing due.")
+    if key == "link_building":
+        from . import link_agent
+        d = link_agent.drafts(b)
+        return f"Will write up to {link_agent.MAX_PER_RUN} outreach emails to sites that link to competitors; {sum(1 for x in d if x.get('status') == 'draft')} drafts wait, {sum(1 for x in d if x.get('status') == 'sent')} sent so far."
     if key == "content_research":
         cp = (b.seo_autopilot or {}).get("content_plan") or {}
         return "Will research topics with the AI." if not cp else f"Content plan has {len(cp.get('topics') or [])} topics; it is rebuilt weekly."
@@ -420,7 +476,9 @@ def _week_text(db: Session, b: Business, key: str) -> str:
         n = db.scalar(select(func.count(SocialAccount.id)).where(SocialAccount.business_id == b.id, SocialAccount.status == "connected")) or 0
         return f"Will write up to 2 posts for each of the {n} connected networks." if n else "No social network is connected: nothing to post yet."
     if key == "blog_publish":
-        return "Not built yet: articles are planned (see the content plan) but written and published by a person."
+        from ..models import Article
+        n = sum(1 for a in db.scalars(select(Article).where(Article.business_id == b.id)) if (a.stats or {}).get("autopilot"))
+        return f"Will write the next article from the content plan (one at a time); {n} written by the agent so far."
     if key == "weekly_plan":
         return "Will close last week and build this week's work list."
     return ""
@@ -453,4 +511,4 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
             "growth": {"now": proj["now"], "moved": proj["moved"], "compared_with": proj["compared_with"], "snapshots": [{"at": s["at"], "v": s["v"]} for s in reversed((b.seo_autopilot or {}).get("snapshots") or [])],
                        "week": proj["week"], "audit": (b.seo_autopilot or {}).get("audit_summary")},
             "waiting": proj["waiting"], "problems": proj["problems"], "critical": critical,
-            "changes": [site_changes.public(c) for c in ch], "services": (b.seo_autopilot or {}).get("services"), "content_plan": (b.seo_autopilot or {}).get("content_plan")}
+            "changes": [site_changes.public(c) for c in ch], "link_drafts": [d for d in ((b.seo_autopilot or {}).get("link_drafts") or []) if d.get("status") == "draft"], "services": (b.seo_autopilot or {}).get("services"), "content_plan": (b.seo_autopilot or {}).get("content_plan")}

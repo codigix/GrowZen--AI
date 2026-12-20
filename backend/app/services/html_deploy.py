@@ -227,10 +227,18 @@ class GitHub(Deployer):
             d = _ok(c.get(f"{self.API}/repos/{self.repo}/git/blobs/{hit['sha']}", headers=self._h()), f"Read {want}").json()
             return base64.b64decode(d.get("content") or "")
 
-    def write(self, files, message):
+    def write(self, files, message, branch=None):
+        """One commit with all files. With `branch`, the commit goes to that branch (created from the default branch when new): nothing reaches the live site until it is merged."""
         with site_client(90) as c:
-            br = self._br(c)
-            head = _ok(c.get(f"{self.API}/repos/{self.repo}/git/ref/heads/{quote(br, safe='')}", headers=self._h()), "Read the branch").json()["object"]["sha"]
+            main = self._br(c)
+            br = branch or main
+            head = _ok(c.get(f"{self.API}/repos/{self.repo}/git/ref/heads/{quote(main, safe='')}", headers=self._h()), "Read the branch").json()["object"]["sha"]
+            if branch and branch != main:
+                own = c.get(f"{self.API}/repos/{self.repo}/git/ref/heads/{quote(br, safe='')}", headers=self._h())
+                if own.status_code == 200:
+                    head = own.json()["object"]["sha"]
+                else:
+                    _ok(c.post(f"{self.API}/repos/{self.repo}/git/refs", headers=self._h(), json={"ref": f"refs/heads/{br}", "sha": head}), "Create the branch")
             base_tree = _ok(c.get(f"{self.API}/repos/{self.repo}/git/commits/{head}", headers=self._h()), "Read the last commit").json()["tree"]["sha"]
             tree = []
             for path, data in files.items():
@@ -240,7 +248,7 @@ class GitHub(Deployer):
             commit = _ok(c.post(f"{self.API}/repos/{self.repo}/git/commits", headers=self._h(), json={"message": message, "tree": new_tree, "parents": [head]}), "Create the commit").json()["sha"]
             _ok(c.patch(f"{self.API}/repos/{self.repo}/git/refs/heads/{quote(br, safe='')}", headers=self._h(), json={"sha": commit}), "Move the branch")
             self._tree = None
-            return f"Committed {len(files)} file(s) to {self.repo} on '{br}' ({commit[:7]}). The host rebuilds the site from it."
+            return f"Committed {len(files)} file(s) to {self.repo} on '{br}' ({commit[:7]})." + ("" if branch and branch != main else " The host rebuilds the site from it.")
 
 
 class GitLab(Deployer):
