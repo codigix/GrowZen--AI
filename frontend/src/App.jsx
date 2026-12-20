@@ -26,6 +26,8 @@ const DevAuditPage = lazy(() => import('./platform/DevAuditPage'));
 const GmbDevAuditPage = lazy(() => import('./platform/GmbDevAuditPage'));
 const PublicReviewPage = lazy(() => import('./platform/ReviewLink').then(m => ({ default: m.PublicReviewPage })));
 import LoginPage from './pages/LoginPage';
+const OperatorReviewPage = lazy(() => import('./platform/OperatorReviewPage'));
+const SeoAutopilotPage = lazy(() => import('./platform/SeoAutopilotPage'));
 const DataSourcesPage = lazy(() => import('./platform/DataSourcesPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const SeoOverviewPage = lazy(() => import('./platform/SeoOverviewPage'));
@@ -279,6 +281,8 @@ export default function App() {
         <Route path="automation" element={<Navigate to="/gmb-automation" replace />} />
         <Route path="website-builder" element={<Navigate to="/ai-content-generation/publishing" replace />} />
         <Route path="google-integrations" element={<ConnectionsPage />} />
+        <Route path="weekly-review" element={<OperatorReviewPage />} />
+        <Route path="seo-autopilot" element={<SeoAutopilotPage />} />
         <Route path="data-sources" element={<DataSourcesPage />} />
         <Route path="connect-result" element={<ConnectResultPage />} />
         {user.is_admin && <Route path="users" element={<UsersPage me={user} />} />}

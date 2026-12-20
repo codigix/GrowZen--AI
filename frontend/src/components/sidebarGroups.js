@@ -103,10 +103,10 @@ const link = (to, label) => ({ to, label });
 const go = (to, label, section) => ({ to, label, elsewhere: section });
 
 const RAW_SECTIONS = [
-  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), page('/growth'), page('/projects'), link('/quick-audit', 'SEO Quick Audit'), link('/gmb-quick-audit', 'GMB Quick Audit'), page('/onboarding')] }] },
+  { id: 'home', label: 'Home', title: 'Home', icon: House, groups: [{ items: [page('/dashboard'), link('/weekly-review', 'Weekly Review'), page('/growth'), page('/projects'), link('/quick-audit', 'SEO Quick Audit'), link('/gmb-quick-audit', 'GMB Quick Audit'), page('/onboarding')] }] },
   {
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
-      { items: [link('/plan/seo', 'Growth Plan')] },
+      { items: [link('/plan/seo', 'Growth Plan'), link('/seo-autopilot', 'SEO Autopilot')] },
       { items: [link('/areas/seo', 'SEO overview')] },
       { title: 'Audit & fix', items: [page('/website-audit', { label: 'Website audit' }), link('/fix-plan/seo', 'Fix Plan'), link('/page-indexing', 'Page Indexing')] },
       { title: 'Research · Competitors', items: [page('/competitor-finder'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },

@@ -6,9 +6,9 @@ import { Card, Badge, Button, Modal, Field, inputCls, ErrorNote, Empty, useToast
 import Select from '../components/Select';
 import DataTable from '../platform/DataTable';
 
-const ROLES = ['admin', 'manager']; // the two roles offered; accounts made earlier as editor or viewer keep working (an editor shows as Manager)
-const LABEL = { admin: 'Admin', manager: 'Manager', viewer: 'Viewer (read-only)' };
-const shownRole = (r) => (r === 'admin' ? 'admin' : r === 'viewer' ? 'viewer' : 'manager');
+const ROLES = ['admin', 'manager', 'operator']; // the two roles offered; accounts made earlier as editor or viewer keep working (an editor shows as Manager)
+const LABEL = { admin: 'Admin', manager: 'Manager', viewer: 'Viewer (read-only)', operator: 'Operator' };
+const shownRole = (r) => (r === 'admin' ? 'admin' : r === 'viewer' ? 'viewer' : r === 'operator' ? 'operator' : 'manager');
 const blank = { name: '', email: '', password: '', role: 'manager' };
 
 export default function UsersPage({ me }) {
@@ -311,7 +311,7 @@ They can no longer sign in and lose access to every shared project. Projects the
               <Select className={inputCls} value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
                 {ROLES.map(r => (
                   <option key={r} value={r}>
-                    {LABEL[r]} — {r === 'admin' ? 'Opens every project and manages the team' : 'Opens only the projects given to them and the ones they add'}
+                    {LABEL[r]} — {r === 'admin' ? 'Opens every project and manages the team' : r === 'operator' ? 'Reviews the weekly progress and approves or rejects what waits; cannot change settings' : 'Opens only the projects given to them and the ones they add'}
                   </option>
                 ))}
               </Select>

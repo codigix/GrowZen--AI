@@ -179,12 +179,20 @@ from .routers import indexing as indexing_router  # noqa: E402
 from .routers import search_insights as search_insights_router  # noqa: E402
 from .routers import growth_plan as growth_plan_router  # noqa: E402
 from .routers import autopilot as autopilot_router  # noqa: E402
+from .routers import seo_autopilot as seo_autopilot_router  # noqa: E402
+from .routers import site_changes as site_changes_router  # noqa: E402
+from .routers import social as social_router  # noqa: E402
+from .routers import review as review_router  # noqa: E402
 from .routers import backlink_check as backlink_check_router  # noqa: E402
 from .routers import flow as flow_router  # noqa: E402
 app.include_router(flow_router.router, prefix=settings.api_prefix)
 app.include_router(flow_router.projects_router, prefix=settings.api_prefix)
 app.include_router(backlink_check_router.router, prefix=settings.api_prefix)
 app.include_router(autopilot_router.router, prefix=settings.api_prefix)
+app.include_router(seo_autopilot_router.router, prefix=settings.api_prefix)
+app.include_router(site_changes_router.router, prefix=settings.api_prefix)
+app.include_router(social_router.router, prefix=settings.api_prefix)
+app.include_router(review_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.overview_router, prefix=settings.api_prefix)
 from .routers import sector_plan as sector_plan_router  # noqa: E402

@@ -103,6 +103,7 @@ class Business(TimestampMixin, Base):
     cover_photo: Mapped[str | None] = mapped_column(String(500))
     logo: Mapped[str | None] = mapped_column(String(500))
     autopilot: Mapped[dict | None] = mapped_column(JSON)  # Autopilot settings (services/autopilot.py): what is prepared and when; approval is always required
+    seo_autopilot: Mapped[dict | None] = mapped_column(JSON)  # SEO autopilot (services/seo_autopilot.py): the policy per action and the last runs
     growth_notify: Mapped[dict | None] = mapped_column(JSON)  # Growth Plan emails: {email, weekly, monthly, alerts, to, last_alert}: who is told, and about what
     local_competitors: Mapped[dict | None] = mapped_column(JSON)  # GBP competitor analysis: {at, keyword, items: [{id, name, rating, reviews, website, maps_link, source}]}
     citation_listings: Mapped[dict | None] = mapped_column(JSON)  # listing management: {site key: {url, status, note, found, checked_at}} entered or checked by a person
@@ -1084,3 +1085,53 @@ class CompetitorKeyword(Base):
     page_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     metrics_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when Google Keyword Planner was last asked about this keyword (difficulty, volume, cost per click), whether or not it had a figure
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SiteChange(TimestampMixin, Base):
+    """One SEO change to one page of the project's own website: prepared, approved, applied through the site's connection, then read back from the live page (services/site_changes.py)."""
+    __tablename__ = "site_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(1000))
+    fields: Mapped[dict | None] = mapped_column(JSON)  # what to set: title, description, focus_keyword, head_html
+    before: Mapped[dict | None] = mapped_column(JSON)  # what the live page had, kept so the change can be undone
+    method: Mapped[str | None] = mapped_column(String(20))  # wordpress | git | manual
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | applied | verified | failed | reverted | rejected | manual
+    note: Mapped[str | None] = mapped_column(Text)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SocialAccount(TimestampMixin, Base):
+    """A social network account the platform may post to for the project (services/social.py). The access token is Fernet-encrypted and never sent to the page."""
+    __tablename__ = "social_accounts"
+    __table_args__ = (UniqueConstraint("business_id", "network"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    network: Mapped[str] = mapped_column(String(12))  # facebook | instagram | linkedin | x
+    label: Mapped[str | None] = mapped_column(String(200))  # the page / profile name the network answered with
+    external_id: Mapped[str | None] = mapped_column(String(120))  # Facebook page id, Instagram business account id, LinkedIn author URN, X user id
+    token_enc: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default="connected")  # connected | error
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SocialPost(TimestampMixin, Base):
+    """One post for one network: drafted, approved for a time, then published by the scheduler. Nothing is published without status approved/scheduled."""
+    __tablename__ = "social_posts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    network: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+    link: Mapped[str | None] = mapped_column(String(1000))
+    image_url: Mapped[str | None] = mapped_column(String(1000))
+    source: Mapped[str | None] = mapped_column(String(60))  # autopilot | manual | article:<id>
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | scheduled | posted | failed | rejected
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    external_id: Mapped[str | None] = mapped_column(String(160))
+    post_url: Mapped[str | None] = mapped_column(String(1000))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[str | None] = mapped_column(String(120))

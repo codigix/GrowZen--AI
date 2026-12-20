@@ -99,7 +99,8 @@ def posts_tick() -> int:
     try:
         n = site_publish.run_due_scheduled(db)
         from . import autopilot
-        return n + autopilot.publish_due(db)  # approved Google posts and photos go out within a minute of their time
+        from . import social
+        return n + autopilot.publish_due(db) + social.publish_due(db)  # approved Google and social posts go out within a minute of their time
     except Exception as exc:
         log.warning("Scheduled posts tick failed: %s", exc)
         return 0

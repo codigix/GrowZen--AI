@@ -12,9 +12,9 @@ from .activity import log
 from .playbook import get_playbook
 
 INTERVALS = {"daily": 1, "weekly": 7, "fortnightly": 14, "monthly": 30}
-JOBS = ["full_audit", "rank_scan", "reviews", "posts", "technical", "report", "geo", "weekly_plan", "site_research", "site_crawl", "growth_daily", "growth_weekly", "growth_monthly", "autopilot", "indexing"]
+JOBS = ["full_audit", "rank_scan", "reviews", "posts", "technical", "report", "geo", "weekly_plan", "site_research", "site_crawl", "growth_daily", "growth_weekly", "growth_monthly", "autopilot", "seo_autopilot", "weekly_review", "indexing"]
 # Jobs every plan gets even when the playbook saved before they existed has no entry for them.
-JOB_DEFAULTS = {"weekly_plan": "weekly", "site_research": "monthly", "growth_daily": "daily", "growth_weekly": "weekly", "growth_monthly": "monthly", "autopilot": "daily", "indexing": "daily"}
+JOB_DEFAULTS = {"weekly_plan": "weekly", "site_research": "monthly", "growth_daily": "daily", "growth_weekly": "weekly", "growth_monthly": "monthly", "autopilot": "daily", "seo_autopilot": "weekly", "weekly_review": "weekly", "indexing": "daily"}
 
 
 def _now() -> datetime:
@@ -76,6 +76,12 @@ def run_job(db: Session, s: Schedule) -> None:
                 search_insights.refresh_if_stale(b.id, ("insights",) * bool(b.connection_id) + ("files",))
             except Exception as exc:  # noqa: BLE001
                 log(db, "scheduler", "search_insights_skipped", b.id, error=str(exc)[:200])
+    elif s.job == "seo_autopilot":
+        from . import seo_autopilot
+        seo_autopilot.run(db, b)  # does nothing unless the project switched the SEO autopilot on; never changes the website or posts anywhere
+    elif s.job == "weekly_review":
+        from . import weekly_review
+        weekly_review.send_digest(db, b)  # only to the addresses chosen on the SEO Autopilot page
     elif s.job == "autopilot":
         from . import autopilot
         autopilot.run_job(db, b)  # prepares drafts only (and only when Autopilot is on); never publishes

@@ -170,6 +170,9 @@ class Deployer:
 def _ok(r: httpx.Response, what: str) -> httpx.Response:
     if r.status_code in (401, 403):
         raise DeployError(f"{what}: the host refused the credentials ({r.status_code}). Check the token and its permissions.")
+    if r.status_code == 404:
+        raise DeployError(f"{what}: not found (404). Either the name is wrong (use owner/name exactly as in the address bar, for example acme/website), "
+                          "or the token cannot see it: for a private repository the token must be created for that repository (or all repositories) with Contents: Read and write, and a token made by another account or organization cannot see it.")
     if r.status_code >= 400:
         raise DeployError(f"{what}: {r.status_code} {r.text[:160]}")
     return r
@@ -183,7 +186,7 @@ class GitHub(Deployer):
     def __init__(self, cfg, website_url=None):
         super().__init__(cfg, website_url)
         self._need("repo", "token")
-        self.repo = cfg["repo"].strip().removeprefix("https://github.com/").rstrip("/").removesuffix(".git")
+        self.repo = "/".join(cfg["repo"].strip().removeprefix("https://").removeprefix("http://").removeprefix("www.").removeprefix("github.com/").strip("/").split("/")[:2]).removesuffix(".git")
         self.branch = cfg.get("branch")
         self._tree: list[dict] | None = None
 

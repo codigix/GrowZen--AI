@@ -22,7 +22,7 @@ from ..services.activity import log as audit_log
 from ..services.passwords import hash_password, is_known_default, verify_password
 
 router = APIRouter(tags=["auth"])
-ROLES = ("admin", "manager", "editor", "viewer")  # the screens offer admin and manager; editor and viewer stay valid for accounts made before
+ROLES = ("admin", "manager", "editor", "viewer", "operator")  # the screens offer admin and manager; editor and viewer stay valid for accounts made before
 
 
 class LoginIn(BaseModel):

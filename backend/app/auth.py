@@ -164,8 +164,17 @@ def _crm_user(token: str, settings: Settings) -> User | None:
 READ_ONLY_POSTS = ("/assistant", "/seo/keyword-overview", "/seo/ai-keyword-plan", "/page-seo/suggest", "/discover", "/discover/assist", "/discover/resolve", "/auth/logout", "/auth/change-password", "/ai/preview", "/auth/switch-project", "/auth/2fa/setup", "/auth/2fa/enable", "/auth/2fa/disable")
 
 
+# What an operator may do besides reading: decide the items that wait for approval, and run the autopilot.
+OPERATOR_POSTS = ("/approve", "/reject", "/apply", "/verify", "/revert", "/retry", "/unschedule", "/seo-autopilot/run", "/approve-posts", "/review/email")
+
+
 def _enforce_role(request: Request, user: User) -> User:
-    """A viewer can read everything and change nothing."""
+    """A viewer can read everything and change nothing. An operator can also decide what waits for approval (approve, reject, apply, check, undo) and run the autopilot, but cannot change settings,
+    connect or disconnect anything, or delete."""
+    if user.source == "seo" and (user.role or "").lower() == "operator" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        path = request.url.path.rstrip("/")
+        if not (any(path.endswith(p) for p in READ_ONLY_POSTS + OPERATOR_POSTS) or (request.method == "PATCH" and ("/social/posts/" in path or "/autopilot/items/" in path))):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "An operator can review and approve, but not change settings. Ask an admin.")
     if user.source == "seo" and (user.role or "").lower() == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS"):
         path = request.url.path.rstrip("/")
         if not any(path.endswith(p) for p in READ_ONLY_POSTS):
