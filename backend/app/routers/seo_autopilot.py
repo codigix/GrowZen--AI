@@ -85,6 +85,16 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
 
 
 @router.post("/run")
-def run_now(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    out = sa.run(db, b, force=True)
-    return {"run": out, **_view(db, b)}
+def run_now(only: str | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Starts the run in the background and answers at once: watch GET /live. `only` runs a single step (a test)."""
+    from fastapi import HTTPException
+    if only and only not in sa.RUNNERS:
+        raise HTTPException(400, "Unknown step.")
+    started = sa.start_in_background(b.id, only)
+    return {"started": started, "message": None if started else "A run is already in progress."}
+
+
+@router.get("/live")
+def live(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    db.refresh(b)
+    return {"live": sa.live_state(b), "last_run": sa.settings(b)["last_run"]}

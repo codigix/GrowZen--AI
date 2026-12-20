@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -397,6 +397,24 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
         ch.note = f"Could not undo: {str(exc)[:200]}"
     db.commit()
     return ch
+
+
+def watchdog(db: Session, b: Business) -> int:
+    """Look again at what the software changed in the last 3 days. A page that now answers with an error (or, on a normal page, has no title at all) is put back at once. Returns how many were undone."""
+    n = 0
+    since = _now() - timedelta(days=3)
+    for ch in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status.in_(("applied", "verified")), SiteChange.applied_at >= since)):
+        try:
+            live = read_live(ch.url)
+        except Exception:  # noqa: BLE001  (a network blip is not proof the page broke)
+            continue
+        broke = live["status"] >= 400 or (live["status"] == 200 and not live["title"] and not (ch.before or {}).get("_spa") and (ch.before or {}).get("title"))
+        if broke and ch.method:
+            revert(db, b, ch)
+            ch.note = f"Undone automatically: the live page answered {live['status']}" + (" with no title" if live["status"] == 200 else "") + ". " + (ch.note or "")
+            db.commit()
+            n += 1
+    return n
 
 
 def public(ch: SiteChange) -> dict[str, Any]:

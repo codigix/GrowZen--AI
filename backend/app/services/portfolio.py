@@ -17,6 +17,7 @@ from .schedules import JOBS
 LEVELS = ["critical", "serious", "warning", "info"]
 ZERO = {"calls": 0, "directions": 0, "website_clicks": 0}
 SERVICE_LABELS = {
+    "seo_autopilot": "SEO autopilot (weekly)", "weekly_review": "Weekly review email",
     "full_audit": "Full SEO audit", "rank_scan": "Rank tracking", "technical": "Technical SEO", "reviews": "Review management",
     "posts": "GBP posts", "report": "Monthly report", "geo": "AI search visibility", "weekly_plan": "Weekly work plan & report", "growth_daily": "Growth plan: daily check", "autopilot": "Autopilot: prepare drafts for approval", "indexing": "Page indexing: find new pages and send them to search engines", "growth_weekly": "Growth plan: weekly targets", "growth_monthly": "Growth plan: monthly targets", "site_crawl": "Site audit crawl", "site_research": "Website research refresh",
 }
@@ -187,7 +188,7 @@ def summary(db: Session, ids: list[int] | None = None) -> dict[str, Any]:
             "daily": daily,
         },
         "areas": areas,
-        "coverage": {job: {"label": SERVICE_LABELS[job], "projects": sum(1 for p in projects if any(s["job"] == job for s in p["services"]))} for job in JOBS},
+        "coverage": {job: {"label": SERVICE_LABELS.get(job, job), "projects": sum(1 for p in projects if any(s["job"] == job for s in p["services"]))} for job in JOBS},
         "upcoming": [{"project_id": p["id"], "project": p["name"], "job": s.job, "label": SERVICE_LABELS.get(s.job, s.job), "every": s.every, "at": _iso(s.next_run_at)} for s, p in upcoming],
 
         "totals": {

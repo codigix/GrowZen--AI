@@ -161,14 +161,21 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     result = dep.write({k: v.encode("utf-8") for k, v in files.items()}, msg, branch=branch)
     fixes = dict((b.seo_autopilot or {}).get("fixes") or {})
     link = f"https://github.com/{dep.repo}/compare/{dep.branch}...{branch}?expand=1" if branch else None
+    pr = None
+    if branch:  # the pull request is opened for you; when the token cannot, the compare link below does the same in one click
+        try:
+            body = "Prepared by the SEO autopilot from the site audit.\n\n" + "\n".join(f"- {FIXERS[p['code']][0]} ({p['title']})" for p in applied) + "\n\nNothing is live until this is merged."
+            pr = dep.open_pr(branch, msg[:120], body)
+        except Exception:  # noqa: BLE001
+            pr = None
     for p in applied:
-        fixes[p["code"]] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": link, "files": sorted(files), "merged": not branch}
+        fixes[p["code"]] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
     if not branch:
         fixes["_undo"] = {"at": _now(), "message": msg, "before": before}
     b.seo_autopilot = {**(b.seo_autopilot or {}), "fixes": fixes}
     db.add(b)
     db.commit()
-    where = f"on branch {branch}: open {link} and press Create pull request, then merge it" if branch else "on the main branch: the host is rebuilding the site"
+    where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else "on the main branch: the host is rebuilding the site"
     return {"done": len(applied), "note": f"{len(applied)} code fix{'es' if len(applied) != 1 else ''} ({', '.join(FIXERS[p['code']][0] for p in applied)}) committed {where}." + (f" Skipped: {'; '.join(notes)}" if notes else "")}
 
 

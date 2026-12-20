@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Zap, Power, CheckCircle2, AlertTriangle, MinusCircle, Clock, Loader2, ArrowUp, ArrowDown, Minus } from 'lucide-react';
+import { Play, Zap, Power, CheckCircle2, AlertTriangle, MinusCircle, Clock, Loader2, ArrowUp, ArrowDown, Minus, FlaskConical, CircleDashed } from 'lucide-react';
 import { SeoShell, Card, Button, Badge, ErrorNote, useToast, SkList, Tabs } from './SeoUi';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
@@ -16,6 +16,61 @@ const linkify = (t) => String(t || '').split(/(https?:\/\/\S+?)(?=[:,;]?\s|$)/).
 const TONE = { green: 'text-emerald-600', red: 'text-red-600', amber: 'text-amber-600', gray: 'text-slate-400' };
 const when = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 const KPI = [['tracked_keywords', 'Keywords tracked', false], ['top10', 'Keywords in the top 10', false], ['avg_position', 'Average position', true], ['backlinks', 'Backlinks', false], ['referring_domains', 'Referring domains', false], ['indexed_pages', 'Pages indexed', false], ['organic_clicks_28d', 'Search clicks (28 days)', false]];
+
+
+const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (Number.isNaN(m)) return ''; if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return `${Math.round(m / 1440)} days ago`; };
+const SICON = { waiting: [CircleDashed, 'text-slate-300'], running: [Loader2, 'text-indigo-600 animate-spin'], done: [CheckCircle2, 'text-emerald-600'], skipped: [MinusCircle, 'text-slate-400'], failed: [AlertTriangle, 'text-red-600'], off: [MinusCircle, 'text-slate-300'] };
+
+function AgentStatus({ d, ov, live }) {
+  const lv = live; const steps = lv?.steps || [];
+  const active = steps.filter(x => x.status !== 'off'); const finished = active.filter(x => ['done', 'skipped', 'failed'].includes(x.status)).length;
+  const cur = steps.find(x => x.status === 'running');
+  const last = d.last_run; const sum = (st) => last ? last.steps.filter(x => x.status === st).length : 0;
+  if (lv?.running) return (
+    <div className="rounded-xl bg-indigo-50 ring-1 ring-indigo-200 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3"><span className="relative flex h-3 w-3"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-indigo-600" /></span>
+        <b className="text-14 text-indigo-900">The agent is working now</b><span className="text-13 text-indigo-800">{cur ? <>Step {finished + 1} of {active.length}: <b>{cur.label}</b></> : 'Starting'}</span><span className="flex-1" /><span className="text-12.5 text-indigo-700">started {ago(lv.started)}</span></div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.round(100 * finished / Math.max(1, active.length))}%` }} /></div>
+    </div>);
+  return (
+    <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3 flex flex-wrap items-center gap-3">
+      <span className={`h-3 w-3 rounded-full ${d.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+      <b className="text-14 text-slate-900">{d.enabled ? 'The agent is on and waiting for its next run' : 'The agent is off: nothing runs on its own'}</b>
+      <span className="text-13 text-slate-600">{last ? <>Last run {ago(last.at)}: {sum('done')} steps did something, {sum('skipped')} had nothing to do{sum('failed') ? <>, <b className="text-red-600">{sum('failed')} failed</b></> : null}.</> : 'It has not run yet.'}{d.enabled && ov.next_run_at ? <> Next run {when(ov.next_run_at)}.</> : null}</span>
+    </div>);
+}
+
+function LiveSteps({ live, last }) {
+  const steps = live?.steps?.length ? live.steps : (last?.steps || []).filter(x => x.status !== 'coming').map(x => ({ action: x.action, label: x.label, status: x.status, note: x.note }));
+  if (!steps.length) return null;
+  return (
+    <Card title={live?.running ? 'Working now' : 'What the agent did in its last run'} subtitle={live?.running ? 'This updates by itself every 2 seconds.' : (live?.finished ? `Finished ${ago(live.finished)}${live.only ? ' (a single-step test)' : ''}` : '')}>
+      <ol className="space-y-1">
+        {steps.map((x, i) => { const [Icon, cls] = SICON[x.status] || SICON.waiting; return (
+          <li key={x.action} className={`flex items-start gap-3 rounded-lg px-2 py-1.5 text-13 ${x.status === 'running' ? 'bg-indigo-50' : ''}`}>
+            <Icon size={16} className={`mt-0.5 shrink-0 ${cls}`} />
+            <span className="w-6 text-slate-400">{i + 1}</span>
+            <span className={`w-64 font-medium ${x.status === 'waiting' || x.status === 'off' ? 'text-slate-400' : 'text-slate-900'}`}>{x.label}</span>
+            <span className="min-w-0 flex-1 text-slate-600">{x.status === 'running' ? 'Working on it…' : x.status === 'off' ? 'Switched off' : x.status === 'waiting' ? 'Waiting' : linkify(x.note)}</span>
+          </li>); })}
+      </ol>
+    </Card>
+  );
+}
+
+function Activity({ ov }) {
+  if (!ov.activity?.length) return <Card title="Activity"><p className="text-13 text-slate-500">Nothing has happened yet. Press “Run it now” to see the agent work.</p></Card>;
+  return (
+    <Card title="Activity" subtitle="Everything the agent did, newest first: steps, website changes and outreach.">
+      <ul className="divide-y divide-slate-100">{ov.activity.map((e, i) => (
+        <li key={i} className="py-2 flex flex-wrap items-start gap-3 text-13">
+          <span className="w-28 shrink-0 text-12.5 text-slate-500">{when(e.at)}</span>
+          <Badge tone={e.status === 'failed' ? 'red' : e.status === 'done' ? 'green' : 'gray'}>{e.what}</Badge>
+          <span className="min-w-0 flex-1 basis-60 text-slate-700">{linkify(e.note)}</span>
+        </li>))}</ul>
+    </Card>
+  );
+}
 
 function Delta({ v, lower }) {
   if (v == null) return <span className="text-11.5 text-slate-400">no earlier figure yet</span>;
@@ -44,7 +99,7 @@ function Growth({ g }) {
   );
 }
 
-function Step({ n, s, busy, save }) {
+function Step({ n, s, busy, save, test, running }) {
   const [lab, tone, Icon] = STATUS[s.last_status] || ['Not run yet', 'gray', Clock];
   return (
     <li className="py-3 flex flex-wrap items-start gap-3">
@@ -55,6 +110,7 @@ function Step({ n, s, busy, save }) {
         {s.last_note && <div className="text-12.5 text-slate-600 mt-0.5 flex items-start gap-1.5"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span><b>{lab}:</b> {linkify(s.last_note)}</span></div>}
         <details className="mt-1"><summary className="cursor-pointer text-12 text-slate-500">What this step does</summary><p className="mt-1 text-12.5 text-slate-600">{s.why}</p></details>
       </div>
+      <Button size="sm" icon={FlaskConical} disabled={running || s.mode === 'never'} title="Run only this step now and watch it" onClick={() => test(s.key)}>Test</Button>
       <Select value={s.mode} disabled={busy === s.key} onChange={e => save({ policy: { [s.key]: e.target.value } }, s.key)} aria-label={s.label} className="h-9 w-40 rounded-lg border border-slate-300 bg-white px-2.5 text-13">
         {s.modes.map(m => <option key={m} value={m}>{MODE[m]}</option>)}
       </Select>
@@ -124,47 +180,64 @@ function Body({ b }) {
   const ovr = useApi(`/businesses/${b.id}/seo-autopilot/overview`);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [view, setView] = useState('plan');
+  const [view, setView] = useState('live');
   const [toast, toastNode] = useToast();
   const d = o.data; const ov = ovr.data;
+  const [live, setLive] = useState(null);
+  const poll = useRef(null);
+  useEffect(() => { if (ov && live === null) setLive(ov.live || { none: true }); }, [ov]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!live?.running) return undefined;
+    poll.current = setInterval(async () => {
+      try {
+        const r = await api(`/businesses/${b.id}/seo-autopilot/live`);
+        setLive(r.live || { none: true });
+        if (!r.live?.running) { clearInterval(poll.current); o.reload(true); ovr.reload(true); }
+      } catch { /* the next tick tries again */ }
+    }, 2000);
+    return () => clearInterval(poll.current);
+  }, [live?.running]); // eslint-disable-line react-hooks/exhaustive-deps
   if (o.error || ovr.error) return <Card><ErrorNote>{(o.error || ovr.error).message}</ErrorNote></Card>;
   if (!d || !ov) return <SkList rows={5} />;
   const save = async (body, key) => {
     setBusy(key); setError('');
     try { o.setData(await api(`/businesses/${b.id}/seo-autopilot`, { method: 'PUT', body })); await ovr.reload(true); } catch (e) { setError(e.message); } finally { setBusy(''); }
   };
-  const runNow = async () => {
-    setBusy('run'); setError('');
-    try { const r = await api(`/businesses/${b.id}/seo-autopilot/run`, { method: 'POST', timeout: 600000 }); o.setData(r); await ovr.reload(true); toast('Run finished: the result is on each step'); } catch (e) { setError(e.message); } finally { setBusy(''); }
+  const startRun = async (only) => {
+    setError('');
+    try {
+      const r = await api(`/businesses/${b.id}/seo-autopilot/run${only ? `?only=${only}` : ''}`, { method: 'POST' });
+      if (!r.started) { toast(r.message || 'A run is already in progress'); }
+      const l = await api(`/businesses/${b.id}/seo-autopilot/live`);
+      setLive(l.live || { none: true }); setView('live');
+    } catch (e) { setError(e.message); }
   };
+  const runNow = () => startRun();
   const j = d.journey; const last = d.last_run;
   const auto = ov.phases.flatMap(p => p.steps).filter(s => s.mode === 'auto').length;
   const waiting = (ov.waiting.keywords || 0) + (ov.waiting.website_changes || 0) + (ov.waiting.social_posts || 0);
   let n = 0;
   return (
     <div className="space-y-4">
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <Badge tone={d.enabled ? 'green' : 'gray'}>{d.enabled ? 'Autopilot is on' : 'Autopilot is off'}</Badge>
-          <span className="text-13 text-slate-600">{d.enabled && ov.next_run_at ? <>Next run {when(ov.next_run_at)}</> : 'Turn it on to run every week'} · {auto} of {ov.phases.flatMap(p => p.steps).length} steps run on their own · {waiting} item{waiting === 1 ? '' : 's'} wait for you</span>
-          <span className="flex-1" />
-          <Button size="sm" icon={Zap} busy={busy === 'full'} title="Switch on and set every action to Automatic" onClick={() => { if (window.confirm('Set every action to Automatic? It will then change the website and post on its own, without asking.')) save({ preset: 'full' }, 'full'); }}>Full automation</Button>
-          <Button size="sm" icon={Power} busy={busy === 'enabled'} onClick={() => save({ enabled: !d.enabled }, 'enabled')}>{d.enabled ? 'Turn off' : 'Turn on'}</Button>
-          <Button size="sm" variant="primary" icon={busy === 'run' ? Loader2 : Play} disabled={busy === 'run'} onClick={runNow}>Run it now</Button>
-        </div>
-        <div className="flex items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${Math.round(100 * j.done / Math.max(1, j.total))}%` }} /></div><span className="text-12.5 text-slate-600">{j.stage}: {j.done} of {j.total} journey steps done{j.next ? <> · next: <Link className="text-indigo-700 hover:underline" to={j.next.link}>{j.next.title}</Link></> : null}</span></div>
+      <AgentStatus d={d} ov={ov} live={live} />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 basis-80 items-center gap-3"><div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${Math.round(100 * j.done / Math.max(1, j.total))}%` }} /></div><span className="text-12.5 text-slate-600">{j.stage}: {j.done} of {j.total} journey steps done · {auto} steps run on their own · {waiting} item{waiting === 1 ? '' : 's'} wait for you</span></div>
+        <Button size="sm" icon={Zap} busy={busy === 'full'} title="Switch on and set every action to Automatic" onClick={() => { if (window.confirm('Set every action to Automatic? It will then change the website and post on its own, without asking.')) save({ preset: 'full' }, 'full'); }}>Full automation</Button>
+        <Button size="sm" icon={Power} busy={busy === 'enabled'} onClick={() => save({ enabled: !d.enabled }, 'enabled')}>{d.enabled ? 'Turn off' : 'Turn on'}</Button>
+        <Button size="sm" variant="primary" icon={live?.running ? Loader2 : Play} disabled={!!live?.running} onClick={runNow}>{live?.running ? 'Running…' : 'Run it now'}</Button>
       </div>
       <ErrorNote>{error}</ErrorNote>
-      {busy === 'run' && <p className="text-13 text-slate-500">Working through the steps: this can take a few minutes.</p>}
 
-      <Tabs label="SEO autopilot" className="!mb-0" value={view} onChange={setView} tabs={[{ id: 'plan', label: 'This week’s plan' }, { id: 'growth', label: 'Growth' }, { id: 'site', label: 'Website changes', count: ov.waiting.website_changes || undefined }, { id: 'reach', label: 'Content and social' }, { id: 'history', label: 'History and settings' }]} />
+      <Tabs label="SEO autopilot" className="!mb-0" value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live activity' }, { id: 'plan', label: 'This week’s plan' }, { id: 'growth', label: 'Growth' }, { id: 'site', label: 'Website changes', count: ov.waiting.website_changes || undefined }, { id: 'reach', label: 'Content and social' }, { id: 'history', label: 'History and settings' }]} />
+
+      {view === 'live' && <><LiveSteps live={live?.steps ? live : null} last={last} /><Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} /><Activity ov={ov} /></>}
 
       {view === 'plan' && <>
         <Attention ov={ov} />
         <LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
         {ov.phases.map(p => (
           <Card key={p.id} title={p.title} subtitle={p.subtitle}>
-            <ul className="divide-y divide-slate-100">{p.steps.map(s => <Step key={s.key} n={++n} s={s} busy={busy} save={save} />)}</ul>
+            <ul className="divide-y divide-slate-100">{p.steps.map(s => <Step key={s.key} n={++n} s={s} busy={busy} save={save} test={startRun} running={!!live?.running} />)}</ul>
           </Card>))}
       </>}
 

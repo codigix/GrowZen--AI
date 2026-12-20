@@ -377,21 +377,70 @@ _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _s
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
-def run(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
-    """Do what is due for this project, in journey order. A step that fails or cannot run is reported and the next still runs."""
+def _live(db: Session, b: Business, live: dict[str, Any]) -> None:
+    """What the agent is doing right now, kept in the project so every page and every server process sees it."""
+    live["updated"] = datetime.now(timezone.utc).isoformat()
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "live": live}
+    db.add(b)
+    db.commit()
+
+
+def live_state(b: Business) -> dict[str, Any] | None:
+    lv = (b.seo_autopilot or {}).get("live")
+    if not lv:
+        return None
+    if lv.get("running"):  # a run that stopped updating (the server restarted) is not "working"
+        age = _age_days(_dt(lv.get("updated")))
+        if age is None or age * 1440 > 25:
+            return {**lv, "running": False, "stale": True}
+    return lv
+
+
+def start_in_background(business_id: int, only: str | None = None) -> bool:
+    """Starts a run in its own thread and returns at once; progress is in live_state(). False when one is already running."""
+    import threading
+
+    from ..db import SessionLocal
+    with SessionLocal() as db:
+        b = db.get(Business, business_id)
+        lv = live_state(b) if b else None
+        if b is None or (lv and lv.get("running")):
+            return False
+
+    def work() -> None:
+        with SessionLocal() as db2:
+            try:
+                run(db2, db2.get(Business, business_id), force=True, only=only)
+            except Exception:  # noqa: BLE001
+                logger.exception("seo autopilot background run failed for %s", business_id)
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def run(db: Session, b: Business, force: bool = False, only: str | None = None) -> dict[str, Any]:
+    """Do what is due for this project, in journey order. A step that fails or cannot run is reported and the next still runs. `only` runs one step."""
     st = settings(b)
     if not st["enabled"] and not force:
         return {"skipped": "off"}
     from . import flow
     journey = flow.evaluate(db, b)
-    done = {s["key"] for s in journey["steps"] if s["status"] == "done"}
+    todo = [k for k in RUNNERS if only in (None, k)]
+    started = datetime.now(timezone.utc).isoformat()
+    live = {"running": True, "started": started, "current": None, "only": only,
+            "steps": [{"action": k, "label": ACTIONS[k]["label"], "mode": st["policy"][k], "status": "off" if st["policy"][k] == "never" else "waiting"} for k in todo]}
+    _live(db, b, live)
     results = []
     for key, fn in RUNNERS.items():
+        if key not in todo:
+            continue
         spec, mode = ACTIONS[key], st["policy"][key]
         row = {"action": key, "label": spec["label"], "mode": mode}
+        slot = next(x for x in live["steps"] if x["action"] == key)
         if mode == "never":
             results.append({**row, "status": "off", "note": "Switched off in the policy."})
             continue
+        slot["status"], live["current"], slot["started"] = "running", key, datetime.now(timezone.utc).isoformat()
+        _live(db, b, live)
         try:
             out = fn(db, b)
             row.update(status="skipped" if out.get("skipped") else "done", note=out.get("skipped") or out.get("note"), count=out.get("done", 0))
@@ -400,12 +449,22 @@ def run(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
             logger.exception("seo autopilot %s failed for %s", key, b.id)
             row.update(status="failed", note=str(exc)[:200])
         results.append(row)
+        slot.update(status=row["status"], note=row.get("note"), finished=datetime.now(timezone.utc).isoformat())
+        _live(db, b, live)
     for key, spec in ACTIONS.items():
-        if not spec["live"]:
+        if not spec["live"] and only in (None, key):
             results.append({"action": key, "label": spec["label"], "mode": st["policy"][key], "status": "coming", "note": spec["why"]})
-    run_row = {"at": datetime.now(timezone.utc).isoformat(), "steps": results, "journey_done": journey["done"], "journey_total": journey["total"], "stage": journey.get("stage")}
+    run_row = {"at": datetime.now(timezone.utc).isoformat(), "steps": results, "journey_done": journey["done"], "journey_total": journey["total"], "stage": journey.get("stage"), "only": only}
     cur = settings(b)
-    b.seo_autopilot = {**(b.seo_autopilot or {}), "enabled": cur["enabled"], "policy": cur["policy"], "last_run": run_row, "runs": [run_row, *cur["runs"]][:12], "digest_to": cur["digest_to"]}
+    live.update(running=False, current=None, finished=run_row["at"])
+    prev_runs = [r for r in cur["runs"]]
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "enabled": cur["enabled"], "policy": cur["policy"], "live": {**live, "updated": run_row["at"]}, "digest_to": cur["digest_to"]}
+    if only is None:  # a single-step test run is shown live but is not a weekly run
+        b.seo_autopilot = {**b.seo_autopilot, "last_run": run_row, "runs": [run_row, *prev_runs][:12]}
+    elif cur.get("last_run") and results:  # ...but its result replaces that step's old result, so a fixed failure stops being reported
+        lr = dict(cur["last_run"])
+        lr["steps"] = [results[0] if x["action"] == only else x for x in lr["steps"]]
+        b.seo_autopilot = {**b.seo_autopilot, "last_run": lr, "runs": [lr, *prev_runs[1:]]}
     db.add(b)
     log(db, "seo_autopilot", "run", b.id, done=[r["action"] for r in results if r["status"] == "done"], failed=[r["action"] for r in results if r["status"] == "failed"])
     db.commit()
@@ -507,7 +566,26 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
     sched = db.scalar(select(Schedule).where(Schedule.business_id == b.id, Schedule.job == "seo_autopilot"))
     critical = [{"title": i.get("title"), "area": i.get("area") or i.get("audit"), "level": i.get("level"), "fix": (i.get("fix") or "")[:200]} for i in _issues(db, b) if i.get("level") == "critical"][:8]
     ch = db.scalars(select(SiteChange).where(SiteChange.business_id == b.id).order_by(SiteChange.id.desc()).limit(8)).all()
-    return {"phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
+    events = []
+    fixed_since: dict[str, str] = {}  # a step that later succeeded: its older failures are history, not a current problem
+    for r in (st.get("runs") or [])[:6]:
+        for x in r["steps"]:
+            if x["status"] == "done":
+                fixed_since[x["action"]] = max(fixed_since.get(x["action"], ""), r["at"])
+    for r in (st.get("runs") or [])[:6]:
+        for x in r["steps"]:
+            if x["status"] == "failed" and fixed_since.get(x["action"], "") > r["at"]:
+                continue
+            if x["status"] in ("done", "failed") and x.get("note") and x.get("action") in ACTIONS:  # steps of removed actions (the Google profile) are not shown
+                events.append({"at": r["at"], "what": x["label"], "status": x["status"], "note": x["note"], "kind": "step"})
+    for c in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.applied_at.is_not(None)).order_by(SiteChange.applied_at.desc()).limit(10)):
+        events.append({"at": c.applied_at.isoformat(), "what": "Website change", "status": "done" if c.status in ("applied", "verified") else c.status, "kind": "site",
+                       "note": f"{c.status.title()}: {c.url}" + (f" - {(c.fields or {}).get('title')}" if (c.fields or {}).get("title") else "")})
+    for d in ((b.seo_autopilot or {}).get("link_drafts") or [])[:10]:
+        if d.get("status") == "sent":
+            events.append({"at": d.get("at") or d.get("created"), "what": "Backlink outreach", "status": "done", "note": f"Email sent to {d['domain']}", "kind": "link"})
+    events.sort(key=lambda e: e["at"] or "", reverse=True)
+    return {"live": live_state(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "growth": {"now": proj["now"], "moved": proj["moved"], "compared_with": proj["compared_with"], "snapshots": [{"at": s["at"], "v": s["v"]} for s in reversed((b.seo_autopilot or {}).get("snapshots") or [])],
                        "week": proj["week"], "audit": (b.seo_autopilot or {}).get("audit_summary")},
             "waiting": proj["waiting"], "problems": proj["problems"], "critical": critical,

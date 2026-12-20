@@ -250,6 +250,15 @@ class GitHub(Deployer):
             self._tree = None
             return f"Committed {len(files)} file(s) to {self.repo} on '{br}' ({commit[:7]})." + ("" if branch and branch != main else " The host rebuilds the site from it.")
 
+    def open_pr(self, branch: str, title: str, body: str) -> str:
+        """A pull request from `branch` into the default branch (the existing open one when there is already one). Returns its web address."""
+        with site_client(40) as c:
+            main = self._br(c)
+            have = _ok(c.get(f"{self.API}/repos/{self.repo}/pulls", headers=self._h(), params={"state": "open", "head": f"{self.repo.split('/')[0]}:{branch}"}), "Look for an open pull request").json()
+            if have:
+                return have[0]["html_url"]
+            return _ok(c.post(f"{self.API}/repos/{self.repo}/pulls", headers=self._h(), json={"title": title, "head": branch, "base": main, "body": body}), "Open the pull request").json()["html_url"]
+
 
 class GitLab(Deployer):
     """A GitLab repository (gitlab.com or self-hosted). One commit per publish (Commits API with actions)."""
