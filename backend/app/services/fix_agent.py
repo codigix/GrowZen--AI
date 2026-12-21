@@ -314,6 +314,170 @@ _CLEAN_JS = """    %s
 _SKIP_LAZY = re.compile(r"(header|navbar|nav|hero|banner|logo|slider|carousel|topbar|optimized|tryon)", re.I)
 
 
+def _structure(ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
+    """Heading levels that jump (H1 then H3): in a page file that has an <h1> and <h3> but no <h2>, the <h3> tags become <h2>."""
+    say("Looking for pages that skip a heading level")
+    files: dict[str, str] = {}
+    for p in ctx["paths"]:
+        if not re.search(r"(^|/)src/.*pages?/.+\.(tsx|jsx)$", p):
+            continue
+        raw = ctx["read"](p)
+        t = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else (raw or "")
+        if re.search(r"<h1\b", t) and re.search(r"<h3\b", t) and not re.search(r"<h2\b", t):
+            files[p] = re.sub(r"</h3>", "</h2>", re.sub(r"<h3\b", "<h2", t))
+    done: list[dict[str, str]] = []
+    notes: list[str] = []
+    if files:
+        say(f"Heading levels fixed in {len(files)} page{'s' if len(files) != 1 else ''}")
+        done.append({"code": "markup:heading_levels", "label": f"Stop {len(files)} page{'s' if len(files) != 1 else ''} skipping heading levels"})
+    else:
+        notes.append("Heading levels: no page file skips a level on its own")
+    n = _dimensions(ctx, files, say)
+    if n:
+        done.append({"code": "markup:img_size", "label": f"Give {n} image{'s' if n != 1 else ''} their real width and height"})
+    return files, done, notes
+
+
+def _dimensions(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Adds the picture's real width and height to <img> tags with a fixed address (measured from the picture itself)."""
+    import io
+    import httpx
+    from PIL import Image
+    seen: dict[str, tuple[int, int] | None] = {}
+    count = 0
+    for p in ctx["paths"]:
+        if count >= 20 or not re.search(r"(^|/)src/.+\.(tsx|jsx)$", p):
+            continue
+        raw = files.get(p)
+        if raw is None:
+            r = ctx["read"](p)
+            raw = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+        out, last = [], 0
+        for m in _IMG.finditer(raw):
+            tag = m.group(0)
+            u = re.search(r"""\ssrc=["'](https?://[^"']+)["']""", tag)
+            if count >= 20 or not u or re.search(r"\s(width|height)\s*=", tag) or "{..." in tag:
+                continue
+            url = u.group(1)
+            if url not in seen:
+                try:
+                    c = httpx.get(url, timeout=8, follow_redirects=True)
+                    seen[url] = Image.open(io.BytesIO(c.content)).size if c.status_code == 200 else None
+                except Exception:  # noqa: BLE001
+                    seen[url] = None
+            wh = seen[url]
+            if not wh:
+                continue
+            new = re.sub(r"<img\b", f'<img width="{wh[0]}" height="{wh[1]}"', tag, count=1)
+            out.append(raw[last:m.start()] + new); last = m.end(); count += 1
+        if out:
+            files[p] = "".join(out) + raw[last:]
+    if count:
+        say(f"Width and height added to {count} picture{'s' if count != 1 else ''}")
+    return count
+
+
+_SEOC_TSX = """import { useLocation } from "react-router-dom";
+import content from "../../seo-content.json";
+
+type Faq = { q: string; a: string };
+type Entry = { intro?: string[]; faq?: Faq[]; author?: string; updated?: string };
+
+/* Written by the SEO agent from the shop's own categories. Edit src/seo-content.json to change the text. */
+export default function SeoContent() {
+  const { pathname } = useLocation();
+  const key = pathname.length > 1 ? pathname.replace(/\\/+$/, "") : pathname;
+  const e = (content as Record<string, Entry>)[key];
+  if (!e) return null;
+  const faq = e.faq || [];
+  const ld = faq.length
+    ? JSON.stringify({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) })
+    : "";
+  return (
+    <section className="max-w-5xl mx-auto px-4 py-10 text-sm text-gray-600 leading-relaxed">
+      {(e.intro || []).map((t, i) => <p key={i} className="mb-3">{t}</p>)}
+      {faq.length > 0 && (
+        <div className="mt-6">
+          <h2 className="text-base font-medium text-gray-900 mb-3">Frequently asked questions</h2>
+          {faq.map((f, i) => (
+            <details key={i} className="border-b border-gray-200 py-2">
+              <summary className="cursor-pointer text-gray-900">{f.q}</summary>
+              <p className="mt-1">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      )}
+      {(e.author || e.updated) && <p className="mt-6 text-xs text-gray-500">{e.author ? `Written by ${e.author}` : ""}{e.author && e.updated ? " · " : ""}{e.updated ? `Last updated ${e.updated}` : ""}</p>}
+      {ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ld }} />}
+    </section>
+  );
+}
+"""
+
+
+def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
+    """Thin pages: real text for each page the agent planned (an introduction and questions with FAQPage data, an author and a date).
+    The text is written by the AI from the shop's own categories and the project brief; it is stored in src/seo-content.json and shown by one small component placed before the footer."""
+    import json
+    from datetime import date
+    from urllib.parse import urlsplit
+    from sqlalchemy import select
+    from ..models import PagePlan
+    from . import ai, agent_profile
+    paths = ctx["paths"]
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    if not app:
+        return {}, [], ["Page text: no App file found"]
+    root = app.rsplit("/src/", 1)[0] + "/src/" if "/src/" in app else "src/"
+    data_path, comp_path = root + "seo-content.json", root + "components/layout/SeoContent.tsx"
+    raw = ctx["read"](data_path)
+    try:
+        have = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:  # noqa: BLE001
+        have = {}
+    plans = db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)).all()
+    todo = []
+    for pl in plans:
+        path = urlsplit(pl.url).path.rstrip("/") or "/"
+        if path in have or path == "/" or re.search(r"/(admin|checkout|login|cart)", path) or path.startswith("/products/") and len(path) > 10:
+            continue
+        pp = pl.plan or {}
+        if pp.get("primary"):
+            todo.append((path, pp))
+    todo = todo[:8]
+    if not todo:
+        return {}, [], ["Page text: every planned page already has its text"]
+    say(f"Writing the text for {len(todo)} page{'s' if len(todo) != 1 else ''}")
+    out = dict(have)
+    with agent_profile.active(b):
+        for path, pp in todo:
+            try:
+                r = ai.complete_json(
+                    "You write the visible text of one page of a business website, for real customers and for search engines. Use ONLY facts given to you or in the project brief: never invent prices, numbers, awards, years, addresses, delivery promises or policies. "
+                    'Plain, warm, specific language; use the main keyword naturally, never stuff it. Reply with JSON only: {"intro":["paragraph 1 (45 to 70 words)","paragraph 2 (45 to 70 words)"],"faq":[{"q":"a question a customer really asks","a":"a short honest answer (25 to 45 words) that makes no promise you cannot know"}]} with exactly 4 questions.',
+                    json.dumps({"business": b.name, "page": path, "main_keyword": pp.get("primary"), "other_keywords": pp.get("secondary"), "page_title": pp.get("title"), "page_description": pp.get("description")}),
+                    max_tokens=1400)
+                intro = [str(x).strip() for x in (r.get("intro") or []) if str(x).strip()][:3]
+                faq = [{"q": str(f.get("q", "")).strip(), "a": str(f.get("a", "")).strip()} for f in (r.get("faq") or []) if f.get("q") and f.get("a")][:5]
+                if intro:
+                    out[path] = {"intro": intro, "faq": faq, "author": b.name, "updated": date.today().strftime("%d %B %Y")}
+            except Exception:  # noqa: BLE001
+                continue
+    if len(out) == len(have):
+        return {}, [], ["Page text: the AI could not write the text this time; it tries again next run"]
+    files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
+    if not ctx["read"](comp_path):
+        files[comp_path] = _SEOC_TSX.replace("\\\\/", "\\/")
+    t = (ctx["read"](app) or b"").decode("utf-8", "replace")
+    if "SeoContent" not in t and "<Footer" in t:
+        t = re.sub(r'(import Footer from "[^"]+";)', r'\1\nimport SeoContent from "./components/layout/SeoContent";', t, 1)
+        t = re.sub(r"(&&\s*)<Footer\s*/>", r"\1<><SeoContent /><Footer /></>", t, 1) if re.search(r"&&\s*<Footer\s*/>", t) else t.replace("<Footer", "<SeoContent />\n        <Footer", 1)
+        files[app] = t
+    n = len(out) - len(have)
+    return files, [{"code": "content:page_text", "label": f"Write the text, questions and author for {n} page{'s' if n != 1 else ''}"}], []
+
+
+
 def _hygiene(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
     """Two speed and search hygiene edits that are safe on any page: pictures below the top of the page load only when scrolled to,
     and the pre-render keeps one copy of each head tag. Both are skipped when they are already in the code."""
@@ -543,7 +707,7 @@ COVERS = {  # audit problems the agent handles through another step of the run (
     "cat:security:csp": "Prepare the server settings file (paste once in nginx)", "cat:security:referrer": "Prepare the server settings file (paste once in nginx)",
     "cat:security:frame": "Prepare the server settings file (paste once in nginx)", "lighthouse:cache-insight": "Prepare the server settings file (paste once in nginx)",
     "duplicate_titles": "Write a different title for each page", "title_length": "Rewrite the long title", "cat:content:dup_meta": "Write a different description for each page",
-    "missing_alt": "Write alt text", "h1_count": "Add the missing H1", "cat:images:lazy": "Load pictures when scrolled to",
+    "missing_alt": "Write alt text", "cat:images:dimensions": "Give pictures their real width and height", "lighthouse:unsized-images": "Give pictures their real width and height", "cat:content:heading_skip": "Stop pages skipping heading levels", "h1_count": "Add the missing H1", "cat:images:lazy": "Load pictures when scrolled to",
 }
 
 
@@ -620,6 +784,21 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
         ofiles, odone, onotes = _more(db, b, ctx, say)
     except Exception as exc:  # noqa: BLE001
         ofiles, odone, onotes = {}, [], [f"More audit fixes: {str(exc)[:100]}"]
+    try:
+        ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
+        cfiles, cdone, cnotes = _content(db, b, ctx, say)
+        for path, new in cfiles.items():
+            if path not in before:
+                before[path] = (dep.read(path) or b"").decode("utf-8", "replace")
+        ofiles.update(cfiles); odone += cdone; onotes += cnotes
+    except Exception as exc:  # noqa: BLE001
+        onotes.append(f"Page text: {str(exc)[:100]}")
+    try:
+        ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
+        sfiles, sdone, snotes = _structure(ctx, say)
+        ofiles.update(sfiles); odone += sdone; onotes += snotes
+    except Exception as exc:  # noqa: BLE001
+        onotes.append(f"Heading levels: {str(exc)[:100]}")
     for path, new in ofiles.items():
         if path not in before and not isinstance(new, bytes):
             before[path] = (dep.read(path) or b"").decode("utf-8", "replace")

@@ -12,6 +12,7 @@ Every run is kept (what was done, skipped and why) for the operator's weekly rev
 from __future__ import annotations
 
 import json
+import re
 import logging
 import time
 from contextvars import ContextVar
@@ -43,7 +44,7 @@ ACTIONS: dict[str, dict[str, Any]] = {
 }
 ACTIONS.update({
     "audit": {"label": "Audit the website (on-page, technical, off-page)", "step": "audit", "modes": ("auto", "never"), "default": "auto", "live": True,
-              "why": "First step of every run: crawls the site and checks links, citations and backlinks, then lists what is broken, by how serious it is. Repeats when the last audit is over 6 days old."},
+              "why": "First step of every run: crawls the site and checks links, citations and backlinks, then lists what is broken, by how serious it is. Repeats when the last audit is over a day old."},
     "fix_critical": {"label": "Turn critical problems into fixes", "step": "fix", "modes": ("auto", "never"), "default": "auto", "live": True,
                      "why": "The most serious audit findings become fix tasks with the change already drafted. Nothing is changed on the website without the policy below."},
     "services": {"label": "Find the services to be found for", "step": "keywords", "modes": ("auto", "never"), "default": "auto", "live": True,
@@ -395,13 +396,13 @@ def _step_audit(db: Session, b: Business) -> dict[str, Any]:
     kinds = list(WEBSITE_AUDITS)
     old = _latest_audits(db, b)
     fresh = bool(((b.seo_autopilot or {}).get("live") or {}).get("fresh_audit"))  # a run started by a person audits the site again, so it works on the current site
-    due = kinds if fresh else [k for k in kinds if not (old.get(k) and old[k].status == "done" and (_age_days(old[k].finished_at) or 99) < 6)]
+    due = kinds if fresh else [k for k in kinds if not (old.get(k) and old[k].status == "done" and (_age_days(old[k].finished_at) or 99) < 1)]
     if due:
         audits.run_all(db, b, due)
     iss = _issues(db, b)
     lv = {x: sum(1 for i in iss if i.get("level") == x) for x in ("critical", "serious", "warning")}
     score = audits.overall(db, b)
-    note = (f"Audited {', '.join(due)}. " if due else "Audit is recent (under 6 days). ") + f"Score {score if score is not None else 'not measured'}; {lv['critical']} critical, {lv['serious']} serious, {lv['warning']} warnings."
+    note = (f"Audited {', '.join(due)}. " if due else "Audit is recent (under a day old). ") + f"Score {score if score is not None else 'not measured'}; {lv['critical']} critical, {lv['serious']} serious, {lv['warning']} warnings."
     b.seo_autopilot = {**(b.seo_autopilot or {}), "audit_summary": {"at": datetime.now(timezone.utc).isoformat(), "score": score, **lv, "areas": sorted({i.get("area") or i["audit"] for i in iss if i.get("level") == "critical"})}}
     db.commit()
     return {"done": len(due), "note": note}
@@ -805,8 +806,10 @@ def _growth_web(db: Session, b: Business) -> list[dict[str, Any]]:
             who, how = "agent", "The agent commits this file to the site."
         elif a.key.startswith(meta):
             who, how = "agent", "Done through the page SEO plans and website changes."
-        elif a.key.startswith("fix.security."):
-            who, how = "person", "A header set in the web server (nginx): the exact lines are in the Growth Plan task."
+        elif a.key.startswith("fix.security.") or re.search(r"content-security|hsts|referrer-policy|x-content-type|x-frame|permissions-policy|inside another site|frame\b", a.title, re.I):
+            who, how = "both", "The agent wrote the server settings file into the site's repo (deploy/nginx-seo.conf). A person pastes it into nginx once and reloads."
+        elif re.search(r"alt text|skip(s)? heading|heading levels|headings (do not|in order)|form fields? (without|have)|labels?\b|buttons? with no text|links? with no text|lazy-load|0 h1|no h1|h1 heading", a.title, re.I):
+            who, how = "agent", "The agent edits the page files in the site's code and commits them."
         else:
             who, how = "person", "A change inside a page's content or layout: the exact code is in the Growth Plan task."
         out.append({"id": a.id, "title": a.title, "area": a.area, "who": who, "how": how})
