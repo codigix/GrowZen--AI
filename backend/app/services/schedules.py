@@ -12,9 +12,9 @@ from .activity import log
 from .playbook import get_playbook
 
 INTERVALS = {"daily": 1, "weekly": 7, "fortnightly": 14, "monthly": 30}
-JOBS = ["full_audit", "rank_scan", "reviews", "posts", "technical", "report", "geo", "weekly_plan", "site_research", "site_crawl", "growth_daily", "growth_weekly", "growth_monthly", "autopilot", "seo_autopilot", "weekly_review", "indexing"]
+JOBS = ["full_audit", "rank_scan", "reviews", "posts", "technical", "report", "geo", "weekly_plan", "site_research", "site_crawl", "growth_daily", "growth_weekly", "growth_monthly", "autopilot", "seo_autopilot", "weekly_review", "indexing", "rank_tracking"]
 # Jobs every plan gets even when the playbook saved before they existed has no entry for them.
-JOB_DEFAULTS = {"weekly_plan": "weekly", "site_research": "monthly", "growth_daily": "daily", "growth_weekly": "weekly", "growth_monthly": "monthly", "autopilot": "daily", "seo_autopilot": "weekly", "weekly_review": "weekly", "indexing": "daily"}
+JOB_DEFAULTS = {"weekly_plan": "weekly", "site_research": "monthly", "growth_daily": "daily", "growth_weekly": "weekly", "growth_monthly": "monthly", "autopilot": "daily", "seo_autopilot": "weekly", "weekly_review": "weekly", "indexing": "daily", "rank_tracking": "daily"}
 
 
 def _now() -> datetime:
@@ -88,6 +88,14 @@ def run_job(db: Session, s: Schedule) -> None:
     elif s.job == "full_audit":
         found = audits.run_all(db, b)
         agent.plan_from_audits(db, b, [i for a in found if a.status == "done" for i in a.issues], audited=[a.kind for a in found if a.status == "done"])
+    elif s.job == "rank_tracking":
+        from . import rank_tracker, seo_autopilot
+        if not seo_autopilot.settings(b)["enabled"]:
+            return  # automation runs only for a project a person switched on
+        try:
+            rank_tracker.sync(db, b)  # day-by-day positions per keyword and per page, read from Search Console
+        except organic.RankCheckError as exc:
+            log(db, "scheduler", "rank_tracking_skipped", b.id, error=str(exc)[:200])
     elif s.job == "rank_scan":
         audits.run(db, b, "rankings")
         if b.website:  # the organic positions too (Search Console), so the history grows without anyone pressing a button

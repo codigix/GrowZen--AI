@@ -43,6 +43,52 @@ def get_overview(b: Business = Depends(get_business), db: Session = Depends(get_
     return sa.overview(db, b)
 
 
+@router.get("/agent")
+def agent_get(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import agent_profile
+    a = (b.seo_autopilot or {}).get("agent")
+    return {"agent": a, "ready": agent_profile.readiness(db, b) if a else None, "allowed": (b.seo_autopilot or {}).get("allowed"), "enabled": sa.settings(b)["enabled"]}
+
+
+@router.post("/agent/train")
+def agent_train(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import agent_profile
+    return {"agent": agent_profile.build(db, b)}
+
+
+class SetupIn(BaseModel):
+    allow: bool = False  # the person's explicit yes for THIS project
+
+
+@router.post("/agent/setup")
+def agent_setup(body: SetupIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    from fastapi import HTTPException
+    from ..services import agent_profile
+    if not body.allow:
+        raise HTTPException(400, "Automation starts only when you allow it for this project: confirm it on the page.")
+    out = agent_profile.setup(db, b, who=user.name)
+    log(db, user.name, "seo_autopilot_allowed", b.id)
+    db.commit()
+    return out
+
+
+@router.get("/rankings")
+def rankings(days: int = 30, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import rank_tracker
+    return rank_tracker.overview(db, b, max(7, min(days, 90)))
+
+
+@router.post("/rankings/refresh")
+def rankings_refresh(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from ..services import rank_tracker
+    from ..services.google_rank import RankCheckError
+    try:
+        return rank_tracker.sync(db, b)
+    except RankCheckError as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
 @router.get("/code-fixes")
 def code_fixes(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     from ..services import fix_agent
@@ -78,7 +124,7 @@ def link_draft_act(body: LinkActIn, b: Business = Depends(get_business), db: Ses
 
 @router.put("")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    sa.save_settings(db, b, body.model_dump())
+    sa.save_settings(db, b, body.model_dump(), who=user.name)
     log(db, user.name, "seo_autopilot_settings", b.id, enabled=body.enabled, policy=body.policy)
     db.commit()
     return _view(db, b)

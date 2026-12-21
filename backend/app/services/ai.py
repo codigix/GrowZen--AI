@@ -55,8 +55,24 @@ def _norm(provider: str) -> str:
     return "claude" if p in ("claude", "anthropic") else p
 
 
+_key_cooling: dict[str, float] = {}  # a Gemini key -> when it may be tried again after its quota ran out
+
+
+def _keys_for(provider: str) -> list[str]:
+    """Every key of a provider, the ones that are not cooling down first. Gemini can have several (GEMINI_API_KEY, _1 ... _5)."""
+    if _norm(provider) == "gemini":
+        keys = get_settings().gemini_keys
+        now = time.monotonic()
+        return [k for k in keys if _key_cooling.get(k, 0) <= now] + [k for k in keys if _key_cooling.get(k, 0) > now]
+    k = _key_for(provider)
+    return [k] if k else []
+
+
 def _key_for(provider: str) -> str:
     s = get_settings()
+    if _norm(provider) == "gemini":
+        ks = s.gemini_keys
+        return ks[0] if ks else ""
     return getattr(s, PROVIDERS.get(_norm(provider), PROVIDERS["openai"])[1], "") or ""
 
 
@@ -83,8 +99,8 @@ def is_configured() -> bool:
 _clients: dict[tuple[str | None, str], OpenAI] = {}
 
 
-def _get_client(provider: str) -> OpenAI:
-    base, key = PROVIDERS[_norm(provider)][0], _key_for(provider)
+def _get_client(provider: str, key: str | None = None) -> OpenAI:
+    base, key = PROVIDERS[_norm(provider)][0], key or _key_for(provider)
     if (base, key) not in _clients:  # keyed by credentials, so a changed key or provider takes effect without a restart
         _clients[(base, key)] = OpenAI(base_url=base, api_key=key, timeout=TIMEOUT_SECONDS, max_retries=0)  # retries are ours, below
     return _clients[(base, key)]
@@ -159,14 +175,31 @@ def _complete_openai_compatible(provider: str, system: str, user: str, *, json_m
                               "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
-    try:
-        r = _get_client(provider).chat.completions.create(**kwargs)
-    except (APITimeoutError, APIConnectionError) as exc:
-        raise AiUnavailable(f"{provider} is unreachable: {exc}", retryable=True) from exc
-    except RateLimitError as exc:
-        raise AiUnavailable(f"{provider} rate limit reached", retryable=False) from exc  # waiting a few seconds does not lift a rate limit: the next provider answers instead
-    except APIStatusError as exc:
-        raise AiUnavailable(f"{provider} API error ({exc.status_code})", retryable=exc.status_code >= 500 or exc.status_code in (408, 409)) from exc
+    keys = _keys_for(provider)
+    r = None
+    why = ""
+    now = time.monotonic()
+    ready = [k for k in keys if _key_cooling.get(k, 0) <= now]
+    for n, key in enumerate(ready or keys, 1):  # keys whose quota ran out are skipped until their wait is over (all of them, if none is ready)
+        try:
+            r = _get_client(provider, key).chat.completions.create(**kwargs)
+            break
+        except (APITimeoutError, APIConnectionError) as exc:
+            raise AiUnavailable(f"{provider} is unreachable: {exc}", retryable=True) from exc
+        except RateLimitError as exc:  # this key's quota is used up
+            if provider != "gemini":
+                raise AiUnavailable(f"{provider} rate limit reached", retryable=False) from exc  # waiting does not lift a rate limit: the next provider answers instead
+            _key_cooling[key], why = time.monotonic() + 15 * 60, "rate limit reached"
+            log.warning("Gemini key %s of %s: quota used up; %s", n, len(ready or keys), "next key" if n < len(ready or keys) else "no key left")
+        except APIStatusError as exc:
+            if provider == "gemini" and exc.status_code in (401, 403, 500, 502, 503, 504):  # a key without billing/access, or a busy model: the next key may work
+                _key_cooling[key] = time.monotonic() + (60 * 60 if exc.status_code in (401, 403) else 60)
+                why = f"API error ({exc.status_code})"
+                log.warning("Gemini key %s of %s: error %s; %s", n, len(ready or keys), exc.status_code, "next key" if n < len(ready or keys) else "no key left")
+                continue
+            raise AiUnavailable(f"{provider} API error ({exc.status_code})", retryable=exc.status_code >= 500 or exc.status_code in (408, 409)) from exc
+    if r is None:
+        raise AiUnavailable(f"{provider} {why or 'is unavailable'}" + (f" on all {len(ready or keys)} keys" if len(keys) > 1 else ""), retryable=False)
     return (r.choices[0].message.content or "").strip()
 
 
@@ -193,6 +226,10 @@ _cooling: dict[str, float] = {}  # provider -> when it may be tried again after 
 
 
 def complete(system: str, user: str, *, json_mode: bool = False, temperature: float = 0.5, max_tokens: int = 1500, sleep=time.sleep) -> str:
+    from . import agent_profile
+    brief = agent_profile.current_brief()  # set while the SEO agent works on a project: the AI knows which business it writes for
+    if brief:
+        system = f"{system}\n\nPROJECT BRIEF (facts and rules for the business you are writing for; follow them):\n{brief}"
     chain = provider_chain()
     if not chain:
         raise AiUnavailable(f"AI is not set up: add the API key for '{get_settings().ai_provider}' to .env")

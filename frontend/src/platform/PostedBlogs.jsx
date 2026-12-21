@@ -20,6 +20,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
   const [only, setOnly] = useState('live');
   const site = useApi(`/businesses/${b.id}/articles/site-blogs`); // read once when the page opens (the website's post list or sitemap), so the "Found on my website" tile has its count
   const [picked, setPicked] = useState([]);
+  const [sel, setSel] = useState([]);  // ticked blogs of the list on screen (ids)
   const all = list.data?.articles || [];
   const live = useMemo(() => all.filter(a => a.wp_status === 'publish' || a.react_status === 'publish'), [all]);
   const removed = useMemo(() => all.filter(a => a.wp_status === 'deleted' || a.react_status === 'deleted'), [all]);
@@ -74,6 +75,31 @@ export default function PostedBlogs({ b, toast, onWrite }) {
       await api(`/businesses/${b.id}/articles/${a.id}/with-website?list_only=true`, { method: 'DELETE' }); say('Removed from the list'); list.reload(true);
     })
   });
+  useEffect(() => { setSel([]); }, [only]);
+  const chosen = rows.filter(a => sel.includes(a.id));
+  const bulk = (label, effect, pick, call, after) => ask({
+    what: `${chosen.filter(pick).length} selected blog${chosen.filter(pick).length === 1 ? '' : 's'}: ${label}`, effect,
+    onConfirm: () => run('bulkSel', async () => {
+      const todo = chosen.filter(pick); const failed = [];
+      for (const a of todo) { try { await call(a); } catch (e) { failed.push(`${(a.title || a.keyword || '').slice(0, 40)}: ${e.message}`); } }
+      setSel(failed.length ? todo.filter(a => failed.some(f => f.startsWith((a.title || a.keyword || '').slice(0, 40)))).map(a => a.id) : []);
+      say(failed.length ? `${todo.length - failed.length} done, ${failed.length} failed` : `${todo.length} done`); if (failed.length) setNote(failed.slice(0, 4).join(' · '));
+      await list.reload(true); after?.();
+    }),
+  });
+  const del = (a) => api(`/businesses/${b.id}/articles/${a.id}/with-website`, { method: 'DELETE' });
+  const bulkBar = chosen.length > 0 && (
+    <div className="mx-5 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-13" data-testid="bulk-bar">
+      <b className="text-indigo-900">{chosen.length} selected</b>
+      {only === 'live' && <Button size="sm" icon={EyeOff} busy={busy === 'bulkSel'} onClick={() => bulk('take down from your website, text kept', 'They are deleted from your website, so visitors can no longer read them. The text stays in bevisibe and you can post them again.', canTakeDown,
+        a => api(`/businesses/${b.id}/articles/${a.id}/${a.react_status === 'publish' && a.wp_status !== 'publish' ? 'react-post' : 'website-post'}`, { method: 'DELETE' }))}>Unpublish</Button>}
+      {only === 'live' && <Button size="sm" icon={Trash2} busy={busy === 'bulkSel'} onClick={() => bulk('delete everywhere', 'They are deleted from your connected website and removed from this list. This cannot be undone.', () => true, del)}>Delete everywhere</Button>}
+      {only === 'live' && <Button size="sm" busy={busy === 'bulkSel'} onClick={() => bulk('remove from the list only', 'They stay live on your website. Only the list in bevisibe changes.', () => true, a => api(`/businesses/${b.id}/articles/${a.id}/with-website?list_only=true`, { method: 'DELETE' }))}>Remove from list only</Button>}
+      {only === 'removed' && <Button size="sm" icon={RotateCcw} busy={busy === 'bulkSel'} onClick={() => bulk('post again', 'They are published to your connected website again, with the text kept here.', a => a.status === 'completed',
+        a => api(`/businesses/${b.id}/articles/${a.id}/${a.react_status === 'deleted' && a.wp_status !== 'deleted' ? 'publish-react' : 'publish'}`, { method: 'POST', body: { mode: 'publish' }, timeout: 120000 }))}>Post again</Button>}
+      {(only === 'drafts' || only === 'removed') && <Button size="sm" icon={Trash2} busy={busy === 'bulkSel'} onClick={() => bulk('delete from the list', 'They are removed from this list. This cannot be undone.', () => true, del)}>Delete from the list</Button>}
+      <button type="button" onClick={() => setSel([])} className="ml-auto text-12.5 text-slate-600 hover:text-slate-900 underline cursor-pointer">Clear selection</button>
+    </div>);
   const canTakeDown = (a) => ['wordpress', 'webhook', 'existing'].includes(a.publish_method || 'wordpress') && a.wp_status === 'publish' ? true : a.react_status === 'publish';
 
   return (
@@ -148,10 +174,12 @@ export default function PostedBlogs({ b, toast, onWrite }) {
                 { id: 'add', header: 'Action', csv: false, right: true, className: 'px-3 py-2.5 text-right', thClass: 'px-3 py-2.5', cell: x => <Act icon={Plus} tone="indigo" busy={busy === 'bulk'} tip="Add this blog to the list." onClick={() => addPicked([x.url])}>Add</Act> },
               ]} />
           );
-        })() : (
+        })() : (<>
+          {bulkBar}
           <DataTable bare rows={rows} rowKey={a => a.id} pageSize={10} sizes={[10, 25, 50]} exportName="posted-blogs" label="blogs" searchPlaceholder="Search blogs" minWidth={900} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
             empty={only === 'live' ? 'No blog is posted yet. Write one, or press Found on my website to add the ones already there.' : only === 'drafts' ? 'No written blog is waiting to be posted.' : 'Nothing was taken down.'}
             columns={[
+              { id: 'pick', header: <input type="checkbox" checked={rows.length > 0 && rows.every(a => sel.includes(a.id))} onChange={e => setSel(e.target.checked ? rows.map(a => a.id) : [])} aria-label="Select all" title="Select all blogs in this list" />, csv: false, className: 'pl-4 pr-1 py-2 w-8', thClass: 'pl-4 pr-1 py-2.5 w-8', cell: a => <input type="checkbox" checked={sel.includes(a.id)} onChange={e => setSel(p => (e.target.checked ? [...p, a.id] : p.filter(i => i !== a.id)))} aria-label={`Select ${a.title || a.keyword}`} /> },
               {
                 id: 'title', header: 'Blog', value: a => a.title || a.keyword, className: 'px-3 py-2.5 min-w-[260px] max-w-[420px]', cell: a => (
                   <div className="min-w-0"><div className="text-13 font-semibold text-slate-900 truncate" title={a.title || a.keyword}>{a.title || a.keyword}</div>
@@ -172,7 +200,7 @@ export default function PostedBlogs({ b, toast, onWrite }) {
                   </span>)
               },
             ]} />
-        )}
+        </>)}
       </Card>
       <Modal open={adding} title="Add a blog that is already on my site" onClose={() => setAdding(false)} width="max-w-lg"
         footer={<><Button onClick={() => setAdding(false)}>Cancel</Button><Button variant="primary" busy={busy === 'add'} disabled={form.title.trim().length < 3 || !/^https?:\/\//i.test(form.url.trim())} onClick={add}>Add to the list</Button></>}>

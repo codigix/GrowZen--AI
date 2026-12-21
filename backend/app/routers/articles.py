@@ -1100,11 +1100,29 @@ def delete_article_and_website_post(article_id: int, list_only: bool = False, b:
         if on_wp:
             from ..services import article_publishing as ap
             target = ap.site_target(db, b)
+            conn = ap.react_target(db, b) if (target is None or target.method not in ("wordpress", "webhook")) else None
+            if conn is not None:  # a website connected as a React site: its blog is found by the address and deleted through its own API
+                from ..services import react_site as rs
+                slug = (a.slug or (a.wp_url or "").rstrip("/").rsplit("/", 1)[-1] or "").strip()
+                readable, rows = rs.read_posts(conn)
+                if not readable:
+                    raise HTTPException(409, "The website's blog list could not be read, so the blog was not deleted. Try again, or delete it on the website and use \"Remove from the list only\".")
+                hit = next((x for x in rows if str(x.get("slug") or "") == slug or (a.wp_url and str(x.get("slug") or "") and a.wp_url.rstrip("/").endswith("/" + str(x.get("slug"))))), None)
+                if hit is not None:
+                    try:
+                        rs.delete(conn, rs._id_of(hit))
+                    except rs.ReactSiteError as exc:
+                        _react_failed(db, conn, exc)
+                        raise HTTPException(502, f"The website did not delete it, so it is still in the list: {exc}") from exc
+                gone_from_site = True  # no match in the website's list means it is not there any more
+                target = False
             if target is None:
                 raise HTTPException(409, "Your website is not connected in the setup, so the blog cannot be deleted from it. Connect it, or delete the blog on the website yourself and use \"Remove from the list only\".")
-            if target.method not in ("wordpress", "webhook"):
+            if target is not False and target.method not in ("wordpress", "webhook"):
                 raise HTTPException(409, f"Your website is connected as {target.method}, and bevisibe can delete posts from WordPress, a Next.js site (signed webhook) and the React website only. Delete the blog on the website yourself, then use \"Remove from the list only\".")
-            if target.method == "webhook":
+            if target is False:
+                pass  # already deleted through the React website's own API, above
+            elif target.method == "webhook":
                 try:
                     sp.delete_webhook(target, a)
                 except sp.PublishError as exc:

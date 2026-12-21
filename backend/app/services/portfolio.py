@@ -19,7 +19,7 @@ ZERO = {"calls": 0, "directions": 0, "website_clicks": 0}
 SERVICE_LABELS = {
     "seo_autopilot": "SEO autopilot (weekly)", "weekly_review": "Weekly review email",
     "full_audit": "Full SEO audit", "rank_scan": "Rank tracking", "technical": "Technical SEO", "reviews": "Review management",
-    "posts": "GBP posts", "report": "Monthly report", "geo": "AI search visibility", "weekly_plan": "Weekly work plan & report", "growth_daily": "Growth plan: daily check", "autopilot": "Autopilot: prepare drafts for approval", "indexing": "Page indexing: find new pages and send them to search engines", "growth_weekly": "Growth plan: weekly targets", "growth_monthly": "Growth plan: monthly targets", "site_crawl": "Site audit crawl", "site_research": "Website research refresh",
+    "posts": "GBP posts", "report": "Monthly report", "geo": "AI search visibility", "weekly_plan": "Weekly work plan & report", "growth_daily": "Growth plan: daily check", "autopilot": "Autopilot: prepare drafts for approval", "rank_tracking": "Daily rank tracking (keywords and pages)", "indexing": "Page indexing: find new pages and send them to search engines", "growth_weekly": "Growth plan: weekly targets", "growth_monthly": "Growth plan: monthly targets", "site_crawl": "Site audit crawl", "site_research": "Website research refresh",
 }
 
 

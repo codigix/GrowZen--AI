@@ -32,6 +32,11 @@ function AgentStatus({ d, ov, live }) {
         <b className="text-14 text-indigo-900">The agent is working now</b><span className="text-13 text-indigo-800">{cur ? <>Step {finished + 1} of {active.length}: <b>{cur.label}</b></> : 'Starting'}</span><span className="flex-1" /><span className="text-12.5 text-indigo-700">started {ago(lv.started)}</span></div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.round(100 * finished / Math.max(1, active.length))}%` }} /></div>
     </div>);
+  const cut = lv?.stale ? (steps.find(x => x.status === 'running') || steps.filter(x => x.status === 'failed').pop() || steps.find(x => x.status === 'waiting')) : null;
+  if (cut) return (
+    <div className="rounded-xl bg-amber-50 ring-1 ring-amber-200 px-4 py-3 text-13 text-amber-900">
+      <b>The last run was interrupted</b> at “{cut.label}” {ago(lv.updated)}: the server it ran on was restarted or stopped (a deploy or a restart does this). The steps before it finished and are kept; the rest did not run. Press <b>Run it now</b> to run again; work that is already up to date is skipped.
+    </div>);
   return (
     <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3 flex flex-wrap items-center gap-3">
       <span className={`h-3 w-3 rounded-full ${d.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
@@ -51,7 +56,12 @@ function LiveSteps({ live, last }) {
             <Icon size={16} className={`mt-0.5 shrink-0 ${cls}`} />
             <span className="w-6 text-slate-400">{i + 1}</span>
             <span className={`w-64 font-medium ${x.status === 'waiting' || x.status === 'off' ? 'text-slate-400' : 'text-slate-900'}`}>{x.label}</span>
-            <span className="min-w-0 flex-1 text-slate-600">{x.status === 'running' ? 'Working on it…' : x.status === 'off' ? 'Switched off' : x.status === 'waiting' ? 'Waiting' : linkify(x.note)}</span>
+            <span className="min-w-0 flex-1 text-slate-600">{x.status === 'running' ? (x.log?.length ? <b className="font-medium text-indigo-700">{x.log[x.log.length - 1].text}…</b> : 'Working on it…') : x.status === 'off' ? 'Switched off' : x.status === 'waiting' ? 'Waiting' : linkify(x.note)}
+              {x.log?.length > 0 && (x.status === 'running' || x.status === 'failed' || x.status === 'done') && (
+                <ul className="mt-1 space-y-0.5 border-l-2 border-indigo-100 pl-3 text-12.5 text-slate-500">
+                  {x.log.map((l, j) => <li key={j}><span className="text-slate-400">{new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span> {l.text}</li>)}
+                </ul>)}
+            </span>
           </li>); })}
       </ol>
     </Card>
@@ -159,6 +169,155 @@ function LinkDrafts({ b, ov, reload }) {
   );
 }
 
+function GrowthWeb({ ov }) {
+  const g = ov.growth_web || [];
+  if (!g.length) return null;
+  const mine = g.filter(x => x.who === 'agent').length;
+  return (
+    <Card title="Growth Plan: website tasks" subtitle={`${mine} of ${g.length} open tasks are done by the agent. The rest need a person, and the how-to is in the Growth Plan task.`}>
+      <ul className="divide-y divide-slate-100">{g.map(x => (
+        <li key={x.id} className="py-2 flex flex-wrap items-start gap-3 text-13">
+          <Badge tone={x.who === 'agent' ? 'green' : 'amber'}>{x.who === 'agent' ? 'Agent' : 'A person'}</Badge>
+          <span className="min-w-0 flex-1 basis-60"><b className="text-slate-900">{x.title}</b><span className="block text-12.5 text-slate-500">{x.how}</span></span>
+        </li>))}</ul>
+    </Card>
+  );
+}
+
+function AgentList({ ov }) {
+  const mine = (ov.code_issues || []).filter(i => i.can_fix);
+  if (!mine.length) return null;
+  return (
+    <Card title="Audit problems the agent fixes" subtitle={`${mine.length} problems from the website audit are fixed by the agent itself, in the site's code or through the page SEO plans.`}>
+      <ul className="divide-y divide-slate-100">{mine.map(i => (
+        <li key={i.code} className="py-2 flex flex-wrap items-start gap-3 text-13">
+          <Badge tone={i.done ? 'green' : 'blue'}>{i.done ? 'Done' : 'Agent'}</Badge>
+          <span className="min-w-0 flex-1 basis-60"><b className="text-slate-900">{i.title}</b><span className="block text-12.5 text-slate-500">{i.what}</span></span>
+        </li>))}</ul>
+    </Card>
+  );
+}
+
+function CodeIssues({ ov }) {
+  const items = (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only');
+  if (!items.length && !(ov.growth_web || []).length && !(ov.code_issues || []).some(i => i.can_fix)) return null;
+  return (
+    <>
+    <AgentList ov={ov} />
+    <GrowthWeb ov={ov} />
+    {items.length > 0 && <Card title="Problems the agent cannot fix by itself" subtitle="Each one says why, and the exact files or addresses behind it, so whoever fixes it knows where to look.">
+      <ul className="divide-y divide-slate-100">{items.map(i => (
+        <li key={i.code} className="py-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-13.5 font-semibold text-slate-900">{i.title}<Badge tone={i.level === 'critical' ? 'red' : 'amber'}>{i.level}</Badge></div>
+          <div className="text-12.5 text-slate-600 mt-0.5">{i.why_not}</div>
+          {i.detail?.length > 0 && <ul className="mt-1 list-disc pl-5 text-12 text-slate-500 break-all">{i.detail.slice(0, 4).map((x, k) => <li key={k}>{x}</li>)}</ul>}
+        </li>))}</ul>
+    </Card>}
+    </>
+  );
+}
+
+function Spark({ line }) {
+  const pts = (line || []).map((p, i) => ({ i, v: p.v })).filter(p => p.v != null);
+  if (pts.length < 1) return <span className="text-11.5 text-slate-400">no data</span>;
+  const n = (line || []).length - 1 || 1, vs = pts.map(p => p.v), lo = Math.min(...vs), hi = Math.max(...vs, lo + 1);
+  const x = i => 2 + (i / n) * 96, y = v => 3 + ((v - lo) / (hi - lo)) * 20;  // a better (lower) position is drawn higher
+  const d = pts.map((p, k) => `${k && pts[k - 1].i === p.i - 1 ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  return <svg width="100" height="26" viewBox="0 0 100 26" role="img" aria-label="Position over the last days (higher is better)"><path d={d} fill="none" stroke="#4f46e5" strokeWidth="1.6" />{pts.map(p => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="1.8" fill="#4f46e5" />)}</svg>;
+}
+
+const Chg = ({ v }) => v == null ? <span className="text-slate-400">–</span> : v === 0 ? <span className="text-slate-500">no change</span> : <span className={`inline-flex items-center gap-0.5 font-semibold ${v > 0 ? 'text-emerald-600' : 'text-red-600'}`}>{v > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(v)}</span>;
+
+function Rankings({ b }) {
+  const r = useApi(`/businesses/${b.id}/seo-autopilot/rankings?days=30`);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const refresh = async () => { setBusy(true); setMsg(''); try { const x = await api(`/businesses/${b.id}/seo-autopilot/rankings/refresh`, { method: 'POST' }); setMsg(`Read ${x.keyword_days} keyword days and ${x.page_days} page days, newest ${x.newest || 'none'}.`); r.reload(true); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+  const d = r.data;
+  if (!d) return <Card title="Rankings"><SkList rows={4} avatar={false} /></Card>;
+  const seen = d.keywords.filter(k => k.position != null).length;
+  return (
+    <div className="space-y-4">
+      <Card title="Position tracking, day by day" subtitle={`${seen} of ${d.keywords.length} tracked keywords have a measured position. ${d.note}`}
+        action={<div className="flex items-center gap-2">{msg && <span className="text-12 text-slate-500">{msg}</span>}<Button size="sm" busy={busy} onClick={refresh}>Read Search Console now</Button></div>}>
+        <p className="text-12.5 text-slate-500">The agent reads this every day by itself. Newest measured day: <b>{d.newest || 'none yet'}</b>.</p>
+      </Card>
+      <Card title="Keywords" subtitle="Each tracked keyword and the page it is aimed at. “Not shown yet” means Google has not shown the site for that search, so there is no position to report.">
+        <div className="overflow-x-auto"><table className="w-full text-13 min-w-[760px]">
+          <thead><tr className="text-left text-12 text-slate-500"><th className="py-1.5 pr-3">Keyword</th><th className="pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Best</th><th className="pr-3">Impr. (28d)</th><th>Last 30 days</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">{d.keywords.map(k => (
+            <tr key={k.keyword}><td className="py-2 pr-3 font-medium text-slate-900">{k.keyword}</td><td className="pr-3 text-12.5 text-slate-600 break-all">{k.url ? new URL(k.url).pathname + new URL(k.url).search : 'not assigned'}</td>
+              <td className="pr-3 tabular-nums">{k.position != null ? <b>{k.position}</b> : <span className="text-slate-400">Not shown yet</span>}</td><td className="pr-3"><Chg v={k.change} /></td><td className="pr-3 tabular-nums">{k.best ?? '–'}</td><td className="pr-3 tabular-nums">{k.impressions || 0}</td><td><Spark line={k.line} /></td></tr>))}</tbody>
+        </table></div>
+      </Card>
+      <Card title="Pages" subtitle="How each page did in Google: its average position over all searches it appeared for, and the search that showed it most.">
+        <div className="overflow-x-auto"><table className="w-full text-13 min-w-[820px]">
+          <thead><tr className="text-left text-12 text-slate-500"><th className="py-1.5 pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Clicks</th><th className="pr-3">Impr. (28d)</th><th className="pr-3">Top search</th><th className="pr-3">Keywords</th><th>Last 30 days</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">{d.pages.map(p => (
+            <tr key={p.url}><td className="py-2 pr-3 font-medium text-slate-900 break-all">{p.path}</td><td className="pr-3 tabular-nums"><b>{p.position}</b></td><td className="pr-3"><Chg v={p.change} /></td><td className="pr-3 tabular-nums">{p.clicks}</td><td className="pr-3 tabular-nums">{p.impressions}</td><td className="pr-3 text-12.5 text-slate-600">{p.top_query}</td><td className="pr-3 tabular-nums">{p.keywords}</td><td><Spark line={p.line} /></td></tr>))}</tbody>
+        </table></div>
+        {!d.pages.length && <p className="text-13 text-slate-500">No page has been shown in Google yet.</p>}
+      </Card>
+    </div>
+  );
+}
+
+function AgentTab({ b, reload }) {
+  const r = useApi(`/businesses/${b.id}/seo-autopilot/agent`);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [ask, setAsk] = useState(false);
+  const act = async (path) => { setBusy(path); setMsg(''); setAsk(false); try { const x = await api(`/businesses/${b.id}/seo-autopilot/agent/${path}`, { method: 'POST', body: path === 'setup' ? { allow: true } : undefined, timeout: 180000 }); setMsg(path === 'setup' ? (x.website_connected ? 'The agent is trained and switched to full automation.' : 'The agent is trained and switched on. Work on the website itself waits for your approval until the website is connected.') : 'The agent has learned the project again.'); r.reload(true); reload?.(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
+  const a = r.data?.agent, p = a?.profile;
+  if (!r.data) return <Card title="The agent for this project"><SkList rows={4} avatar={false} /></Card>;
+  return (
+    <div className="space-y-4">
+      <Card title="The agent for this project" subtitle={a ? `Trained ${ago(a.trained_at)} (version ${a.version}). It learns the project again every week and every time you press Train.` : 'It has not learned this project yet.'}
+        action={<div className="flex flex-wrap items-center gap-2">{msg && <span className="text-12 text-slate-600 max-w-xs">{msg}</span>}<Button size="sm" busy={busy === 'train'} onClick={() => act('train')}>Train the agent</Button><Button size="sm" variant="primary" busy={busy === 'setup'} onClick={() => setAsk(true)}>Allow full automation…</Button></div>}>
+        {ask && <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-13 text-amber-900">
+          <b>Allow the agent to work by itself on {b.name}?</b>
+          <p className="mt-1">From now on it runs every week and acts without asking: it can commit fixes to the website’s code, change page titles and descriptions, send link-building emails, publish blog posts and post to connected social accounts. {p?.site?.can_apply ? '' : 'The website is not connected, so work on the website itself stays on “Ask” until it is.'} Nothing starts for any other project, and you can switch it off at any time.</p>
+          <div className="mt-2 flex gap-2"><Button size="sm" variant="primary" busy={busy === 'setup'} onClick={() => act('setup')}>Yes, allow it for this project</Button><Button size="sm" onClick={() => setAsk(false)}>Cancel</Button></div>
+        </div>}
+        {r.data?.enabled ? <p className="mb-2 text-12.5 text-emerald-700">Automation is ON for this project{r.data.allowed ? `: allowed by ${r.data.allowed.by} ${ago(r.data.allowed.at)}` : ''}.</p> : <p className="mb-2 text-12.5 text-slate-600">Automation is OFF for this project. Nothing runs by itself until you allow it.</p>}
+        {!a ? <p className="text-13 text-slate-500">Press “Train the agent”: it reads the business profile, the website connection, the shop’s categories, the keywords and what you accepted or undid before.</p> : (
+          <dl className="grid sm:grid-cols-2 gap-x-8 gap-y-2 text-13">
+            <div><dt className="text-12 text-slate-500">Business</dt><dd className="font-medium text-slate-900">{p.name}{p.place ? `, ${p.place}` : ''}</dd></div>
+            <div><dt className="text-12 text-slate-500">Website</dt><dd className="font-medium text-slate-900">{p.site?.kind}{p.site?.can_apply ? ' (the agent can change it)' : ''}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-12 text-slate-500">What it knows about the business</dt><dd className="text-slate-700">{p.about || 'No description yet.'}</dd></div>
+            {p.voice && <div className="sm:col-span-2"><dt className="text-12 text-slate-500">Voice it writes in</dt><dd className="text-slate-700">{p.voice}</dd></div>}
+            {p.catalogue?.length > 0 && <div className="sm:col-span-2"><dt className="text-12 text-slate-500">What the shop offers (from the website’s own categories)</dt><dd className="text-slate-700">{p.catalogue.join(', ')}</dd></div>}
+            <div><dt className="text-12 text-slate-500">Keywords tracked</dt><dd className="font-medium text-slate-900">{p.keywords_tracked}</dd></div>
+            <div><dt className="text-12 text-slate-500">Social accounts</dt><dd className="font-medium text-slate-900">{p.social?.length ? p.social.join(', ') : 'none connected'}</dd></div>
+          </dl>)}
+      </Card>
+      {a && <Card title="Rules this agent follows for this project" subtitle="Added to every AI request it makes for this project. Your undone or rejected changes become rules here.">
+        <ul className="list-disc pl-5 space-y-1 text-13 text-slate-700">{a.rules.map((x, i) => <li key={i}>{x}</li>)}</ul>
+      </Card>}
+      {a && <Card title="Is the project ready for full automation?" subtitle="What the agent needs to work without you. Items marked optional are not required.">
+        <ul className="divide-y divide-slate-100 text-13">{(r.data.ready || a.readiness).map(x => (
+          <li key={x.item} className="py-2 flex flex-wrap items-start gap-3"><Badge tone={x.ok ? 'green' : /optional/i.test(x.why) ? 'gray' : 'amber'}>{x.ok ? 'Ready' : /optional/i.test(x.why) ? 'Optional' : 'Needed'}</Badge><span className="min-w-0 flex-1 basis-60"><b className="text-slate-900">{x.item}</b>{!x.ok && x.why && <span className="block text-12.5 text-slate-500">{x.why}</span>}</span></li>))}</ul>
+      </Card>}
+    </div>
+  );
+}
+
+function PageSeo({ ov }) {
+  const rows = ov.page_seo || [];
+  if (!rows.length) return null;
+  return (
+    <Card title="Page SEO: each page's keyword and title" subtitle="Written by the agent from the shop's real categories and the project's profile. “On the page” means the title and description were put on the live page.">
+      <ul className="divide-y divide-slate-100 text-13">{rows.map(r => (
+        <li key={r.path} className="py-2 flex flex-wrap items-start gap-3">
+          <span className="w-36 shrink-0 font-medium text-slate-900 break-all">{r.path}</span>
+          <span className="min-w-0 flex-1 basis-60"><b className="text-slate-800">{r.title || 'No title yet'}</b><span className="block text-12.5 text-slate-500">Main keyword: {r.keyword || 'not set'}</span></span>
+          <Badge tone={['applied', 'verified'].includes(r.on_site) ? 'green' : r.on_site === 'failed' ? 'red' : 'gray'}>{['applied', 'verified'].includes(r.on_site) ? 'On the page' : r.on_site === 'failed' ? 'Failed' : 'Planned'}</Badge>
+        </li>))}</ul>
+      <Link to="/page-seo" className="mt-2 inline-block text-13 text-indigo-700 hover:underline">Open Page SEO</Link>
+    </Card>
+  );
+}
+
 function Plans({ ov }) {
   const sv = ov.services; const cp = ov.content_plan;
   if (!sv && !cp) return null;
@@ -228,7 +387,7 @@ function Body({ b }) {
       </div>
       <ErrorNote>{error}</ErrorNote>
 
-      <Tabs label="SEO autopilot" className="!mb-0" value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live activity' }, { id: 'plan', label: 'This week’s plan' }, { id: 'growth', label: 'Growth' }, { id: 'site', label: 'Website changes', count: ov.waiting.website_changes || undefined }, { id: 'reach', label: 'Content and social' }, { id: 'history', label: 'History and settings' }]} />
+      <Tabs label="SEO autopilot" className="!mb-0" value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live activity' }, { id: 'plan', label: 'This week’s plan' }, { id: 'agent', label: 'The agent' }, { id: 'growth', label: 'Growth' }, { id: 'rank', label: 'Rankings' }, { id: 'fixes', label: 'Manual fixes', count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length || undefined }, { id: 'site', label: 'Website changes', count: ov.waiting.website_changes || undefined }, { id: 'reach', label: 'Content and social' }, { id: 'history', label: 'History and settings' }]} />
 
       {view === 'live' && <><LiveSteps live={live?.steps ? live : null} last={last} /><Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} /><Activity ov={ov} /></>}
 
@@ -241,9 +400,12 @@ function Body({ b }) {
           </Card>))}
       </>}
 
+      {view === 'agent' && <AgentTab b={b} reload={() => ovr.reload(true)} />}
+      {view === 'rank' && <Rankings b={b} />}
       {view === 'growth' && <><Growth g={ov.growth} /><Attention ov={ov} /></>}
+      {view === 'fixes' && <CodeIssues ov={ov} />}
       {view === 'site' && <SiteChangesPanel b={b} />}
-      {view === 'reach' && <><Plans ov={ov} /><SocialPanel b={b} /></>}
+      {view === 'reach' && <><PageSeo ov={ov} /><Plans ov={ov} /><SocialPanel b={b} /></>}
       {view === 'history' && <>
         <Card title="Last run" subtitle={last ? `${when(last.at)} · ${last.stage || ''}` : 'It has not run yet.'}>
           {!last ? <p className="text-13 text-slate-500">Press “Run it now”, or turn it on to run every week.</p> : (

@@ -63,13 +63,14 @@ def _primary(b: Business) -> list[dict]:
     from urllib.parse import urldefrag, urljoin, urlparse  # noqa: PLC0415
     from ..services import crawler  # noqa: PLC0415
     hit = _nav_cache.get(b.id)
-    if hit and time.time() - hit[0] < 1800:
+    if hit and time.time() - hit[0] < (1800 if hit[1] else 300):  # a menu that could not be read is not tried again for 5 minutes (each try used to hold the page for up to 15 seconds)
         return hit[1]
     home = crawler.homepage(b.website or "")
     try:
-        r = httpx.get(home, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        r = httpx.get(home, timeout=httpx.Timeout(7, connect=4), follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
         soup = BeautifulSoup(r.text, "html.parser")
     except Exception:  # noqa: BLE001 -- the menu could not be read: no page is marked primary
+        _nav_cache[b.id] = (time.time(), [])
         return []
     root = soup.find("header") or soup.find("nav") or soup.find(attrs={"role": "navigation"})
     host = urlparse(str(r.url)).netloc.lower().removeprefix("www.")

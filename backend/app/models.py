@@ -704,6 +704,21 @@ class Playbook(TimestampMixin, Base):
     learnt: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # corrections the AI learnt from
 
 
+class PageRankLog(Base):
+    """How one page of the site did in Google on one day, from Search Console: its average position, clicks and impressions, and the search that brought the most impressions. The history behind each page's trend."""
+    __tablename__ = "page_rank_log"
+    __table_args__ = (UniqueConstraint("business_id", "url", "day"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    position: Mapped[float | None] = mapped_column(Float)
+    clicks: Mapped[int | None] = mapped_column(Integer)
+    impressions: Mapped[int | None] = mapped_column(Integer)
+    queries: Mapped[int | None] = mapped_column(Integer)  # how many different searches showed the page that day
+    top_query: Mapped[str | None] = mapped_column(String(255))
+
+
 class KeywordRankLog(Base):
     """One checked Google position of a tracked keyword on a day (null rank = not in the top 20): the history behind the rank chart."""
     __tablename__ = "keyword_rank_log"

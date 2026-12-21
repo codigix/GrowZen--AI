@@ -207,6 +207,14 @@ def edit_html(html: str, fields: dict[str, Any]) -> str:
     return out
 
 
+def strip_brand(title: str, name: str | None) -> str:
+    """The page component appends " | <site name>" itself, so a brand already at the end of the title ("... | vastrbhushan Rental") is taken off."""
+    first = re.escape((name or "").split()[0]) if name else ""
+    if not first:
+        return title
+    return re.sub(r"(\s*[|\-\u2013\u2014]\s*" + first + r"\b[^|\-\u2013\u2014]*)+\s*$", "", title, flags=re.I).strip()
+
+
 def _route_file(dep, app_src: str, app_path: str, path: str, paths: list[str]) -> str | None:
     """The component file that renders a route of a React app: <Route path="/x" element={<Comp />} /> plus the import of Comp."""
     base = app_path.rsplit("/", 1)[0] if "/" in app_path else ""
@@ -219,6 +227,8 @@ def _route_file(dep, app_src: str, app_path: str, path: str, paths: list[str]) -
         return None
     comp = m.group(1)
     imp = re.search(r"import\s+" + comp + r"\s+from\s+[\"']([^\"']+)[\"']", app_src)
+    if not imp:  # routes loaded lazily: const Comp = lazy(() => import("./pages/Comp"))
+        imp = re.search(r"\b" + comp + r"\s*=\s*(?:React\.)?lazy\(\s*\(\)\s*=>\s*import\(\s*[\"']([^\"']+)[\"']", app_src)
     if not imp:
         return None
     rel = imp.group(1)
@@ -275,7 +285,7 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
         return False
     src = dep.read(f).decode("utf-8", "replace")
     brand = re.escape((b.name or "").split()[0]) if b.name else ""
-    title = re.sub(r"\s*[|\-\u2013\u2014]\s*" + brand + r"\s*$", "", (ch.fields or {}).get("title") or "", flags=re.I) if brand else (ch.fields or {}).get("title") or ""
+    title = strip_brand((ch.fields or {}).get("title") or "", b.name)
     new = _edit_seo_component(src, title.strip(), ((ch.fields or {}).get("description") or "").strip())
     if "@@SEO@@" in new:  # a relative import path from the page to the SEO component
         a, c = f.rsplit("/", 1)[0].split("/"), seo.rsplit(".", 1)[0].split("/")
@@ -373,7 +383,20 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
         ch = db.get(SiteChange, ch.id)
         ch.status, ch.note = "failed", str(exc)[:300]
         db.commit()
+    _plan_status(db, b, ch)
     return ch
+
+
+def _plan_status(db: Session, b: Business, ch: SiteChange) -> None:
+    """The Page SEO list shows a plan as "done" once its title and description are on the page, and back to "draft" when the change is undone or failed."""
+    from ..models import PagePlan
+    try:
+        row = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == ch.url))
+        if row is not None:
+            row.status = "done" if ch.status in ("applied", "verified") else "draft"
+            db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
 
 
 def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
@@ -396,6 +419,7 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     except Exception as exc:  # noqa: BLE001
         ch.note = f"Could not undo: {str(exc)[:200]}"
     db.commit()
+    _plan_status(db, b, ch)
     return ch
 
 

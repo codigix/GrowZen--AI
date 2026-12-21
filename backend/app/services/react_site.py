@@ -553,6 +553,26 @@ def list_posts(conn: ReactSiteConnection) -> list[dict]:
     return [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []
 
 
+def read_posts(conn: ReactSiteConnection) -> tuple[bool, list[dict]]:
+    """(readable, rows): readable is False when the list could not be read (network, login, server error), so an empty list means "no posts" only when it is True."""
+    path = normalize_path(conn.publish_endpoint)
+    if not path:
+        return False, []
+    base = normalize_base(conn.api_base_url)
+    try:
+        with site_client(30) as c:
+            r = c.get(base + path)
+            if r.status_code in (401, 403):
+                r = _send(c, conn, "GET", base + path)
+            if r.status_code != 200:
+                return False, []
+            d = r.json()
+    except (httpx.HTTPError, ValueError, SSRFValidationError, ReactSiteError):
+        return False, []
+    rows = d if isinstance(d, list) else _find(d, ("data", "blogs", "posts", "items", "results")) if isinstance(d, dict) else None
+    return (True, [x for x in rows if isinstance(x, dict)]) if isinstance(rows, list) else (False, [])
+
+
 def site_db_problem(base: str, path: str) -> str | None:
     """The website's own blog list failed with a database error (it prints the SQL error): that is why posting fails, whatever the post holds."""
     m = re.search(r"Unknown column '([\w.]+)'", _last_list_text.get(base + path, ""))

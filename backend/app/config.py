@@ -104,6 +104,21 @@ class Settings(BaseSettings):
     nvidia_api_key: str = ""  # NVIDIA NIM (build.nvidia.com), OpenAI-compatible: one more AI engine for the GEO tracker
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    # More Gemini keys (GEMINI_API_KEY_1 ... _5): used one after another, the next one when a key's quota is used up.
+    gemini_api_key_1: str = ""
+    gemini_api_key_2: str = ""
+    gemini_api_key_3: str = ""
+    gemini_api_key_4: str = ""
+    gemini_api_key_5: str = ""
+
+    @property
+    def gemini_keys(self) -> list[str]:
+        out: list[str] = []
+        for k in (self.gemini_api_key, self.gemini_api_key_1, self.gemini_api_key_2, self.gemini_api_key_3, self.gemini_api_key_4, self.gemini_api_key_5):
+            k = (k or "").strip().strip("\"'")
+            if k and k not in out:
+                out.append(k)
+        return out
     # Blog article generation (AI Blog Studio): local Ollama, same settings as the auto-blogger project.
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
