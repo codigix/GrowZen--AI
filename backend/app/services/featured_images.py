@@ -169,7 +169,7 @@ def decode_upload(data_url: str) -> bytes:
     return data
 
 
-def convert(data: bytes, filename: str | None = None, page: int = 1) -> tuple[bytes, dict]:
+def convert(data: bytes, filename: str | None = None, page: int = 1, max_side: int = TARGET_MAX) -> tuple[bytes, dict]:
     """Any supported upload -> (webp_bytes, info). Raises ImageError with a message for the user."""
     kind = sniff(data)
     if not kind:
@@ -187,7 +187,7 @@ def convert(data: bytes, filename: str | None = None, page: int = 1) -> tuple[by
     src_w, src_h = img.size
     alpha = _has_alpha(img)
     img = img.convert("RGBA" if alpha else "RGB")
-    scale = min(1.0, TARGET_MAX / max(src_w, src_h))  # never upscale
+    scale = min(1.0, max_side / max(src_w, src_h))  # never upscale
     if scale < 1.0:
         img = img.resize((max(1, round(src_w * scale)), max(1, round(src_h * scale))), Image.Resampling.LANCZOS)
     def encode(**kw) -> bytes:

@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.orm import Session
 
 from ..models import Article, Business, Keyword, KeywordReport
@@ -192,7 +193,7 @@ def overlap(db: Session, b: Business, primary: str, secondary: list[str] | None 
     ours = {p, *(_key(k) for k in (secondary or []) if k)}
     subject = topic or primary
     matches = []
-    for a in db.scalars(select(Article).where(Article.business_id == b.id, Article.status != "failed")):
+    for a in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id, Article.status != "failed")):
         if exclude_article_id and a.id == exclude_article_id:
             continue
         theirs_primary = _key(a.keyword or "")

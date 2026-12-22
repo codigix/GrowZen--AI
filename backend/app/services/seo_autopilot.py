@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Business
@@ -29,12 +29,14 @@ logger = logging.getLogger("seo.autopilot.seo")
 MODES = ("auto", "ask", "never")
 # key -> (label, journey step, what it does, modes allowed, default)
 ACTIONS: dict[str, dict[str, Any]] = {
-    "keywords": {"label": "Suggest keywords to track", "step": "keywords", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+    "keywords": {"label": "Suggest keywords to track", "step": "keywords", "modes": ("auto", "ask", "never"), "default": "auto", "live": True,
                  "why": "From your site, Search Console and the competitors. Ask: each waits for approval (tracking costs rank checks). Automatic: up to 5 are tracked per run."},
     "mapping": {"label": "Map keywords to pages", "step": "mapping", "modes": ("auto", "never"), "default": "auto", "live": True, "why": "Gives each tracked keyword the page that should rank for it."},
     "page_plans": {"label": "Write page SEO plans", "step": "pages", "modes": ("auto", "never"), "default": "auto", "live": True,
                    "why": "One header-menu page per run: title, description, H1 and keywords, saved as a draft. Nothing is changed on the website."},
     "indexing": {"label": "Get new pages indexed", "step": "indexing", "modes": ("auto", "never"), "default": "auto", "live": True, "why": "Reads the sitemap and sends new and changed pages to the search engines."},
+    "ai_visibility": {"label": "AI answers, AI search and search experience (AEO, GEO, SXO)", "step": "indexing", "modes": ("auto", "never"), "default": "auto", "live": True,
+                      "why": "Finds what stops the site from being used as an answer by AI assistants (AEO), from being named by AI search (GEO) and from being reached and understood by Google (SXO), lists each problem with who fixes it, runs the checks that are cheap (page checks every day, the AI questions every week) and leaves the fixes to the code and page steps, which write the files and text."},
     "website_changes": {"label": "Apply SEO changes to the website", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                         "why": "Title and description from each page plan, set on the live page, read back, and undoable. Needs the website connection (see Website changes below). Up to 3 pages per run."},
     "blog_publish": {"label": "Write and publish blog posts", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
@@ -70,7 +72,7 @@ ACTIONS.update({
     "link_building": {"label": "Earn new backlinks (outreach)", "step": "links", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                       "why": "Finds sites that link to your competitors but not to you, reads their public contact address, and writes a short email (guest post, listing or link request). Ask: drafts wait here to send or skip. Automatic: sent from the connected Google account, at most 5 a week, nobody twice. Never paid or swapped links."},
 })
-ORDER = ["audit", "fix_critical", "code_fixes", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "indexing", "backlinks", "link_building", "content_research", "blog_publish", "social", "rank_tracking", "weekly_plan"]
+ORDER = ["audit", "fix_critical", "code_fixes", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "indexing", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -97,6 +99,12 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], who: str | Non
     if body.get("digest_to") is not None:
         cur["digest_to"] = [e.strip().lower() for e in body["digest_to"] if "@" in str(e)][:5]
     keep = {k: v for k, v in (b.seo_autopilot or {}).items() if k not in ("enabled", "policy", "last_run", "runs", "digest_to")}  # snapshots, audit summary, services, content plan are kept
+    if body.get("blog_stage") is not None:
+        from .blog_agent import STAGES
+        if body["blog_stage"] in STAGES:
+            keep["blog_stage"] = body["blog_stage"]
+        else:
+            keep.pop("blog_stage", None)  # "auto": the stage is worked out from the site's own figures
     if cur["enabled"] and not was_on:
         keep["allowed"] = {"by": who or "a person", "at": datetime.now(timezone.utc).isoformat()}
     if not cur["enabled"]:
@@ -135,11 +143,36 @@ def _approve_pending(db: Session, b: Business, kind: str, cap: int) -> tuple[int
 
 def _step_keywords(db: Session, b: Business) -> dict[str, Any]:
     from . import autopilot
+    if settings(b)["policy"]["keywords"] == "auto":
+        # autonomous keyword research, the same engine as the manual workspace: collect from every connected source, enrich, evaluate, start tracking the relevant high and medium ones,
+        # then cluster and map. Once a week: the evaluation itself skips work when nothing changed.
+        from . import keyword_intel
+        st = (b.seo_autopilot or {}).get("keyword_intel") or {}
+        last = _dt(st.get("discovered_at")) if st.get("discovered_at") else None
+        fresh = bool(((b.seo_autopilot or {}).get("live") or {}).get("fresh_audit"))
+        due = fresh or last is None or (_age_days(last) or 99) >= 6.5
+        r = keyword_intel.run(db, b, discover=due, trigger="autopilot")
+        plans = keyword_intel.save_new_page_plans(db, b)
+        note = (" ".join((r.get("log") or [])[-4:]) if due else "Keyword discovery runs once a week; the keywords already tracked were re-evaluated.")
+        return {"done": int(r.get("keywords") or 0) if due else 0, "note": f"{r.get('keywords', 0)} keywords in {r.get('clusters', 0)} groups. {note}" + (f" {plans} new page plan{'s' if plans != 1 else ''} saved as a draft." if plans else "")[:600]}
     r = autopilot.plan_keywords(db, b)
     if settings(b)["policy"]["keywords"] == "auto":
-        n, why = _approve_pending(db, b, "keyword_add", 5)
+        n, why = _approve_pending(db, b, "keyword_add", 10 if errors_fixed(db, b) else 5)
         return {"done": n, "note": f"{n} keywords are now tracked." + (f" ({why})" if why else "")}
     return {"done": r.get("made", 0), "note": r.get("note") or f"{r.get('made')} keyword suggestions wait for your approval."}
+
+
+def _merge_topics(old: list, new: list, b: Business, db: Session) -> list:
+    """Topics still to write are kept and the new ones are added after them (nothing the calendar already promised is dropped); at most 24, no duplicates."""
+    from . import blog_agent
+    keep = {blog_agent._norm(t.get("title")) for t in blog_agent._topics_left(db, b)}
+    out, seen = [], set()
+    for t in [*(t for t in old if blog_agent._norm(t.get("title")) in keep and "links_to" in t), *new]:  # a topic made before the keyword evaluation (no `links_to` entry) is replaced
+        k = blog_agent._norm(t.get("title"))
+        if k and k not in seen:
+            seen.add(k)
+            out.append(t)
+    return out[:24]
 
 
 def _step_content_research(db: Session, b: Business) -> dict[str, Any]:
@@ -147,31 +180,55 @@ def _step_content_research(db: Session, b: Business) -> dict[str, Any]:
     if not ai.is_configured():
         return {"skipped": "AI is not set up."}
     cur = (b.seo_autopilot or {}).get("content_plan") or {}
-    if cur.get("at") and (_age_days(_dt(cur["at"])) or 99) < 6:
+    try:  # the posting calendar needs a topic for every post of the next 4 weeks: when topics run short the plan is researched again, however recent it is
+        from . import blog_agent
+        short = len(blog_agent._topics_left(db, b)) < blog_agent.stage(db, b)["per_week"] * 4
+    except Exception:  # noqa: BLE001
+        short = False
+    legacy = any("links_to" not in t for t in blog_agent._topics_left(db, b))  # unwritten topics chosen before the keyword evaluation existed
+    if cur.get("at") and not short and not legacy and (_age_days(_dt(cur["at"])) or 99) < (2 if errors_fixed(db, b) else 6):
         return {"skipped": f"The content plan is recent ({len(cur.get('topics') or [])} topics)."}
-    kws = [k["keyword"] for k in blog_flow.keyword_pool(db, b)[:6] if k.get("keyword")] if hasattr(blog_flow, "keyword_pool") else []
-    extra = [str(t) for t in ((b.seo_autopilot or {}).get("services") or {}).get("search_terms", [])[:3]]
-    kws = list(dict.fromkeys(kws + extra))[:6]
+    if (short or legacy) and cur.get("at") and (_age_days(_dt(cur["at"])) or 99) < 1 and not legacy:
+        return {"skipped": "The posting calendar needs more topics; the plan was researched less than a day ago, so it is tried again tomorrow."}
+    from . import keyword_intel
+    if not ((b.seo_autopilot or {}).get("keyword_intel") or {}).get("clusters"):
+        try:
+            keyword_intel.run(db, b, trigger="autopilot")  # topics come from the keyword evaluation: make sure there is one
+        except Exception:  # noqa: BLE001
+            logger.exception("Keyword evaluation failed")
+            db.rollback()
+    plan = keyword_intel.blog_plan(db, b)
+    kws = [p["keyword"] for p in plan][:6]
+    if not kws:  # no evaluated informational group yet: the best evaluated tracked keywords
+        kws = [k["keyword"] for k in blog_flow.keyword_pool(db, b)[:6] if k.get("keyword")]
     if not kws:
-        return {"skipped": "No keywords or search terms yet to research from."}
-    r = blog_flow.topics(db, b, kws)
-    b.seo_autopilot = {**(b.seo_autopilot or {}), "content_plan": {"at": datetime.now(timezone.utc).isoformat(), "method": r["method"], "keywords": r["keywords"], "topics": r["topics"][:8]}}
+        return {"skipped": "No evaluated keywords yet to plan blog topics from."}
+    r = blog_flow.topics(db, b, kws, plan)
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "content_plan": {"at": datetime.now(timezone.utc).isoformat(), "method": r["method"], "keywords": r["keywords"], "topics": _merge_topics(cur.get("topics") or [], r["topics"], b, db)}}
     db.commit()
     return {"done": len(r["topics"]), "note": f"{len(r['topics'])} topics planned ({'AI' if r['method'] == 'ai' else 'rule-based, AI unavailable'}): " + "; ".join(t["title"] for t in r["topics"][:2])}
 
 
 def _step_mapping(db: Session, b: Business) -> dict[str, Any]:
-    from . import keyword_mapping
+    from . import keyword_intel, keyword_mapping
+    try:  # evaluate, group, choose the main keywords and decide each group's page before the page list is built (unchanged data is not processed again)
+        ki_out = keyword_intel.run(db, b, trigger="autopilot")
+    except Exception:  # noqa: BLE001 - the plain mapping below still works
+        logger.exception("Keyword evaluation failed")
+        db.rollback()
+        ki_out = {}
     p = keyword_mapping.plan(db, b)
     if not p.get("keywords"):
         return {"skipped": "No tracked keywords yet."}
     if not p.get("crawled"):
         return {"skipped": "The website has not been audited yet, so keywords cannot be matched to pages."}
+    dec = ki_out.get("decisions") or {}
+    extra = (" Decisions: " + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in dec.items()) + ".") if dec else ""
     if not p.get("unmapped"):
-        return {"skipped": "Every keyword already has a page."}
+        return {"skipped": "Every keyword already has a page." + extra} if not ki_out.get("mapping_changes") else {"done": ki_out["mapping_changes"], "note": f"{ki_out['mapping_changes']} keyword mappings were updated." + extra}
     out = keyword_mapping.apply(db, b)
     db.commit()
-    return {"done": out.get("mapped", 0), "note": f"{out.get('mapped', 0)} keywords were given a page."}
+    return {"done": out.get("mapped", 0), "note": f"{out.get('mapped', 0)} keywords were given a page." + extra}
 
 
 def _catalogue_plan(db: Session, b: Business) -> str:
@@ -389,6 +446,26 @@ def _issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
+def _site_xray(db: Session, b: Business, max_pages: int = 60) -> str:
+    """A Page X-Ray of every page of the website (the crawler finds them; admin, filter and removed pages are left out), kept in each page's history. The weakest
+    pages and the averages are saved on the project so the dashboard shows the whole site, not one page."""
+    from . import page_xray_history as hist
+    job = hist.start_site_scan(db, b, max_pages, "SEO Autopilot")
+    hist.run_site_scan(db, job.id)
+    db.expire_all()
+    j = db.get(hist.PageXRayJob, job.id)
+    pages = [p for p in (j.pages or []) if p.get("seo") is not None]
+    if not pages:
+        return f" Whole-site X-Ray: no page could be read{(' (' + j.error + ')') if j and j.error else ''}."
+    def avg(p): return round(sum(p[k] for k in ("seo", "aeo", "geo") if p.get(k) is not None) / max(1, sum(1 for k in ("seo", "aeo", "geo") if p.get(k) is not None)))
+    mean = {k: round(sum(p[k] for p in pages if p.get(k) is not None) / max(1, sum(1 for p in pages if p.get(k) is not None))) for k in ("seo", "aeo", "geo")}
+    weak = sorted(pages, key=avg)[:8]
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "xray_site": {"at": datetime.now(timezone.utc).isoformat(), "pages": len(pages), "failed": len(j.pages or []) - len(pages), **mean,
+                       "weakest": [{"url": p["url"], "seo": p["seo"], "aeo": p["aeo"], "geo": p["geo"], "top_fix": p.get("top_fix")} for p in weak]}}
+    db.commit()
+    return f" X-Rayed {len(pages)} pages of the website (average SEO {mean['seo']}, AEO {mean['aeo']}, GEO {mean['geo']}); weakest: {weak[0]['url'].replace(b.website.rstrip('/'), '') or '/'}."
+
+
 def _step_audit(db: Session, b: Business) -> dict[str, Any]:
     from . import audits
     if not b.website:
@@ -399,13 +476,45 @@ def _step_audit(db: Session, b: Business) -> dict[str, Any]:
     due = kinds if fresh else [k for k in kinds if not (old.get(k) and old[k].status == "done" and (_age_days(old[k].finished_at) or 99) < 1)]
     if due:
         audits.run_all(db, b, due)
+    if fresh or due:
+        try:  # a new Page X-Ray of the home page is saved with every audit, so the Checks tab and the Growth Plan list read today's site and not an older scan
+            from . import growth_metrics
+            growth_metrics._fresh_xray(db, b)
+        except Exception:  # noqa: BLE001
+            logger.exception("Page X-Ray refresh failed")
+    xray_note = ""
+    if fresh or due:  # every page of the website gets a Page X-Ray (SEO, AEO, GEO), not only the home page
+        try:
+            xray_note = _site_xray(db, b)
+        except Exception:  # noqa: BLE001
+            logger.exception("Whole-site X-Ray failed")
+    removed_note = ""
+    try:  # pages taken off the website: dropped from the automation, IndexNow told, the Google removal request prepared
+        from . import removed_pages
+        rp = removed_pages.sweep(db, b)
+        if rp.get("found"):
+            removed_note = f" {rp['found']} page{'s were' if rp['found'] != 1 else ' was'} removed from the website and taken off the plan: {', '.join(u.replace(b.website.rstrip('/'), '') or '/' for u in rp['urls'][:4])}."
+    except Exception:  # noqa: BLE001
+        logger.exception("Removed-page check failed")
+    try:  # the Growth Plan's issue list is refreshed with every audit, so the fixers below work on today's problems
+        from . import growth_issues
+        growth_issues.sweep(db, b, live=False)
+    except Exception:  # noqa: BLE001 - the audit itself must not fail because the sweep did
+        logger.exception("Issue sweep failed")
+    try:  # the Work Plan's research (site-wide checks, security headers, llms.txt) is re-read after each audit, so it shows the live site and not an old scan
+        from . import site_research
+        prof = site_research.get(db, b)
+        if fresh or due or not prof or not prof.scanned_at or (_age_days(prof.scanned_at) or 99) >= 1:
+            site_research.run(db, b)
+    except Exception:  # noqa: BLE001
+        logger.exception("Site research refresh failed")
     iss = _issues(db, b)
     lv = {x: sum(1 for i in iss if i.get("level") == x) for x in ("critical", "serious", "warning")}
     score = audits.overall(db, b)
     note = (f"Audited {', '.join(due)}. " if due else "Audit is recent (under a day old). ") + f"Score {score if score is not None else 'not measured'}; {lv['critical']} critical, {lv['serious']} serious, {lv['warning']} warnings."
     b.seo_autopilot = {**(b.seo_autopilot or {}), "audit_summary": {"at": datetime.now(timezone.utc).isoformat(), "score": score, **lv, "areas": sorted({i.get("area") or i["audit"] for i in iss if i.get("level") == "critical"})}}
     db.commit()
-    return {"done": len(due), "note": note}
+    return {"done": len(due), "note": note + xray_note + removed_note}
 
 
 def _step_fix_critical(db: Session, b: Business) -> dict[str, Any]:
@@ -471,13 +580,68 @@ def _dt(v):
         return None
 
 
+def errors_fixed(db: Session, b: Business) -> bool:
+    """Growth mode: true when the audit has no critical problem. Leftover serious items (server settings, build changes, shop-admin data) need a person and must not hold the growth work back."""
+    crit = ((b.seo_autopilot or {}).get("audit_summary") or {}).get("critical")
+    return crit == 0 and not blocking_issues(db, b)
+
+
+def blocking_issues(db: Session, b: Business) -> list[Any]:
+    """Serious or critical website problems from the Growth Plan's issue list that the agent can work on itself (it has a fixer for them). They keep the agent on fixing, not on growth.
+    Items only a person can do (Google profile, reviews, reviewing rivals) are not counted: another agent or a person owns those."""
+    from sqlalchemy import select
+    from ..models import GrowthAction
+    from . import growth_issues
+    rows = db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.area.in_(("seo", "aeo", "geo")), GrowthAction.status.in_(("todo", "failed")))).all()
+    return [a for a in rows if (a.evidence or {}).get("severity") in ("critical", "serious") and growth_issues.fix_mode(a.key or "") != "manual"]
+
+
+def _step_ai_visibility(db: Session, b: Business) -> dict[str, Any]:
+    """AEO, GEO and SXO inside the daily flow: identify (the Growth Plan's own issue list, split by who fixes each one), measure what is cheap to measure, and report. The files and text are written by the code-fix and page steps."""
+    from sqlalchemy import select
+    from ..models import GeoResult, GrowthAction, IndexPage
+    from . import growth_issues, indexing
+    if not b.website:
+        return {"skipped": "The project has no website address."}
+    notes: list[str] = []
+    done = 0
+    rows = db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.area.in_(("aeo", "geo")), GrowthAction.status.in_(("todo", "failed")))).all()
+    by = {"software": 0, "person": 0}
+    for a in rows:
+        by["software" if growth_issues.fix_mode(a.key or "") != "manual" else "person"] += 1
+    notes.append(f"AEO and GEO: {len(rows)} open problem{'s' if len(rows) != 1 else ''} ({by['software']} the software fixes in the code and page steps, {by['person']} need a person)" if rows else "AEO and GEO: no open problem in the issue list")
+    try:  # SXO: can every page be reached, read and indexed
+        pages = db.scalars(select(IndexPage).where(IndexPage.business_id == b.id)).all()
+        if pages:
+            t = indexing.check_pages(db, b)
+            done += t.get("checked", 0)
+            risky = sum(1 for p in db.scalars(select(IndexPage).where(IndexPage.business_id == b.id)) if (p.tech or {}).get("verdict") in ("risky", "blocked") and indexing.needs_index(p.url))
+            notes.append(f"SXO: {t.get('checked', 0)} pages checked; {risky} page{'s' if risky != 1 else ''} could be kept out of Google")
+        else:
+            notes.append("SXO: no pages are tracked yet (Page Indexing reads the sitemap first)")
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"SXO check did not finish: {str(exc)[:100]}")
+    try:  # GEO: ask the AI engines the customer questions once a week
+        from . import geo
+        last = db.scalar(select(GeoResult.created_at).where(GeoResult.business_id == b.id).order_by(GeoResult.created_at.desc()).limit(1))
+        if last is not None and (_age_days(last) or 99) < 7:
+            notes.append("GEO: the AI questions were asked this week (weekly)")
+        else:
+            sov = geo.run_prompts(db, b)
+            done += 1
+            notes.append(f"GEO: asked the AI engines the customer questions; the business is named in {sov.get('overall', 0)}% of the answers")
+    except Exception as exc:  # noqa: BLE001 - no engine key is "not measured", never a made-up number
+        notes.append(f"GEO: not measured ({str(exc)[:110]})")
+    return {"done": done, "note": ". ".join(notes) + "."}
+
+
 def _step_competitors(db: Session, b: Business) -> dict[str, Any]:
     from . import site_research, workplan
     if not b.website:
         return {"skipped": "The project has no website address."}
     prof = site_research.get(db, b)
-    if prof is not None and prof.status == "done" and (_age_days(getattr(prof, "updated_at", None) or getattr(prof, "created_at", None)) or 99) < 28:
-        return {"skipped": "Competitor and site research is recent (under 28 days)."}
+    if prof is not None and prof.status == "done" and (_age_days(getattr(prof, "updated_at", None) or getattr(prof, "created_at", None)) or 99) < (7 if errors_fixed(db, b) else 28):
+        return {"skipped": "Competitor and site research is recent (growth mode: weekly; while errors remain: monthly)."}
     workplan.research_cycle(db, b)
     return {"done": 1, "note": "Site and competitor research refreshed and added to the plan."}
 
@@ -502,7 +666,7 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
 
 
 _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "indexing": _step_indexing, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
+      "page_plans": _step_page_plans, "website_changes": _step_website, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -610,6 +774,35 @@ def live_state(b: Business) -> dict[str, Any] | None:
     return lv
 
 
+def on_audit_done(db: Session, b: Business, audit: Any) -> bool:
+    """A website audit just finished: when it found a critical problem the agent has not seen before, start the autopilot run now instead of waiting for the daily one.
+    Only for a project that switched the autopilot on, at most one such run every 6 hours, and never while a run is already going (the run's own audit does not start another)."""
+    try:
+        if audit is None or audit.status != "done" or audit.kind not in WEBSITE_AUDITS or not settings(b)["enabled"]:
+            return False
+        crit = {f"{audit.kind}:{i.get('code') or i.get('id') or i.get('title')}" for i in (audit.issues or []) if isinstance(i, dict) and i.get("level") == "critical"}
+        cur = dict(b.seo_autopilot or {})
+        seen = set(cur.get("critical_seen") or [])
+        cur["critical_seen"] = sorted((seen & {k for k in seen if not k.startswith(audit.kind + ":")}) | crit)  # this audit's critical list replaces the older one of its kind
+        b.seo_autopilot = cur
+        db.commit()
+        new = crit - seen
+        if not new:
+            return False
+        last = _dt(cur.get("critical_run_at")) if cur.get("critical_run_at") else None
+        if last is not None and (_age_days(last) or 99) < 0.25:
+            return False
+        if start_in_background(b.id):
+            b.seo_autopilot = {**(b.seo_autopilot or {}), "critical_run_at": datetime.now(timezone.utc).isoformat(), "critical_run_why": sorted(new)[:5]}
+            db.commit()
+            logger.info("seo autopilot started for project %s: new critical problem(s) %s", b.id, sorted(new)[:3])
+            return True
+    except Exception:  # noqa: BLE001 - an audit must never fail because of this
+        logger.exception("critical-problem trigger failed")
+        db.rollback()
+    return False
+
+
 def start_in_background(business_id: int, only: str | None = None) -> bool:
     """Starts a run in its own thread and returns at once; progress is in live_state(). False when one is already running."""
     import threading
@@ -704,7 +897,7 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None) 
 PHASES = [
     ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "code_fixes", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
-    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "indexing"]),
+    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "indexing", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
     ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish"]),
     ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["rank_tracking", "weekly_plan"]),
@@ -767,11 +960,102 @@ def _week_text(db: Session, b: Business, key: str) -> str:
         return f"Will write up to 2 posts for each of the {n} connected networks." if n else "No social network is connected: nothing to post yet."
     if key == "blog_publish":
         from ..models import Article
-        n = sum(1 for a in db.scalars(select(Article).where(Article.business_id == b.id)) if (a.stats or {}).get("autopilot"))
+        n = sum(1 for (st_,) in db.execute(select(Article.stats).where(Article.business_id == b.id)) if (st_ or {}).get("autopilot"))
         return f"Will write the next article from the content plan (one at a time); {n} written by the agent so far."
     if key == "weekly_plan":
         return "Will close last week and build this week's work list."
     return ""
+
+
+# How often each step really does work when the daily run reaches it (the same limits as the step code above).
+CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "indexing": 1, "ai_visibility": 1,
+           "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "rank_tracking": 1, "weekly_plan": 7}
+
+
+def _week_plan(db: Session, b: Business, next_run: str | None) -> list[dict[str, Any]]:
+    """The next 7 days of the routine: on which date each step does work, and what it will work on (real keywords, competitors, blog topics).
+    A step is due again when its own limit has passed since it last did work (from the run history); the daily run only passes through it otherwise."""
+    from datetime import timedelta
+    from ..models import Article, Competitor, Keyword
+    st = settings(b)
+    last_done: dict[str, datetime] = {}
+    for r in st["runs"]:  # newest first
+        at = _dt(r.get("at"))
+        for x in r.get("steps") or []:
+            if at and x.get("status") == "done" and x.get("action") not in last_done:
+                last_done[x["action"]] = at
+    start = _dt(next_run) or datetime.now(timezone.utc)
+    growth = errors_fixed(db, b)
+    cad = {**CADENCE, "competitors": 7 if growth else 28, "keywords": 7}
+    comps = [c.name for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id).limit(6)) if c.name]
+    kws = [k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True), Keyword.target_url.is_(None)).order_by(Keyword.volume.desc().nullslast()).limit(12))]
+    plan = ((b.seo_autopilot or {}).get("content_plan") or {}).get("topics") or []
+    used = {" ".join((t_ or "").lower().split()) for (t_,) in db.execute(select(Article.topic).where(Article.business_id == b.id))}
+    topics = [t for t in plan if " ".join(str(t.get("title", "")).lower().split()) not in used]
+    n_kw = db.scalar(select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))) or 0
+    days = [{"date": (start + timedelta(days=i)).date().isoformat(), "steps": []} for i in range(7)]
+    seen: dict[str, int] = {}
+    pace = _blog_pace(db, b) if st["policy"].get("blog_publish") != "never" else None
+    if pace:  # the blog follows the posting calendar: a post is written the day before its date and goes live on it
+        mode = st["policy"].get("blog_publish")
+        for sl in pace.get("schedule") or []:
+            when = datetime.fromisoformat(sl["date"]).replace(tzinfo=timezone.utc)
+            topic = sl.get("topic")
+            for off, what in ((1, "write"), (0, "publish")):
+                day = when - timedelta(days=off)
+                i = int((day - start).total_seconds() // 86400)
+                if not 0 <= i < 7 or (what == "write" and sl["state"] not in ("planned", "no_topic", "writing", "failed")) or (what == "publish" and sl["state"] == "published"):
+                    continue
+                tgt = (f"Write “{topic}”" if what == "write" else f"Publish “{topic}”" + (" (waits for your approval)" if mode == "ask" else "")) if topic else "Needs a topic: the next content research adds one"
+                days[i]["steps"].append({"key": "blog_publish", "mode": mode, "target": tgt, "every": 7})
+    for key in ORDER:
+        if key == "blog_publish" and pace:
+            continue
+        if st["policy"].get(key) == "never":
+            continue
+        last = last_done.get(key)
+        t = start if last is None else max(start, last + timedelta(days=cad[key]))
+        while t < start + timedelta(days=7):
+            i = min(6, max(0, int((t - start).total_seconds() // 86400)))
+            n = seen.get(key, 0)
+            target = None
+            if key == "competitors" and comps:
+                target = "Study " + ", ".join(comps[(n * 3) % len(comps):][:3] or comps[:3])
+            elif key in ("keywords", "mapping") and kws:
+                target = "Needs a page: " + ", ".join(kws[(n * 3) % len(kws):][:3] or kws[:3])
+            elif key == "blog_publish":
+                if n < len(topics):
+                    target = f"Write “{topics[n]['title']}” for “{topics[n].get('keyword', '')}”" + (" (and publish the finished one)" if n else "")
+                else:
+                    target = "No unused topic in the content plan: it waits for the next plan"
+            elif key == "rank_tracking" and n_kw:
+                target = f"Record Google positions for {n_kw} keyword{'s' if n_kw != 1 else ''}"
+            elif key == "audit":
+                target = "On-page, technical and backlink audit, then a new Page X-Ray"
+            days[i]["steps"].append({"key": key, "mode": st["policy"].get(key), "target": target, "every": cad[key]})
+            seen[key] = n + 1
+            t += timedelta(days=cad[key])
+    return days
+
+
+_PACE_KEPT: dict[int, tuple[float, dict[str, Any]]] = {}
+
+
+def _blog_pace(db: Session, b: Business) -> dict[str, Any] | None:
+    """Pace and posting calendar. Worked out once and kept for 20 seconds: one overview asks for it from several places, and each reading is a few database round trips."""
+    import time as _time
+    hit = _PACE_KEPT.get(b.id)
+    if hit and _time.monotonic() - hit[0] < 20:
+        return hit[1]
+    try:
+        from . import blog_agent
+        mine = blog_agent._mine(db, b, light=True)
+        out = {**blog_agent.pace(db, b, mine), "schedule": blog_agent.schedule(db, b, mine=mine)}
+        _PACE_KEPT[b.id] = (_time.monotonic(), out)
+        return out
+    except Exception:  # noqa: BLE001
+        logger.exception("Blog pace failed")
+        return None
 
 
 def _page_seo(db: Session, b: Business) -> list[dict[str, Any]]:
@@ -780,13 +1064,39 @@ def _page_seo(db: Session, b: Business) -> list[dict[str, Any]]:
 
     from ..models import PagePlan, SiteChange
     out = []
+    latest: dict[str, str] = {}  # one query for every page's newest change (not one query per page)
+    for url, status in db.execute(select(SiteChange.url, SiteChange.status).where(SiteChange.business_id == b.id).order_by(SiteChange.id)):
+        latest[url] = status
     for p in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id).order_by(PagePlan.id)):
-        ch = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == p.url).order_by(SiteChange.id.desc()))
+        ch = latest.get(p.url)
         pl = p.plan or {}
         kw = pl.get("primary")
         out.append({"path": urlsplit(p.url).path or "/", "keyword": kw.get("keyword") if isinstance(kw, dict) else kw, "title": pl.get("title"), "status": p.status,
-                    "on_site": ch.status if ch else None})
+                    "on_site": ch})
     return out
+
+
+def _growth_fixed(db: Session, b: Business) -> dict[str, Any]:
+    """The Growth Plan's website problems that were closed in the last 14 days (the live check passed), newest first, and which of them closed since the last autopilot run began: the "fixed now" list.
+    Only website areas count; Google profile and local items belong to the other agent."""
+    from datetime import timedelta
+    from sqlalchemy import select
+    from ..models import GrowthAction
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=14)
+    last = _dt((b.seo_autopilot or {}).get("last_run", {}).get("at")) if (b.seo_autopilot or {}).get("last_run") else None
+    live_start = _dt(((b.seo_autopilot or {}).get("live") or {}).get("started"))
+    mark = live_start or last
+    try:
+        rows = db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.status == "verified", GrowthAction.area.in_(("seo", "aeo", "geo", "site")), GrowthAction.verified_at >= since).order_by(GrowthAction.verified_at.desc()).limit(40)).all()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return {"fixed": [], "now": 0}
+    out = []
+    for a in rows:
+        at = a.verified_at if a.verified_at.tzinfo else a.verified_at.replace(tzinfo=timezone.utc)
+        out.append({"id": a.id, "title": a.title, "area": a.area, "severity": (a.evidence or {}).get("severity", "warning"), "at": at.isoformat(), "now": bool(mark and at >= mark)})
+    return {"fixed": out, "now": sum(1 for x in out if x["now"])}
 
 
 def _growth_web(db: Session, b: Business) -> list[dict[str, Any]]:
@@ -807,7 +1117,10 @@ def _growth_web(db: Session, b: Business) -> list[dict[str, Any]]:
         elif a.key.startswith(meta):
             who, how = "agent", "Done through the page SEO plans and website changes."
         elif a.key.startswith("fix.security.") or re.search(r"content-security|hsts|referrer-policy|x-content-type|x-frame|permissions-policy|inside another site|frame\b", a.title, re.I):
-            who, how = "both", "The agent wrote the server settings file into the site's repo (deploy/nginx-seo.conf). A person pastes it into nginx once and reloads."
+            if (b.seo_autopilot or {}).get("server_pipeline"):
+                who, how = "agent", "The agent writes the settings into the repo and the deploy workflow installs them in nginx (tested first, undone if the test fails)."
+            else:
+                who, how = "both", "The agent wrote the server settings file into the site's repo (deploy/nginx-seo.conf). A person pastes it into nginx once and reloads."
         elif re.search(r"alt text|skip(s)? heading|heading levels|headings (do not|in order)|form fields? (without|have)|labels?\b|buttons? with no text|links? with no text|lazy-load|0 h1|no h1|h1 heading", a.title, re.I):
             who, how = "agent", "The agent edits the page files in the site's code and commits them."
         else:
@@ -908,8 +1221,12 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
         if d.get("status") == "sent":
             events.append({"at": d.get("at") or d.get("created"), "what": "Backlink outreach", "status": "done", "note": f"Email sent to {d['domain']}", "kind": "link"})
     events.sort(key=lambda e: e["at"] or "", reverse=True)
-    return {"live": live_state(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
+    return {"growth_mode": errors_fixed(db, b), "live": live_state(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
+            "blog_pace": _blog_pace(db, b),
+            "xray_site": (b.seo_autopilot or {}).get("xray_site"),
+            "removed_pages": __import__("app.services.removed_pages", fromlist=["x"]).summary(b),
+            "week": _week_plan(db, b, sched.next_run_at.isoformat() if sched and sched.next_run_at else None),
             "growth": {"now": proj["now"], "moved": proj["moved"], "compared_with": proj["compared_with"], "snapshots": [{"at": s["at"], "v": s["v"]} for s in reversed((b.seo_autopilot or {}).get("snapshots") or [])],
                        "week": proj["week"], "audit": (b.seo_autopilot or {}).get("audit_summary")},
             "waiting": proj["waiting"], "problems": proj["problems"], "critical": critical,
-            "changes": [site_changes.public(c) for c in ch], "code_issues": _code_issues(db, b), "growth_web": _growth_web(db, b), "page_seo": _page_seo(db, b), "link_drafts": [d for d in ((b.seo_autopilot or {}).get("link_drafts") or []) if d.get("status") == "draft"], "services": (b.seo_autopilot or {}).get("services"), "content_plan": (b.seo_autopilot or {}).get("content_plan")}
+            "changes": [site_changes.public(c) for c in ch], "code_issues": _code_issues(db, b), "growth_web": _growth_web(db, b), "growth_fixed": _growth_fixed(db, b), "page_seo": _page_seo(db, b), "link_drafts": [d for d in ((b.seo_autopilot or {}).get("link_drafts") or []) if d.get("status") == "draft"], "services": (b.seo_autopilot or {}).get("services"), "content_plan": (b.seo_autopilot or {}).get("content_plan")}

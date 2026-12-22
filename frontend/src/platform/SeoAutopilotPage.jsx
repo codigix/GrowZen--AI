@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Zap, Power, CheckCircle2, AlertTriangle, MinusCircle, Clock, Loader2, ArrowUp, ArrowDown, Minus, FlaskConical, CircleDashed } from 'lucide-react';
-import { SeoShell, Card, Button, Badge, ErrorNote, useToast, SkList, Tabs } from './SeoUi';
+import { ListChecks, BarChart3, Wrench, FileText, Bot, Play, Zap, Power, CheckCircle2, AlertTriangle, MinusCircle, Clock, Loader2, ArrowUp, ArrowDown, Minus, FlaskConical, CircleDashed } from 'lucide-react';
+import { SeoShell, Button, Badge, ErrorNote, useToast, SkList } from './SeoUi';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
 import SiteChangesPanel from './SiteChangesPanel';
 import SocialPanel from './SocialPanel';
+import { AutopilotStyles, AgentHero, AgentLane, AgentConsole, ChangeFeed, Workbench, TabBanner, WeekPlan, BlogPace, BlogPaceBar, FlowTimeline, DailyPlan, Panel as Card, TabPills, ModeSwitch, CountUp } from './AutopilotLive';
 
 const MODE = { auto: 'Automatic', ask: 'Ask me first', never: 'Never' };
 const STATUS = {
@@ -14,7 +15,12 @@ const STATUS = {
 };
 const linkify = (t) => String(t || '').split(/(https?:\/\/\S+?)(?=[:,;]?\s|$)/).map((x, i) => (/^https?:/.test(x) ? <a key={i} href={x} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline">open it on GitHub</a> : x));
 const TONE = { green: 'text-emerald-600', red: 'text-red-600', amber: 'text-amber-600', gray: 'text-slate-400' };
-const Stat = ({ k, v, sub, tone = 'text-slate-900' }) => <div className="rounded-xl bg-slate-50 px-3.5 py-3 ring-1 ring-slate-200/70"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`mt-0.5 text-22 font-bold tabular-nums ${tone}`}>{v}</div>{sub && <div className="text-12 text-slate-500">{sub}</div>}</div>;
+/** A figure box that opens the page where that figure comes from. */
+const Tile = ({ to, className, children }) => to
+  ? <Link to={to} title="Open the details" className={`block ${className} transition hover:bg-white hover:ring-indigo-300 hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500`}>{children}</Link>
+  : <div className={className}>{children}</div>;
+const KPI_TO = { tracked_keywords: '/organic-rankings', top10: '/organic-rankings', avg_position: '/organic-rankings', backlinks: '/backlink-audit', referring_domains: '/backlink-audit', indexed_pages: '/page-indexing', organic_clicks_28d: '/search-insights' };
+const Stat = ({ k, v, sub, tone = 'text-slate-900', to }) => <Tile to={to} className="rounded-xl bg-slate-50 px-3.5 py-3 ring-1 ring-slate-200/70"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`mt-0.5 text-22 font-bold tabular-nums ${tone}`}>{v}</div>{sub && <div className="text-12 text-slate-500">{sub}</div>}</Tile>;
 const Pos = ({ v }) => v == null ? <span className="text-slate-400">Not shown yet</span> : <span className={`inline-flex min-w-[2.5rem] justify-center rounded-md px-2 py-0.5 text-12.5 font-bold tabular-nums ${v <= 10 ? 'bg-emerald-50 text-emerald-700' : v <= 30 ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-700'}`}>{v}</span>;
 const TH = 'text-left text-11.5 font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200';
 const when = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); };
@@ -33,6 +39,7 @@ function AgentStatus({ d, ov, live }) {
     <div className="rounded-xl bg-indigo-50 ring-1 ring-indigo-200 px-4 py-3">
       <div className="flex flex-wrap items-center gap-3"><span className="relative flex h-3 w-3"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-75" /><span className="relative inline-flex h-3 w-3 rounded-full bg-indigo-600" /></span>
         <b className="text-14 text-indigo-900">The agent is working now</b><span className="text-13 text-indigo-800">{cur ? <>Step {finished + 1} of {active.length}: <b>{cur.label}</b></> : (() => { const nx = steps.find(x => x.status === 'waiting'); return nx ? <>Step {finished + 1} of {active.length}: getting ready for <b>{nx.label}</b></> : 'Finishing up'; })()}</span><span className="flex-1" /><span className="text-12.5 text-indigo-700">started {ago(lv.started)}</span></div>
+      {cur?.log?.length > 0 && <div className="mt-1.5 text-13 text-indigo-900">{cur.log[cur.log.length - 1].text}…</div>}
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.round(100 * finished / Math.max(1, active.length))}%` }} /></div>
     </div>);
   const cut = lv?.stale ? (steps.find(x => x.status === 'running') || steps.filter(x => x.status === 'failed').pop() || steps.find(x => x.status === 'waiting')) : null;
@@ -40,12 +47,54 @@ function AgentStatus({ d, ov, live }) {
     <div className="rounded-xl bg-amber-50 ring-1 ring-amber-200 px-4 py-3 text-13 text-amber-900">
       <b>The last run was interrupted</b> at “{cut.label}” {ago(lv.updated)}: the server it ran on was restarted or stopped (a deploy or a restart does this). The steps before it finished and are kept; the rest did not run. Press <b>Run it now</b> to run again; work that is already up to date is skipped.
     </div>);
+  const didNow = (last?.steps || []).filter(x => x.status === 'done');
+  const failed = (last?.steps || []).filter(x => x.status === 'failed');
   return (
-    <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3 flex flex-wrap items-center gap-3">
-      <span className={`h-3 w-3 rounded-full ${d.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-      <b className="text-14 text-slate-900">{d.enabled ? 'The agent is on and waiting for its next run' : 'The agent is off: nothing runs on its own'}</b>
-      <span className="text-13 text-slate-600">{last ? <>Last run {ago(last.at)}: {sum('done')} steps did something, {sum('skipped')} had nothing to do{sum('failed') ? <>, <b className="text-red-600">{sum('failed')} failed</b></> : null}.</> : 'It has not run yet.'}{d.enabled && ov.next_run_at ? <> Next run {when(ov.next_run_at)}.</> : null}</span>
+    <div className="rounded-xl bg-white ring-1 ring-slate-200 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={`h-3 w-3 rounded-full ${d.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+        <b className="text-14 text-slate-900">{d.enabled ? 'No task in progress' : 'The agent is off: nothing runs on its own'}</b>
+        <span className="flex-1" />
+        {d.enabled && ov.next_run_at && <span className="text-13 text-slate-600">Next run: <b>{when(ov.next_run_at)}</b></span>}
+      </div>
     </div>);
+}
+
+function Limited({ items, n = 8, children }) {
+  const [all, setAll] = useState(false);
+  const list = all ? items : items.slice(0, n);
+  return (<>
+    {children(list)}
+    {items.length > n && <button type="button" onClick={() => setAll(!all)} className="mt-2 text-13 font-medium text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show all ${items.length}`}</button>}
+  </>);
+}
+
+const PH = { foundation: ['1', 'Check the site and fix it'], research: ['2', 'Find keywords'], optimise: ['3', 'Improve the pages'], authority: ['4', 'Get backlinks'], content: ['5', 'Publish content'], review: ['6', 'Track results'] };
+const SHORT = { ai_visibility: 'AI search and answers', audit: 'Audit the website', fix_critical: 'Plan the urgent fixes', code_fixes: 'Fix the website code', services: 'Find what you sell', competitors: 'Study competitors', keywords: 'Pick keywords', mapping: 'Match keywords to pages', page_plans: 'Plan titles and text', website_changes: 'Put changes on the site', indexing: 'Tell Google about new pages', backlinks: 'Check backlinks', link_building: 'Prepare outreach emails', content_research: 'Choose blog topics', blog_publish: 'Write and publish a blog', social: 'Post on social media', rank_tracking: 'Record Google positions', weekly_plan: 'Save the plan and report' };
+
+function FlowBoard({ ov, live, last }) {
+  const cur = {};
+  (live?.steps?.length ? live.steps : (last?.steps || [])).forEach(x => { cur[x.action] = x; });
+  const state = (st) => { const x = cur[st.key]; const k = x?.status || (st.last_status === 'done' ? 'done' : st.last_status === 'skipped' ? 'skipped' : st.last_status === 'failed' ? 'failed' : 'waiting'); return { k, x }; };
+  const running = !!live?.running;
+  return (
+    <Card title={running ? 'What the agent is doing now' : 'The automatic routine'} subtitle={running ? 'The step with the blue pulse is running right now.' : 'Runs by itself every day. Green = done, grey = nothing needed, red = failed. Hover a step for what it did.'}>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        {ov.phases.map(ph => { const [n, name] = PH[ph.id] || ['', ph.title]; const sts = ph.steps.map(state); const done = sts.filter(x => ['done', 'skipped'].includes(x.k)).length; const act = sts.some(x => x.k === 'running');
+          return (
+            <div key={ph.id} className={`rounded-lg p-2.5 ring-1 ${act ? 'bg-indigo-50/60 ring-indigo-300' : 'bg-white ring-slate-200'}`}>
+              <div className="mb-1.5 flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-1.5"><span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900 text-11 font-bold text-white">{n}</span><b className="truncate text-13 text-slate-900">{name}</b></div><span className="shrink-0 text-11.5 tabular-nums text-slate-500">{done}/{ph.steps.length}</span></div>
+              <div className="mb-1.5 h-1 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${act ? 'bg-indigo-500' : 'bg-emerald-500'}`} style={{ width: `${Math.round(100 * done / Math.max(1, ph.steps.length))}%` }} /></div>
+              <ul className="space-y-0.5">{ph.steps.map((st, i) => { const { k, x } = sts[i]; const [Icon, cls] = SICON[k] || SICON.waiting; const line = x?.log?.length ? x.log[x.log.length - 1].text : x?.note;
+                return (
+                  <li key={st.key} title={String(line || st.will || '')} className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-12.5 ${k === 'running' ? 'bg-indigo-100 font-semibold text-indigo-900' : k === 'failed' ? 'bg-red-50 text-red-800' : k === 'waiting' ? 'text-slate-500' : 'text-slate-800'}`}>
+                    <Icon size={13} className={`shrink-0 ${cls}`} /><span className="min-w-0 flex-1 truncate">{SHORT[st.key] || st.label}</span>
+                    {k === 'running' && <span className="shrink-0 rounded bg-indigo-600 px-1.5 py-0.5 text-10.5 font-bold uppercase tracking-wide text-white">Now</span>}
+                  </li>); })}</ul>
+            </div>); })}
+      </div>
+    </Card>
+  );
 }
 
 function LiveSteps({ live, last }) {
@@ -72,15 +121,39 @@ function LiveSteps({ live, last }) {
 }
 
 function Activity({ ov }) {
-  if (!ov.activity?.length) return <Card title="Activity"><p className="text-13 text-slate-500">Nothing has happened yet. Press “Run it now” to see the agent work.</p></Card>;
+  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState({});
+  const ev = [...(ov.activity || [])].filter(e => e.at).sort((x, y) => new Date(y.at) - new Date(x.at));
+  if (!ev.length) return <Card title="Activity"><p className="text-13 text-slate-500">Nothing has happened yet. Press “Run it now” to see the agent work.</p></Card>;
+  const groups = [];
+  ev.forEach(e => { const g = groups[groups.length - 1]; if (g && (new Date(g.last) - new Date(e.at)) < 10 * 60000) { g.items.push(e); g.last = e.at; } else groups.push({ at: e.at, last: e.at, items: [e] }); });
+  const shown = more ? groups : groups.slice(0, 4);
   return (
-    <Card title="Activity" subtitle="Everything the agent did, newest first: steps, website changes and outreach.">
-      <ul className="divide-y divide-slate-100">{ov.activity.map((e, i) => (
-        <li key={i} className="py-2 flex flex-wrap items-start gap-3 text-13">
-          <span className="w-28 shrink-0 text-12.5 text-slate-500">{when(e.at)}</span>
-          <Badge tone={e.status === 'failed' ? 'red' : e.status === 'done' ? 'green' : 'gray'}>{e.what}</Badge>
-          <span className="min-w-0 flex-1 basis-60 text-slate-700">{linkify(e.note)}</span>
-        </li>))}</ul>
+    <Card title="Activity" subtitle="Each block is one run (or one action). Open a block to see what happened.">
+      <ul className="space-y-2">{shown.map((g, gi) => {
+        const act = g.items.filter(e => e.status !== 'skipped' && !/^Nothing/i.test(e.note || ''));
+        const quiet = g.items.filter(e => !act.includes(e));
+        const failed = g.items.filter(e => e.status === 'failed').length;
+        const isOpen = open[g.at] ?? gi === 0;
+        return (
+          <li key={g.at} className="rounded-xl ring-1 ring-slate-200">
+            <button type="button" onClick={() => setOpen({ ...open, [g.at]: !isOpen })} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-left">
+              <span className="w-28 shrink-0 text-13 font-semibold text-slate-900 tabular-nums">{when(g.at)}</span>
+              <Badge tone="green">{act.length} did something</Badge>
+              {quiet.length > 0 && <Badge tone="gray">{quiet.length} nothing to do</Badge>}
+              {failed > 0 && <Badge tone="red">{failed} failed</Badge>}
+              <span className="flex-1" /><span className="text-12 text-slate-500">{isOpen ? 'Hide' : 'Show'}</span>
+            </button>
+            {isOpen && <div className="border-t border-slate-100 px-3.5 py-2">
+              <ul className="divide-y divide-slate-100">{act.map((e, i) => (
+                <li key={i} className="grid gap-x-3 py-2 text-13 md:grid-cols-[14rem_minmax(0,1fr)]">
+                  <span className="font-medium text-slate-900">{SHORT[e.action] || e.what}</span>
+                  <span className="min-w-0 break-words text-slate-600">{linkify(String(e.note || '').length > 260 ? String(e.note).slice(0, 260) + '…' : e.note)}</span>
+                </li>))}</ul>
+              {quiet.length > 0 && <p className="border-t border-slate-100 pt-2 text-12.5 text-slate-500">Nothing to do: {quiet.map(e => e.what).join(', ')}.</p>}
+            </div>}
+          </li>); })}</ul>
+      {groups.length > 4 && <button type="button" onClick={() => setMore(!more)} className="mt-3 text-13 font-medium text-indigo-700 hover:underline">{more ? 'Show fewer' : `Show ${groups.length - 4} older`}</button>}
     </Card>
   );
 }
@@ -92,18 +165,19 @@ function Delta({ v, lower }) {
   return <span className={`inline-flex items-center gap-0.5 text-11.5 font-semibold ${good ? 'text-emerald-600' : 'text-red-600'}`}>{v > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(v)} since last week</span>;
 }
 
-function Growth({ g }) {
+function Growth({ g, bid }) {
   const a = g.audit;
   return (
     <Card title="Growth" subtitle={g.compared_with ? `Compared with ${when(g.compared_with)}` : 'The first weekly figures are being kept: changes show from next week.'}>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {a && <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">Site audit score</div><div className="text-24 font-bold text-slate-900">{a.score ?? 'not measured'}</div><div className="text-12 text-red-600 font-semibold">{a.critical} critical · {a.serious} serious</div></div>}
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 2xl:grid-cols-8">
+        {a && <div className="rounded-xl bg-gradient-to-br from-indigo-50 to-white p-3.5 ring-1 ring-indigo-200 transition hover:-translate-y-0.5 hover:shadow-md"><Link to="/website-audit" title="Open the full audit" className="block hover:text-indigo-700"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">Site audit score</div><div className="text-28 font-bold text-indigo-700">{typeof a.score === 'number' ? <CountUp value={a.score} /> : 'not measured'}</div></Link>
+          <div className="text-12 font-semibold"><Link to={`/growth?project=${bid}&sev=critical#issues`} title="Open only the critical problems" className={`${a.critical ? 'text-red-600' : 'text-slate-500'} hover:underline`}>{a.critical} critical</Link> <span className="text-slate-400">·</span> <Link to={`/growth?project=${bid}&sev=serious#issues`} title="Open only the serious problems" className={`${a.serious ? 'text-orange-600' : 'text-slate-500'} hover:underline`}>{a.serious} serious</Link></div></div>}
         {KPI.map(([k, lab, lower]) => (
-          <div key={k} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+          <Tile key={k} to={KPI_TO[k]} className="rounded-xl bg-gradient-to-br from-slate-50 to-white p-3.5 ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{lab}</div>
-            <div className="text-24 font-bold text-slate-900">{g.now[k] ?? <span className="text-14 font-medium text-slate-400">not measured</span>}</div>
+            <div className="text-28 font-bold text-slate-900">{typeof g.now[k] === 'number' ? <CountUp value={g.now[k]} /> : (g.now[k] ?? <span className="text-14 font-medium text-slate-400">not measured</span>)}</div>
             <Delta v={g.moved?.[k]} lower={lower} />
-          </div>))}
+          </Tile>))}
       </div>
       <p className="mt-3 text-12.5 text-slate-600">This week: <b>{g.week.website_changes_confirmed}</b> website changes confirmed live · <b>{g.week.social_posts_published}</b> social posts published.</p>
       {g.snapshots.length > 1 && <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-12.5"><thead className="text-slate-500"><tr><th className="py-1 pr-4 font-semibold">Week of</th>{KPI.map(([k, lab]) => <th key={k} className="py-1 pr-4 font-semibold">{lab}</th>)}</tr></thead>
@@ -114,20 +188,19 @@ function Growth({ g }) {
 
 function Step({ n, s, busy, save, test, running }) {
   const [lab, tone, Icon] = STATUS[s.last_status] || ['Not run yet', 'gray', Clock];
+  const ring = { green: 'bg-emerald-500', red: 'bg-red-500', amber: 'bg-amber-500', gray: 'bg-slate-300' }[tone];
   return (
-    <li className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3 gap-y-2 py-3.5 lg:grid-cols-[28px_minmax(0,1fr)_auto]">
-      <span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-12 font-bold text-slate-600 tabular-nums">{n}</span>
+    <li className="group/step relative my-2 grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200/70 transition hover:bg-white hover:shadow-md hover:ring-indigo-200 lg:grid-cols-[36px_minmax(0,1fr)_auto]">
+      <span className="relative mt-0.5 flex h-9 w-9 items-center justify-center rounded-xl bg-white text-13 font-bold tabular-nums text-slate-700 ring-1 ring-slate-200"><span>{n}</span><span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${ring}`} /></span>
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2 text-14 font-semibold text-slate-900">{s.label}{!s.live && <Badge tone="amber">Coming</Badge>}{s.last_note && <Badge tone={tone}>{lab}</Badge>}</div>
-        <div className="mt-1 text-13 text-slate-700"><span className="font-semibold text-indigo-700">This week · </span>{s.will}</div>
-        {s.last_note && <div className="mt-1 flex items-start gap-1.5 text-12.5 text-slate-600"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span className="min-w-0 break-words">{linkify(s.last_note)}</span></div>}
+        <div className="flex flex-wrap items-center gap-2 text-14.5 font-bold text-slate-900">{s.label}{!s.live && <Badge tone="amber">Coming</Badge>}{s.last_note && <Badge tone={tone}>{lab}</Badge>}</div>
+        <div className="mt-1 rounded-lg bg-indigo-50/70 px-2.5 py-1.5 text-13 text-slate-700"><span className="font-bold text-indigo-700">Today </span>{s.will}</div>
+        {s.last_note && <div className="mt-1.5 flex items-start gap-1.5 text-12.5 text-slate-600"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span className="min-w-0 break-words">{linkify(s.last_note)}</span></div>}
         <details className="mt-1"><summary className="cursor-pointer text-12 text-slate-500 hover:text-slate-700">What this step does</summary><p className="mt-1 max-w-3xl text-12.5 text-slate-600">{s.why}</p></details>
       </div>
-      <div className="col-start-2 flex items-center gap-2 lg:col-start-3 lg:self-start">
+      <div className="col-start-2 flex flex-wrap items-center gap-2 lg:col-start-3 lg:self-start">
+        <ModeSwitch value={s.mode} modes={s.modes} labels={{ auto: 'Auto', ask: 'Ask me', never: 'Never' }} disabled={busy === s.key} onChange={m => save({ policy: { [s.key]: m } }, s.key)} />
         <Button size="sm" icon={FlaskConical} disabled={running || s.mode === 'never'} title="Run only this step now and watch it" onClick={() => test(s.key)}>Test</Button>
-        <Select value={s.mode} disabled={busy === s.key} onChange={e => save({ policy: { [s.key]: e.target.value } }, s.key)} aria-label={s.label} className="h-9 w-40 rounded-lg border border-slate-300 bg-white px-2.5 text-13">
-          {s.modes.map(m => <option key={m} value={m}>{MODE[m]}</option>)}
-        </Select>
       </div>
     </li>
   );
@@ -136,7 +209,8 @@ function Step({ n, s, busy, save, test, running }) {
 function Attention({ ov }) {
   const w = ov.waiting; const items = [
     ['keywords', 'keyword suggestions', '/keyword-management'], ['website_changes', 'website changes to apply', null], ['social_posts', 'social posts to approve', null]].filter(([k]) => w[k] > 0);
-  if (!items.length && !ov.critical.length && !ov.problems.length) return null;
+  const rp = ov.removed_pages;
+  if (!items.length && !ov.critical.length && !ov.problems.length && !rp?.items?.length) return null;
   return (
     <Card title="Needs attention" subtitle="Only what the agent cannot or should not decide alone.">
       <div className="space-y-3">
@@ -144,6 +218,15 @@ function Attention({ ov }) {
         {ov.critical.length > 0 && <div><div className="text-13 font-semibold text-slate-900">Critical problems found by the audit <Link to="/fix-plan/seo" className="ml-2 text-12.5 font-normal text-indigo-700 hover:underline">Open the Fix Plan</Link></div>
           <ul className="mt-1 space-y-1 text-13 text-slate-700">{ov.critical.map((c, i) => <li key={i} className="flex gap-2"><AlertTriangle size={14} className="mt-0.5 shrink-0 text-red-600" /><span><b>{c.title}</b>{c.area ? <span className="text-slate-500"> · {c.area}</span> : null}</span></li>)}</ul></div>}
         {ov.problems.filter(p => !/autopilot is off/i.test(p.what)).length > 0 && <ul className="space-y-1 text-13 text-red-700">{ov.problems.filter(p => !/autopilot is off/i.test(p.what)).map((p, i) => <li key={i}>{p.what}{p.why ? `: ${String(p.why).slice(0, 160)}` : ''}</li>)}</ul>}
+        {rp?.items?.length > 0 && <div>
+          <div className="text-13 font-semibold text-slate-900">Pages removed from the website <span className="font-normal text-slate-500">({rp.items.length}): taken off the plan, the sitemap and the keyword targets</span></div>
+          <ul className="mt-1 space-y-1 text-13 text-slate-700">{rp.items.slice(0, 8).map((x) => <li key={x.url} className="flex flex-wrap items-center gap-2">
+            <span className="break-all">{x.url.replace(/^https?:\/\/[^/]+/, '') || '/'}</span>
+            {x.indexnow && <Badge tone="slate">Bing &amp; others told</Badge>}
+            <Badge tone={x.google === 'done' ? 'green' : 'amber'}>{x.google === 'done' ? 'Google dropped it' : 'Google: removal to request'}</Badge>
+          </li>)}</ul>
+          {rp.to_request?.length > 0 && <div className="mt-2 text-13 text-slate-600">Google has no way for software to request a removal. Open <a className="font-medium text-indigo-600 underline" href={rp.request_link} target="_blank" rel="noreferrer">Search Console &rarr; Removals</a>, press New request, and paste each address ({rp.to_request.length} waiting). The agent checks every day and ticks it off when Google no longer shows the page.</div>}
+        </div>}
       </div>
     </Card>
   );
@@ -174,17 +257,39 @@ function LinkDrafts({ b, ov, reload }) {
   );
 }
 
+const SEV_TONE = { critical: 'red', serious: 'amber', warning: 'amber', info: 'gray' };
+/** The Growth Plan's website problems, here: how many are fixed and how many wait, what closed since the autopilot's last run ("fixed now"), and what closed this fortnight. Links open the Growth Plan list. */
+function GrowthFixed({ ov, bid }) {
+  const gf = ov.growth_fixed || { fixed: [], now: 0 };
+  const open = (ov.growth_web || []);
+  const mine = open.filter(x => x.who === 'agent' || x.who === 'both').length;
+  if (!gf.fixed.length && !open.length) return null;
+  const fresh = gf.fixed.filter(x => x.now), older = gf.fixed.filter(x => !x.now);
+  return (
+    <Card title="Growth Plan: fixes" subtitle={`${gf.fixed.length} fixed in the last 14 days · ${open.length} pending${open.length ? ` (${mine} the autopilot does itself)` : ''}. A task closes when the live site passes its check.`}
+      action={<Link to={`/growth?project=${bid}#issues`} className="text-13 font-medium text-indigo-700 hover:underline">Open the full list</Link>}>
+      {fresh.length > 0 && <div role="status" className="mb-3 rounded-lg bg-emerald-50 px-3.5 py-2.5 ring-1 ring-emerald-200">
+        <div className="flex items-center gap-2 text-13.5 font-semibold text-emerald-900"><CheckCircle2 size={16} />Fixed now: {fresh.length} {fresh.length === 1 ? 'problem' : 'problems'} closed since the autopilot's last run began</div>
+        <ul className="mt-1 space-y-0.5 text-13 text-emerald-900">{fresh.map(x => <li key={x.id}>✓ {x.title} <span className="text-12 text-emerald-700">· {when(x.at)}</span></li>)}</ul>
+      </div>}
+      {older.length > 0 && <Limited items={older} n={6}>{(list) => <ul className="divide-y divide-slate-100">{list.map(x => (
+        <li key={x.id} className="flex flex-wrap items-center gap-2 py-2 text-13"><CheckCircle2 size={14} className="text-emerald-600 shrink-0" /><span className="min-w-0 flex-1 text-slate-800">{x.title}</span><Badge tone={SEV_TONE[x.severity] || 'gray'}>{x.severity}</Badge><span className="text-12 text-slate-500">{x.area.toUpperCase()} · {when(x.at)}</span></li>))}</ul>}</Limited>}
+      {!gf.fixed.length && <p className="text-13 text-slate-500">Nothing has closed in the last 14 days yet.</p>}
+    </Card>
+  );
+}
+
 function GrowthWeb({ ov }) {
   const g = ov.growth_web || [];
   if (!g.length) return null;
   const mine = g.filter(x => x.who === 'agent').length;
   return (
     <Card title="Growth Plan: website tasks" subtitle={`${mine} of ${g.length} open tasks are done by the agent. The rest need a person, and the how-to is in the Growth Plan task.`}>
-      <ul className="divide-y divide-slate-100">{g.map(x => (
-        <li key={x.id} className="py-2 flex flex-wrap items-start gap-3 text-13">
-          <Badge tone={x.who === 'agent' ? 'green' : x.who === 'both' ? 'blue' : 'amber'}>{x.who === 'agent' ? 'Agent' : x.who === 'both' ? 'Agent + you' : 'A person'}</Badge>
-          <span className="min-w-0 flex-1 basis-60"><b className="text-slate-900">{x.title}</b><span className="block text-12.5 text-slate-500">{x.how}</span></span>
-        </li>))}</ul>
+      <Limited items={g} n={8}>{(list) => <ul className="divide-y divide-slate-100">{list.map(x => (
+        <li key={x.id} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-3 py-2.5 text-13">
+          <span><Badge tone={x.who === 'agent' ? 'green' : x.who === 'both' ? 'blue' : 'amber'}>{x.who === 'agent' ? 'Agent' : x.who === 'both' ? 'Agent + you' : 'A person'}</Badge></span>
+          <span className="min-w-0"><b className="text-slate-900">{x.title}</b><span className="block text-12.5 text-slate-500">{x.how}</span></span>
+        </li>))}</ul>}</Limited>
     </Card>
   );
 }
@@ -194,11 +299,11 @@ function AgentList({ ov }) {
   if (!mine.length) return null;
   return (
     <Card title="Audit problems the agent fixes" subtitle={`${mine.length} problems from the website audit are fixed by the agent itself, in the site's code or through the page SEO plans.`}>
-      <ul className="divide-y divide-slate-100">{mine.map(i => (
-        <li key={i.code} className="py-2 flex flex-wrap items-start gap-3 text-13">
-          <Badge tone={i.done ? 'green' : 'blue'}>{i.done ? 'Done' : 'Agent'}</Badge>
-          <span className="min-w-0 flex-1 basis-60"><b className="text-slate-900">{i.title}</b><span className="block text-12.5 text-slate-500">{i.what}</span></span>
-        </li>))}</ul>
+      <Limited items={mine} n={8}>{(list) => <ul className="divide-y divide-slate-100">{list.map(i => (
+        <li key={i.code} className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-3 py-2.5 text-13">
+          <span><Badge tone={i.done ? 'green' : 'blue'}>{i.done ? 'Done' : 'Agent'}</Badge></span>
+          <span className="min-w-0"><b className="text-slate-900">{i.title}</b><span className="block text-12.5 text-slate-500">{i.what}</span></span>
+        </li>))}</ul>}</Limited>
     </Card>
   );
 }
@@ -211,12 +316,12 @@ function CodeIssues({ ov }) {
     <AgentList ov={ov} />
     <GrowthWeb ov={ov} />
     {items.length > 0 && <Card title="Problems the agent cannot fix by itself" subtitle="Each one says why, and the exact files or addresses behind it, so whoever fixes it knows where to look.">
-      <ul className="divide-y divide-slate-100">{items.map(i => (
+      <Limited items={items} n={6}>{(list) => <ul className="divide-y divide-slate-100">{list.map(i => (
         <li key={i.code} className="py-2.5">
           <div className="flex flex-wrap items-center gap-2 text-13.5 font-semibold text-slate-900">{i.title}<Badge tone={i.level === 'critical' ? 'red' : 'amber'}>{i.level}</Badge></div>
           <div className="text-12.5 text-slate-600 mt-0.5">{i.why_not}</div>
           {i.detail?.length > 0 && <ul className="mt-1 list-disc pl-5 text-12 text-slate-500 break-all">{i.detail.slice(0, 4).map((x, k) => <li key={k}>{x}</li>)}</ul>}
-        </li>))}</ul>
+        </li>))}</ul>}</Limited>
     </Card>}
     </>
   );
@@ -242,34 +347,36 @@ function Rankings({ b }) {
   if (!d) return <Card title="Rankings"><SkList rows={4} avatar={false} /></Card>;
   const seen = d.keywords.filter(k => k.position != null).length;
   const top10 = d.keywords.filter(k => k.position != null && k.position <= 10).length;
+  const kws = [...d.keywords].sort((x, y) => (x.position ?? 1e9) - (y.position ?? 1e9) || (y.impressions || 0) - (x.impressions || 0));
+  const pgs = [...d.pages].sort((x, y) => (y.impressions || 0) - (x.impressions || 0));
   const avg = seen ? Math.round(10 * d.keywords.filter(k => k.position != null).reduce((a, k) => a + k.position, 0) / seen) / 10 : null;
   return (
     <div className="space-y-4">
       <Card title="Position tracking, day by day" subtitle={d.note}
         action={<div className="flex items-center gap-2">{msg && <span className="text-12 text-slate-500">{msg}</span>}<Button size="sm" busy={busy} onClick={refresh}>Read Search Console now</Button></div>}>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Stat k="Keywords tracked" v={d.keywords.length} />
-          <Stat k="With a position" v={seen} sub={seen ? null : 'none shown in Google yet'} tone={seen ? 'text-emerald-600' : 'text-slate-900'} />
-          <Stat k="In the top 10" v={top10} />
-          <Stat k="Average position" v={avg ?? 'not measured'} />
-          <Stat k="Pages in Google" v={d.pages.length} sub={`newest day ${d.newest || 'none yet'}`} />
+        <div className="flex flex-wrap items-center gap-2 text-13">
+          <Link to="/organic-rankings" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{d.keywords.length}</b> keywords tracked</Link>
+          <Link to="/organic-rankings" className={`rounded-full px-3 py-1.5 hover:bg-indigo-50 ${seen ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}><b className="tabular-nums">{seen}</b> with a position{seen ? '' : ' (not shown in Google yet)'}</Link>
+          <Link to="/organic-rankings" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{top10}</b> in the top 10</Link>
+          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800">Average position <b>{avg ?? 'not measured'}</b></span>
+          <Link to="/search-insights?tab=pages" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{d.pages.length}</b> pages in Google · newest day {d.newest || 'none yet'}</Link>
         </div>
-        <p className="mt-3 text-12.5 text-slate-500">The agent reads Search Console every day by itself.</p>
+        <p className="mt-2 text-12.5 text-slate-500">The agent reads Search Console every day by itself.</p>
       </Card>
       <Card title="Keywords" subtitle="Each tracked keyword and the page it is aimed at. “Not shown yet” means Google has not shown the site for that search, so there is no position to report.">
-        <div className="overflow-x-auto"><table className="w-full text-13 min-w-[760px]">
+        <Limited items={kws} n={10}>{(kws) => <div className="overflow-x-auto"><table className="w-full text-13 min-w-[760px]">
           <thead><tr className={TH}><th className="py-2 pr-3">Keyword</th><th className="pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Best</th><th className="pr-3">Impr. (28d)</th><th>Last 30 days</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">{d.keywords.map(k => (
-            <tr key={k.keyword} className="hover:bg-slate-50"><td className="py-2.5 pr-3 font-medium text-slate-900">{k.keyword}</td><td className="pr-3 text-12.5 text-slate-600 break-all">{k.url ? new URL(k.url).pathname + new URL(k.url).search : 'not assigned'}</td>
+          <tbody className="divide-y divide-slate-100">{kws.map(k => (
+            <tr key={k.keyword} className="hover:bg-slate-50"><td className="py-1.5 pr-3 font-medium"><Link to="/organic-rankings" className="text-slate-900 hover:text-indigo-700 hover:underline">{k.keyword}</Link></td><td className="pr-3 text-12.5 break-all">{k.url ? <a href={k.url} target="_blank" rel="noreferrer" title="Open the page" className="text-slate-600 hover:text-indigo-700 hover:underline">{new URL(k.url).pathname + new URL(k.url).search}</a> : <Link to="/page-seo" className="text-amber-700 hover:underline">not assigned</Link>}</td>
               <td className="pr-3 tabular-nums"><Pos v={k.position} /></td><td className="pr-3"><Chg v={k.change} /></td><td className="pr-3 tabular-nums">{k.best ?? '–'}</td><td className="pr-3 tabular-nums">{k.impressions || 0}</td><td><Spark line={k.line} /></td></tr>))}</tbody>
-        </table></div>
+        </table></div>}</Limited>
       </Card>
       <Card title="Pages" subtitle="How each page did in Google: its average position over all searches it appeared for, and the search that showed it most.">
-        <div className="overflow-x-auto"><table className="w-full text-13 min-w-[820px]">
+        <Limited items={pgs} n={10}>{(pgs) => <div className="overflow-x-auto"><table className="w-full text-13 min-w-[820px]">
           <thead><tr className={TH}><th className="py-2 pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Clicks</th><th className="pr-3">Impr. (28d)</th><th className="pr-3">Top search</th><th className="pr-3">Keywords</th><th>Last 30 days</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">{d.pages.map(p => (
-            <tr key={p.url} className="hover:bg-slate-50"><td className="py-2.5 pr-3 font-medium text-slate-900 break-all">{p.path}</td><td className="pr-3"><Pos v={p.position} /></td><td className="pr-3"><Chg v={p.change} /></td><td className="pr-3 tabular-nums">{p.clicks}</td><td className="pr-3 tabular-nums">{p.impressions}</td><td className="pr-3 text-12.5 text-slate-600">{p.top_query}</td><td className="pr-3 tabular-nums">{p.keywords}</td><td><Spark line={p.line} /></td></tr>))}</tbody>
-        </table></div>
+          <tbody className="divide-y divide-slate-100">{pgs.map(p => (
+            <tr key={p.url} className="hover:bg-slate-50"><td className="py-1.5 pr-3 font-medium break-all"><a href={p.url} target="_blank" rel="noreferrer" title="Open the page" className="text-slate-900 hover:text-indigo-700 hover:underline">{p.path}</a></td><td className="pr-3"><Pos v={p.position} /></td><td className="pr-3"><Chg v={p.change} /></td><td className="pr-3 tabular-nums">{p.clicks}</td><td className="pr-3 tabular-nums">{p.impressions}</td><td className="pr-3 text-12.5"><Link to="/search-insights" className="text-slate-600 hover:text-indigo-700 hover:underline">{p.top_query}</Link></td><td className="pr-3 tabular-nums">{p.keywords}</td><td><Spark line={p.line} /></td></tr>))}</tbody>
+        </table></div>}</Limited>
         {!d.pages.length && <p className="text-13 text-slate-500">No page has been shown in Google yet.</p>}
       </Card>
     </div>
@@ -292,6 +399,10 @@ function AgentTab({ b, reload }) {
           <b>Allow the agent to work by itself on {b.name}?</b>
           <p className="mt-1">From now on it runs every week and acts without asking: it can commit fixes to the website’s code, change page titles and descriptions, send link-building emails, publish blog posts and post to connected social accounts. {p?.site?.can_apply ? '' : 'The website is not connected, so work on the website itself stays on “Ask” until it is.'} Nothing starts for any other project, and you can switch it off at any time.</p>
           <div className="mt-2 flex gap-2"><Button size="sm" variant="primary" busy={busy === 'setup'} onClick={() => act('setup')}>Yes, allow it for this project</Button><Button size="sm" onClick={() => setAsk(false)}>Cancel</Button></div>
+        </div>}
+        {a?.goals_draft?.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-13 text-indigo-900">
+          <span>Goals are not set for this project. Suggested from its profile: <b>{a.goals_draft.join(', ')}</b>.</span><span className="flex-1" />
+          <Button size="sm" variant="primary" busy={busy === 'goals'} onClick={async () => { setBusy('goals'); try { await api(`/businesses/${b.id}/seo-autopilot/agent/goals`, { method: 'POST', body: { goals: a.goals_draft } }); setMsg('Goals saved.'); r.reload(true); reload?.(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } }}>Use these goals</Button>
         </div>}
         {r.data?.enabled ? <p className="mb-2 text-12.5 text-emerald-700">Automation is ON for this project{r.data.allowed ? `: allowed by ${r.data.allowed.by} ${ago(r.data.allowed.at)}` : ''}.</p> : <p className="mb-2 text-12.5 text-slate-600">Automation is OFF for this project. Nothing runs by itself until you allow it.</p>}
         {!a ? <p className="text-13 text-slate-500">Press “Train the agent”: it reads the business profile, the website connection, the shop’s categories, the keywords and what you accepted or undid before.</p> : (
@@ -323,12 +434,12 @@ function PageSeo({ ov }) {
   if (!rows.length) return null;
   return (
     <Card title="Page SEO: each page's keyword and title" subtitle="Written by the agent from the shop's real categories and the project's profile. “On the page” means the title and description were put on the live page.">
-      <ul className="divide-y divide-slate-100 text-13">{rows.map(r => (
+      <Limited items={rows} n={10}>{(list) => <ul className="divide-y divide-slate-100 text-13">{list.map(r => (
         <li key={r.path} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)_auto]">
           <span className="col-span-2 w-fit max-w-full truncate rounded-md bg-slate-100 px-2 py-0.5 font-mono text-12 text-slate-700 sm:col-span-1">{r.path}</span>
           <span className="min-w-0"><b className="block text-slate-800">{r.title || 'No title yet'}</b><span className="block text-12.5 text-slate-500">Main keyword: {r.keyword || 'not set'}</span></span>
           <Badge tone={['applied', 'verified'].includes(r.on_site) ? 'green' : r.on_site === 'failed' ? 'red' : 'gray'}>{['applied', 'verified'].includes(r.on_site) ? 'On the page' : r.on_site === 'failed' ? 'Failed' : 'Planned'}</Badge>
-        </li>))}</ul>
+        </li>))}</ul>}</Limited>
       <Link to="/page-seo" className="mt-2 inline-block text-13 text-indigo-700 hover:underline">Open Page SEO</Link>
     </Card>
   );
@@ -372,6 +483,11 @@ function Body({ b }) {
     }, 2000);
     return () => clearInterval(poll.current);
   }, [live?.running]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!live?.running) return undefined;
+    const t = setInterval(() => ovr.reload(true), 6000);
+    return () => clearInterval(t);
+  }, [live?.running]); // eslint-disable-line react-hooks/exhaustive-deps
   if (o.error || ovr.error) return <Card><ErrorNote>{(o.error || ovr.error).message}</ErrorNote></Card>;
   if (!d || !ov) return <SkList rows={5} />;
   const save = async (body, key) => {
@@ -388,54 +504,55 @@ function Body({ b }) {
     } catch (e) { setError(e.message); }
   };
   const runNow = () => startRun();
+  const fullAuto = async () => {
+    if (!window.confirm(`Allow the agent to work by itself on ${b.name}?\n\nIt will learn the project, set every action to Automatic and run every day: it can commit fixes to the website's code, change page titles and descriptions, publish blogs and send link-building emails. It applies to this project only, and you can turn it off at any time.`)) return;
+    setBusy('full'); setError('');
+    try {
+      const x = await api(`/businesses/${b.id}/seo-autopilot/agent/setup`, { method: 'POST', body: { allow: true }, timeout: 180000 });
+      toast(x.website_connected ? 'Full automation is on for this project.' : 'Full automation is on. Work on the website itself waits for your approval until the website is connected.');
+      await Promise.all([o.reload(true), ovr.reload(true)]);
+    } catch (e) { setError(e.message); } finally { setBusy(''); }
+  };
   const j = d.journey; const last = d.last_run;
   const auto = ov.phases.flatMap(p => p.steps).filter(s => s.mode === 'auto').length;
   const waiting = (ov.waiting.keywords || 0) + (ov.waiting.website_changes || 0) + (ov.waiting.social_posts || 0);
   let n = 0;
   return (
     <div className="space-y-4">
-      <AgentStatus d={d} ov={ov} live={live} />
-      <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="min-w-0 flex-1 basis-72">
-            <div className="flex items-baseline justify-between gap-3"><span className="text-13 font-semibold text-slate-900">{j.stage}</span><span className="text-12.5 text-slate-500 tabular-nums">{j.done} of {j.total} journey steps</span></div>
-            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500 transition-all" style={{ width: `${Math.round(100 * j.done / Math.max(1, j.total))}%` }} /></div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" icon={Zap} busy={busy === 'full'} title="Switch on and set every action to Automatic" onClick={() => { if (window.confirm('Set every action to Automatic? It will then change the website and post on its own, without asking.')) save({ preset: 'full' }, 'full'); }}>Full automation</Button>
-            <Button size="sm" icon={Power} busy={busy === 'enabled'} onClick={() => save({ enabled: !d.enabled }, 'enabled')}>{d.enabled ? 'Turn off' : 'Turn on'}</Button>
-            <Button size="sm" variant="primary" icon={live?.running ? Loader2 : Play} disabled={!!live?.running} onClick={runNow}>{live?.running ? 'Running…' : 'Run it now'}</Button>
-          </div>
-        </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[['Automation', d.enabled ? 'On' : 'Off', d.enabled ? 'text-emerald-600' : 'text-slate-500'], ['Run on their own', `${auto} steps`, 'text-slate-900'], ['Waiting for you', `${waiting} item${waiting === 1 ? '' : 's'}`, waiting ? 'text-amber-600' : 'text-slate-900'], ['Next run', ov.next_run_at && d.enabled ? when(ov.next_run_at) : 'not scheduled', 'text-slate-900']].map(([k, v, c]) => (
-            <div key={k} className="rounded-lg bg-slate-50 px-3 py-2 ring-1 ring-slate-200/70"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`truncate text-14 font-semibold ${c}`}>{v}</div></div>))}
-        </div>
+      <AutopilotStyles />
+      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[['Agent focus', ov.growth_mode ? 'Growing: competitors, keywords, blogs' : 'Fixing site errors first', ov.growth_mode ? 'text-emerald-600' : 'text-amber-600'], ['Run on their own', `${auto} steps`, 'text-slate-900'], ['Waiting for you', `${waiting} item${waiting === 1 ? '' : 's'}`, waiting ? 'text-amber-600' : 'text-slate-900'], ['Next run', ov.next_run_at && d.enabled ? when(ov.next_run_at) : 'not scheduled', 'text-slate-900']].map(([k, v, c]) => (
+          <div key={k} className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`truncate text-14 font-semibold ${c}`}>{v}</div></div>))}
       </div>
       <ErrorNote>{error}</ErrorNote>
+      <Workbench ov={ov} live={live?.steps ? live : null} short={SHORT} />
 
-      <Tabs label="SEO autopilot" className="!mb-0 overflow-x-auto whitespace-nowrap" value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live' }, { id: 'plan', label: 'Weekly plan' }, { id: 'agent', label: 'The agent' }, { id: 'growth', label: 'Growth' }, { id: 'rank', label: 'Rankings' }, { id: 'fixes', label: 'Manual fixes', count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length || undefined }, { id: 'site', label: 'Website changes', count: ov.waiting.website_changes || undefined }, { id: 'reach', label: 'Content & social' }, { id: 'history', label: 'History' }]} />
+      <TabPills value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live', icon: Zap, live: !!live?.running }, { id: 'plan', label: 'Daily plan', icon: ListChecks }, { id: 'results', label: 'Results', icon: BarChart3 }, { id: 'fixes', label: 'Fixes & website', icon: Wrench, count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length + (ov.waiting.website_changes || 0) || undefined }, { id: 'content', label: 'Content & social', icon: FileText }, { id: 'agent', label: 'Agent & history', icon: Bot }]} />
 
-      {view === 'live' && <><LiveSteps live={live?.steps ? live : null} last={last} /><Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} /><Activity ov={ov} /></>}
-
-      {view === 'plan' && <>
-        <Attention ov={ov} />
-        <LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
-        {ov.phases.map(p => (
-          <Card key={p.id} title={p.title} subtitle={`${p.subtitle} · ${p.steps.filter(x => x.last_status === 'done').length} of ${p.steps.length} done in the last run`}>
-            <ul className="divide-y divide-slate-100">{p.steps.map(s => <Step key={s.key} n={++n} s={s} busy={busy} save={save} test={startRun} running={!!live?.running} />)}</ul>
-          </Card>))}
+      {view === 'live' && <>
+        <AgentLane ov={ov} live={live?.steps ? live : null} last={last} short={SHORT} PH={PH} />
+        <div className="grid gap-4 xl:grid-cols-2">
+          <AgentConsole live={live?.steps ? live : null} last={last} ov={ov} short={SHORT} />
+          <ChangeFeed ov={ov} short={SHORT} bid={b.id} onSeeFixed={() => setView('fixes')} />
+        </div>
+        <Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
       </>}
 
-      {view === 'agent' && <AgentTab b={b} reload={() => ovr.reload(true)} />}
-      {view === 'rank' && <Rankings b={b} />}
-      {view === 'growth' && <><Growth g={ov.growth} /><Attention ov={ov} /></>}
-      {view === 'fixes' && <CodeIssues ov={ov} />}
-      {view === 'site' && <SiteChangesPanel b={b} />}
-      {view === 'reach' && <><PageSeo ov={ov} /><Plans ov={ov} /><SocialPanel b={b} /></>}
-      {view === 'history' && <>
+      {view === 'plan' && <>
+        <BlogPaceBar ov={ov} save={save} busy={busy} />
+        <DailyPlan ov={ov} d={d} live={live?.steps ? live : null} last={last} short={SHORT} PH={PH} busy={busy} save={save} test={startRun} running={!!live?.running} />
+        <Attention ov={ov} />
+      </>}
+
+      {view === 'results' && <><TabBanner icon={BarChart3} title="Results" text="What the work achieved: scores, keywords, rankings and indexing." stat={ov.growth?.now?.indexed_pages ?? null} statLabel="pages in Google" /><Growth g={ov.growth} bid={b.id} /><Rankings b={b} /></>}
+      {view === 'fixes' && <><TabBanner icon={Wrench} title="Fixes & website" text="Problems the agent closed, changes on your pages, and what still needs a person." stat={(ov.growth_fixed?.fixed || []).length} statLabel="fixed in 14 days" /><GrowthFixed ov={ov} bid={b.id} /><SiteChangesPanel b={b} /><CodeIssues ov={ov} /></>}
+      {view === 'content' && <><TabBanner icon={FileText} title="Content & social" text="Page SEO plans, the content plan and social posts." stat={(ov.page_seo || []).length} statLabel="pages tracked" /><PageSeo ov={ov} /><Plans ov={ov} /><SocialPanel b={b} /></>}
+      {view === 'agent' && <>
+        <TabBanner icon={Bot} title="Agent & history" text="What the agent knows about this project, its goals and every past run." stat={(d.runs || []).length || null} statLabel="runs recorded" />
+        <AgentTab b={b} reload={() => ovr.reload(true)} />
         <Card title="Last run" subtitle={last ? `${when(last.at)} · ${last.stage || ''}` : 'It has not run yet.'}>
-          {!last ? <p className="text-13 text-slate-500">Press “Run it now”, or turn it on to run every week.</p> : (
+          {!last ? <p className="text-13 text-slate-500">Press “Run it now”, or turn it on to run every day.</p> : (
             <ul className="divide-y divide-slate-100">
               {last.steps.map(s => { const [l, tone, Icon] = STATUS[s.status] || STATUS.skipped; return (
                 <li key={s.action} className="py-2.5 flex flex-wrap items-start gap-3 text-13">
@@ -462,5 +579,5 @@ function Body({ b }) {
 }
 
 export default function SeoAutopilotPage() {
-  return <SeoShell title="SEO Autopilot" subtitle="Every week the agent audits the site, fixes what is critical, researches, updates the pages and reports. Here is the plan, what it did and how the site is growing.">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
+  return <SeoShell title="SEO Autopilot" subtitle="Every day the agent audits the site, fixes what is critical, researches, updates the pages and reports. Here is the plan, what it did and how the site is growing.">{(b) => <Body key={b.id} b={b} />}</SeoShell>;
 }

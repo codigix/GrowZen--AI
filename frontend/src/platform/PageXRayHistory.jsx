@@ -133,7 +133,7 @@ function avg(p) { const v = [p.seo, p.aeo, p.geo].filter(x => x != null); return
 
 /** Scan the project's whole website: every page X-Rayed in the background, shown worst-first, each saved to history. */
 export function SiteScan({ b, onOpen, onDone }) {
-  const [max, setMax] = useState(25);
+  const [max, setMax] = useState(60);
   const [job, setJob] = useState(undefined); // undefined = loading, null = never scanned
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -180,7 +180,7 @@ export function SiteScan({ b, onOpen, onDone }) {
 
   return (
     <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 min-w-0">
-      <div className="flex items-center gap-3 mb-1"><span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><ScanSearch size={16} aria-hidden="true" /></span><h3 className="text-16 font-semibold text-slate-900">Scan my whole website</h3></div>
+      <div className="flex items-center gap-3 mb-1"><span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><ScanSearch size={16} aria-hidden="true" /></span><h3 className="text-16 font-semibold text-slate-900">Whole website: every page X-Rayed (the SEO Autopilot does this every day)</h3></div>
       <p className="text-12.5 text-slate-500 mb-3">X-Rays every page of {b.website || 'the project website'} (only this website, never other sites), three at a time, and shows the weakest pages first. Each page is saved to its history.</p>
       {error && <p className="text-12.5 text-red-600 mb-2" role="alert">{error}</p>}
       <div className="flex flex-wrap items-end gap-4 mb-3">

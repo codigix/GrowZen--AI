@@ -211,21 +211,30 @@ function Indexing({ b }) {
         <div className="flex flex-wrap items-center gap-3 text-13">
           <Badge tone={d.auto ? 'green' : 'gray'}>{d.auto ? 'On: runs daily' : 'Off'}</Badge>
           <span className="text-slate-600">{last.at ? `Last run ${when(last.at)}: ${last.found ?? 0} pages, ${last.new ?? 0} new, ${last.changed ?? 0} changed${last.submitted != null ? `, ${last.submitted} sent` : ''}${last.inspected != null ? `, ${last.inspected} checked in Google` : ''}.` : 'It has not run yet.'}</span>
-          {(last.note || last.submit_note || last.google_note) && <span className="text-amber-800">{last.note || last.submit_note || last.google_note}</span>}
+          {(() => { const n = last.note || (d.key.ready ? '' : last.submit_note) || last.google_note; return n ? <span className="text-amber-800">{n}</span> : null; })()}
         </div>
         <p className="mt-3 text-12.5 text-slate-500">New pages published from this app are recorded the moment they go live{d.auto && d.key.ready ? ' and sent within a minute' : ''}. Pages with an error or a noindex tag are not sent: they are listed with the reason.</p>
+        <RunConclusion d={d} last={last} />
       </Card>
 
       <div className="grid lg:grid-cols-2 gap-3">
         <Card title="Bing, Yandex and other search engines" subtitle="IndexNow: one message reaches Bing, Yandex, Seznam, Naver and Yep at once, so new pages appear in hours instead of weeks."
           action={<Badge tone={d.key.ready ? 'green' : 'amber'}>{d.key.ready ? 'Ready' : 'Setup needed'}</Badge>}>
-          <ol className="grid gap-3 text-13 text-slate-700 list-decimal pl-5">
-            <li><div className="flex flex-wrap items-center gap-2">Download your key file <Button size="sm" icon={Download} busy={busy === 'key'} onClick={download}>Download key file</Button></div></li>
-            <li>Upload it to the root of {d.host || 'your site'}, so it opens at <a href={d.key.url || '#'} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline break-all">{d.key.url || 'the key address'}</a>. It proves the site is yours.</li>
-            <li><div className="flex flex-wrap items-center gap-2">Check that it is there <Button size="sm" icon={ShieldCheck} busy={busy === 'verify'} onClick={verify}>Check the file</Button></div>
-              {keyMsg && <p className={`mt-1.5 ${keyMsg.ok ? 'text-emerald-700' : 'text-amber-800'}`}>{keyMsg.message}</p>}
-              {d.key.verified_at && !keyMsg && <p className="mt-1.5 text-emerald-700">Checked {when(d.key.verified_at)}: ready.</p>}</li>
-          </ol>
+          {d.key.ready ? (
+            <div className="grid gap-2 text-13 text-slate-700">
+              <p className="text-emerald-700">The key file is in place{d.key.verified_at ? ` (checked ${when(d.key.verified_at)})` : ''}. New pages are sent to the search engines automatically.</p>
+              <div className="flex flex-wrap items-center gap-2"><Button size="sm" icon={ShieldCheck} busy={busy === 'verify'} onClick={verify}>Check again</Button><a href={d.key.url || '#'} target="_blank" rel="noreferrer noopener" className="text-12 text-indigo-600 hover:underline break-all">{d.key.url}</a></div>
+              {keyMsg && <p className={keyMsg.ok ? 'text-emerald-700' : 'text-amber-800'}>{keyMsg.message}</p>}
+            </div>
+          ) : (
+            <ol className="grid gap-3 text-13 text-slate-700 list-decimal pl-5">
+              <li><div className="flex flex-wrap items-center gap-2">Download your key file <Button size="sm" icon={Download} busy={busy === 'key'} onClick={download}>Download key file</Button></div></li>
+              <li>Upload it to the root of {d.host || 'your site'}, so it opens at <a href={d.key.url || '#'} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline break-all">{d.key.url || 'the key address'}</a>. It proves the site is yours.</li>
+              <li><div className="flex flex-wrap items-center gap-2">Check that it is there <Button size="sm" icon={ShieldCheck} busy={busy === 'verify'} onClick={verify}>Check the file</Button></div>
+                {keyMsg && <p className={`mt-1.5 ${keyMsg.ok ? 'text-emerald-700' : 'text-amber-800'}`}>{keyMsg.message}</p>}
+                {d.key.verified_at && !keyMsg && <p className="mt-1.5 text-emerald-700">Checked {when(d.key.verified_at)}: ready.</p>}</li>
+            </ol>
+          )}
           <p className="mt-3 text-12 text-slate-500">Google does not take part in IndexNow. Its part is on the right.</p>
         </Card>
 
@@ -249,6 +258,33 @@ function Indexing({ b }) {
       <PageDetail bid={b.id} url={detail} onClose={() => setDetail(null)} onChanged={() => o.reload(true)} />
     </div>
   );
+}
+
+
+/** What the last run found, in words: pages Google has not indexed grouped by Google's own reason (with the fix and which pages), pages our check says could be blocked, and pages not sent. Built only from the checked pages. */
+function RunConclusion({ d, last }) {
+  const pages = d.pages || [];
+  const path = (p) => p.path || p.url;
+  const txt = (v) => (v && typeof v === 'object' ? v.text || v.message || '' : v == null ? '' : String(v));
+  const group = (items, key, adviceOf) => { const m = new Map(); items.forEach(p => { const k = key(p); if (!m.has(k)) m.set(k, { why: k, fix: adviceOf ? adviceOf(p) : '', pages: [] }); m.get(k).pages.push(p); }); return [...m.values()].sort((a, b) => b.pages.length - a.pages.length); };
+  const notIdx = group(pages.filter(p => p.g_state === 'not_indexed' || p.g_state === 'blocked'), p => txt(p.g_reason) || 'Google gave no reason yet', p => txt(p.g_advice));
+  const tech = group(pages.filter(p => ['risky', 'blocked'].includes(p.tech?.verdict)), p => txt((p.tech.reasons || [])[0]) || 'Needs a look');
+  const skipped = group(pages.filter(p => p.skip_reason), p => txt(p.skip_reason));
+  const indexed = pages.filter(p => p.g_state === 'indexed').length, unchecked = pages.filter(p => !p.g_state).length;
+  if (!last.at && !pages.length) return null;
+  const Row = ({ g, tone }) => (
+    <li className="py-2"><div className="flex flex-wrap items-baseline gap-x-2"><span className={`text-13 font-semibold ${tone}`}>{g.pages.length} {g.pages.length === 1 ? 'page' : 'pages'}</span><span className="text-13 text-slate-800">{g.why}</span></div>
+      {g.fix && <div className="text-12.5 text-slate-600 mt-0.5">What to do: {g.fix}</div>}
+      <div className="text-12 text-slate-500 mt-0.5 break-all">{g.pages.slice(0, 4).map(path).join(' · ')}{g.pages.length > 4 ? ` · and ${g.pages.length - 4} more` : ''}</div></li>);
+  return (
+    <div className="mt-4 rounded-lg ring-1 ring-slate-200 bg-slate-50/60 px-4 py-3">
+      <div className="text-13 font-semibold text-slate-900">Conclusion of the last run</div>
+      <p className="text-13 text-slate-700 mt-1">{indexed} of {pages.length} pages are in Google{unchecked ? `, ${unchecked} not asked yet` : ''}. {notIdx.length ? `${notIdx.reduce((n, g) => n + g.pages.length, 0)} are not indexed, for these reasons:` : 'Nothing is waiting to be indexed.'}</p>
+      {notIdx.length > 0 && <ul className="divide-y divide-slate-200">{notIdx.map(g => <Row key={g.why} g={g} tone="text-amber-700" />)}</ul>}
+      {tech.length > 0 && <><div className="text-12 font-semibold uppercase tracking-wide text-slate-500 mt-3">Could stop Google (our own check)</div><ul className="divide-y divide-slate-200">{tech.map(g => <Row key={g.why} g={g} tone="text-red-700" />)}</ul></>}
+      {skipped.length > 0 && <><div className="text-12 font-semibold uppercase tracking-wide text-slate-500 mt-3">Not sent to other engines</div><ul className="divide-y divide-slate-200">{skipped.map(g => <Row key={g.why} g={g} tone="text-amber-700" />)}</ul></>}
+      <p className="text-12 text-slate-500 mt-2">{last.submitted != null ? `${last.submitted} page${last.submitted === 1 ? '' : 's'} sent to Bing and the other engines in this run.` : ''}{last.submitted === 0 && !d.key.ready ? ' Nothing was sent because the key file was not verified at that time.' : last.submitted === 0 ? ' Nothing new needed sending.' : ''}</p>
+    </div>);
 }
 
 export default function PageIndexingPage() {

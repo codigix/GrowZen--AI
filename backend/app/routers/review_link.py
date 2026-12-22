@@ -80,6 +80,69 @@ def _service_names(b: Business) -> list[str]:
     return seen[:20]
 
 
+_icons: dict[tuple, str | None] = {}
+
+
+def _fetch_image(client, url: str) -> bytes | None:
+    try:
+        r = client.get(url)
+    except Exception:
+        return None
+    ct = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+    return r.content if r.status_code == 200 and ct.startswith("image/") and "svg" not in ct and 80 < len(r.content) < 600_000 else None
+
+
+def project_icon(b: Business) -> str | None:
+    """The project's small picture as a data: address (so the browser can draw it into the QR code): the favicon of its website, else its logo."""
+    key = (b.logo, b.website)
+    if key in _icons:
+        return _icons[key]
+    import base64
+    import re
+    from urllib.parse import urljoin
+
+    import httpx
+    out = None
+    try:
+        with httpx.Client(timeout=8, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
+            data = None
+            if b.website:
+                site = b.website if b.website.startswith("http") else f"https://{b.website}"
+                found: list[tuple[int, str]] = []  # (declared size, address): the biggest icon the site offers comes first
+                base = site
+                try:
+                    page = c.get(site)
+                    base = str(page.url)
+                    for tag in re.findall(r"<link[^>]+rel=[\"'][^\"']*icon[^\"']*[\"'][^>]*>", page.text[:200_000], re.I):
+                        m = re.search(r"href=[\"']([^\"']+)[\"']", tag, re.I)
+                        if not m or m.group(1).startswith("data:"):
+                            continue
+                        sz = re.search(r"sizes=[\"'](\d+)x\d+", tag, re.I)
+                        size = int(sz.group(1)) if sz else (180 if "apple-touch" in tag.lower() else 16)
+                        found.append((size, urljoin(base, m.group(1))))
+                except Exception:
+                    pass
+                cands = [u for _, u in sorted(found, key=lambda x: -x[0])] + [urljoin(base, "/favicon.ico")]
+                for u in cands:
+                    data = _fetch_image(c, u)
+                    if data:
+                        break
+            if not data and b.logo:
+                data = _fetch_image(c, b.logo)
+            if data:
+                from PIL import Image
+                import io
+                im = Image.open(io.BytesIO(data)).convert("RGBA")
+                buf = io.BytesIO()
+                im.save(buf, "PNG")
+                out = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        out = None
+    if out:  # a failed read is retried next time
+        _icons[key] = out
+    return out
+
+
 @router.get("/review-link")
 def review_link(b: Business = Depends(get_business)):
     s = get_settings()
@@ -89,6 +152,7 @@ def review_link(b: Business = Depends(get_business)):
         "share_url": f"{s.site_url}/r/{token}",
         "google_url": google_review_url(b),
         "profile_url": profile_url(b),
+        "icon": project_icon(b),
         "services": _service_names(b),
         "public_site": not any(h in s.site_url for h in ("localhost", "127.0.0.1", "192.168.", "10.", "172.16.")),
     }

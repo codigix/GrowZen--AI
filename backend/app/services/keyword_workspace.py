@@ -562,27 +562,41 @@ def score_of(r: KeywordCandidate, tag: str) -> int:
     return min(100, round(s * (0.8 if tag in ("yours", "shared", "win") else 1)))
 
 
-def item(r: KeywordCandidate, saved: set[str]) -> dict[str, Any]:
+def eval_context(db: Session, b: Business, rows: list[KeywordCandidate]) -> dict[str, Any]:
+    """What the opportunity score is measured against, read once per list: the project's own volumes and CPCs, its weights, and the saved Google results pages."""
+    from . import keyword_intel as ki  # noqa: PLC0415
+    return {"pools": ki.pools_of(rows), "weights": ki.weights_of(b), "serps": ki.serp_pages(db, b), "places": ki.places_of(b)}
+
+
+def item(r: KeywordCandidate, saved: set[str], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     tag = tag_of(r)
+    from . import keyword_intel as ki  # noqa: PLC0415
+    ev = ki.evaluate_candidate(r, ctx["pools"], ctx["weights"], ctx["serps"], ctx["places"]) if ctx else None
+    return {"score_parts": ev["components"] if ev else None, "score_why": ev["why"] if ev else None, "priority": ev["priority"] if ev else None, "coverage": ev["coverage"] if ev else None,
+            "intent_info": ev["intent_info"] if ev else None, **_item_base(r, saved, tag, ev)}
+
+
+def _item_base(r: KeywordCandidate, saved: set[str], tag: str, ev: dict[str, Any] | None) -> dict[str, Any]:
     return {"id": r.id, "keyword": r.keyword, "variants": r.variants or [], "sources": r.sources or [], "competitors": r.competitors or [], "volume": r.volume, "difficulty": r.kd, "index": r.difficulty, "kd_detail": r.kd_detail, "trend": r.trend, "change": trend_change(r.trend), "gsc": {"views": r.impressions, "clicks": r.clicks, "position": r.own_rank, "ctr": round(100 * (r.clicks or 0) / r.impressions, 1) if r.impressions else None}, "cpc": r.cpc,
-            "intent": r.intent or intent_of(r.keyword), "rank": r.own_rank, "impressions": r.impressions, "clicks": r.clicks, "fit": r.fit, "tag": tag, "score": score_of(r, tag), "picked": merge_key(r.keyword) in saved,
+            "intent": (ev["intent"] if ev else None) or r.intent or intent_of(r.keyword), "rank": r.own_rank, "impressions": r.impressions, "clicks": r.clicks, "fit": r.fit, "tag": tag, "score": ev["score"] if ev else score_of(r, tag), "picked": merge_key(r.keyword) in saved,
             "dismissed": r.dismissed}
 
 
 def overview(db: Session, b: Business, *, source: str = "", tag: str = "", q: str = "", show: str = "open", limit: int = 400) -> dict[str, Any]:
     rows = list(db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)))
     saved = {merge_key(k.keyword) for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id))}
-    items = [item(r, saved) for r in rows]
+    ctx = eval_context(db, b, rows)
+    items = [item(r, saved, ctx) for r in rows]
     for i in items:
         i["suggested"] = False
-    pool = sorted((i for i in items if not i["picked"] and not i["dismissed"]), key=lambda i: -i["score"])
+    pool = sorted((i for i in items if not i["picked"] and not i["dismissed"] and i["score"] is not None), key=lambda i: -i["score"])  # an unrated keyword is never "suggested" on a guess
     for i in pool[: max(3, len(pool) // 5)]:
         i["suggested"] = i["score"] >= 40
     counts_src = {k: sum(1 for i in items if any(s["kind"] == k for s in i["sources"])) for k in SOURCES}
     counts_tag = {t: sum(1 for i in items if i["tag"] == t and not i["dismissed"]) for t in TAGS}
     out = [i for i in items if (show == "all" or (show == "picked" and i["picked"]) or (show == "dismissed" and i["dismissed"]) or (show == "open" and not i["picked"] and not i["dismissed"]))
            and (not source or any(s["kind"] == source for s in i["sources"])) and (not tag or i["tag"] == tag) and (not q or q.lower() in i["keyword"] or any(q.lower() in v for v in i["variants"]))]
-    out.sort(key=lambda i: (-i["score"], i["keyword"]))
+    out.sort(key=lambda i: (i["score"] is None, -(i["score"] or 0), i["keyword"]))  # rated keywords first, best first; the unrated after them
     domains = _competitor_domains(db, b)
     last = max((r.updated_at for r in rows if r.updated_at), default=None)
     shown = out[:limit]
@@ -620,6 +634,9 @@ def refresh_performance(db: Session, b: Business) -> dict[str, Any]:
 def pick(db: Session, b: Business, ids: list[int]) -> dict[str, Any]:
     """Save the chosen keywords to the project's keyword list with where each came from. A keyword that is already saved is not saved again: the new place it was found is added to it."""
     added, existing, merged = 0, [], 0
+    from . import keyword_intel as ki  # noqa: PLC0415
+    allrows = list(db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)))
+    ctx = eval_context(db, b, allrows)
     for r in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id, KeywordCandidate.id.in_(ids))):
         first = (r.sources or [{}])[0]
         src = {"kind": first.get("kind") or "workspace", "label": first.get("label") or "Keyword workspace", "from": "keyword_workspace", "searches": r.volume, "at": date.today().isoformat(),
@@ -628,7 +645,7 @@ def pick(db: Session, b: Business, ids: list[int]) -> dict[str, Any]:
         k = db.scalar(select(Keyword).where(Keyword.business_id == b.id, Keyword.keyword == r.keyword))
         if k is None:
             k = Keyword(business_id=b.id, keyword=r.keyword, volume=r.volume, difficulty=r.difficulty, cpc=r.cpc, intent=r.intent or intent_of(r.keyword), tracked=True, source=src,
-                        priority="High" if score_of(r, tag_of(r)) >= 70 else "Medium")
+                        priority=ki._title(ki.evaluate_candidate(r, ctx["pools"], ctx["weights"], ctx["serps"], ctx["places"])["priority"]))
             db.add(k)
             added += 1
         else:

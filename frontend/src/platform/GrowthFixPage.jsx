@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, Ban, Check, CheckCircle2, Clock, ExternalLink, FileText, Loader2, MapPin, RefreshCw, ShieldCheck, Sparkles, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Ban, Check, CheckCircle2, Clock, Download, ExternalLink, FileText, Loader2, MapPin, RefreshCw, ShieldCheck, Sparkles, Wrench } from 'lucide-react';
 import { SeoShell, Button } from './SeoUi';
 import { api } from './seoApi';
+import { downloadFile } from './DataTable';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const fmtWhen = (iso) => { if (!iso) return ''; const t = new Date(iso); return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }); };
@@ -46,9 +47,21 @@ function WhereCard({ t }) {
   );
 }
 
+const FILE_MIME = { txt: 'text/plain', xml: 'application/xml', json: 'application/json', md: 'text/markdown', html: 'text/html', js: 'text/javascript', conf: 'text/plain', htaccess: 'text/plain', css: 'text/css' };
+/** The name of the file a code block is meant to become ("llms.txt", "robots.txt", "sitemap.xml", ".htaccess"), found in where it goes or in its label; null when it is a snippet to paste, not a file. */
+const fileNameOf = (blk) => {
+  for (const t of [blk.where, blk.label]) {
+    const m = String(t || '').match(/(?:^|[\s"'`(\/])(\.htaccess|[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:txt|xml|json|md|html|js|conf|css))(?=$|[\s"'`).,:;])/);
+    if (m) return m[1];
+  }
+  return null;
+};
+
 function CodeBlock({ blk }) {
   const [state, setState] = useState(''); // '' | 'ok' | 'failed'
   const pre = useRef(null);
+  const file = fileNameOf(blk);
+  const save = () => downloadFile(file, blk.text, FILE_MIME[file.split('.').pop().toLowerCase()] || 'text/plain');
   const copy = async () => {
     try { await navigator.clipboard.writeText(blk.text); setState('ok'); } catch {
       // The browser refused: select the text so Ctrl+C does it.
@@ -62,7 +75,8 @@ function CodeBlock({ blk }) {
       <div className="flex flex-wrap items-center gap-2 bg-slate-50 border-b border-slate-200 px-3.5 py-2.5">
         <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">{blk.label}</div>{blk.where && <div className="text-12 text-slate-500 break-words">Put it in: {blk.where}</div>}</div>
         {state === 'failed' && <span className="text-12 text-amber-700" role="status">Copy was blocked: the text is selected, press Ctrl+C</span>}
-        <Button size="sm" variant={state === 'ok' ? undefined : 'primary'} icon={state === 'ok' ? Check : undefined} onClick={copy}>{state === 'ok' ? 'Copied' : 'Copy'}</Button>
+        {file && <Button size="sm" variant="primary" icon={Download} onClick={save}>Download {file}</Button>}
+        <Button size="sm" variant={file ? undefined : state === 'ok' ? undefined : 'primary'} icon={state === 'ok' ? Check : undefined} onClick={copy}>{state === 'ok' ? 'Copied' : 'Copy'}</Button>
       </div>
       <pre ref={pre} className="m-0 p-3.5 text-12.5 leading-relaxed text-slate-800 bg-white overflow-x-auto whitespace-pre-wrap break-words font-mono max-h-[420px]">{blk.text}</pre>
     </div>

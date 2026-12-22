@@ -126,6 +126,11 @@ def run(db: Session, b: Business, kind: str, **options: Any) -> Audit:
         audit.status, audit.error = "failed", str(exc)[:1000]
     audit.finished_at = _now()
     db.commit()
+    try:  # a new critical problem starts the SEO autopilot at once (it does nothing for a project that has not switched it on)
+        from . import seo_autopilot
+        seo_autopilot.on_audit_done(db, b, audit)
+    except Exception:  # noqa: BLE001
+        pass
     return audit
 
 

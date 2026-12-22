@@ -105,13 +105,23 @@ def plan(db: Session, b: Business, kws: list[Any] | None = None, crawl: dict[str
                     e = plan_pages.setdefault(pg, {"keyword": pg, "volume": 0, "intent": k.intent, "title": pg.title(), "slug": "/" + _slug(pg), "keywords": [], "planned": True})
                     e["keywords"].append(k.keyword)
                     e["volume"] += k.volume or 0
-                else:
+                elif ((getattr(k, "source", None) or {}).get("eval") or {}).get("priority") != "excluded":  # an off-topic keyword never asks for a page
                     missing.append(item | {"title": k.keyword.title(), "slug": "/" + _slug(k.keyword)})
     missing = list(plan_pages.values()) + missing
+    # pages the keyword evaluation says to make: one entry per page (its groups joined), not one per keyword
+    props = ((b.seo_autopilot or {}).get("keyword_intel") or {}).get("new_pages") or []
+    if props:
+        vol = {k.keyword: (k.volume or 0) for k in kws}
+        joined = {kw for pr in props for kw in pr["keywords"]}
+        missing = [m for m in missing if m.get("keyword") not in joined and not (m.get("planned") and set(m.get("keywords") or []) <= joined)]
+        missing = [{"keyword": pr["title_idea"], "volume": sum(vol.get(kw, 0) for kw in pr["keywords"]), "intent": pr["intent"], "title": pr["title_idea"].title(), "slug": "/" + _slug(pr["title_idea"]),
+                    "keywords": pr["keywords"], "planned": True, "why": pr.get("why")} for pr in props if pr["intent"] != "informational"] + missing
     out_pages = []
     for c in corp:
         ks = sorted(assigned.get(c["path"], []), key=lambda k: (-(k.volume or 0), len(k.keyword)))
-        top = ks[0] if ks else None
+        top = _primary_of(ks)
+        if top is not None:  # the page's main keyword first, the others after it
+            ks = [top] + [k for k in ks if k is not top]
         saved = bool(top and top.role == "primary" and top.target_url and _key(urlsplit(top.target_url).path or "/") == c["path"])  # the suggestion is already written on the keyword
         out_pages.append({"url": c["p"]["url"], "path": c["path"], "title": c["p"].get("title") or "", "primary": top.keyword if top else None, "primary_volume": top.volume if top else None,
                           "secondary": [k.keyword for k in ks[1:]], "keywords": len(ks), "saved": saved})
@@ -124,6 +134,18 @@ def plan(db: Session, b: Business, kws: list[Any] | None = None, crawl: dict[str
     return {"statuses": status_rows, "status_counts": {s: sum(1 for r in status_rows if r["status"] == s) for s in STATUSES}, "cannibalization": risks, "duplicates": duplicates,
             "crawled": bool(pages), "notes": notes, "found_at": crawl.get("_found"), "pages": out_pages, "missing_pages": missing, "blog_opportunities": blog, "keywords": len(kws), "mapped": mapped,
             "unmapped": len(missing) + len(blog), "pages_without_keyword": sum(1 for p in out_pages if not p["keywords"]), "primaries": sum(1 for p in out_pages if p["primary"])}
+
+
+def _primary_of(ks: list[Any]) -> Any:
+    """The page's primary keyword: the one the keyword evaluation chose as the main keyword of its group (relevant, central to the group, worth ranking for), best score first.
+    Without an evaluation yet it is the most searched one, as before. Volume alone never decides once the evaluation exists."""
+    if not ks:
+        return None
+    ev = lambda k: ((getattr(k, "source", None) or {}).get("eval") or {}) if isinstance(getattr(k, "source", None), dict) else {}  # noqa: E731  (some callers pass light rows without the source column)
+    chosen = [k for k in ks if (ev(k).get("cluster") or {}).get("role") == "primary"]
+    if chosen:
+        return max(chosen, key=lambda k: (ev(k).get("score") if ev(k).get("score") is not None else -1, k.volume or 0))
+    return ks[0]
 
 
 def _core_key(keyword: str) -> frozenset:

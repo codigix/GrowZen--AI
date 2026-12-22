@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.orm import Session
 
 from ..models import Article, Business, Keyword
@@ -42,7 +43,7 @@ def status(db: Session, b: Business) -> dict[str, Any]:
     usage = {i["keyword"]: i for i in keyword_ai.usage(db, b)["items"]}
     kws = {k.keyword: k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))}
     arts: dict[str, int] = {}
-    for a in db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")):
+    for a in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id, Article.status == "completed")):
         for k in [a.keyword, *(a.secondary_keywords or [])]:
             arts[" ".join(str(k).lower().split())] = arts.get(" ".join(str(k).lower().split()), 0) + 1
     by_rank = {r["keyword"]: r for r in rep.get("rows", [])}

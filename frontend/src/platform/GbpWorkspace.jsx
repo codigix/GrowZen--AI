@@ -2,7 +2,6 @@ import ProcessTasks from './ProcessTasks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe, RefreshCw, ClipboardList } from 'lucide-react';
-import { ReviewLinkCard } from './ReviewLink';
 import { ProfileStrength, QuickTiles, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
 import { refreshBusinesses, Modal, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
@@ -406,7 +405,6 @@ export function ReviewsSection({ b, toast = () => { }, startWithAll = false }) {
         <Kpi icon={Star} label="Unanswered" value={fmt(sum.awaiting_reply)} sub="Codigix calculated" />
         <Kpi icon={Star} label="Response rate" value={sum.count ? `${sum.reply_rate}%` : '—'} sub={`Of ${sum.count} reviews · Codigix calculated`} />
       </div>
-      <ReviewLinkCard b={b} />
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
         <Card title="Rating distribution" action={<SourceBadge type="google" />}>
           <ul className="space-y-1.5">{[5, 4, 3, 2, 1].map(n => <li key={n} className="flex items-center gap-2 text-12"><span className="w-3 text-slate-500">{n}</span><span className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${total ? ((split[String(n)] || 0) / total) * 100 : 0}%` }} /></span><span className="w-8  tabular-nums text-slate-500">{split[String(n)] || 0}</span></li>)}</ul>

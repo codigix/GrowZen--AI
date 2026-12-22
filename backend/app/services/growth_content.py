@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.orm import Session
 
 from ..models import Article, Business, CatalogItem, Keyword, Post
@@ -184,7 +185,13 @@ def surfaces_text(db: Session, b: Business, report: dict[str, Any] | None, crawl
 def probes(crawl: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """{code: {title, why, how, severity, items}} for what the crawl shows is wrong with page metadata and the sitemap."""
     out: dict[str, dict[str, Any]] = {}
-    pages = [p for p in (crawl.get("pages") or []) if p.get("status") == 200 and not p.get("noindex")]
+    def _own(p: dict[str, Any]) -> bool:  # a page whose canonical names another address (a filter or a copy) and the admin area are not pages Google should list on their own
+        u = (p.get("url") or "").split("#")[0]
+        if re.search(r"^https?://[^/]+/(admin|adminlogout)(/|$)", u, re.I):
+            return False
+        c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        return not c or c == u.rstrip("/").lower()
+    pages = [p for p in (crawl.get("pages") or []) if p.get("status") == 200 and not p.get("noindex") and _own(p)]
     if not pages:
         return out
 
@@ -206,7 +213,7 @@ def probes(crawl: dict[str, Any]) -> dict[str, dict[str, Any]]:
     add("meta.og_image", "Add a social image to pages", "Pages without an og:image look empty when shared on WhatsApp, Facebook and LinkedIn.", ["Set a 1200 x 630 og:image for each page (the SEO plugin has a field)."], "info", [path(p) for p in pages if not p.get("og_image")])
     add("meta.canonical", "Add canonical tags", "Pages without a canonical tag can be indexed under several addresses.", ["Set each page's canonical to its own clean https address."], "info", [path(p) for p in pages if not p.get("canonical")])
     add("meta.alt", "Add alt text to images", "Images without alt text are invisible to search and screen readers.", ["Describe each meaningful image in a few words."], "info", [path(p) for p in pages if _count(p.get("images_missing_alt") or p.get("images_without_alt")) > 0])
-    n_crawled, n_map = _count(crawl.get("crawled")) or len(pages), _count(crawl.get("sitemap_urls") or crawl.get("sitemap_pages"))
+    n_crawled, n_map = len(pages), _count(crawl.get("sitemap_urls") or crawl.get("sitemap_pages"))  # only the pages that should be listed
     if not crawl.get("sitemap"):
         out["sitemap.missing"] = {"title": "Create and submit an XML sitemap", "why": "No sitemap was found at /sitemap.xml, so search engines must discover every page by following links.", "severity": "serious",
                                   "how": ["Generate sitemap.xml (the SEO plugin or the website builder does it).", "Add the line Sitemap: https://your-site/sitemap.xml to robots.txt.", "Submit it in Google Search Console."], "items": []}
@@ -543,7 +550,7 @@ def verify(db: Session, b: Business, rule: dict[str, Any], ctx: Any, today: date
         return _result(linked, f"{rule['domain']} now links to {mine}." if linked else f"Our crawler has not found a link from {rule['domain']} yet. New links can take days to be found.")
     if kind == "articles_since":
         since = datetime.now(timezone.utc) - timedelta(days=int(rule.get("days", 30)))
-        n = sum(1 for a in db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")) if _when(a) >= since)
+        n = sum(1 for a in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id, Article.status == "completed")) if _when(a) >= since)
         return _result(n >= int(rule.get("min", 1)), f"{n} article(s) written in the last {rule.get('days', 30)} days.", None, n)
     if kind == "articles_meta":
         n = db.query(Article).filter(Article.business_id == b.id, Article.status == "completed", (Article.meta_description.is_(None)) | (Article.meta_description == "")).count()

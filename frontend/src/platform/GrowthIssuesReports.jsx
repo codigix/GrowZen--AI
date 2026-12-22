@@ -271,7 +271,7 @@ export function IssuesView({ bid }) {
   const [error, setError] = useState('');
   const [scanning, setScanning] = useState(false);
   const [area, setArea] = useState('all');
-  const [sev, setSev] = useState('all');
+  const [sev, setSev] = useState(() => { const v = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('sev') : null; return ['critical', 'serious', 'warning', 'info'].includes(v) ? v : 'all'; });
   const [showClosed, setShowClosed] = useState(false);
   const [msg, setMsg] = useState('');
   const [brief, setBrief] = useState(null); // {loading} | {markdown, count, minutes, skipped} | {error}

@@ -272,6 +272,24 @@ def _seo_import(_src: str) -> str:
     return "@@SEO@@"
 
 
+def _apply_category(dep, ch: SiteChange, b: Business, slug: str, paths: list[str]) -> bool:
+    """A /rent/<category>/ page has no file of its own: one component renders every category from src/seo-category.json, so its title and description are edited there."""
+    import json
+    f = next(p for p in paths if p.endswith("src/seo-category.json"))
+    data = json.loads(dep.read(f).decode("utf-8", "replace") or "{}")
+    if slug not in data:
+        raise RuntimeError(f"The category “{slug}” is not in {f}.")
+    title = strip_brand((ch.fields or {}).get("title") or "", b.name).strip()
+    desc = ((ch.fields or {}).get("description") or "").strip()
+    new = {**data, slug: {**data[slug], **({"title": title} if title else {}), **({"description": desc} if desc else {})}}
+    if new == data:
+        raise RuntimeError("The page already has these values.")
+    ch.before = {**(ch.before or {}), "_file": f, "_source": json.dumps(data, indent=2, ensure_ascii=False), "_spa": True}
+    dep.write({f: (json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode("utf-8")}, f"SEO: update title and description of /rent/{slug}/")
+    ch.note = f"Edited the category entry in {f}." + (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
+    return True
+
+
 def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     """A React app with no HTML file per page: edit the SEO component in the page's source file, commit it, the host rebuilds."""
     paths = dep.list_paths()
@@ -279,6 +297,9 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     seo = next((p for p in paths if re.search(r"(^|/)src/components/(common/)?SEO\.(tsx|jsx)$", p)), None)
     if not app or not seo:
         return False
+    cat = re.fullmatch(r"/rent/([a-z0-9-]+)/?", urlsplit(ch.url).path or "")
+    if cat and any(p.endswith("src/seo-category.json") for p in paths):
+        return _apply_category(dep, ch, b, cat.group(1), paths)
     app_src = dep.read(app).decode("utf-8", "replace")
     f = _route_file(dep, app_src, app, urlsplit(ch.url).path or "/", paths)
     if not f:
@@ -381,8 +402,13 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         ch = db.get(SiteChange, ch.id)
-        ch.status, ch.note = "failed", str(exc)[:300]
-        db.commit()
+        if "already has these values" in str(exc):  # nothing to write: the site files already say it, so this is done, not failed
+            ch.status, ch.note, ch.applied_at = "applied", "The site files already have these values: nothing to change.", ch.applied_at or _now()
+            db.commit()
+            verify(db, ch)
+        else:
+            ch.status, ch.note = "failed", str(exc)[:300]
+            db.commit()
     _plan_status(db, b, ch)
     return ch
 

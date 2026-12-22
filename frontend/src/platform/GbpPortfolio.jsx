@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Star, CheckCircle2, PlugZap, AlertTriangle, RefreshCw, Eye, MousePointerClick, MessageSquare, Layers, Search, LayoutDashboard, ClipboardCheck, MessageCircle, Trash2, Plus } from 'lucide-react';
+import { Clock, Phone, ExternalLink, MapPin, Star, CheckCircle2, PlugZap, AlertTriangle, RefreshCw, Eye, MousePointerClick, MessageSquare, Layers, Search, LayoutDashboard, ClipboardCheck, MessageCircle, Trash2, Plus } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, Segmented, Modal, useAction, refreshBusinesses, useSeoBusiness } from './SeoUi';
 import DataTable from './DataTable';
 import { api, useApi } from './seoApi';
@@ -52,6 +52,44 @@ function OffboardModal({ p, onClose, onDone }) {
   );
 }
 
+/** One business as a card: name, status, address, hours, phone, rating and website. */
+function BusinessCard({ p, onOpen, go, onOffboard }) {
+  const addr = p.address || [p.city].filter(Boolean).join(', ');
+  const n = p.profile?.reviews || 0;
+  const site = p.website ? (/^https?:/.test(p.website) ? p.website : `https://${p.website}`) : null;
+  const Row = ({ icon: I, children }) => <div className="flex items-start gap-2 text-12.5 text-slate-600"><I size={14} className="text-slate-400 shrink-0 mt-0.5" /><span className="min-w-0">{children}</span></div>;
+  return (
+    <div onClick={(e) => { if (!e.target.closest('a,button')) onOpen(p.id); }} className="rounded-xl bg-white ring-1 ring-slate-200 p-4 flex flex-col gap-3 hover:ring-indigo-300 hover:shadow-md transition min-w-0 cursor-pointer">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BusinessAvatar name={p.name} src={p.logo} size="w-10 h-10" />
+          <div className="min-w-0">
+            <button type="button" onClick={() => onOpen(p.id)} className="block max-w-full text-left text-14 font-bold text-slate-900 hover:text-indigo-700 cursor-pointer leading-snug truncate">{p.name}</button>
+            <div className="text-11.5 text-slate-500 truncate">{p.category || '—'}</div>
+          </div>
+        </div>
+        <span title={p.attention.join('\n')} className="shrink-0"><Badge tone={p.attention.length ? 'amber' : 'green'}>{p.attention.length ? `${p.attention.length} to fix` : 'All good'}</Badge></span>
+      </div>
+      <div className="space-y-1.5 min-h-[88px]">
+        <Row icon={MapPin}><span className="line-clamp-2">{addr || 'No address'}</span></Row>
+        <Row icon={Phone}>{p.phone || 'No phone'}</Row>
+        <Row icon={Clock}>{p.hours || 'Hours not set'}</Row>
+      </div>
+      {p.attention.length > 0 && <div className="rounded-md bg-amber-50 px-2.5 py-1.5 text-12 text-amber-800 truncate" title={p.attention.join('\n')}>{p.attention[0]}{p.attention.length > 1 ? ` +${p.attention.length - 1} more` : ''}</div>}
+      <div className="mt-auto pt-3 border-t border-slate-100 flex items-center justify-between text-12.5">
+        <span className="inline-flex items-center gap-1 text-slate-700"><Star size={14} className="text-amber-400" fill="currentColor" />{n ? <><b>{p.profile?.rating}</b><span className="text-slate-500">({fmt(n)} reviews)</span></> : <span className="text-slate-500">No reviews yet</span>}</span>
+        {site && <a href={site} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline">Website <ExternalLink size={12} /></a>}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button size="sm" variant="primary" icon={LayoutDashboard} onClick={() => onOpen(p.id)}>Dashboard</Button>
+        <Button size="sm" icon={ClipboardCheck} onClick={() => go(p.id, '/gmb-profile/gmb-audit')}>Audit</Button>
+        <Button size="sm" icon={MessageCircle} onClick={() => go(p.id, '/gmb-profile/reviews')}>Reviews</Button>
+        <button type="button" title="Offboard: remove from GMB and clear its data" aria-label={`Offboard ${p.name}`} onClick={() => onOffboard(p)} className="ml-auto h-8 w-8 inline-flex items-center justify-center rounded-lg text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-50 cursor-pointer"><Trash2 size={14} /></button>
+      </div>
+    </div>
+  );
+}
+
 /** GMB dashboard: key totals, then one short row per connected project with its actions. */
 export default function GbpPortfolio({ onOpen }) {
   const data = useApi('/gbp/portfolio');
@@ -59,6 +97,8 @@ export default function GbpPortfolio({ onOpen }) {
   const [, pickBusiness] = useSeoBusiness();
   const [only, setOnly] = useState('all');
   const [off, setOff] = useState(null);
+  const [view, setView] = useState('grid');
+  const [q, setQ] = useState('');
   const [metric, setMetric] = useState('actions');
   const [notice, setNotice] = useState('');
   const [live, setLive] = useState({ busy: false, failed: [], at: null });
@@ -117,7 +157,14 @@ export default function GbpPortfolio({ onOpen }) {
           {notice && <div role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-12.5 text-emerald-800 ring-1 ring-emerald-200">{notice}</div>}
           <Card pad={false} title={`Connected businesses (${rows.length})`}
             subtitle={metric === 'actions' ? 'Customer actions (calls, direction requests, website clicks): this month and the trend over the saved months.' : 'Profile views (Google Search and Maps): this month and the trend over the saved months.'}
-            action={<div className="flex flex-wrap items-center gap-2"><Segmented size="sm" label="Graph shows" value={metric} onChange={setMetric} options={[['actions', 'Customer actions'], ['views', 'Profile views']]} /><Segmented size="sm" label="Show businesses" value={only} onChange={setOnly} options={[['all', 'All'], ['attention', 'Need attention']]} /></div>}>
+            action={<div className="flex flex-wrap items-center gap-2"><Segmented size="sm" label="View" value={view} onChange={setView} options={[['grid', 'Grid'], ['table', 'Table']]} />{view === 'table' && <Segmented size="sm" label="Graph shows" value={metric} onChange={setMetric} options={[['actions', 'Customer actions'], ['views', 'Profile views']]} />}<Segmented size="sm" label="Show businesses" value={only} onChange={setOnly} options={[['all', 'All'], ['attention', 'Need attention']]} /></div>}>
+            {view === 'grid' ? (
+              <div className="p-4 space-y-3">
+                <div className="relative max-w-xs"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search businesses" className="w-full h-9 pl-9 pr-3 rounded-lg ring-1 ring-slate-200 text-13 focus:outline-none focus:ring-indigo-300" /></div>
+                {(() => { const s = q.trim().toLowerCase(); const list = s ? rows.filter(p => [p.name, p.address, p.city, p.phone, p.category].some(v => (v || '').toLowerCase().includes(s))) : rows;
+                  return list.length ? <div className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">{list.map(p => <BusinessCard key={p.id} p={p} onOpen={onOpen} go={go} onOffboard={setOff} />)}</div> : <p className="text-13 text-slate-500 py-6 text-center">No connected business yet. Onboard one from GMB Onboarding.</p>; })()}
+              </div>
+            ) : (
             <DataTable bare rows={rows} rowKey={p => p.id} pageSize={10} sizes={[10, 25, 50]} exportName="gmb-businesses" label="businesses" searchPlaceholder="Search businesses" minWidth={980} columnsMenu={false} headClass="bg-slate-100 text-slate-700"
               empty="No connected business yet. Onboard one from GMB Onboarding."
               columns={[
@@ -136,6 +183,7 @@ export default function GbpPortfolio({ onOpen }) {
                     <button type="button" title="Offboard: remove from GMB and clear its data" aria-label={`Offboard ${p.name}`} onClick={() => setOff(p)} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-12 font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-50 cursor-pointer"><Trash2 size={13} />Offboard</button>
                   </div>) },
               ]} />
+            )}
           </Card>
           <OffboardModal key={off?.id} p={off} onClose={() => setOff(null)} onDone={(m) => { setOff(null); setNotice(m); data.reload(true); }} />
         </>

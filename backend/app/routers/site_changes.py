@@ -60,6 +60,9 @@ def propose(body: ProposeIn, b: Business = Depends(get_business), db: Session = 
     plan = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == body.url))
     if plan is None:
         raise HTTPException(400, "This page has no SEO plan yet: write it on the Page SEO page first.")
+    if (plan.plan or {}).get("new_page"):
+        raise HTTPException(400, "This is the plan for a page that does not exist on the website yet, so there is no page to change. The software does not create new pages by itself: "
+                                 "add the page on the website first (its address will be the one in this plan), then this plan can be applied to it.")
     ch = sc.propose(db, b, body.url, plan.plan or {})
     return {"change": sc.public(ch) if ch else None, "note": None if ch else "The live page already says this."}
 

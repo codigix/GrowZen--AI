@@ -74,12 +74,18 @@ def project(db: Session, b: Business) -> dict[str, Any]:
             p = before["v"].get(k)
             moves[k] = None if v is None or p is None else round(v - p, 1)
     week_ago = _now() - timedelta(days=7)
-    waiting = {
-        "keywords": int(db.scalar(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add", AgentTask.status == "pending")) or 0),
-        "google_posts": int(db.scalar(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo")), AgentTask.status == "pending")) or 0),
-        "website_changes": int(db.scalar(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual")))) or 0),
-        "social_posts": int(db.scalar(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "draft")) or 0),
-    }
+    # six counts in ONE query (each count on its own is a round trip to the database)
+    cnt = lambda q: q.scalar_subquery()  # noqa: E731
+    row = db.execute(select(
+        cnt(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add", AgentTask.status == "pending")),
+        cnt(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo")), AgentTask.status == "pending")),
+        cnt(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual")))),
+        cnt(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "draft")),
+        cnt(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "posted", SocialPost.posted_at >= week_ago)),
+        cnt(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status == "verified", SiteChange.verified_at >= week_ago)),
+    )).one()
+    waiting = {"keywords": int(row[0] or 0), "google_posts": int(row[1] or 0), "website_changes": int(row[2] or 0), "social_posts": int(row[3] or 0)}
+    published, applied = int(row[4] or 0), int(row[5] or 0)
     problems = []
     last = st.get("last_run") or {}
     for s in last.get("steps") or []:
@@ -93,8 +99,6 @@ def project(db: Session, b: Business) -> dict[str, Any]:
         problems.append({"what": f"Scheduled job failed: {s.job}", "why": s.last_error, "to": "/seo-autopilot"})
     if not st["enabled"]:
         problems.append({"what": "The SEO autopilot is off", "why": "Nothing runs on its own for this project.", "to": "/seo-autopilot"})
-    published = int(db.scalar(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "posted", SocialPost.posted_at >= week_ago)) or 0)
-    applied = int(db.scalar(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status == "verified", SiteChange.verified_at >= week_ago)) or 0)
     return {"id": b.id, "name": b.name, "website": b.website, "autopilot_on": st["enabled"], "stage": j.get("stage"), "done": j["done"], "total": j["total"], "next": j.get("next"),
             "last_run_at": last.get("at"), "did": [s["label"] for s in (last.get("steps") or []) if s.get("status") == "done"], "waiting": waiting, "waiting_total": sum(waiting.values()),
             "problems": problems, "now": now, "moved": moves, "compared_with": before["at"] if before else None, "week": {"website_changes_confirmed": applied, "social_posts_published": published},

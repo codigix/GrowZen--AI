@@ -3,6 +3,7 @@ import AccessGate from './AccessGate';
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ReviewsSection } from './GbpWorkspace';
+import { ReviewLinkCard } from './ReviewLink';
 import { AutopilotPanel } from './AutopilotPanels';
 import { Star, Sparkles, Send, MessageCircle, Mail, Smartphone, Copy, ShieldCheck, Check, Pencil, RefreshCw } from 'lucide-react';
 import { SeoShell, Card, Tabs, Stat, Badge, StatusPill, Button, Field, inputCls, areaCls, Meter, ErrorNote, SERIES, useToast, useAction, SkStats, SkList, SkCard } from './SeoUi';
@@ -124,7 +125,8 @@ function Reviews({ b, tab }) {
       )}
 
       {tab === 'requests' && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <ReviewLinkCard b={b}>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           <Card title="Ask for a review" subtitle="Opens WhatsApp, SMS or email with the message ready to send">
             <div className="space-y-3">
               <Field label="Customer name"><input className={inputCls} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
@@ -135,21 +137,13 @@ function Reviews({ b, tab }) {
               {!link && <p className="text-12 text-amber-800">The review link needs the profile's Place ID: connect the Google profile first.</p>}
             </div>
           </Card>
-          <Card title="Review link">
-            {link ? (
-              <>
-                <div className=" text-12 text-gray-700 break-all bg-gray-50 border border-gray-200 rounded p-2">{link}</div>
-                <Button className="mt-2" size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(link).then(() => toast('Link copied'))}>Copy link</Button>
-                <p className="text-12 text-gray-500 mt-2">Put it on receipts, the website and a QR code at the counter.</p>
-              </>
-            ) : <div className="text-13 text-gray-500">Available once the Google profile is connected.</div>}
-          </Card>
           <Card title="Review rules we enforce">
             <ul className="text-12 text-gray-700 space-y-1.5">
               {['Ask every customer, never only happy ones (no “review gating”)', 'No discounts or gifts for reviews', 'No AI-written reviews; AI only drafts your replies', 'Message customers only with consent (DPDP Act)'].map(t => <li key={t} className="flex gap-2"><ShieldCheck size={14} className="text-emerald-600 shrink-0 mt-px" />{t}</li>)}
             </ul>
           </Card>
-        </div>
+          </div>
+        </ReviewLinkCard>
       )}
       {toastNode}
     </>

@@ -288,14 +288,14 @@ const META_VALUE = (p, k) => (k === 'page' ? new URL(p.url).pathname : k === 'ti
 function MetaPages({ pages }) {
   const [q, setQ] = useState('');
   const needle = q.trim().toLowerCase();
-  const kept = needle ? pages.filter(p => `${new URL(p.url).pathname} ${p.flags.join(' ').replace(/_/g, ' ')}`.toLowerCase().includes(needle)) : pages;
+  const kept = needle ? pages.filter(p => `${new URL(p.url).pathname + new URL(p.url).search} ${p.flags.join(' ').replace(/_/g, ' ')}`.toLowerCase().includes(needle)) : pages;
   const { sorted, sort, onSort } = useSorted(kept, META_VALUE);
   const pager = usePager(sorted, { size: 10, resetKey: `${needle}|${sort?.key}|${sort?.dir}` });
   return (
     <div className="mt-5">
       {pages.length > 10 && <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search pages" aria-label="Search pages" className="mb-2 h-8 w-56 px-2.5 text-13 rounded-md border border-slate-200 bg-white focus:border-indigo-400 outline-none" />}
       <div className="overflow-x-auto"><table className="w-full text-12 text-left"><thead className="text-slate-400"><tr><SortTh id="page" sort={sort} onSort={onSort} className="py-1.5 pr-3">Page</SortTh><SortTh id="title" sort={sort} onSort={onSort} className="pr-3">Title</SortTh><SortTh id="desc" sort={sort} onSort={onSort} className="pr-3">Description</SortTh><SortTh id="flags" sort={sort} onSort={onSort} first="desc" className="pr-3">Problems</SortTh></tr></thead>
-        <tbody>{pager.rows.map(p => <tr key={p.url} className="border-t border-slate-100 align-top"><td className="py-2 pr-3 max-w-[220px] truncate" title={p.url}>{new URL(p.url).pathname}</td><td className="pr-3">{p.title_length}</td><td className="pr-3">{p.meta_description_length}</td>
+        <tbody>{pager.rows.map(p => <tr key={p.url} className="border-t border-slate-100 align-top"><td className="py-2 pr-3 max-w-[260px] truncate" title={p.url}><a href={p.url} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">{new URL(p.url).pathname + new URL(p.url).search}</a></td><td className="pr-3">{p.title_length}</td><td className="pr-3">{p.meta_description_length}</td>
           <td className="flex flex-wrap gap-1 py-2">{p.flags.length ? p.flags.map(f => <Badge key={f} tone="amber">{f.replace(/_/g, ' ')}</Badge>) : <Badge tone="green">ok</Badge>}</td></tr>)}
           {!pager.rows.length && <tr><td colSpan={4} className="py-4 text-center text-slate-500">No page matches the search.</td></tr>}</tbody></table></div>
       <Pager p={pager} label="pages" />

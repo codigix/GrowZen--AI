@@ -27,6 +27,7 @@ import posixpath
 import re
 import socket
 import time
+import httpx
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -219,13 +220,24 @@ class GitHub(Deployer):
             return [x["path"][len(pre):] for x in self._all(c) if x["path"].startswith(pre)]
 
     def read(self, path):
-        with site_client(40) as c:
-            want = self._p(path)
-            hit = next((x for x in self._all(c) if x["path"] == want), None)
-            if not hit:
-                return None
-            d = _ok(c.get(f"{self.API}/repos/{self.repo}/git/blobs/{hit['sha']}", headers=self._h()), f"Read {want}").json()
-            return base64.b64decode(d.get("content") or "")
+        want = self._p(path)
+        cache = self.__dict__.setdefault("_blob_cache", {})
+        last: Exception | None = None
+        for attempt in range(4):  # a connection that does not answer is tried again: the fixers read hundreds of files one by one
+            try:
+                with site_client(40) as c:
+                    hit = next((x for x in self._all(c) if x["path"] == want), None)
+                    if not hit:
+                        return None
+                    if hit["sha"] in cache:
+                        return cache[hit["sha"]]
+                    d = _ok(c.get(f"{self.API}/repos/{self.repo}/git/blobs/{hit['sha']}", headers=self._h()), f"Read {want}").json()
+                    cache[hit["sha"]] = base64.b64decode(d.get("content") or "")
+                    return cache[hit["sha"]]
+            except (httpx.TransportError, OSError) as exc:
+                last = exc
+                time.sleep(1.5 * (attempt + 1))
+        raise last  # type: ignore[misc]
 
     def write(self, files, message, branch=None):
         """One commit with all files. With `branch`, the commit goes to that branch (created from the default branch when new): nothing reaches the live site until it is merged."""

@@ -102,6 +102,8 @@ class Settings(BaseSettings):
     llamacpp_model: str = "local"
     groq_api_key: str = ""  # Groq (console.groq.com), OpenAI-compatible: an AI engine for the GEO tracker
     nvidia_api_key: str = ""  # NVIDIA NIM (build.nvidia.com), OpenAI-compatible: one more AI engine for the GEO tracker
+    cloudflare_account_id: str = ""  # Cloudflare Workers AI (FLUX.1 schnell): free daily allowance, draws the blog pictures
+    cloudflare_api_token: str = ""
     openai_api_key: str = ""
     gemini_api_key: str = ""
     # More Gemini keys (GEMINI_API_KEY_1 ... _5): used one after another, the next one when a key's quota is used up.

@@ -37,7 +37,7 @@ def test_metadata_probes_find_real_page_problems_and_the_sitemap():
     p = gc.probes(crawl)
     assert p["meta.title_missing"]["items"] == ["/"] and set(p["meta.title_duplicate"]["items"]) == {"/a", "/b"}
     assert p["meta.desc_missing"]["items"] == ["/b"] and p["meta.h1_missing"]["items"] == ["/b"] and p["sitemap.missing"]["severity"] == "serious"
-    assert gc.probes({"sitemap": True, "crawled": 10, "sitemap_urls": 3, "pages": [page("https://x.example/")]})["sitemap.incomplete"]
+    assert gc.probes({"sitemap": True, "crawled": 10, "sitemap_urls": 3, "pages": [page(f"https://x.example/p{i}", title=f"Page {i} title that is long enough") for i in range(10)]})["sitemap.incomplete"]
     assert gc.probes({"pages": []}) == {}  # no crawl, no claims
 
 

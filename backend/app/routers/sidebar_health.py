@@ -23,7 +23,7 @@ import time
 _lock = threading.Lock()
 _warming: set[int] = set()  # projects whose Backlink Audit reading is being worked out
 _KEPT: dict[int, tuple[float, dict[str, Any]]] = {}  # project -> (when it was worked out, the answer)
-FRESH, STALE = 60.0, 1800.0  # seconds an answer is used as it is, and how long an old one may still be shown while a new one is worked out
+FRESH, STALE = 15.0, 1800.0  # seconds an answer is used as it is, and how long an old one may still be shown while a new one is worked out
 _refreshing: set[int] = set()
 
 router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
@@ -42,20 +42,32 @@ def _own_website_audits(b: Business):
 
 
 def _website_audit(db: Session, b: Business) -> dict[str, Any] | None:
-    a = db.scalars(_own_website_audits(b).order_by(Audit.id.desc()).limit(1)).first()
-    if a is None:
-        return {"tone": "warn", "label": "Not run", "tip": "The website audit has not been run yet."}
-    crit = sum(1 for i in (a.issues or []) if i.get("level") in ("critical", "serious"))
-    score = a.score
+    """The same count the SEO Autopilot shows: the latest on-page, technical and backlink audits, critical and serious problems counted apart (a serious problem is not a critical one)."""
+    from ..services import seo_autopilot  # noqa: PLC0415
+    audits = seo_autopilot._latest_audits(db, b)
+    done = [a for k, a in audits.items() if k in seo_autopilot.WEBSITE_AUDITS and a.status == "done"]
+    if not done:
+        a = db.scalars(_own_website_audits(b).order_by(Audit.id.desc()).limit(1)).first()
+        if a is None:
+            return {"tone": "warn", "label": "Not run", "tip": "The website audit has not been run yet."}
+        done = [a]
+    issues = [i for a in done for i in (a.issues or []) if isinstance(i, dict) and i.get("area") != "GBP"]
+    crit = sum(1 for i in issues if i.get("level") == "critical")
+    serious = sum(1 for i in issues if i.get("level") == "serious")
+    from ..services import audits as _audits  # noqa: PLC0415
+    score = _audits.overall(db, b)
     if crit:
-        return {"tone": "bad", "label": f"{crit} critical", "tip": f"{crit} critical problem{'' if crit == 1 else 's'} on the website" + (f" (score {score})." if score is not None else ".")}
+        return {"tone": "bad", "label": f"{crit} critical", "tip": f"{crit} critical and {serious} serious problem{'' if serious == 1 else 's'} on the website" + (f" (score {score})." if score is not None else ".")}
+    if serious:
+        return {"tone": "warn", "label": f"{serious} serious", "tip": f"No critical problem; {serious} serious problem{'' if serious == 1 else 's'} on the website" + (f" (score {score})." if score is not None else ".")}
     if score is None:
         return None
     return {"tone": "bad" if score < 50 else "warn" if score < 80 else "good", "label": f"Score {score}", "tip": f"Website audit score {score} out of 100."}
 
 
 def _indexing(db: Session, b: Business) -> dict[str, Any] | None:
-    rows = db.execute(select(IndexPage.g_state, IndexPage.tech).where(IndexPage.business_id == b.id, IndexPage.in_sitemap.is_(True))).all()
+    from ..services import indexing as _ix  # noqa: PLC0415
+    rows = [(g, t) for u, g, t in db.execute(select(IndexPage.url, IndexPage.g_state, IndexPage.tech).where(IndexPage.business_id == b.id)).all() if _ix.needs_index(u)]  # the same pages the Page Indexing list shows
     if not rows:
         return None
     total = len(rows)
@@ -69,6 +81,35 @@ def _indexing(db: Session, b: Business) -> dict[str, Any] | None:
     if unchecked == total:
         return {"tone": "warn", "label": "Not checked", "tip": "Google has not been asked about these pages yet."}
     return {"tone": "good", "label": "OK", "tip": f"All {total - unchecked} checked pages can be found in Google."}
+
+
+def _site_totals(db: Session, b: Business) -> dict[str, Any] | None:
+    """How big the website is and how many errors it has, from the latest audits: pages found by the crawl (the admin area and copies that name another
+    address as canonical are not counted, the same rule as the audit score), pages that answer an error (4xx/5xx), and the problems by level."""
+    from ..services import seo_autopilot  # noqa: PLC0415
+    import re  # noqa: PLC0415
+    audits = seo_autopilot._latest_audits(db, b)
+    on = audits.get("onpage")
+    done = [a for k, a in audits.items() if k in seo_autopilot.WEBSITE_AUDITS and a.status == "done"]
+    if not done:
+        return None
+    pages = [p for p in ((on.result or {}).get("pages") or []) if isinstance(p, dict) and p.get("status") is not None] if on is not None and on.status == "done" else []
+    def own(p: dict) -> bool:
+        u = (p.get("url") or "").split("#")[0]
+        if re.search(r"^https?://[^/]+/(admin|adminlogout)(/|$)", u, re.I):
+            return False
+        c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        return not c or c == u.rstrip("/").lower()
+    counted = [p for p in pages if own(p)]
+    broken = [p["url"] for p in pages if (p.get("status") or 0) >= 400 and not re.search(r"^https?://[^/]+/admin", p.get("url") or "", re.I)]
+    issues = [i for a in done for i in (a.issues or []) if isinstance(i, dict) and i.get("area") != "GBP"]
+    lv = {x: sum(1 for i in issues if i.get("level") == x) for x in ("critical", "serious", "warning")}
+    at = max((a.finished_at for a in done if a.finished_at), default=None)
+    rank = {"critical": 0, "serious": 1, "warning": 2}
+    probs = [{"level": i.get("level"), "title": str(i.get("title") or "")[:140], "url": i.get("url") or None, "fix": str(i.get("fix") or "")[:160], "count": i.get("count")}
+             for i in sorted((i for i in issues if i.get("level") in rank), key=lambda i: rank[i["level"]])][:30]
+    probs = [{"level": "critical", "title": "Page does not load (error status)", "url": u, "fix": "Restore the page, or remove the links and sitemap entry that point to it.", "count": None} for u in broken[:10]] + probs
+    return {"problems": probs, "pages": len(counted) or None, "crawled": len(pages), "broken": len(broken), "broken_urls": broken[:5], **lv, "errors": lv["critical"] + lv["serious"], "at": at.isoformat() if at else None}
 
 
 def _kept_health(db: Session, b: Business) -> dict[str, Any] | None:
@@ -398,7 +439,15 @@ def _compute(business_id: int) -> dict[str, Any]:
         return job
     paths = list(READERS)
     got = parallel_db.read([(reader(p, READERS[p]), "call") for p in paths])
-    return {"items": {p: g for p, g in zip(paths, got) if g}}
+    site = None
+    try:
+        from ..db import SessionLocal  # noqa: PLC0415
+        with SessionLocal() as sdb:
+            sb = sdb.get(Business, business_id)
+            site = _site_totals(sdb, sb) if sb is not None else None
+    except Exception:  # noqa: BLE001 - the totals are extra: the sidebar works without them
+        site = None
+    return {"items": {p: g for p, g in zip(paths, got) if g}, "site": site}
 
 
 def _refresh(business_id: int) -> None:

@@ -201,6 +201,28 @@ const SPEED_KINDS = [['css_js', 'CSS and JavaScript'], ['images', 'Images'], ['f
 const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
 const shortUrl = (u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, '') + x.pathname + x.search; } catch { return u; } };
 
+
+/** What the finding means for this site and who fixes it, written from the problem's own files (never a fixed list of addresses). */
+function solveInfo(p) {
+  const items = p.items || [];
+  const files = items.map(i => i.sourceLocation || i.url).filter(u => u && /^https?:/.test(u));
+  const hosts = [...new Set(files.map(hostOf).filter(Boolean))];
+  if (p.id === 'errors-in-console') {
+    const broken = items.filter(i => /404|403|410|50\d/.test(i.description || ''));
+    if (!broken.length) return null;
+    const ext = [...new Set(broken.map(i => hostOf(i.sourceLocation || '')).filter(Boolean))];
+    return { who: 'Agent can replace them when the address is in the code; otherwise your admin', found: `${broken.length} address${broken.length === 1 ? '' : 'es'} the page asks for no longer exist${ext.length ? `: they sit on ${ext.join(', ')}, which are other websites, so you cannot change them` : ''}. Every visitor's browser tries each one and fails, which slows the page and shows as errors.`, steps: ['Open each address above to confirm it is really gone.', 'Download or recreate the image and host it on your own site or Cloudinary.', 'Replace the dead address with the new one (in the code, or in the admin screen where the image link was saved, for example the designer logo).', 'Scan again: the error count drops to 0.'] };
+  }
+  if (p.id === 'cache-insight') {
+    return { who: 'Agent (server setting)', found: `${files.length} file${files.length === 1 ? ' is' : 's are'} sent with no cache time${hosts.length ? ` from ${hosts.join(', ')}` : ''}, so a returning visitor downloads ${p.savings_bytes ? kb(p.savings_bytes) : 'it'} again on every visit.`, steps: ['Serve the file with Cache-Control: public, max-age=31536000 (the agent already did this for /assets/).', 'For a root file such as /headerlogo.png: add a cache rule for images in the server settings, or move the file into the build so its name changes with its content.', 'Scan again after the deploy.'] };
+  }
+  if (p.id === 'render-blocking-insight') return { who: 'Agent (page head) · developer for the build CSS', found: 'These files must finish downloading before anything is drawn, so the first paint waits for them.', steps: ['Load the Google font without blocking (preload, then switch the style on load).', 'Inline the small critical CSS and load the rest after the first paint.', 'Scan again to see the saved time.'] };
+  if (p.id === 'unused-javascript' || p.id === 'unused-css-rules') return { who: 'Developer (build change)', found: `${p.savings_bytes ? kb(p.savings_bytes) : 'Part'} of the code is downloaded and never used on this page.`, steps: ['Split the code by page so a visitor only downloads what their page needs (route-level lazy loading, already on for most pages).', 'Load the analytics tag after the page is interactive.', 'Remove unused CSS (Tailwind content paths) and unused libraries.'] };
+  if (p.id === 'total-byte-weight') return { who: 'Developer (data and images)', found: `The page pulls ${p.display_value || 'a very large amount'} of data. The biggest files are listed here.`, steps: ['Make the product and designer lists return only the fields a card needs and page them (load 12, then more).', 'Resize images to the size they are shown and serve WebP.', 'Scan again to see the total fall.'] };
+  if (p.id === 'image-delivery-insight') return { who: 'Agent (image links) · admin for uploads', found: 'These images are larger than their display size or in an older format.', steps: ['For Cloudinary images, add width and quality options to the address (the agent does this).', 'For images uploaded in the admin, resize before upload or convert to WebP.'] };
+  return null;
+}
+
 /** Every speed problem Lighthouse found: what it is, how much it costs, and the files behind it (CSS, JS, images, fonts, requests). */
 function SpeedProblems({ problems }) {
   const [open, setOpen] = useState({});
@@ -223,10 +245,20 @@ function SpeedProblems({ problems }) {
                   {on && (
                     <div className="px-3 pb-3 pl-10">
                       {p.description && <p className="text-12 text-slate-600 leading-relaxed mb-2">{p.description}</p>}
+                      {solveInfo(p) && (
+                        <div className="mb-2 rounded-lg bg-indigo-50 px-3 py-2.5 ring-1 ring-indigo-100">
+                          <div className="text-12 font-semibold text-indigo-900">What is going on</div>
+                          <p className="text-12 text-indigo-900/90">{solveInfo(p).found}</p>
+                          <div className="mt-1.5 text-12 font-semibold text-indigo-900">How to solve it <span className="ml-1 rounded bg-white px-1.5 py-0.5 text-11 font-medium text-indigo-700 ring-1 ring-indigo-200">{solveInfo(p).who}</span></div>
+                          <ol className="ml-4 list-decimal text-12 text-indigo-900/90">{solveInfo(p).steps.map((x, i) => <li key={i}>{x}</li>)}</ol>
+                        </div>)}
                       {p.items.length > 0 && (
                         <ul className="grid gap-1">{p.items.map((it, i) => (
                           <li key={i} className="text-12 text-slate-700 flex flex-wrap gap-x-3 break-all">
-                            <span className="font-mono text-11.5">{it.url ? shortUrl(it.url) : it.label || it.groupLabel || it.node || it.description || it.source || ''}</span>
+                            {it.sourceLocation && /^https?:/.test(it.sourceLocation)
+                              ? <a href={it.sourceLocation} target="_blank" rel="noreferrer" className="font-mono text-11.5 text-indigo-700 hover:underline">{shortUrl(it.sourceLocation)}</a>
+                              : <span className="font-mono text-11.5">{it.url ? shortUrl(it.url) : it.label || it.groupLabel || it.node || it.description || it.source || ''}</span>}
+                            {it.sourceLocation && it.description && <span className="text-red-600">{String(it.description).replace(/^Failed to load resource: the server responded with a status of /, '').replace(/^(\d+) \(.*\)$/, 'answers $1')}</span>}
                             {it.totalBytes != null && <span className="text-slate-500">{kb(it.totalBytes)}</span>}
                             {it.wastedBytes != null && <span className="text-red-600">wasted {kb(it.wastedBytes)}</span>}
                             {it.wastedMs != null && <span className="text-red-600">blocks {Math.round(it.wastedMs)} ms</span>}
@@ -314,7 +346,13 @@ function Vitals({ ps }) {
 function Foundations({ crawl }) {
   const pages = crawl.pages || [];
   const live = pages.filter(p => p.status < 400);
-  const titles = live.map(p => p.title).filter(Boolean);
+  // a page counts for the title check only when it is a page of its own: not the admin area, not noindex, and its canonical is its own address (filter and copy links name another page)
+  const key = (u) => String(u || '').split('#')[0].replace(/\/+$/, '').toLowerCase();
+  const own = live.filter(p => !p.noindex && !/^https?:\/\/[^/]+\/(admin|adminlogout)(\/|$)/i.test(p.url || '') && (!p.canonical || key(p.canonical) === key(p.url)));
+  const byTitle = {};
+  own.forEach(p => { if (p.title) (byTitle[p.title] = byTitle[p.title] || []).push(p.url); });
+  const dupes = Object.entries(byTitle).filter(([, urls]) => new Set(urls.map(key)).size > 1);
+  const dupeText = dupes.length ? `${dupes.length} title${dupes.length === 1 ? ' is' : 's are'} shared: ` + dupes.slice(0, 3).map(([t, urls]) => `"${t.slice(0, 50)}" on ${urls.slice(0, 3).map(u => u.replace(/^https?:\/\/[^/]+/, '') || '/').join(', ')}`).join('; ') : '';
   const rows = [
     ['Served over HTTPS', crawl.https, 'Install SSL and redirect HTTP to HTTPS.'],
     ['robots.txt found', crawl.robots_txt, 'Add a robots.txt with a Sitemap line.'],
@@ -324,7 +362,7 @@ function Foundations({ crawl }) {
     ['Mobile viewport on every page', live.every(p => p.has_viewport), `${live.filter(p => !p.has_viewport).length} page(s) missing it.`],
     ['No broken pages', !(crawl.broken || []).length, `${(crawl.broken || []).length} broken URL(s) found.`],
     ['All pages indexable', !live.some(p => p.noindex), `${live.filter(p => p.noindex).length} page(s) set to noindex.`],
-    ['Unique page titles', new Set(titles).size === titles.length, 'Some pages share the same title.']
+    ['Unique page titles', dupes.length === 0, dupeText]
   ];
   const ok = rows.filter(r => r[1]).length;
   return (

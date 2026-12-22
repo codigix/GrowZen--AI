@@ -76,7 +76,14 @@ def _msg(r: httpx.Response) -> str:
     try:
         d = r.json()
         if isinstance(d, dict):
-            return str(d.get("message") or d.get("error") or d.get("detail") or r.text[:160])[:200]
+            m = str(d.get("message") or d.get("error") or d.get("detail") or r.text[:160])
+            e = d.get("error")
+            if isinstance(e, dict):  # a Sequelize error: the real cause is in its own message
+                why = e.get("original", {}).get("sqlMessage") if isinstance(e.get("original"), dict) else None
+                why = why or e.get("message") or (e.get("errors") or [{}])[0].get("message")
+                if why:
+                    m = f"{m}: {why}"
+            return m[:300]
     except ValueError:
         pass
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text))[:160].strip() or f"HTTP {r.status_code}"

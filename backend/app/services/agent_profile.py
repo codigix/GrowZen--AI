@@ -6,6 +6,8 @@ category list, change history). The profile is saved on the project, shown on th
 its titles, labels, plans and articles fit THIS business and not a generic one. It is rebuilt every week and whenever a person presses Train."""
 from __future__ import annotations
 
+import json
+
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -77,6 +79,9 @@ def _learned(db: Session, b: Business) -> list[str]:
     return out
 
 
+GOALS = ["Phone calls", "Bookings and appointments", "Leads and enquiries", "Online sales", "Local visibility", "Brand awareness"]
+
+
 def build(db: Session, b: Business, with_ai: bool = True) -> dict[str, Any]:
     from . import gsc_access, google_rank
     cur = dict((b.seo_autopilot or {}).get("agent") or {})
@@ -117,8 +122,16 @@ def build(db: Session, b: Business, with_ai: bool = True) -> dict[str, Any]:
             profile["voice"] = " ".join(v.split())[:220]
         except Exception:  # noqa: BLE001
             pass
+    draft = cur.get("goals_draft") if not (b.goals or []) else None
+    if not (b.goals or []) and not draft and profile["about"]:
+        try:  # suggested only: the owner decides (Agent tab: "Use these goals")
+            from . import ai
+            r = ai.complete_json("Pick 1 to 3 business goals that fit this business, only from this exact list: " + json.dumps(GOALS) + '. Reply with JSON only: {"goals":["..."]}.', json.dumps({"name": b.name, "about": profile["about"], "offers": cat[:8]}), max_tokens=120)
+            draft = [g for g in (r.get("goals") or []) if g in GOALS][:3] or None
+        except Exception:  # noqa: BLE001
+            draft = None
     ready = readiness(db, b, profile)
-    agent = {"profile": profile, "rules": rules, "readiness": ready, "trained_at": datetime.now(timezone.utc).isoformat(), "version": int(cur.get("version") or 0) + 1}
+    agent = {"profile": profile, "rules": rules, "readiness": ready, "goals_draft": draft, "trained_at": datetime.now(timezone.utc).isoformat(), "version": int(cur.get("version") or 0) + 1}
     b.seo_autopilot = {**(b.seo_autopilot or {}), "agent": agent}
     db.add(b)
     db.commit()

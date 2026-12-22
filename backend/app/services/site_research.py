@@ -90,8 +90,14 @@ def site_checks(url: str, crawl: dict[str, Any] | None) -> dict[str, Any]:
 def metadata_audit(pages: list[dict[str, Any]]) -> dict[str, Any]:
     """Per-page metadata and how much of the site has each piece. Percentages are 0-100, higher is better."""
     rows = []
-    titles = [p.get("title") for p in pages if p.get("title")]
-    descs = [p.get("meta_description") for p in pages if p.get("meta_description")]
+    def _own(p: dict[str, Any]) -> bool:  # noindex pages and pages whose canonical names another address do not compete with it
+        if p.get("noindex"):
+            return False
+        c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        return not c or c == (p.get("url") or "").split("#")[0].rstrip("/").lower()  # with its query string: /products/?category=x is not /products/
+    own = [p for p in pages if _own(p)]
+    titles = [p.get("title") for p in own if p.get("title")]
+    descs = [p.get("meta_description") for p in own if p.get("meta_description")]
     dup_titles = {t for t in titles if titles.count(t) > 1}
     dup_descs = {d for d in descs if descs.count(d) > 1}
     for p in pages:
@@ -103,13 +109,13 @@ def metadata_audit(pages: list[dict[str, Any]]) -> dict[str, Any]:
             flags.append("missing_title")
         elif tl < 25 or tl > 60:
             flags.append("title_length")
-        if p.get("title") in dup_titles:
+        if _own(p) and p.get("title") in dup_titles:
             flags.append("duplicate_title")
         if not dl:
             flags.append("missing_description")
         elif dl < 70 or dl > 160:
             flags.append("description_length")
-        if p.get("meta_description") in dup_descs:
+        if _own(p) and p.get("meta_description") in dup_descs:
             flags.append("duplicate_description")
         if not p.get("canonical"):
             flags.append("missing_canonical")

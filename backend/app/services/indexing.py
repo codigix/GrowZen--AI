@@ -155,10 +155,25 @@ def scan(db: Session, b: Business, max_pages: int = MAX_PAGES) -> dict[str, Any]
     have = {p.url: p for p in db.scalars(select(IndexPage).where(IndexPage.business_id == b.id))}
     new = changed = 0
     live = set()
+    def _key(u: str) -> str:  # /about and /about/ are one page
+        return u.split("#")[0].rstrip("/").lower()
+    twins: dict[str, list[IndexPage]] = {}
+    for p_ in have.values():
+        twins.setdefault(_key(p_.url), []).append(p_)
     for url, mod in entries:
         url = url[:1000]
         live.add(url)
         row = have.get(url)
+        if row is None:
+            old_rows = [t for t in twins.get(_key(url), []) if t.source == "sitemap"]
+            if old_rows:  # the sitemap now spells the address differently: keep the page's history under the new address
+                row = old_rows[0]
+                have.pop(row.url, None)
+                row.url = url
+                have[url] = row
+                for extra in old_rows[1:]:
+                    db.delete(extra)
+                    have.pop(extra.url, None)
         if row is None:
             db.add(IndexPage(business_id=b.id, url=url, source="sitemap", in_sitemap=True, first_seen_at=now, last_seen_at=now, lastmod=mod))
             new += 1
@@ -170,7 +185,27 @@ def scan(db: Session, b: Business, max_pages: int = MAX_PAGES) -> dict[str, Any]
             changed += 1
         if mod:
             row.lastmod = mod
-    for url, row in have.items():
+    live_keys = {_key(u) for u in live}
+    groups: dict[str, list[IndexPage]] = {}
+    for row in have.values():
+        groups.setdefault(_key(row.url), []).append(row)
+    for rows in groups.values():  # a published post and the sitemap's row for it are one page: keep the one with the sending history, under the sitemap's spelling
+        if len(rows) > 1:
+            keep = next((r for r in rows if r.source != "sitemap"), rows[0])
+            spelled = next((u for u in live if _key(u) == _key(keep.url)), keep.url)
+            for r in rows:
+                if r is not keep:
+                    have.pop(r.url, None)
+                    db.delete(r)
+            db.flush()
+            have.pop(keep.url, None)
+            keep.url = spelled
+            keep.in_sitemap = True
+            have[spelled] = keep
+    for url, row in list(have.items()):
+        if url not in live and row.source == "sitemap" and _key(url) in live_keys:
+            db.delete(row)  # an old spelling of a page that is in the sitemap under its new address
+            continue
         if url not in live and row.source == "sitemap":
             row.in_sitemap = False
     db.flush()
@@ -309,7 +344,7 @@ def check_pages(db: Session, b: Business, urls: list[str] | None = None, limit: 
         want = set(urls)
         todo = [p for p in rows if p.url in want]
     else:
-        todo = [p for p in rows if force or p.tech is None or (p.tech_at and _aware(p.tech_at) < now - TECH_EVERY) or (p.changed_at and p.tech_at and _aware(p.changed_at) > _aware(p.tech_at))]
+        todo = [p for p in rows if force or p.tech is None or (p.tech_at and _aware(p.tech_at) < now - TECH_EVERY) or (p.tech or {}).get("verdict") in ("risky", "blocked") or (p.changed_at and p.tech_at and _aware(p.changed_at) > _aware(p.tech_at))]
     todo = todo[: max(1, limit)]
     if not todo:
         return {"checked": 0, "indexable": 0, "risky": 0, "blocked": 0}
@@ -740,6 +775,11 @@ def run_auto(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
         st.last_scan = {**(st.last_scan or {}), "note": out["note"]}
         db.commit()
         return out
+    try:  # pages taken off the website are dropped from the plan and the search engines are told
+        from . import removed_pages
+        out["removed"] = removed_pages.sweep(db, b).get("found", 0)
+    except Exception as exc:  # noqa: BLE001
+        out["removed_note"] = str(exc)[:160]
     try:  # can each page be indexed at all: our own check, no Google account needed
         t = check_pages(db, b)
         out["checked_pages"], out["blocked_pages"], out["risky_pages"] = t["checked"], t["blocked"], t["risky"]

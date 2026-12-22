@@ -132,7 +132,13 @@ def _level(weight: float, share: float) -> str:
 
 def categorise(site: dict[str, Any], lighthouse: dict[str, int] | None = None) -> dict[str, Any]:
     """{"categories": [{key, label, score, checks: [...]}], "issues": [...], "pages": n} for a crawl result."""
-    pages = [p for p in site.get("pages") or [] if p.get("status") is not None]
+    def _counts(p: dict) -> bool:  # the admin area and pages whose canonical names another address (filters, copies) are not pages Google lists on their own, so they are not scored
+        u = (p.get("url") or "").split("#")[0]
+        if re.search(r"^https?://[^/]+/(admin|adminlogout)(/|$)", u, re.I):
+            return False
+        c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        return not c or c == u.rstrip("/").lower()
+    pages = [p for p in site.get("pages") or [] if p.get("status") is not None and _counts(p)]
     n = len(pages)
     dup_titles = {t for t in (p["title"] for p in pages if p["title"]) if sum(1 for p in pages if p["title"] == t) > 1}
     dup_meta = {t for t in (p["meta_description"] for p in pages if p["meta_description"]) if sum(1 for p in pages if p["meta_description"] == t) > 1}

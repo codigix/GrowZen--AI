@@ -50,6 +50,15 @@ def _months(db: Session, bid: int, n: int = 6) -> list[dict]:
     return [{"month": st.strftime("%Y-%m"), "views": acc[st][0] if acc[st][2] else None, "actions": acc[st][1] if acc[st][2] else None} for st in starts]
 
 
+def _hours_line(h) -> str | None:
+    """Today's opening hours as one short line (from Google's weekday descriptions), or None."""
+    lines = (h or {}).get("weekdayDescriptions") if isinstance(h, dict) else None
+    if not lines:
+        return None
+    line = str(lines[date.today().weekday() % len(lines)])
+    return line.split(":", 1)[1].strip() if ":" in line else line
+
+
 def _count(db: Session, model, *where) -> int:
     return int(db.scalar(select(func.count()).select_from(model).where(*where)) or 0)
 
@@ -91,6 +100,7 @@ def row_for(db: Session, b: Business) -> dict:
         attention.append(f"{pending} item{'s' if pending != 1 else ''} wait for approval")
     return {
         "id": b.id, "name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city, "website": b.website,
+        "address": b.address, "phone": b.phone, "hours": _hours_line(b.hours),
         "google": {"linked": linked, "email": conn.email if conn else None, "status": conn.status if conn else None, "verification": b.verification, "open_status": b.open_status,
                    "last_sync": conn.last_sync_at.isoformat() if conn and conn.last_sync_at else None, "under_review": bool(b.google_watch)},
         "profile": {"rating": b.rating, "reviews": b.review_count, "photos": b.photo_count, "services": len(b.services or []), "score": b.last_audit_score},

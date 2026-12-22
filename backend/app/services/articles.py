@@ -1211,6 +1211,7 @@ LENGTHS = {
     "short": {"sections": (3, 4), "words": 120, "subheadings": 0, "faqs": 3, "one_call": True},     # ~500-600 words, single fast Ollama call
     "standard": {"sections": (3, 4), "words": 160, "subheadings": 0, "faqs": 3, "one_call": True},  # ~750-900 words, single fast Ollama call
     "long": {"sections": (4, 5), "words": 220, "subheadings": 1, "faqs": 4, "one_call": False},     # ~1,200 words, modular calls
+    "concise": {"sections": (3, 3), "words": 160, "subheadings": 0, "faqs": 4, "one_call": True},    # the autopilot's format: ~1,200 words
 }
 SKIP_HEADING = re.compile(r"(?:introduction|frequently asked questions|faqs?|conclusion|final thoughts|summary)\W*", re.I)
 
@@ -1222,6 +1223,8 @@ WRITE_PLAN = {  # the gold-standard blog template: approximately 500 words per s
     "short": {"intro": (3, 130), "sub1": (3, 150), "sub2": (3, 150), "extra": (2, 130), "sections": 2, "faqs": 5},
     "standard": {"intro": (3, 140), "sub1": (3, 160), "sub2": (3, 160), "extra": (3, 150), "sections": 4, "faqs": 5},
     "long": {"intro": (3, 150), "sub1": (3, 170), "sub2": (3, 170), "extra": (3, 160), "sections": 5, "faqs": 5},
+    # the autopilot's blog format: 3 sections of 3 short paragraphs (~210 words), no extra H3 lists, 4 FAQs: about 1,200 words in all
+    "concise": {"intro": (3, 45), "sub1": (3, 55), "sub2": (3, 55), "extra": (3, 55), "sections": 3, "faqs": 4, "intro_w": 40, "sec_w": 50},
 }
 PARA_MIN_CHARS = 500  # the template's minimum paragraph size
 INTRO_CHUNK_WORDS = 60  # the introduction: exactly 3 short, natural paragraphs of about 60 words (3-4 sentences)
@@ -2243,7 +2246,7 @@ def write(primary: str, secondary: list[str], rising: list[str], b: Business, to
             loc_str = f" in {town}" if town else ""
             outline = [*[s["h2"] for s in sections], wh_q, *([help_h] if include_help else []), f"Why Choose {brand}?", "Frequently Asked Questions"]
             all_heads = [title, "Introduction", *outline, "Answer", "Conclusion"]
-            groups = {"short": 2, "standard": 3, "long": 4}.get(length, 3)  # H3 groups (each with its own list) per main section
+            groups = {"short": 2, "standard": 3, "long": 4, "concise": 1}.get(length, 3)  # H3 groups (each with its own list) per main section
             used_openings: set[str] = set()  # paragraph openings so far, so later sections don't start the same way
             location = town
             brief_rules = ["", *blog_brief(primary, brand, location), *_brief_lines(brief, brand=brand, bridge=bridge), *not_provider, ""]  # the content rules (+ the confirmed brief), also in the JSON (structured) section prompts below
@@ -2288,7 +2291,7 @@ def write(primary: str, secondary: list[str], rising: list[str], b: Business, to
 
             # 2. Introduction
             # the introduction: exactly 3 SHORT, natural paragraphs (3-4 sentences, ~60 words each), not long formal blocks
-            n, w = 3, INTRO_CHUNK_WORDS
+            n, w = 3, wp.get("intro_w", INTRO_CHUNK_WORDS)
             step(f"Writing Introduction ({n} paragraphs)...")
             intro_prompt = "\n".join([
                 f'You are an expert content writer for {brand}{loc_str}. Write the INTRODUCTION of the blog article "{title}".',
@@ -2354,7 +2357,8 @@ def write(primary: str, secondary: list[str], rising: list[str], b: Business, to
                 h2x = sec["h2"]
                 n, w = wp["sub1" if si == 0 else "sub2" if si == 1 else "extra"]
                 # same section length (~500 words), written as SMALL chunks: ~70 words (3-4 sentences) each, so 6-7 chunks per section
-                n, w = max(n, round(n * w / SECTION_CHUNK_WORDS)), SECTION_CHUNK_WORDS
+                sw = wp.get("sec_w", SECTION_CHUNK_WORDS)
+                n, w = max(n, round(n * w / sw)), sw
                 step(f"Writing section {si + 1} of {len(sections)}: {h2x} ({n} paragraphs)...")
                 parts.append(f"<h2>{html.escape(h2x, quote=False)}</h2>")
                 progress(f"Writing: {h2x}", "\n\n".join(parts), title=title, meta=meta)

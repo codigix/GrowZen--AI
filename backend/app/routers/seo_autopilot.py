@@ -6,7 +6,7 @@ POST /businesses/{id}/seo-autopilot/run        do what is due now
 """
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,7 @@ class SettingsIn(BaseModel):
     policy: dict[str, str] = Field(default_factory=dict)
     preset: str | None = None  # "full": switch on and set every action to automatic
     digest_to: list[str] | None = None  # who gets the weekly review email
+    blog_stage: str | None = None  # "auto" or a website stage: how many blog posts a week the agent keeps to
 
 
 def _view(db: Session, b: Business) -> dict[str, Any]:
@@ -70,6 +71,23 @@ def agent_setup(body: SetupIn, b: Business = Depends(get_business), db: Session 
     log(db, user.name, "seo_autopilot_allowed", b.id)
     db.commit()
     return out
+
+
+class GoalsIn(BaseModel):
+    goals: list[str]
+
+
+@router.post("/agent/goals")
+def use_goals(body: GoalsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The owner accepts the goals the agent suggested (only values from the fixed list are stored)."""
+    from ..services import agent_profile
+    keep = [g for g in body.goals if g in agent_profile.GOALS][:3]
+    if not keep:
+        raise HTTPException(400, "Choose at least one goal from the list.")
+    b.goals = keep
+    log(db, user.name, "seo_autopilot_goals", b.id, goals=keep)
+    db.commit()
+    return {"goals": keep}
 
 
 @router.get("/rankings")

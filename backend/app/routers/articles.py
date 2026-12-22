@@ -210,7 +210,7 @@ def blogs_on_the_website(b: Business = Depends(get_business), db: Session = Depe
     from ..services import sitemap
     if not b.website:
         raise HTTPException(409, "Add the project's website first.")
-    have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).where(Article.business_id == b.id)) if x.wp_status != "deleted" and (x.wp_url or x.react_url)}
+    have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id)) if x.wp_status != "deleted" and (x.wp_url or x.react_url)}
     # 0. a connected React.js website lists its own posts (its blog page is drawn by JavaScript and its sitemap may hold no posts);
     # 1. a WordPress site says exactly which pages are posts, with their titles and dates; 2. else the sitemap of posts (post-sitemap.xml, blog-sitemap.xml...); 3. else addresses that look like a blog
     found = _react_posts(db, b)
@@ -938,7 +938,7 @@ def sync_from_website(b: Business = Depends(get_business), db: Session = Depends
         posts = sp.wordpress_posts(target)
     except sp.PublishError as exc:
         raise HTTPException(502, str(exc)) from exc
-    mine = {_norm_url(x.wp_url or ""): x for x in db.scalars(select(Article).where(Article.business_id == b.id)) if x.wp_url and x.wp_status != "deleted"}
+    mine = {_norm_url(x.wp_url or ""): x for x in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id)) if x.wp_url and x.wp_status != "deleted"}
     added = linked = 0
     for p in posts:
         have = mine.get(_norm_url(p["url"]))
@@ -969,7 +969,7 @@ def add_existing_bulk(body: BulkIn, b: Business = Depends(get_business), db: Ses
     from bs4 import BeautifulSoup
     from ..services.net import site_client
     site = (urlsplit(b.website or "").hostname or "").lower().removeprefix("www.")
-    have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).where(Article.business_id == b.id)) if x.wp_status != "deleted"}
+    have = {_norm_url(x.wp_url or x.react_url or "") for x in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id)) if x.wp_status != "deleted"}
     added, skipped = [], []
     client = site_client(10)
     try:
@@ -1020,7 +1020,7 @@ def add_existing(body: ExistingIn, b: Business = Depends(get_business), db: Sess
     def same(u: str) -> str:  # www, scheme and a trailing slash do not make a different blog
         q = urlsplit(u or "")
         return f"{(q.hostname or '').lower().removeprefix('www.')}{q.path.rstrip('/')}?{q.query}"
-    if any(same(x.wp_url or x.react_url or "") == same(url) and x.wp_status != "deleted" for x in db.scalars(select(Article).where(Article.business_id == b.id))):
+    if any(same(x.wp_url or x.react_url or "") == same(url) and x.wp_status != "deleted" for x in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id))):
         raise HTTPException(409, "This blog is already in the list.")
     a = Article(business_id=b.id, keyword=(body.keyword or body.title).strip()[:255], title=body.title.strip(), status="completed", body="", wp_url=url, wp_status="publish", publish_method="existing",
                 slug=(p.path.rstrip("/").rsplit("/", 1)[-1] or None), generated_at=datetime.now(timezone.utc))

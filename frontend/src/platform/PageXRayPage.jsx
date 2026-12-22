@@ -861,10 +861,10 @@ export function XRay({ b, embedded = false, trigger = null, onBusy = null, onSav
           const siteScan = b.website ? <SiteScan b={b} onOpen={(report, at) => { setNotice(''); setSaved({ data: report, at }); window.scrollTo({ top: 0, behavior: 'smooth' }); }} onDone={() => setTick(t => t + 1)} /> : null;
           const full = cur ? <FullPageCard b={b} url={cur.final_url || cur.url} /> : null;
           if (!cur) return siteScan;
-          if (!saved && !shown) return <Report key={`last-${cur.fetched_at || cur.url}`} d={cur} busy extra={rendering} deep={full} history={history} siteScan={siteScan} onRerun={() => { }} />;
+          if (!saved && !shown) return <><div className="mb-4">{siteScan}</div><Report key={`last-${cur.fetched_at || cur.url}`} d={cur} busy extra={rendering} deep={full} history={history} onRerun={() => { }} /></>;
           return saved
-            ? <Report key={`saved-${saved.at}`} d={saved.data} busy={false} extra={rendering} deep={full} history={history} siteScan={siteScan} onRerun={() => { const u = saved.data.url; setSaved(null); run([u]); }} />
-            : <Report key={shown.url + (shown.data?.fetched_at || '')} d={shown.data} busy={shown.state === 'loading'} extra={rendering} deep={full} history={history} siteScan={siteScan} onRerun={() => run([shown.url])} />;
+            ? <><div className="mb-4">{siteScan}</div><Report key={`saved-${saved.at}`} d={saved.data} busy={false} extra={rendering} deep={full} history={history} onRerun={() => { const u = saved.data.url; setSaved(null); run([u]); }} /></>
+            : <><div className="mb-4">{siteScan}</div><Report key={shown.url + (shown.data?.fetched_at || '')} d={shown.data} busy={shown.state === 'loading'} extra={rendering} deep={full} history={history} onRerun={() => run([shown.url])} /></>;
         })()}
       </div>
     </FixCtx.Provider>

@@ -194,12 +194,12 @@ function SeoProjects() {
             <tbody className="divide-y divide-slate-100">
               {shown.map(p => { const s = p.stats?.seo || {}; const [lbl, tone] = STATUS[p.status] || [p.status, 'gray']; return (
                 <tr key={p.id} className={cur?.id === p.id ? 'bg-indigo-50/40' : 'hover:bg-slate-50'}>
-                  <td className="p-3 min-w-[220px]"><button type="button" onClick={() => open(p, '/areas/seo')} className="text-left cursor-pointer"><span className="block font-semibold text-slate-900 hover:text-indigo-700">{p.name}</span><span className="block text-11.5 text-slate-500 truncate max-w-[260px]">{p.website ? p.website.replace(/^https?:\/\//, '') : 'No website'}{p.city ? ` · ${p.city}` : ''}</span></button></td>
+                  <td className="p-3 min-w-[220px]"><button type="button" onClick={() => open(p, `/projects/${p.id}`)} className="text-left cursor-pointer"><span className="block font-semibold text-slate-900 hover:text-indigo-700">{p.name}</span><span className="block text-11.5 text-slate-500 truncate max-w-[260px]">{p.website ? p.website.replace(/^https?:\/\//, '') : 'No website'}{p.city ? ` · ${p.city}` : ''}</span></button></td>
                   <td className="p-3"><Pill tone={tone}>{lbl}</Pill></td>
                   <td className="p-3 text-right"><div className="inline-flex items-center gap-2 justify-end min-w-[110px]">{s.score == null ? <span className="text-slate-400" title="No audit yet">Not audited</span> : <><span className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden"><span className={`block h-full rounded-full ${s.score >= 70 ? 'bg-emerald-500' : s.score >= 40 ? 'bg-amber-500' : 'bg-red-500'}`} style={{ width: `${s.score}%` }} /></span><b className="tabular-nums text-slate-900 w-7 text-right">{s.score}</b></>}</div></td>
                   <td className="p-3 text-right tabular-nums text-slate-700">{fmt(s.keywords || 0)}</td>
                   <td className="p-3 text-right tabular-nums text-slate-700">{fmt(s.audits || 0)}</td>
-                  <td className="p-3 text-right whitespace-nowrap"><Button size="sm" variant="primary" onClick={() => open(p, '/areas/seo')}>Open</Button> <Button size="sm" onClick={() => open(p, '/website-audit')}>Audit</Button></td>
+                  <td className="p-3 text-right whitespace-nowrap"><Button size="sm" variant="primary" onClick={() => open(p, `/projects/${p.id}`)}>Open</Button> <Button size="sm" onClick={() => open(p, '/website-audit')}>Audit</Button></td>
                 </tr>); })}
             </tbody>
           </table>

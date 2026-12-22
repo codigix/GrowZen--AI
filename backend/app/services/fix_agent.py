@@ -139,10 +139,18 @@ def _site(db: Session, b: Business):
     return dep
 
 
+_DETAILS_KEPT: dict[int, tuple[float, dict[str, list[str]]]] = {}
+
+
 def _details(db: Session, b: Business) -> dict[str, list[str]]:
     """What the audit measured for each speed problem: the exact files, addresses and sizes behind it, so a person (or a developer) knows where to look."""
-    from . import audits
-    a = audits.latest(db, b).get("technical")
+    import time as _t
+    from sqlalchemy import select as _sel
+    from ..models import Audit
+    hit = _DETAILS_KEPT.get(b.id)
+    if hit and _t.monotonic() - hit[0] < 30:  # one overview asks twice; the audit's result is large
+        return hit[1]
+    a = db.scalars(_sel(Audit).where(Audit.business_id == b.id, Audit.kind == "technical", Audit.status == "done").order_by(Audit.finished_at.desc(), Audit.id.desc()).limit(1)).first()  # only the technical audit, not the newest of every kind
     out: dict[str, list[str]] = {}
     for sp in ((a.result or {}).get("speed_problems") or []) + ((a.result or {}).get("opportunities") or []) if a and a.status == "done" else []:
         lines = []
@@ -157,6 +165,7 @@ def _details(db: Session, b: Business) -> dict[str, list[str]]:
                 lines.append(f"{str(what)[:140]}" + (f" ({str(note)[:90]})" if note else ""))
         if lines:
             out["lighthouse:" + sp["id"]] = lines
+    _DETAILS_KEPT[b.id] = (_t.monotonic(), out)
     return out
 
 
@@ -314,6 +323,158 @@ _CLEAN_JS = """    %s
 _SKIP_LAZY = re.compile(r"(header|navbar|nav|hero|banner|logo|slider|carousel|topbar|optimized|tryon)", re.I)
 
 
+_RENT_TSX = """import { useEffect, useState } from "react";
+import { useParams, Navigate, Link } from "react-router-dom";
+import SEO from "../../components/common/SEO";
+import ProductCard, { ProductCardSkeleton } from "../../components/common/ProductCard";
+import { getProducts } from "../../services/api";
+import pages from "../../seo-category.json";
+
+type Entry = { category: string; title: string; description: string; h1: string };
+
+/* One page for one shop category (written by the SEO agent). Edit src/seo-category.json to change its title, description and heading. */
+const RentCategory = () => {
+  const { slug = "" } = useParams<{ slug: string }>();
+  const entry = (pages as Record<string, Entry>)[slug];
+  const [items, setItems] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!entry) return;
+    getProducts()
+      .then((r: any) => setItems((Array.isArray(r) ? r : r?.products || []).filter((p: any) => p.category === entry.category)))
+      .catch(() => setItems([]));
+  }, [entry?.category]);
+  if (!entry) return <Navigate to="/products" replace />;
+  return (
+    <div className="bg-white min-h-screen py-24 px-6 lg:px-10">
+      <SEO title={entry.title} description={entry.description} />
+      <div className="max-w-7xl mx-auto">
+        <h1 className="text-2xl sm:text-3xl font-light text-primary mb-2">{entry.h1}</h1>
+        <p className="text-sm text-primary/60 mb-8"><Link to="/products" className="underline">See all outfits</Link></p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+          {items === null && [0, 1, 2, 3].map((i) => <ProductCardSkeleton key={i} />)}
+          {(items || []).map((product: any) => (
+            <ProductCard
+              key={product.id}
+              id={product.id}
+              name={product.name}
+              category={product.category}
+              price={Number(product.price)}
+              rating={product.rating || 5.0}
+              imageUrl={product.imageUrl}
+              shortDescription={product.description}
+              designer={product.designer}
+              size={(() => {
+                const size = product.size;
+                const parsed = Array.isArray(size) ? size : (typeof size === "string" && size.startsWith("[") ? JSON.parse(size) : [size]);
+                return Array.isArray(parsed) ? parsed[0] : parsed;
+              })()}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default RentCategory;
+"""
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", name.lower())).strip("-")
+
+
+def _category_pages(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
+    """A page of its own (/rent/<category>/) for each shop category that has items and a tracked keyword. Until now the category keywords pointed at
+    /products/?category=X, an address the shop's listing page does not even read, so every such address showed the same unfiltered page.
+    The page reads its products from the shop's own API; its title, description and heading come from the keyword plan, written once into src/seo-category.json."""
+    import json
+    from urllib.parse import unquote, urlsplit, parse_qs
+    import httpx
+    from sqlalchemy import select
+    from ..models import Keyword, PagePlan
+    from . import ai, agent_profile
+    paths = ctx["paths"]
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    if not app or not b.website:
+        return {}, [], []
+    root = app.rsplit("/src/", 1)[0] + "/src/" if "/src/" in app else "src/"
+    data_path, page_path = root + "seo-category.json", root + "pages/products/RentCategory.tsx"
+    raw = ctx["read"](data_path)
+    try:
+        have = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:  # noqa: BLE001
+        have = {}
+    site = b.website.rstrip("/")
+    try:
+        prods = httpx.get(site + "/api/products", timeout=20).json()
+        prods = prods if isinstance(prods, list) else prods.get("products", [])
+    except Exception:  # noqa: BLE001
+        return {}, [], ["Category pages: the shop's product list could not be read, so none were made"]
+    with_items = {str(x.get("category")) for x in prods if x.get("category")}
+    kws = db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))).all()
+    todo: list[tuple[str, str, Any]] = []
+    for k in kws:
+        q = parse_qs(urlsplit(k.target_url or "").query).get("category")
+        if not q:
+            continue
+        cat = unquote(q[0])
+        sl = _slug(cat)
+        if cat in with_items and sl and sl not in have and not any(t[0] == sl for t in todo):
+            todo.append((sl, cat, k))
+    todo = todo[:10]
+    if not todo:
+        return {}, [], ["Category pages: every category with items and a keyword already has its page"]
+    say(f"Making {len(todo)} category page{'s' if len(todo) != 1 else ''}")
+    out = dict(have)
+    with agent_profile.active(b):
+        for sl, cat, k in todo:
+            title, desc, h1 = f"{cat} on Rent in Wagholi, Pune", "", f"{cat} on rent"
+            try:
+                r = ai.complete_json(
+                    "You write the title, meta description and heading of one product-category page of a clothing and jewellery rental shop. Use only the facts given; never invent prices, years, offers or delivery promises. "
+                    'Reply with JSON only: {"title":"30 to 60 characters, the keyword near the start, no brand name","description":"120 to 155 characters, a plain invitation to browse and book","h1":"a short natural heading containing the keyword"}.',
+                    json.dumps({"business": b.name, "category": cat, "main_keyword": k.keyword}), max_tokens=300)
+                title = str(r.get("title") or title).strip()[:70]
+                desc = str(r.get("description") or "").strip()[:160]
+                h1 = str(r.get("h1") or h1).strip()[:90]
+            except Exception:  # noqa: BLE001
+                desc = f"Browse {cat.lower()} available on rent at {b.name} in Wagholi, Pune. Pick your outfit and book it for your occasion."
+            out[sl] = {"category": cat, "title": title, "description": desc, "h1": h1}
+            url = f"{site}/rent/{sl}/"
+            plan = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == url))
+            body = {"primary": {"keyword": k.keyword, "volume": 0, "competition": "UNSPECIFIED"}, "secondary": [], "title": title, "description": desc, "h1": h1}
+            if plan:
+                plan.plan = body
+            else:
+                db.add(PagePlan(business_id=b.id, url=url, plan=body, status="done"))  # the page reads its text from src/seo-category.json, so no separate website change is needed
+            k.target_url = url
+        db.commit()
+    files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
+    if not ctx["read"](page_path):
+        files[page_path] = _RENT_TSX.replace("\\\\", "\\")
+    t = (ctx["read"](app) or b"").decode("utf-8", "replace")
+    if "RentCategory" not in t:
+        t = re.sub(r"(const ProductListing = lazy\([^\n]*\);)", r'\1\nconst RentCategory = lazy(() => import("./pages/products/RentCategory"));', t, 1)
+        t = re.sub(r'(\s*)(<Route path="/products" element=\{<ProductListing />\} />)', r'\1\2\1<Route path="/rent/:slug" element={<RentCategory />} />', t, 1)
+        files[app] = t
+    pre = next((p for p in paths if p.endswith("scripts/prerender.mjs")), None)
+    if pre:
+        pt = (ctx["read"](pre) or b"").decode("utf-8", "replace")
+        if "seo-category.json" not in pt and "\nconst types = {" in pt:
+            pt = pt.replace("\nconst types = {", "\n// growzen: category pages (/rent/<category>) come from src/seo-category.json\ntry { for (const s of Object.keys(JSON.parse(fs.readFileSync('src/seo-category.json', 'utf8')))) routes.push('/rent/' + s); } catch { /* none yet */ }\n\nconst types = {", 1)
+            files[pre] = pt
+    sm = next((p for p in paths if p.endswith("public/sitemap.xml")), None)
+    if sm:
+        st = (ctx["read"](sm) or b"").decode("utf-8", "replace")
+        add = "".join(f"  <url><loc>{site}/rent/{sl}/</loc></url>\n" for sl, _c, _k in todo if f"/rent/{sl}/" not in st)
+        if add and "</urlset>" in st:
+            files[sm] = st.replace("</urlset>", add + "</urlset>", 1)
+    n = len(todo)
+    return files, [{"code": "pages:category", "label": f"Make {n} category page{'s' if n != 1 else ''} (/rent/…)"}], []
+
+
+
 def _structure(ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
     """Heading levels that jump (H1 then H3): in a page file that has an <h1> and <h3> but no <h2>, the <h3> tags become <h2>."""
     say("Looking for pages that skip a heading level")
@@ -332,10 +493,457 @@ def _structure(ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str,
         done.append({"code": "markup:heading_levels", "label": f"Stop {len(files)} page{'s' if len(files) != 1 else ''} skipping heading levels"})
     else:
         notes.append("Heading levels: no page file skips a level on its own")
+    try:  # the IndexNow key file: the search engines accept submissions only when the site serves it
+        from . import indexing
+        key = indexing.setting(ctx["db"], ctx["b"]).indexnow_key if ctx.get("db") is not None else None
+        pub = next((p.rsplit("/", 1)[0] for p in ctx["paths"] if re.search(r"(^|/)public/robots\.txt$", p)), None)
+        if key and pub and not any(p.endswith(f"/{key}.txt") for p in ctx["paths"]):
+            files[f"{pub}/{key}.txt"] = key
+            done.append({"code": "indexing:key_file", "label": "Add the IndexNow key file"})
+    except Exception:  # noqa: BLE001
+        pass
+    c = _sitemap_clean(ctx, files, say)
+    if c:
+        done.append({"code": "sitemap:clean", "label": f"Take {c} filter and admin address{'es' if c != 1 else ''} out of the sitemap"})
+    done.extend(_server_settings(ctx, files, say))
+    done.extend(_ai_signals(ctx, files, say))
+    if _llms_file(ctx, files, say):
+        done.append({"code": "geo:llms_txt", "label": "Write llms.txt for AI assistants"})
+    if _category_links(ctx, files, say):
+        done.append({"code": "links:categories", "label": "Link the category pages from every page"})
+    k = _blog_sitemap(ctx, files, say)
+    if k:
+        done.append({"code": "sitemap:blog_posts", "label": f"Add {k} blog post{'s' if k != 1 else ''} to the sitemap"})
+    k2 = _product_sitemap(ctx, files, say)
+    if k2:
+        done.append({"code": "sitemap:products", "label": f"Add {k2} product page{'s' if k2 != 1 else ''} to the sitemap"})
+    m = _legal_seo(ctx, files, say)
+    if m:
+        done.append({"code": "markup:legal_seo", "label": f"Give {m} policy page{'s' if m != 1 else ''} their own title and description"})
     n = _dimensions(ctx, files, say)
     if n:
         done.append({"code": "markup:img_size", "label": f"Give {n} image{'s' if n != 1 else ''} their real width and height"})
+    k = _heading_order(ctx, files, say)
+    if k:
+        done.append({"code": "markup:heading_order", "label": f"Fix skipped heading levels in {k} component{'s' if k != 1 else ''}"})
+    if _fit_meta(ctx, files, say):
+        done.append({"code": "markup:fit_meta", "label": "Keep every title within 60 characters and every description within 160"})
+    if _product_prerender(ctx, files, say):
+        done.append({"code": "prerender:products", "label": "Pre-render each product page so it has its own title and description"})
+    n = _image_attrs(ctx, files, say)
+    if n:
+        done.append({"code": "markup:img_attrs", "label": f"Give {n} image tag{'s' if n != 1 else ''} width and height so the page does not jump"})
+    if ctx.get("db") is not None:
+        n = _alt_fill(ctx["db"], ctx["b"], ctx, files, say)
+        if n:
+            done.append({"code": "markup:alt_fill", "label": f"Write alt text for {n} picture{'s' if n != 1 else ''}"})
     return files, done, notes
+
+
+_LINKS_TSX = """import { Link } from "react-router-dom";
+import cats from "../../seo-category.json";
+
+type Cat = { category?: string };
+
+/* Written by the SEO agent: a link to every category page, on every page, so Google can reach them. The list is src/seo-category.json. */
+export default function CategoryLinks() {
+  const items = Object.entries(cats as Record<string, Cat>);
+  if (!items.length) return null;
+  return (
+    <nav aria-label="Browse by category" className="max-w-5xl mx-auto px-4 py-6 text-sm">
+      <h2 className="text-base font-medium text-gray-900 mb-3">Browse by category</h2>
+      <ul className="flex flex-wrap gap-x-5 gap-y-2">
+        {items.map(([slug, c]) => (
+          <li key={slug}><Link to={`/rent/${slug}/`} className="text-gray-700 hover:underline">{c.category || slug} on rent</Link></li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+"""
+
+
+def _category_links(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Internal links to the category pages from every page: Google only gives time to pages it can reach by links. A small component placed next to the page text before the footer."""
+    paths = ctx["paths"]
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    seoc = next((p for p in paths if p.endswith("components/layout/SeoContent.tsx")), None)
+    cat_json = next((p for p in paths if p.endswith("src/seo-category.json")), None)
+    if not (app and seoc and cat_json):
+        return 0
+    t = files.get(app)
+    if t is None:
+        r = ctx["read"](app)
+        t = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+    if "CategoryLinks" in t or "<SeoContent />" not in t:
+        return 0
+    comp = seoc.rsplit("/", 1)[0] + "/CategoryLinks.tsx"
+    rel = "./" + comp.split("/src/", 1)[1].rsplit(".", 1)[0]
+    imp = re.search(r"^import SeoContent from [^\n]+;?$", t, re.M)
+    if not imp:
+        return 0
+    t = t[:imp.end()] + f'\nimport CategoryLinks from "{rel}";' + t[imp.end():]
+    t = t.replace("<SeoContent />", "<SeoContent /><CategoryLinks />", 1)
+    files[app] = t
+    files[comp] = _LINKS_TSX
+    say("Linked the category pages from every page")
+    return 1
+
+
+def _legal_seo(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Terms, privacy and refund pages that have no <SEO> component keep the home page's title and a canonical address pointing at the home page: give each its own."""
+    from . import site_changes as sc
+    b = ctx.get("b")
+    paths = ctx["paths"]
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    seo = next((p for p in paths if re.search(r"(^|/)src/components/(common/)?SEO\.(tsx|jsx)$", p)), None)
+    if not app or not seo or b is None:
+        return 0
+    rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
+    app_src = rd(app)
+    name = (b.name or "the shop").strip()
+    pages = {"/terms": ("Terms and Conditions", f"The terms and conditions for renting outfits and jewellery from {name}."),
+             "/privacy-policy": ("Privacy Policy", f"How {name} collects, uses and protects your personal information."),
+             "/return-refund": ("Return and Refund Policy", f"How returns, late returns and refunds work when you rent from {name}.")}
+    n = 0
+    for route, (title, desc) in pages.items():
+        f = sc._route_file(None, app_src, app, route, paths)
+        if not f:
+            continue
+        src = files.get(f) or rd(f)
+        if re.search(r"<SEO\b", src):
+            continue
+        try:
+            new = sc._edit_seo_component(src, title, desc)
+        except RuntimeError:
+            continue
+        if "@@SEO@@" in new:
+            a, c = f.rsplit("/", 1)[0].split("/"), seo.rsplit(".", 1)[0].split("/")
+            while a and c and a[0] == c[0] and len(c) > 1:
+                a, c = a[1:], c[1:]
+            new = new.replace("@@SEO@@", ("../" * len(a) or "./") + "/".join(c))
+        files[f] = new
+        n += 1
+    if n:
+        say(f"Gave {n} policy page{'s' if n != 1 else ''} their own title and description")
+    return n
+
+
+def _sitemap_clean(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Addresses that must not be in a sitemap: filter links (?category=…, ?gender=…) show the same page and the same title as the list page, and /admin pages are private. They are what the audit counts as "duplicate titles"."""
+    sm = next((p for p in ctx["paths"] if p.endswith("public/sitemap.xml")), None)
+    if not sm:
+        return 0
+    raw = files.get(sm)
+    if raw is None:
+        r0 = ctx["read"](sm)
+        raw = r0.decode("utf-8", "replace") if isinstance(r0, bytes) else (r0 or "")
+    pat = re.compile(r"[ \t]*<url>\s*<loc>[^<]*(?:\?|/admin)[^<]*</loc>.*?</url>[ \t]*\n?", re.S | re.I)
+    n = len(pat.findall(raw))
+    m = 0
+    try:  # pages taken off the website must leave the sitemap too (the audit finds them: removed_pages)
+        from . import removed_pages
+        gone = removed_pages.gone_urls(ctx["b"]) if ctx.get("b") is not None else set()
+    except Exception:  # noqa: BLE001
+        gone = set()
+    cur = pat.sub("", raw)
+    if gone:
+        def _drop(mo):
+            nonlocal m
+            if mo.group(1).strip().rstrip("/").lower() in gone:
+                m += 1
+                return ""
+            return mo.group(0)
+        cur = re.sub(r"[ \t]*<url>\s*<loc>([^<]*)</loc>.*?</url>[ \t]*\n?", _drop, cur, flags=re.S | re.I)
+    if not n and not m:
+        return 0
+    files[sm] = cur
+    if n:
+        say(f"Took {n} filter and admin address{'es' if n != 1 else ''} out of the sitemap")
+    if m:
+        say(f"Took {m} removed page{'s' if m != 1 else ''} out of the sitemap")
+    return n + m
+
+
+def _llms_file(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """llms.txt, the plain-text guide to the site for AI assistants. Built from the profile and from each sitemap page's LIVE title and description (read now, so a stale crawl of the empty page shell cannot spoil it).
+    Written when the file is missing or when the page list or text changed."""
+    import html as _html
+    import httpx
+    from concurrent.futures import ThreadPoolExecutor
+    from . import growth_solutions as gs
+    b, db = ctx.get("b"), ctx.get("db")
+    if b is None or db is None or not b.website:
+        return 0
+    paths = ctx["paths"]
+    pub = next((p.rsplit("/", 1)[0] + "/" for p in paths if re.search(r"(^|/)public/robots\.txt$", p)), None)
+    if not pub:
+        return 0
+    smp = files.get(pub + "sitemap.xml")
+    if smp is None:
+        r0 = ctx["read"](pub + "sitemap.xml")
+        smp = r0.decode("utf-8", "replace") if isinstance(r0, bytes) else (r0 or "")
+    urls = [u for u in re.findall(r"<loc>([^<]+)</loc>", smp) if "?" not in u and "/admin" not in u][:30]
+    site = b.website.rstrip("/")
+    def one(u: str):
+        try:
+            h = httpx.get(u, timeout=15, follow_redirects=True).text
+            t = re.search(r"<title[^>]*>([^<]*)", h)
+            d = re.search(r'<meta name="description" content="([^"]*)"', h)
+            return u, _html.unescape((t.group(1) if t else "").strip()), _html.unescape((d.group(1) if d else "").strip())
+        except Exception:  # noqa: BLE001
+            return u, "", ""
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        rows = [r for r in ex.map(one, urls) if r[1]]
+    if len(rows) < 3 or len({r[1] for r in rows}) * 2 <= len(rows):
+        return 0  # the live pages do not yet have their own titles: nothing true to list
+    first = re.split(r"(?<=[.!?])\s", " ".join((b.description or "").split()))[0] if (b.description or "").strip() else ""
+    blurb = (first[:200] or ((b.primary_category or "Local business") + (" in " + b.city if b.city else "")))
+    lines = [f"# {b.name}", "", f"> {blurb}", ""]
+    facts = [x for x in (f"Address: {b.address}" if b.address else "", f"Phone: {b.phone}" if b.phone else "", f"Website: {site}") if x]
+    lines += ["## Contact"] + [f"- {f}" for f in facts] + [""]
+    try:
+        from sqlalchemy import select
+        from ..models import CatalogItem
+        svc = gs._services(b, list(db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id))))
+    except Exception:  # noqa: BLE001
+        svc = []
+    if svc:
+        lines += ["## Services"] + [f"- {x}" for x in svc[:15]] + [""]
+    lines += ["## Key pages"] + [f"- [{t[:70]}]({u}){': ' + d[:110] if d else ''}" for u, t, d in rows] + [""]
+    text = "\n".join(lines).rstrip() + "\n"
+    cur = ctx["read"](pub + "llms.txt")
+    cur_t = cur.decode("utf-8", "replace") if isinstance(cur, bytes) else (cur or "")
+    if cur_t == text:
+        return 0
+    files[pub + "llms.txt"] = text
+    say("Wrote llms.txt for AI assistants")
+    return 1
+
+
+_SEOC_V2 = r"""import { useLocation } from "react-router-dom";
+import content from "../../seo-content.json";
+
+type Faq = { q: string; a: string };
+type Entry = { intro?: string[]; faq?: Faq[]; author?: string; updated?: string };
+
+const isoDate = (v?: string) => {
+  if (!v) return "";
+  const d = new Date(v + " UTC");
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+};
+
+/* Written by the SEO agent from the shop's own categories. Edit src/seo-content.json to change the text. */
+export default function SeoContent() {
+  const { pathname } = useLocation();
+  const key = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const e = (content as Record<string, Entry>)[key];
+  if (!e) return null;
+  const faq = e.faq || [];
+  const date = isoDate(e.updated);
+  const ld = JSON.stringify([
+    ...(faq.length ? [{ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }] : []),
+    { "@context": "https://schema.org", "@type": "WebPage", url: window.location.origin + pathname, ...(e.author ? { author: { "@type": "Organization", name: e.author } } : {}), ...(date ? { dateModified: date, datePublished: date } : {}) },
+  ]);
+  return (
+    <section className="max-w-5xl mx-auto px-4 py-10 text-sm text-gray-600 leading-relaxed">
+      {(e.intro || []).map((t, i) => <p key={i} className="mb-3">{t}</p>)}
+      {faq.length > 0 && (
+        <div className="mt-6">
+          <h2 className="text-base font-medium text-gray-900 mb-3">Frequently asked questions</h2>
+          {faq.map((f, i) => (
+            <details key={i} className="border-b border-gray-200 py-2">
+              <summary className="cursor-pointer"><h3 className="inline text-sm font-normal text-gray-900">{f.q}</h3></summary>
+              <p className="mt-1">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      )}
+      {(e.author || date) && (
+        <p className="mt-6 text-xs text-gray-500">
+          {e.author ? <>Written by <span rel="author">{e.author}</span></> : null}
+          {e.author && date ? " \u00b7 " : ""}
+          {date ? <>Last updated <time dateTime={date}>{e.updated}</time></> : null}
+        </p>
+      )}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ld }} />
+    </section>
+  );
+}
+"""
+
+
+def _ai_signals(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[str, str]]:
+    """What the Page X-Ray asks for on the home page that a content block alone does not give: question headings, a dated and named author in the markup (<time>, WebPage schema, meta author),
+    a <main> landmark, and a home page HTML small enough to read (product pictures stored as base64 text in the shop's database are left out of the pre-rendered copy; visitors still get them)."""
+    b = ctx.get("b")
+    paths = ctx["paths"]
+    done: list[dict[str, str]] = []
+    rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
+    seoc = next((p for p in paths if p.endswith("components/layout/SeoContent.tsx")), None)
+    if seoc and "<time" not in (files.get(seoc) or rd(seoc)):
+        files[seoc] = _SEOC_V2
+        done.append({"code": "aeo:markup", "label": "Mark up the author, the date and the questions in the page text"})
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    if app:
+        t = files.get(app) or rd(app)
+        has_main = "<main" in t or any(re.search(r"<main\b", rd(p)) for p in paths if re.search(r"src/(pages|components)/.*\.(tsx|jsx)$", p) and "admin" not in p.lower())
+        m = re.search(r"(\n[ \t]*)(<Suspense\b[^>]*>[\s\S]*?</Suspense>)", t)
+        if m and not has_main:
+            files[app] = t[:m.start()] + m.group(1) + "<main id=\"main\">" + m.group(1) + m.group(2) + m.group(1) + "</main>" + t[m.end():]
+            done.append({"code": "a11y:main", "label": "Wrap the page content in a <main> landmark"})
+    idx = next((p for p in paths if re.fullmatch(r"(.*/)?index\.html", p) and "public" not in p and "dist" not in p), None)
+    if idx and b is not None:
+        t = files.get(idx) or rd(idx)
+        if 'name="author"' not in t and "</head>" in t:
+            files[idx] = t.replace('<meta name="viewport"', f'<meta name="author" content="{(b.name or "").replace(chr(34), "")}" />\n    <meta name="viewport"', 1)
+            done.append({"code": "aeo:author_meta", "label": "Name the author in the page head"})
+    pre = next((p for p in paths if p.endswith("scripts/prerender.mjs")), None)
+    if pre:
+        t = files.get(pre) or rd(pre)
+        if "growzen: lighter html" not in t and "const text = await page.evaluate" in t:
+            t = t.replace("    const text = await page.evaluate", "    // growzen: lighter html. Pictures stored as base64 text in the shop data would make the saved page megabytes long: keep a 1px placeholder, the app loads the real pictures in the browser\n    html = html.replace(/(\\ssrc=\")data:image\\/[a-z0-9.+-]+;base64,[A-Za-z0-9+\\/=]{3000,}\"/g, '$1data:image/gif;base64,R0lGODlhAQABAAAAACw=\"');\n    const text = await page.evaluate", 1)
+            t = t.replace("    const html = ('<!DOCTYPE html>'", "    let html = ('<!DOCTYPE html>'", 1)
+            files[pre] = t
+            done.append({"code": "sxo:light_html", "label": "Keep the pre-rendered pages light (no pictures stored as text)"})
+    if done:
+        say("Marked up the home page for AI answers and reading")
+    return done
+
+
+_NGINX_HEADERS = """# Security headers, prepared by the SEO autopilot and installed by the deploy workflow (included inside the site's HTTPS server block).
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(self)" always;
+add_header Content-Security-Policy "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https: http:; font-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'" always;
+"""
+
+_NGINX_CACHE = """# Long cache for the built files (their names change with every build). Installed by the deploy workflow.
+location /assets/ {
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+"""
+
+_WF_MARK = "growzen-server-settings"
+_WF_SSH_SCRIPT = r"""            set +e
+            DIR=/var/www/vastrabhushan/deploy
+            SN=/etc/nginx/snippets
+            CONF=$(grep -rl "vastrbhushan.com" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | head -1)
+            if [ -z "$CONF" ]; then echo "growzen: no nginx site file mentions the domain, server settings not applied"; exit 0; fi
+            sudo mkdir -p $SN
+            apply() {
+              name="$1"
+              [ -f "$DIR/$name.conf" ] || return 0
+              sudo cp "$DIR/$name.conf" "$SN/growzen-$name.conf" || { echo "growzen: cannot write $SN (needs sudo), $name not applied"; return 0; }
+              if ! grep -q "growzen-$name.conf" "$CONF"; then
+                sudo cp "$CONF" "$CONF.growzen.bak" || { echo "growzen: cannot back up $CONF"; return 0; }
+                awk -v inc="    include $SN/growzen-$name.conf;" '{print} /ssl_certificate_key/ && !d {print inc; d=1}' "$CONF.growzen.bak" > /tmp/growzen-site.new 2>/dev/null
+                if [ -s /tmp/growzen-site.new ] && grep -q "growzen-$name.conf" /tmp/growzen-site.new; then sudo cp /tmp/growzen-site.new "$CONF"; else echo "growzen: no HTTPS block found in $CONF, $name not applied"; return 0; fi
+              fi
+              if sudo nginx -t >/dev/null 2>&1; then echo "growzen: $name applied"; else echo "growzen: nginx test failed, undoing $name"; [ -f "$CONF.growzen.bak" ] && sudo cp "$CONF.growzen.bak" "$CONF"; sudo rm -f "$SN/growzen-$name.conf"; fi
+            }
+            apply nginx-headers
+            apply nginx-cache
+            exit 0
+"""
+
+
+def _server_settings(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[str, str]]:
+    """Security headers and cache lifetimes are nginx settings, so the deploy workflow installs them: two small files in deploy/ are uploaded on every deploy and included in the site's HTTPS block.
+    Safe by design: the step never fails the deploy, backs the nginx file up, runs `nginx -t` and puts the old file back when the test fails."""
+    paths = ctx["paths"]
+    wf = next((p for p in paths if p == ".github/workflows/deploy.yml" or re.fullmatch(r"\.github/workflows/[^/]*deploy[^/]*\.ya?ml", p)), None)
+    if not wf:
+        return []
+    rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
+    done: list[dict[str, str]] = []
+    for name, text in (("deploy/nginx-headers.conf", _NGINX_HEADERS), ("deploy/nginx-cache.conf", _NGINX_CACHE)):
+        if rd(name) != text:
+            files[name] = text
+            done.append({"code": "server:file", "label": f"Write {name}"})
+    t = rd(wf)
+    if _WF_MARK not in t:
+        m = re.search(r"(\n[ \t]*- name: [^\n]*Restart Services[^\n]*\n[ \t]*uses: appleboy/ssh-action@[^\n]*\n[ \t]*with:\n)((?:[ \t]+[^\n]*\n)+)", t)
+        if not m:
+            return done
+        with_block = m.group(2)
+        pick = lambda k: re.search(r"^[ \t]*" + k + r":[^\n]*$", with_block, re.M)  # noqa: E731
+        host, user, key = pick("host"), pick("username"), pick("key")
+        if not (host and user and key):
+            return done
+        ind = re.match(r"[ \t]*", with_block).group(0)
+        ln = lambda x: ind + x.group(0).strip() + "\n"  # noqa: E731
+        step = (f"\n      - name: 📄 Upload server settings ({_WF_MARK})\n        continue-on-error: true\n        uses: appleboy/scp-action@v0.1.7\n        with:\n"
+                + ln(host) + ln(user) + ln(key)
+                + f'{ind}source: "deploy/nginx-headers.conf,deploy/nginx-cache.conf"\n{ind}target: "/var/www/vastrabhushan"\n{ind}rm: false\n'
+                + f"\n      - name: 🛡️ Apply server settings ({_WF_MARK})\n        continue-on-error: true\n        uses: appleboy/ssh-action@v1.0.3\n        with:\n"
+                + ln(host) + ln(user) + ln(key) + f"{ind}script: |\n" + _WF_SSH_SCRIPT)
+        files[wf] = t[:m.start()] + step + t[m.start():]
+        done.append({"code": "server:workflow", "label": "Add the server-settings step to the deploy workflow"})
+    if done:
+        say("Set up the server settings (security headers, cache) through the deploy workflow")
+    b, db = ctx.get("b"), ctx.get("db")
+    if b is not None and db is not None and not (b.seo_autopilot or {}).get("server_pipeline") and (_WF_MARK in t or "server:workflow" in {d["code"] for d in done}):
+        b.seo_autopilot = {**(b.seo_autopilot or {}), "server_pipeline": True}  # the Growth Plan list now shows these tasks as the agent's own
+        db.commit()
+    return done
+
+
+def _blog_sitemap(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Published blog posts (read from the site's own blog list) that the static sitemap.xml does not list, so Google can find them."""
+    import httpx
+    b = ctx.get("b")
+    sm = next((p for p in ctx["paths"] if p.endswith("public/sitemap.xml")), None)
+    if not sm or b is None or not b.website:
+        return 0
+    site = b.website.rstrip("/")
+    try:
+        r = httpx.get(site + "/api/blogs", timeout=20, follow_redirects=True)
+        posts = r.json() if r.status_code == 200 else []
+    except Exception:  # noqa: BLE001
+        return 0
+    posts = posts.get("data", []) if isinstance(posts, dict) else posts
+    raw = files.get(sm)
+    if raw is None:
+        r0 = ctx["read"](sm)
+        raw = r0.decode("utf-8", "replace") if isinstance(r0, bytes) else (r0 or "")
+    add = "".join(f"  <url><loc>{site}/blog/{x['slug']}/</loc></url>\n" for x in posts if isinstance(x, dict) and x.get("slug") and x.get("isPublished") is not False and f"/blog/{x['slug']}/" not in raw)
+    if not add or "</urlset>" not in raw:
+        return 0
+    files[sm] = raw.replace("</urlset>", add + "</urlset>", 1)
+    n = add.count("<url>")
+    say(f"Added {n} blog post{'s' if n != 1 else ''} to the sitemap")
+    return n
+
+
+def _product_sitemap(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Product pages (read from the site's own product list) that the static sitemap.xml does not list. They are pre-rendered, so each has its own title and text."""
+    import httpx
+    b = ctx.get("b")
+    sm = next((p for p in ctx["paths"] if p.endswith("public/sitemap.xml")), None)
+    if not sm or b is None or not b.website or not any(p.endswith("scripts/prerender.mjs") for p in ctx["paths"]):
+        return 0
+    site = b.website.rstrip("/")
+    try:
+        r = httpx.get(site + "/api/products", timeout=20, follow_redirects=True)
+        items = r.json() if r.status_code == 200 else []
+    except Exception:  # noqa: BLE001
+        return 0
+    items = items.get("data", []) if isinstance(items, dict) else items
+    raw = files.get(sm)
+    if raw is None:
+        r0 = ctx["read"](sm)
+        raw = r0.decode("utf-8", "replace") if isinstance(r0, bytes) else (r0 or "")
+    add = "".join(f"  <url><loc>{site}/product/{x['id']}/</loc></url>\n" for x in items if isinstance(x, dict) and x.get("id") is not None and re.fullmatch(r"[0-9A-Za-z-]+", str(x["id"])) and f"/product/{x['id']}/" not in raw)
+    if not add or "</urlset>" not in raw:
+        return 0
+    files[sm] = raw.replace("</urlset>", add + "</urlset>", 1)
+    n = add.count("<url>")
+    say(f"Added {n} product page{'s' if n != 1 else ''} to the sitemap")
+    return n
 
 
 def _dimensions(ctx: dict[str, Any], files: dict[str, str], say) -> int:
@@ -375,6 +983,276 @@ def _dimensions(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     if count:
         say(f"Width and height added to {count} picture{'s' if count != 1 else ''}")
     return count
+
+
+def _heading_order(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Heading levels that skip (H1 then H3, H2 then H4) in the HTML the site really sends, found on the live pages and traced to the component that writes the heading.
+    The offending heading and the headings below it in the same file move up by the size of the gap, so the outline in that component stays as nested as it was."""
+    import httpx
+    site = (ctx["b"].website or "").rstrip("/")
+    if not site:
+        return 0
+    urls = [site + "/"]
+    try:
+        sm = httpx.get(site + "/sitemap.xml", timeout=10, follow_redirects=True).text
+        urls += [u for u in re.findall(r"<loc>([^<]+)</loc>", sm) if "?" not in u and u.rstrip("/") != site][:10]
+    except Exception:  # noqa: BLE001
+        pass
+    found: dict[str, int] = {}  # heading text -> level it should have
+    for u in urls:
+        try:
+            html = httpx.get(u, timeout=12, follow_redirects=True).text
+        except Exception:  # noqa: BLE001
+            continue
+        html = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
+        prev = 1  # a heading before the page's H1 (a drawer, a menu) is brought to level 2
+        for m in re.finditer(r"<h([1-6])\b[^>]*>(.*?)</h\1>", html, re.S):
+            lvl = int(m.group(1))
+            text = " ".join(re.sub(r"<[^>]+>", "", m.group(2)).split())
+            if lvl > prev + 1 and text and "{" not in text:
+                found.setdefault(text[:60], prev + 1)
+                lvl = prev + 1
+            prev = lvl
+    if not found:
+        return 0
+    n = 0
+    for p in ctx["paths"]:
+        if not re.search(r"(^|/)src/.+\.(tsx|jsx)$", p) or "/admin/" in p or "node_modules" in p:
+            continue
+        t = files.get(p)
+        if t is None:
+            r = ctx["read"](p)
+            t = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+        new = t
+        for text, want in found.items():
+            m = re.search(r"<h([2-6])\b[^>]*>\s*" + re.escape(text.split(" (")[0]), new)
+            if not m:
+                continue
+            have = int(m.group(1))
+            if have <= want:
+                continue
+            delta = have - want
+            def bump(mm: re.Match) -> str:
+                lv = int(mm.group(2))
+                return f"<{mm.group(1)}h{lv - delta}" if lv >= have and lv - delta >= 2 else mm.group(0)
+            new = re.sub(r"(</?)h([2-6])(?=[\s>])", lambda mm: (mm.group(1) + "h" + str(int(mm.group(2)) - delta)) if int(mm.group(2)) >= have and int(mm.group(2)) - delta >= 2 else mm.group(0), new)
+        if new != t:
+            files[p] = new
+            n += 1
+    if n:
+        say(f"Heading levels fixed in {n} component{'s' if n != 1 else ''} (the live pages skipped a level)")
+    return n
+
+
+_FIT_MARK = "growzen: fit title and description"
+_FIT_JS = """  // growzen: fit title and description (Google shows about 60 characters of a title and 160 of a description; cut at a word, never mid-word)
+  const fit = (t: string, n: number) => {
+    if (t.length <= n) return t;
+    const cut = t.slice(0, n + 1);
+    const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf(': '), cut.lastIndexOf(' '));
+    let out = (stop > n * 0.6 ? cut.slice(0, stop) : t.slice(0, n)).replace(/[\\s,:;\\-\u2013|]+$/, '');
+    out = out.replace(/(\\s+(and|or|for|to|of|the|a|an|in|on|with|at|by|how|your|our))+$/i, '').replace(/[\\s,:;\\-\u2013|]+$/, '');
+    return out;
+  };
+  const brandTail = ` | ${siteName}`;
+  const plainTitle = fullTitle.replace(new RegExp('\\\\s*[|\\\\-\u2013]\\\\s*' + siteName + '$', 'i'), '');
+  const shownTitle = !title ? fullTitle : fit(plainTitle, 60 - brandTail.length) + brandTail;
+  const metaDesc = description ? fit(description, 160) : description;
+"""
+
+
+def _fit_meta(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """SEO.tsx is the one place every page's <title> and meta description pass through: it keeps the title at 25-60 characters with the brand
+    (cut at a word) and the description at 160, so a long product, blog or category name can no longer break the limits."""
+    path = next((p for p in ctx["paths"] if re.search(r"(^|/)src/components/common/SEO\.tsx$", p)), None)
+    if not path:
+        return 0
+    t = files.get(path) or (ctx["read"](path) or b"").decode("utf-8", "replace")
+    if _FIT_MARK in t or "const fullTitle" not in t or "const siteName" not in t:
+        return 0
+    m = re.search(r"  // Add the brand once.*?;\n", t, re.S)
+    if not m:
+        return 0
+    t = t[:m.end()] + _FIT_JS + t[m.end():]
+    t = t.replace("<title>{fullTitle}</title>", "<title>{shownTitle}</title>")
+    t = t.replace("{description && <meta name=\"description\" content={description} />}", "{metaDesc && <meta name=\"description\" content={metaDesc} />}")
+    t = t.replace("<meta property=\"og:title\" content={ogTitle || fullTitle} />", "<meta property=\"og:title\" content={ogTitle || shownTitle} />")
+    t = t.replace("(ogDescription || description) && <meta property=\"og:description\" content={ogDescription || description} />", "(ogDescription || metaDesc) && <meta property=\"og:description\" content={ogDescription || metaDesc} />")
+    t = t.replace("<meta name=\"twitter:title\" content={twitterTitle || fullTitle} />", "<meta name=\"twitter:title\" content={twitterTitle || shownTitle} />")
+    t = t.replace("(twitterDescription || description) && (", "(twitterDescription || metaDesc) && (").replace("content={twitterDescription || description}", "content={twitterDescription || metaDesc}")
+    if "shownTitle}</title>" not in t:
+        return 0
+    files[path] = t
+    say("Titles are fitted to 60 characters and descriptions to 160 where every page's tags are written")
+    return 1
+
+
+_PRODUCT_PRERENDER = """
+// growzen: product pages (/product/<id>) come from the live site's product API, so each has its own title, text and schema in the HTML
+try {
+  const r = await fetch(LIVE + '/api/products');
+  const items = r.ok ? await r.json() : [];
+  for (const p of Array.isArray(items) ? items : []) if (p && p.id != null && /^[0-9a-z-]+$/i.test(String(p.id))) routes.push('/product/' + p.id);
+} catch { /* the product pages are simply not pre-rendered this time */ }
+"""
+
+
+def _product_prerender(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    path = next((p for p in ctx["paths"] if p.endswith("scripts/prerender.mjs")), None)
+    if not path:
+        return 0
+    t = files.get(path) or (ctx["read"](path) or b"").decode("utf-8", "replace")
+    if "/api/products" in t or "// growzen: category pages" not in t:
+        return 0
+    i = t.index("// growzen: category pages")
+    j = t.index("\n", t.index("catch", i)) + 1
+    files[path] = t[:j] + _PRODUCT_PRERENDER + t[j:]
+    say("Product pages are added to the pre-render step")
+    return 1
+
+
+_STR_CONST = re.compile(r"""^\s*(?:export\s+)?const\s+([A-Za-z_]\w*)\s*(?::\s*string\s*)?=\s*["'](https?://[^"']+)["']""", re.M)
+_IMP_ASSET = re.compile(r"""^import\s+([A-Za-z_]\w*)\s+from\s+["']([^"']+\.(?:png|jpe?g|webp|gif))["']""", re.M)
+_PUBLIC_PAGE = re.compile(r"(^|/)src/.+\.(tsx|jsx)$")
+
+
+def _image_attrs(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Width and height on every public <img> that lacks them (the audit's "images without width and height").
+    1) A picture whose address is a constant or an imported file in the code: its real size is measured and written.
+    2) The shared OptimizedImage component: default size, which a page's own width/height still overrides.
+    3) A picture that fills a box set by its CSS (w-full with h-full or a fixed height): attributes only tell the browser the picture's shape, so it can reserve the space; a nominal 4:5 shape is written."""
+    import io
+    import posixpath
+    import httpx
+    from PIL import Image
+    paths = set(ctx["paths"])
+    seen: dict[str, tuple[int, int] | None] = {}
+
+    def size(key: str, loader) -> tuple[int, int] | None:
+        if key not in seen:
+            try:
+                seen[key] = Image.open(io.BytesIO(loader())).size
+            except Exception:  # noqa: BLE001
+                seen[key] = None
+        return seen[key]
+
+    def url_bytes(u: str) -> bytes:
+        c = httpx.get(u, timeout=10, follow_redirects=True)
+        if c.status_code != 200:
+            raise ValueError(c.status_code)
+        return c.content
+
+    measured = nominal = shared = 0
+    for p in sorted(paths):
+        if not _PUBLIC_PAGE.search(p) or "node_modules" in p or re.search(r"(^|/)(admin|Admin)", p.split("src/", 1)[-1]) or "/admin/" in p:
+            continue
+        raw = files.get(p)
+        if raw is None:
+            r = ctx["read"](p)
+            raw = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+        if "<img" not in raw:
+            continue
+        consts: dict[str, tuple[str, str]] = {m.group(1): ("url", m.group(2)) for m in _STR_CONST.finditer(raw)}
+        for m in _IMP_ASSET.finditer(raw):
+            consts[m.group(1)] = ("file", posixpath.normpath(posixpath.join(posixpath.dirname(p), m.group(2))))
+        out, last = [], 0
+        for m in _IMG.finditer(raw):
+            tag = m.group(0)
+            if re.search(r"\s(width|height)\s*=", tag):
+                continue
+            wh = None
+            kind = ""
+            if "{...props}" in tag:
+                new = tag.replace("{...props}", 'width="800" height="1000" {...props}', 1)
+                out.append(raw[last:m.start()] + new); last = m.end(); shared += 1
+                continue
+            if "{..." in tag:
+                continue
+            sm = re.search(r"\ssrc=\{\s*([A-Za-z_]\w*)\s*\}", tag)
+            if sm and sm.group(1) in consts:
+                how, ref = consts[sm.group(1)]
+                if how == "url":
+                    wh = size(ref, lambda ref=ref: url_bytes(ref))
+                elif ref in paths:
+                    wh = size(ref, lambda ref=ref: ctx["read"](ref))
+                kind = "m"
+            if not wh:
+                cls = re.search(r"""className=(?:"([^"]*)"|\{`([^`]*)`\})""", tag)
+                c = (cls.group(1) or cls.group(2) or "") if cls else ""
+                if re.search(r"\bw-full\b", c) and re.search(r"\bh-(full|\[[^\]]+\]|\d+)\b", c) and not re.search(r"\bw-auto\b|\bh-auto\b", c):
+                    wh, kind = (800, 1000), "n"
+            if not wh:
+                continue
+            new = tag.replace("<img", f'<img width="{wh[0]}" height="{wh[1]}"', 1)
+            out.append(raw[last:m.start()] + new); last = m.end()
+            if kind == "m":
+                measured += 1
+            else:
+                nominal += 1
+        if out:
+            files[p] = "".join(out) + raw[last:]
+    total = measured + nominal + shared
+    if total:
+        say(f"Width and height added to {total} picture tag{'s' if total != 1 else ''} ({measured} measured, {shared} in the shared image component, {nominal} filling a fixed box)")
+    return total
+
+
+def _alt_fill(db: Session, b: Business, ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """Public images with an empty or missing alt attribute whose picture is content (the audit counts an empty alt as missing).
+    The edit is one attribute; the AI writes only the text, from the code around the picture. Cap of 12 a run."""
+    todo: list[tuple[str, re.Match]] = []
+    texts: dict[str, str] = {}
+    for p in ctx["paths"]:
+        if not _PUBLIC_PAGE.search(p) or "node_modules" in p or "/admin/" in p or "/Admin" in p:
+            continue
+        raw = files.get(p)
+        if raw is None:
+            r = ctx["read"](p)
+            raw = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+        if "<img" not in raw:
+            continue
+        texts[p] = raw
+        for m in _IMG.finditer(raw):
+            tag = m.group(0)
+            if "{..." in tag or not re.search(r"\ssrc=", tag):
+                continue
+            if re.search(r"""\salt=\{""", tag) or re.search(r"""\salt=["'][^"']+["']""", tag):
+                continue
+            if re.search(r"""\saria-hidden=""", tag) or re.search(r"\brole=[\"']presentation", tag):
+                continue
+            todo.append((p, m))
+    todo = todo[:12]
+    if not todo:
+        return 0
+    say(f"Writing alt text for {len(todo)} picture{'s' if len(todo) != 1 else ''} with AI")
+    from . import ai
+    items = [{"i": i, "file": p.rsplit("/", 1)[-1], "tag": " ".join(m.group(0).split())[:260], "around": " ".join(texts[p][max(0, m.start() - 600):m.start()].split())[-500:], "after": " ".join(texts[p][m.end():m.end() + 250].split())}
+             for i, (p, m) in enumerate(todo)]
+    try:
+        out = ai.complete_json("You write alt text for website images. Describe what the picture shows from the code around it (the step or card it belongs to). 4 to 14 words, plain, no quotes, never start with 'image of' or 'picture of'. Reply with JSON only: {\"alts\":[{\"i\":0,\"alt\":\"...\"}]}",
+                               json.dumps({"business": b.name, "about": (b.description or "")[:300], "images": items}, ensure_ascii=False), max_tokens=1800)
+        alts = {int(x["i"]): " ".join(str(x.get("alt", "")).replace('"', "").replace("{", "").replace("}", "").split())[:120] for x in out.get("alts", []) if "i" in x}
+    except Exception as exc:  # noqa: BLE001
+        say(f"Alt text: the AI did not answer ({str(exc)[:80]})")
+        return 0
+    n = 0
+    by_file: dict[str, list[tuple[int, re.Match]]] = {}
+    for i, (p, m) in enumerate(todo):
+        by_file.setdefault(p, []).append((i, m))
+    for p, lst in by_file.items():
+        t = texts[p]
+        for i, m in sorted(lst, key=lambda x: -x[1].start()):
+            alt = alts.get(i)
+            if not alt:
+                continue
+            tag = m.group(0)
+            new = re.sub(r"""\salt=(["'])\1""", f' alt="{alt}"', tag, count=1) if re.search(r"""\salt=(["'])\1""", tag) else tag.replace("<img", f'<img alt="{alt}"', 1)
+            t = t[:m.start()] + new + t[m.end():]
+            n += 1
+        files[p] = t
+    if n:
+        say(f"Alt text added to {n} picture{'s' if n != 1 else ''}")
+    return n
 
 
 _SEOC_TSX = """import { useLocation } from "react-router-dom";
@@ -439,7 +1317,7 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
     todo = []
     for pl in plans:
         path = urlsplit(pl.url).path.rstrip("/") or "/"
-        if path in have or path == "/" or re.search(r"/(admin|checkout|login|cart)", path) or path.startswith("/products/") and len(path) > 10:
+        if path in have or re.search(r"/(admin|checkout|login|cart)", path) or path.startswith("/products/") and len(path) > 10:
             continue
         pp = pl.plan or {}
         if pp.get("primary"):
@@ -735,7 +1613,7 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     dep.check()
     say("Reading the list of files")
     paths = dep.list_paths()
-    ctx = {"b": b, "paths": paths, "read": dep.read}
+    ctx = {"b": b, "db": db, "paths": paths, "read": dep.read}
     say("Checking the audit for problems that can be fixed in code")
     todo = [p for p in plan(db, b) if p["code"] in FIXERS and not p["done"]]
     say(f"{len(todo)} problem{'s' if len(todo) != 1 else ''} to fix in code" if todo else "No code problem is due")
@@ -785,6 +1663,12 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         ofiles, odone, onotes = {}, [], [f"More audit fixes: {str(exc)[:100]}"]
     try:
+        ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
+        gfiles, gdone, gnotes = _category_pages(db, b, ctx, say)
+        for path, new in gfiles.items():
+            if path not in before:
+                before[path] = (dep.read(path) or b"").decode("utf-8", "replace") if not isinstance(new, bytes) else ""
+        ofiles.update(gfiles); odone += gdone; onotes += gnotes
         ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
         cfiles, cdone, cnotes = _content(db, b, ctx, say)
         for path, new in cfiles.items():

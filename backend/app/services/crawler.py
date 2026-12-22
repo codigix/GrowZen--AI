@@ -138,7 +138,7 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
     return {
         "images_lazy": sum(1 for i in images if (i.get("loading") or "").lower() == "lazy"),
         "images_sized": sum(1 for i in images if i.get("width") and i.get("height")),
-        "images_modern": sum(1 for u in srcs if re.search(r"\.(webp|avif|svg)(\?|$)", u, re.I)),
+        "images_modern": sum(1 for u in srcs if re.search(r"\.(webp|avif|svg)(\?|$)", u, re.I) or re.search(r"/upload/[^\"']*\bf_(auto|webp|avif)\b|[?&](fm=(webp|avif)|auto=[^&]*format)", u, re.I)),  # Cloudinary f_auto and Unsplash/imgix auto=format send WebP or AVIF to browsers that take it
         "form_fields_unlabelled": unlabelled, "empty_links": empty_links, "empty_buttons": empty_buttons, "heading_skips": heading_skips,
         "landmarks": bool(soup.find(["main", "nav", "header", "footer"])), "iframes_untitled": sum(1 for f in soup.find_all("iframe") if not f.get("title")),
         "scripts": len(soup.find_all("script", src=True)), "stylesheets": len(soup.find_all("link", rel=lambda v: v and "stylesheet" in (v if isinstance(v, list) else [v]))),
@@ -485,11 +485,17 @@ def summarise(site: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
     pages = site.get("pages", [])
     if pages and not any("LocalBusiness" in t or t in ("Dentist", "MedicalClinic", "Restaurant", "Store") for p in pages for t in p["schema_types"]):
         issues.append({"code": "no_localbusiness_schema", "area": "Structured data", "level": "serious", "title": "No LocalBusiness schema on the site", "fix": "Add LocalBusiness JSON-LD to the home and contact pages."})
-    titles = [p["title"] for p in pages if p["title"]]
+    def _own(p: dict) -> bool:  # a page that is noindex, or whose canonical names another address, is not competing with it: Google shows the canonical one
+        if p.get("noindex"):
+            return False
+        c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        return not c or c == p["url"].split("#")[0].rstrip("/").lower()  # with its query string: /products/?category=x is not /products/
+    pages_own = [p for p in pages if _own(p)]
+    titles = [p["title"] for p in pages_own if p["title"]]
     dupes = {t for t in titles if titles.count(t) > 1}
     if dupes:
         issues.append({"code": "duplicate_titles", "area": "On-page", "level": "warning", "title": f"{len(dupes)} duplicate page titles", "fix": "Give every page a unique title.",
-                       "titles": sorted(dupes)[:10], "pages": [p["url"] for p in pages if p["title"] in dupes][:20]})
+                       "titles": sorted(dupes)[:10], "pages": [p["url"] for p in pages_own if p["title"] in dupes][:20]})
     weight = {"critical": 12, "serious": 6, "warning": 2, "info": 0.5}
     site_penalty = sum(weight.get(i["level"], 1) for i in issues)
     page_found = [page_issues(p) for p in pages]

@@ -657,6 +657,11 @@ def render_page(f: Fetched, site: str | None) -> tuple[Fetched, dict[str, Any]]:
         info["note"] = why
         return f, info
     words, links, imgs = _dom_counts(html)
+    cut_short = raw_words >= 300 and (words < raw_words * 0.6 or ("<footer" in f.html.lower() and "<footer" not in html.lower()))  # Chrome's time budget ended before the page finished: the parts after the main content (footer, FAQ, dates) are missing
+    if cut_short:
+        info.update(mode="html", note=f"Chrome's read stopped before the page finished drawing ({words} of {raw_words} words, no footer), so the page's own HTML was checked instead. The site sends its content in that HTML.",
+                    rendered_word_count=words, js_added_links=None, js_added_images=None, js_required=False)
+        return f, info
     info.update(mode="chrome", note="Rendered in headless Chrome: the numbers in this report come from the rendered page.", rendered_word_count=words,
                 js_added_links=max(0, links - raw_links), js_added_images=max(0, imgs - raw_imgs),
                 js_required=bool((words - raw_words >= 50 and words >= raw_words * 1.3) or (raw_words < 50 and words >= 100)))

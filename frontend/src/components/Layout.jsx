@@ -64,7 +64,16 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   const [biz] = useSeoBusiness();
   // Where the project stands on its journey: a stage group gets a tick when its step is done, and the first group still to do opens on its own.
   const flow = useApi(biz ? `/businesses/${biz.id}/flow` : null).data;
-  const sideHealth = useApi(biz ? `/businesses/${biz.id}/sidebar-health` : null).data?.items || {};
+  const sideApi = useApi(biz ? `/businesses/${biz.id}/sidebar-health` : null);
+  const sideHealth = sideApi.data?.items || {};
+  // the counts beside Website audit and Page Indexing are read again every 30 seconds and when the tab is opened again, so they follow what the autopilot just fixed
+  useEffect(() => {
+    if (!biz) return undefined;
+    const tick = () => { if (!document.hidden) sideApi.reload(true); };
+    const t = setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+  }, [biz?.id, sideApi.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const stepDone = Object.fromEntries((flow?.steps || []).map(st => [st.key, st.status === 'done']));
   const STAGE_STEP = { '1': 'details', '2': 'competitors', '3': 'keywords', '4': 'mapping', '5': 'website', '6a': 'fix', '6b': 'content', '6c': 'links', '6d': 'report' };
   const stageKey = (t) => STAGE_STEP[String(t || '').split(' ')[0]];
@@ -268,7 +277,7 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
           </div>
         </header>
 
-                <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0">
           {connections?.problems?.length > 0 && (
             <div role="alert" className="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-13 text-red-800">
               <b>The server did not start cleanly.</b> Some pages may fail until this is fixed: {connections.problems.map(p => `${p.step} (${p.error})`).join('; ')}. Check the backend log, fix the cause and restart it.

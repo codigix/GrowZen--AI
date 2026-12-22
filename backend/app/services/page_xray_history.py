@@ -8,6 +8,7 @@ Real data only: a saved report is either read by this server (source 'server' / 
 (source 'client'): the browser copy is replaced by our own cached copy of the same X-Ray when we still have it.
 """
 import inspect
+import re
 import json
 import threading
 from concurrent.futures import as_completed
@@ -173,11 +174,22 @@ def _host(url: str) -> str:
     return (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower().removeprefix("www.")
 
 
-def _call_run(url: str) -> dict[str, Any]:
-    """page_xray.run, with the Chrome render switched off (a whole-site scan reads the raw HTML)."""
-    if "render" in inspect.signature(page_xray.run).parameters:
-        return page_xray.run(url, render=False)
-    return page_xray.run(url)
+def _call_run(url: str, own_site: str | None = None) -> dict[str, Any]:
+    """page_xray.run on the raw HTML (fast). A page that reads nearly empty is a JavaScript page: it is read again as Chrome renders it, so its checks do not
+    fail for the wrong reason (own website only)."""
+    if "render" not in inspect.signature(page_xray.run).parameters:
+        return page_xray.run(url)
+    rep = page_xray.run(url, render=False)
+    try:
+        words = int(((rep.get("content") or {}).get("word_count")) or 0)
+    except (TypeError, ValueError):
+        words = 0
+    if words < 80 and own_site:
+        try:
+            return page_xray.run(url, render=True, own_site=own_site)
+        except Exception:  # noqa: BLE001 - Chrome missing or slow: the plain read stands
+            return rep
+    return rep
 
 
 _memo_depth = 0
@@ -261,12 +273,22 @@ def discover_pages(b: Business, max_pages: int) -> list[str]:
     cfg["subdomains"] = False
     site = crawler.crawl(b.website, max_pages=max_pages, options=cfg)
     own = _host(b.website)
+    try:
+        from . import removed_pages
+        gone = removed_pages.gone_urls(b)
+    except Exception:  # noqa: BLE001
+        gone = set()
     urls: list[str] = []
     for p in site.get("pages", []):
         u = str(p.get("url") or "")
         if not u or _host(u) != own or u in urls:
             continue
         if p.get("status") not in (None, 200):
+            continue
+        if re.search(r"^https?://[^/]+/(admin|adminlogout)(/|$)", u, re.I) or "?" in u or u.rstrip("/").lower() in gone:  # the admin area, filter links and removed pages are not scanned
+            continue
+        c = str(p.get("canonical") or "").split("#")[0].rstrip("/").lower()
+        if c and c != u.split("#")[0].rstrip("/").lower():
             continue
         urls.append(u)
     return urls[:max_pages]
@@ -290,7 +312,7 @@ def run_site_scan(db: Session, job_id: int) -> None:
         db.commit()
         pages: list[dict[str, Any]] = []
         with _SiteMemo(), ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            futures = {pool.submit(_call_run, u): u for u in urls}
+            futures = {pool.submit(_call_run, u, b.website): u for u in urls}
             for fut in as_completed(futures):
                 u = futures[fut]
                 try:

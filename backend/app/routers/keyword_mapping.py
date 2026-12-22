@@ -131,3 +131,23 @@ def developer_brief(body: BriefIn, b: Business = Depends(get_business), db: Sess
     if body.format == "md":
         return Response(dev_brief.render_md(data).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{dev_brief.filename(b, "md", body.page)}"'})
     return Response(dev_brief.render_pdf(data), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{dev_brief.filename(b, "pdf", body.page)}"'})
+
+
+class IntelRunIn(BaseModel):
+    discover: bool = False  # also look for new keywords (the weekly autopilot job does this)
+    force: bool = False     # evaluate again even if nothing changed
+
+
+@router.get("/keyword-intel")
+def keyword_intel_state(b: Business = Depends(get_business)):
+    """Latest keyword evaluation: groups, main keywords, page decisions, cannibalization and signals."""
+    from ..services import keyword_intel
+    return {"weights": keyword_intel.weights_of(b), **((b.seo_autopilot or {}).get("keyword_intel") or {})}
+
+
+@router.post("/keyword-intel/run")
+def keyword_intel_run(body: IntelRunIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The manual flow runs the very same evaluation as the autopilot."""
+    from ..services import keyword_intel
+    out = keyword_intel.run(db, b, discover=body.discover, force=body.force, trigger="manual")
+    return out

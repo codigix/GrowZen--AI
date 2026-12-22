@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.orm import Session
 
 from ..models import Article, Business, GrowthAction, Keyword
@@ -32,7 +33,9 @@ def keyword_pool(db: Session, b: Business) -> list[dict[str, Any]]:
         for k in [a.keyword, *(a.secondary_keywords or [])]:
             used[" ".join(str(k).lower().split())] = used.get(" ".join(str(k).lower().split()), 0) + 1
     rows = db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))).all()
-    rows = sorted(rows, key=lambda k: ("blog" not in (k.uses or []), -(k.volume or 0)))
+    ev = lambda k: (k.source or {}).get("eval") or {}  # noqa: E731
+    rows = [k for k in rows if ev(k).get("priority") != "excluded"]  # off-topic keywords are never offered
+    rows = sorted(rows, key=lambda k: (ev(k).get("intent", k.intent) != "informational", -(ev(k).get("score") or 0), -(k.volume or 0)))  # the evaluation's best informational keywords first
     return [{"keyword": k.keyword, "volume": k.volume, "difficulty": k.difficulty, "intent": k.intent, "cluster": k.cluster, "rank": k.rank, "for_blog": "blog" in (k.uses or []), "used": used.get(" ".join(k.keyword.lower().split()), 0)} for k in rows]
 
 
@@ -55,16 +58,19 @@ def _rule_topics(b: Business, keywords: list[str]) -> list[dict[str, Any]]:
     return out[:8]
 
 
-def topics(db: Session, b: Business, keywords: list[str]) -> dict[str, Any]:
+def topics(db: Session, b: Business, keywords: list[str], plan: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """`plan`: the keyword evaluation's blog plan (keyword_intel.blog_plan): each topic is then written for one of those groups, with its supporting keywords and the page to link to."""
+    by_kw = {" ".join(p["keyword"].lower().split()): p for p in plan or []}
     kws = [" ".join(k.lower().split()) for k in keywords if k.strip()][:6]
     if not kws:
         raise ValueError("Choose at least one keyword.")
-    taken = {" ".join((a.topic or a.title or "").lower().split()) for a in db.scalars(select(Article).where(Article.business_id == b.id))}
+    taken = {" ".join((a.topic or a.title or "").lower().split()) for a in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id))}
     method, items = "rules", _rule_topics(b, kws)
     if ai.is_configured():
         try:
             ctx = " | ".join(x for x in [b.name, b.primary_category, ", ".join(s.get("name", "") for s in (b.services or []) if s.get("name")), b.city] if x)[:500]
-            out = ai.complete_json(SYSTEM, f"Business: {ctx}\nChosen keywords: {kws}\nExisting article topics (do not repeat): {sorted(t for t in taken if t)[:20]}", max_tokens=1400)
+            guide = "".join(f"\n- {k}: also cover {p['supporting'][:6]}" + (f"; it should lead readers to {p['links_to']}" if p.get("links_to") else "") for k, p in by_kw.items() if k in kws)
+            out = ai.complete_json(SYSTEM, f"Business: {ctx}\nChosen keywords: {kws}{guide}\nExisting article topics (do not repeat): {sorted(t for t in taken if t)[:20]}", max_tokens=1400)
             got = []
             for t in out.get("topics", []) if isinstance(out, dict) else []:
                 try:
@@ -72,12 +78,14 @@ def topics(db: Session, b: Business, keywords: list[str]) -> dict[str, Any]:
                 except (KeyError, TypeError):
                     continue
                 if title and angle and why and kw in kws:
-                    got.append({"title": title[:200], "keyword": kw, "angle": angle[:300], "intent": str(t.get("intent", "informational"))[:20], "why": why[:300]})
+                    got.append({"title": title[:200], "keyword": kw, "angle": angle[:300], "intent": str(t.get("intent", "informational"))[:20], "why": why[:300],
+                                "secondary": (by_kw.get(kw) or {}).get("supporting", [])[:9], "links_to": (by_kw.get(kw) or {}).get("links_to")})
             if got:
                 method, items = "ai", got[:8]
         except (ai.AiUnavailable, ValueError) as exc:
             log.warning("AI topics failed, using patterns: %s", exc)
-    items = [t for t in items if " ".join(t["title"].lower().split()) not in taken]
+    items = [{**t, "secondary": t.get("secondary") or (by_kw.get(t["keyword"]) or {}).get("supporting", [])[:9], "links_to": t.get("links_to") or (by_kw.get(t["keyword"]) or {}).get("links_to")}
+             for t in items if " ".join(t["title"].lower().split()) not in taken]
     return {"method": method, "keywords": kws, "topics": items}
 
 
