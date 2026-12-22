@@ -351,6 +351,8 @@ def propose(db: Session, b: Business, url: str, plan: dict[str, Any]) -> SiteCha
     live = read_live(url)
     fields = {"title": (plan.get("title") or "").strip(), "description": (plan.get("description") or "").strip(),
               "focus_keyword": (plan.get("primary") if isinstance(plan.get("primary"), str) else (plan.get("primary") or {}).get("keyword", "")) or ""}
+    if fields["title"] and not 30 <= len(fields["title"]) <= 62 and len(live.get("title") or "") >= 30:
+        fields["title"] = ""  # a plan's title that is too short or too long is never put on a page that has a proper one
     fields = {k: v for k, v in fields.items() if v}
     if not fields or (_norm(live["title"]) == _norm(fields.get("title", live["title"])) and _norm(live["description"]) == _norm(fields.get("description", live["description"]))):
         return None

@@ -237,3 +237,9 @@ def test_new_page_proposals_join_groups_that_share_a_topic_and_keep_guides_apart
     out = ki.new_page_proposals(cs, dec)
     sizes = sorted(p["groups"] for p in out)
     assert sizes == [1, 1, 2]
+
+
+def test_page_title_that_is_only_the_keyword_is_rejected():
+    from app.routers.page_seo import text_problems
+    assert text_problems("Plant Shop Near Me", "", "plant shop near me")
+    assert text_problems("Buy Plants in Muscat: Indoor, Outdoor & Garden Plants", "x" * 140, "buy plants in muscat") == []

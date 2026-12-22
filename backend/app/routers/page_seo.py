@@ -167,6 +167,22 @@ def _clean(v: Any, n: int) -> str:
     return " ".join(str(v or "").replace("\n", " ").split())[:n]
 
 
+def text_problems(title: str, desc: str, primary: str) -> list[str]:
+    """What is wrong with a proposed title or description (empty when fine): the limits, and a title that is only the keyword."""
+    out = []
+    t, k = " ".join((title or "").lower().split()), " ".join((primary or "").lower().split())
+    if title is not None and title != "":
+        if len(title) < 30 or len(title) > 62:
+            out.append(f"The title is {len(title)} characters; it must be 30 to 60.")
+        elif t == k or (k and set(t.split()) <= set(k.split()) | {"in", "the", "a", "for", "near", "me"}):
+            out.append("The title is just the keyword; it must be a full phrase that also says what the page offers or where.")
+    elif title == "" and desc == "":
+        out.append("The title is missing.")
+    if desc and not 120 <= len(desc) <= 160:
+        out.append(f"The meta description is {len(desc)} characters; it must be 120 to 160.")
+    return out
+
+
 @router.post("/suggest")
 def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """An SEO plan for one page, not saved. Written from what the page says now and the business profile; the figures are Keyword Planner's, or marked not measured."""
@@ -191,6 +207,16 @@ def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = 
         out = ai.complete_json(system, user_msg, temperature=0.3, max_tokens=1500)
     except ai.AiUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+    for _ in range(2):  # a title or description outside the limits, or a bare keyword as the title, is sent back to be rewritten (up to twice)
+        bad = text_problems(_clean(out.get("title"), 90), _clean(out.get("description"), 260), _clean(body.focus or out.get("primary"), 90))
+        if not bad:
+            break
+        try:
+            out = {**out, **ai.complete_json(system, user_msg + "\n\nYOUR LAST ANSWER WAS REJECTED: " + " ".join(bad) + f'\nLast title: "{out.get("title")}"\nLast description: "{out.get("description")}"\n'
+                                             "Write them again. Title: 40 to 60 characters, a full phrase that starts with the main keyword and says what the page offers and where (never the keyword alone, never its words just capitalised). "
+                                             'Return the same JSON.', temperature=0.4, max_tokens=1500)}
+        except ai.AiUnavailable:
+            break
     primary = _clean(body.focus or out.get("primary"), 90).lower()
     secondary = [k for k in dict.fromkeys(_clean(x, 90).lower() for x in (out.get("secondary") or [])) if k and k != primary][:8]
     figures: dict = {}
@@ -206,6 +232,10 @@ def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = 
         return {"keyword": k, "volume": m.get("volume") if m else None, "competition": m.get("competition") if m else None}
 
     title, desc, h1 = _clean(out.get("title"), 90), _clean(out.get("description"), 260), _clean(out.get("h1"), 160)
+    if title and any("title" in x for x in text_problems(title, "", primary)):
+        title = ""  # still not a proper title: none is offered, so the page keeps the one it has
+    if desc and not 120 <= len(desc) <= 160:
+        desc = ""
     return {"url": p["url"], "primary": fig(primary), "secondary": [fig(k) for k in secondary], "intent": _clean(out.get("intent"), 20).lower(),
             "title": title, "description": desc, "h1": h1, "notes": [_clean(x, 200) for x in (out.get("notes") or [])][:4],
             "limits": {"title_ok": 25 <= len(title) <= 60, "description_ok": 120 <= len(desc) <= 160}, "volume_note": note,
