@@ -273,7 +273,8 @@ def _step_page_plans(db: Session, b: Business) -> dict[str, Any]:
             failed += 1
             continue
         if db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == page["url"])) is None:
-            db.add(PagePlan(business_id=b.id, url=page["url"], plan=plan, status="draft"))
+            from . import meta_engine
+            db.add(PagePlan(business_id=b.id, url=page["url"], plan=meta_engine.remember(None, plan, plan.get("previous"), "autopilot"), status="draft"))
         db.commit()
         wrote.append(page.get("path") or page["url"])
     if not wrote:

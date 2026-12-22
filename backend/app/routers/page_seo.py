@@ -18,6 +18,7 @@ from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import Audit, Business, Keyword, PagePlan
 from ..services import ai, keyword_metrics, market
+from ..services import meta_engine as me
 
 router = APIRouter(prefix="/businesses/{business_id}/page-seo", tags=["page-seo"])
 
@@ -167,6 +168,46 @@ def _clean(v: Any, n: int) -> str:
     return " ".join(str(v or "").replace("\n", " ").split())[:n]
 
 
+def _write_meta(db: Session, b: Business, p: dict, page: dict, out: dict, primary: str, focus: str | None, crawled: list[dict]) -> dict:
+    """The meta engine for this page: read the situation, get candidates, score them against the current text, keep the better one."""
+    mapped = [k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.target_url.is_not(None))) if _norm(k.target_url) == _norm(p["url"])]
+    ev = lambda k: (k.source or {}).get("eval") or {}  # noqa: E731
+    best = max(mapped, key=lambda k: ev(k).get("score") or 0, default=None)
+    if not focus and best is not None and primary == _clean(out.get("primary"), 90).lower():
+        primary = best.keyword  # the keyword evaluation already chose this page's main keyword
+    others = [x for x in crawled if _norm(x.get("url")) != _norm(p["url"]) and x.get("status") == 200 and not x.get("noindex")]
+    others_t = [x.get("title") or "" for x in others]
+    others_d = [x.get("meta_description") or "" for x in others]
+    sit = me.situation({**p, "schema_types": p.get("schema_types") or []}, b, primary, _clean(out.get("intent"), 20).lower(), others_t, (ev(best).get("intent") if best else None))
+    others_clean = [me.strip_brand(t, sit["brand_name"]) for t in others_t]
+    words = set(me._content_stems(" ".join([*page["headings"], page["text"][:2500], p.get("h1") or ""])))
+    titles, descs = [out.get("title") or ""], [out.get("description") or ""]
+    if ai.is_configured():
+        hints = [f"- Page type: {sit['page_type']}; search intent: {sit['intent']}."]
+        hints.append("- The website adds its own brand name to every title: do NOT write the brand." if sit["site_adds_brand"] else
+                     (f"- The brand name \"{sit['brand_name']}\" may be used only if it helps and there is room." if sit["brand_helps"] else "- Do not use the brand name unless there is plenty of room."))
+        hints.append(f"- Use the place \"{sit['city']}\" naturally." if sit["want_place"] else "- Do not add a place name.")
+        sys2 = ("You write meta titles and descriptions for one web page. Use only facts that are on the page or in the business profile. Write DIFFERENT structures, not one template "
+                "(for example keyword first, benefit first, question, number or list, differentiator first). Titles must read naturally for a person, include the main keyword once, say what "
+                "the page offers or answers, and stay under about 60 characters when that is possible without losing meaning. Never keyword-stuff, never repeat a word, never invent prices, "
+                "awards or services. Descriptions: one or two sentences, about 120 to 155 characters, a reason to click, a clear action, no quotation marks. Reply with JSON only.")
+        msg = (f"BUSINESS\n{ai.profile_text(b)}\n\nPAGE {p['url']}\nMAIN KEYWORD: {primary}\nOTHER KEYWORDS: {', '.join(_clean(x, 60) for x in (out.get('secondary') or [])[:6])}\n"
+               f"CURRENT TITLE: {p.get('title') or '(none)'}\nCURRENT DESCRIPTION: {p.get('meta_description') or '(none)'}\nHEADINGS: {' | '.join(page['headings'][:12])}\n"
+               f"PAGE TEXT: {page['text'][:1800]}\nTITLES OF THE SITE'S OTHER PAGES (do not repeat their wording or pattern): {' || '.join(others_clean[:25])}\n\nDECISIONS ALREADY MADE\n" + "\n".join(hints) +
+               '\n\nReturn {"titles": ["6 different titles"], "descriptions": ["4 different descriptions"]}')
+        try:
+            res = ai.complete_json(sys2, msg, temperature=0.8, max_tokens=1400)
+            titles += [_clean(x, 120) for x in (res.get("titles") or []) if isinstance(x, str)]
+            descs += [_clean(x, 300) for x in (res.get("descriptions") or []) if isinstance(x, str)]
+        except ai.AiUnavailable:
+            pass
+    if len(titles) < 3:
+        titles += me.fallback_titles(primary, page["headings"], sit)
+    if len(descs) < 2:
+        descs += me.fallback_descriptions(primary, page["headings"], sit)
+    return me.choose(primary, sit, p, others_clean, others_d, titles, descs, words, p.get("title") or "", p.get("meta_description") or "")
+
+
 def text_problems(title: str, desc: str, primary: str) -> list[str]:
     """What is wrong with a proposed title or description (empty when fine): the limits, and a title that is only the keyword."""
     out = []
@@ -207,16 +248,6 @@ def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = 
         out = ai.complete_json(system, user_msg, temperature=0.3, max_tokens=1500)
     except ai.AiUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
-    for _ in range(2):  # a title or description outside the limits, or a bare keyword as the title, is sent back to be rewritten (up to twice)
-        bad = text_problems(_clean(out.get("title"), 90), _clean(out.get("description"), 260), _clean(body.focus or out.get("primary"), 90))
-        if not bad:
-            break
-        try:
-            out = {**out, **ai.complete_json(system, user_msg + "\n\nYOUR LAST ANSWER WAS REJECTED: " + " ".join(bad) + f'\nLast title: "{out.get("title")}"\nLast description: "{out.get("description")}"\n'
-                                             "Write them again. Title: 40 to 60 characters, a full phrase that starts with the main keyword and says what the page offers and where (never the keyword alone, never its words just capitalised). "
-                                             'Return the same JSON.', temperature=0.4, max_tokens=1500)}
-        except ai.AiUnavailable:
-            break
     primary = _clean(body.focus or out.get("primary"), 90).lower()
     secondary = [k for k in dict.fromkeys(_clean(x, 90).lower() for x in (out.get("secondary") or [])) if k and k != primary][:8]
     figures: dict = {}
@@ -232,13 +263,13 @@ def suggest(body: SuggestIn, b: Business = Depends(get_business), db: Session = 
         return {"keyword": k, "volume": m.get("volume") if m else None, "competition": m.get("competition") if m else None}
 
     title, desc, h1 = _clean(out.get("title"), 90), _clean(out.get("description"), 260), _clean(out.get("h1"), 160)
-    if title and any("title" in x for x in text_problems(title, "", primary)):
-        title = ""  # still not a proper title: none is offered, so the page keeps the one it has
-    if desc and not 120 <= len(desc) <= 160:
-        desc = ""
+    engine = _write_meta(db, b, p, page, out, primary, body.focus, crawled)
+    title, desc = engine["title"] or title, engine["description"] or desc
     return {"url": p["url"], "primary": fig(primary), "secondary": [fig(k) for k in secondary], "intent": _clean(out.get("intent"), 20).lower(),
             "title": title, "description": desc, "h1": h1, "notes": [_clean(x, 200) for x in (out.get("notes") or [])][:4],
-            "limits": {"title_ok": 25 <= len(title) <= 60, "description_ok": 120 <= len(desc) <= 160}, "volume_note": note,
+            "limits": {"title_ok": me.title_width(title) <= me.TITLE_PX, "description_ok": 400 <= me.desc_width(desc) <= me.DESC_PX}, "volume_note": note,
+            "quality": engine["quality"], "title_options": engine["title_options"], "description_options": engine["description_options"], "decisions": engine["decisions"],
+            "previous": {"title": p.get("title") or "", "description": p.get("meta_description") or ""},
             "source": "AI, from the page text and the business profile; searches a month from Google Keyword Planner"}
 
 
@@ -255,7 +286,7 @@ def save_plan(body: SaveIn, b: Business = Depends(get_business), db: Session = D
     if row is None:
         row = PagePlan(business_id=b.id, url=body.url)
         db.add(row)
-    row.plan, row.status = body.plan, body.status
+    row.plan, row.status = me.remember(row.plan, body.plan, body.plan.get("previous"), "saved by a person" if user else "engine"), body.status
     db.commit()
     return {"ok": True, "status": row.status}
 

@@ -70,6 +70,64 @@ function Field({ label, value, onChange, rows, range }) {
   );
 }
 
+const tone = (n) => (n >= 80 ? 'bg-emerald-100 text-emerald-800' : n >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800');
+function ScoreChip({ n }) { return <span className={`inline-block min-w-[2.25rem] rounded-full px-2 py-0.5 text-center text-12 font-bold tabular-nums ${n == null ? 'bg-slate-100 text-slate-400' : tone(n)}`}>{n ?? '–'}</span>; }
+
+/** How the title and description were chosen: the quality score now and proposed, why each decision was made, the other versions that were tried, and the page's history. */
+function MetaInsight({ plan, set }) {
+  const q = plan.quality;
+  if (!q && !plan.history?.length) return null;
+  const row = (label, x) => x && (
+    <div className="flex flex-wrap items-center gap-2 text-13">
+      <span className="w-24 font-semibold text-slate-700">{label}</span>
+      <span className="text-slate-500">now</span><ScoreChip n={x.now} />
+      <span className="text-slate-500">proposed</span><ScoreChip n={x.proposed} />
+      <span className={`text-12 font-medium ${x.kept_current ? 'text-emerald-700' : 'text-indigo-700'}`}>{x.kept_current ? 'Your current text is as good or better, so it was kept.' : 'The proposal is clearly better.'}</span>
+    </div>);
+  return (
+    <div className="space-y-3 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
+      <div className="text-12.5 font-semibold uppercase tracking-wide text-slate-500">Quality check</div>
+      {q && <div className="space-y-1.5">{row('Title', q.title)}{row('Description', q.description)}</div>}
+      {plan.decisions?.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-12.5 text-slate-600">{plan.decisions.map(d => <li key={d}>{d}</li>)}</ul>}
+      {plan.title_options?.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-13 font-semibold text-indigo-700">Other titles that were tried ({plan.title_options.length})</summary>
+          <ul className="mt-2 divide-y divide-slate-200 rounded-lg bg-white ring-1 ring-slate-200">
+            {plan.title_options.map(o => (
+              <li key={o.text} className="flex flex-wrap items-center gap-2 px-3 py-2 text-13">
+                <ScoreChip n={o.score} /><span className="min-w-0 flex-1 basis-64 font-medium text-slate-900">{o.text}</span>
+                <span className="text-11.5 text-slate-400">{o.pixels}px</span>
+                {o.notes?.[0] && <span className="basis-full text-12 text-amber-700 sm:basis-auto">{o.notes[0]}</span>}
+                <button type="button" onClick={() => set('title', o.text)} className="rounded-md px-2 py-0.5 text-12 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50">Use this</button>
+              </li>))}
+          </ul>
+        </details>)}
+      {plan.description_options?.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-13 font-semibold text-indigo-700">Other descriptions that were tried ({plan.description_options.length})</summary>
+          <ul className="mt-2 divide-y divide-slate-200 rounded-lg bg-white ring-1 ring-slate-200">
+            {plan.description_options.map(o => (
+              <li key={o.text} className="flex flex-wrap items-start gap-2 px-3 py-2 text-13">
+                <ScoreChip n={o.score} /><span className="min-w-0 flex-1 basis-64 text-slate-800">{o.text}</span>
+                <button type="button" onClick={() => set('description', o.text)} className="rounded-md px-2 py-0.5 text-12 font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50">Use this</button>
+              </li>))}
+          </ul>
+        </details>)}
+      {plan.history?.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-13 font-semibold text-slate-700">Earlier versions ({plan.history.length})</summary>
+          <ul className="mt-2 space-y-1.5 text-12.5">
+            {[...plan.history].reverse().map((h, i) => (
+              <li key={i} className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200">
+                <div className="flex flex-wrap items-center gap-2 text-11.5 text-slate-500"><span>{h.at ? new Date(h.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''}</span><span>·</span><span>{h.source}</span>{h.score != null && <ScoreChip n={h.score} />}</div>
+                <div className="font-medium text-slate-900">{h.title}</div>
+                {h.description && <div className="text-slate-600">{h.description}</div>}
+              </li>))}
+          </ul>
+        </details>)}
+    </div>);
+}
+
 function Plan({ b, page, onSaved }) {
   const [toast, toastNode] = useToast();
   const [plan, setPlan] = useState(page.plan || null);
@@ -112,6 +170,7 @@ function Plan({ b, page, onSaved }) {
             <Field label="Title" value={plan.title || ''} onChange={v => set('title', v)} range={T} />
             <Field label="Meta description" value={plan.description || ''} onChange={v => set('description', v)} rows={3} range={D} />
             <Field label="H1 (main heading)" value={plan.h1 || ''} onChange={v => set('h1', v)} range={[10, 70]} />
+            <MetaInsight plan={plan} set={set} />
             {plan.notes?.length > 0 && <div><div className="text-12.5 font-semibold text-slate-700">Also do on this page</div><ul className="mt-1 list-disc pl-5 text-13 text-slate-700">{plan.notes.map(n => <li key={n}>{n}</li>)}</ul></div>}
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
               <Button variant="primary" icon={Save} busy={busy === 'draft'} disabled={Boolean(busy)} onClick={() => save('draft')}>Save plan</Button>
