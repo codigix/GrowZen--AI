@@ -37,7 +37,7 @@ ACTIONS: dict[str, dict[str, Any]] = {
     "indexing": {"label": "Get new pages indexed", "step": "indexing", "modes": ("auto", "never"), "default": "auto", "live": True, "why": "Reads the sitemap and sends new and changed pages to the search engines."},
     "ai_visibility": {"label": "AI answers, AI search and search experience (AEO, GEO, SXO)", "step": "indexing", "modes": ("auto", "never"), "default": "auto", "live": True,
                       "why": "Finds what stops the site from being used as an answer by AI assistants (AEO), from being named by AI search (GEO) and from being reached and understood by Google (SXO), lists each problem with who fixes it, runs the checks that are cheap (page checks every day, the AI questions every week) and leaves the fixes to the code and page steps, which write the files and text."},
-    "website_changes": {"label": "Apply SEO changes to the website", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+    "website_changes": {"label": "Apply SEO changes to the website", "step": "pages", "modes": ("auto", "ask", "never"), "default": "auto", "live": True,
                         "why": "Title and description from each page plan, set on the live page, read back, and undoable. Needs the website connection (see Website changes below). Every page that needs it, up to 40 per run, written as one commit. Canonical, share tags and structured data follow their own setting (Ask me / Auto)."},
     "blog_publish": {"label": "Write and publish blog posts", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                      "why": "Takes the next topic of the content plan, writes the article with the Blog Studio pipeline, and keeps at most one open at a time. Ask: it waits in Blog Studio for you to publish. Automatic: it is published to the connected website when it has 500+ words and at most 2 warnings."},
@@ -82,7 +82,7 @@ def settings(b: Business) -> dict[str, Any]:
     pol = {k: (cur.get("policy") or {}).get(k, v["default"]) for k, v in ACTIONS.items()}
     pol = {k: (m if m in ACTIONS[k]["modes"] else ACTIONS[k]["default"]) for k, m in pol.items()}
     return {"enabled": bool(cur.get("enabled")), "policy": pol, "last_run": cur.get("last_run"), "runs": cur.get("runs") or [], "digest_to": cur.get("digest_to") or [],
-            "head_changes": cur.get("head_changes") if cur.get("head_changes") in ("auto", "ask") else "ask"}  # canonical, share tags, Twitter card and structured data: asked first unless the person says auto
+            "head_changes": cur.get("head_changes") if cur.get("head_changes") in ("auto", "ask") else "auto"}  # canonical, share tags, Twitter card and structured data: set by the agent, behind the same safety checks, unless the person says "ask"
 
 
 def save_settings(db: Session, b: Business, body: dict[str, Any], who: str | None = None) -> dict[str, Any]:
@@ -290,8 +290,8 @@ def _catalogue_plan(db: Session, b: Business) -> str:
 
 def _not_ready_for_pages(db: Session, b: Business) -> str | None:
     """Pages are only planned after the groundwork, in this order: the site audited, indexing checked, competitors researched, keywords chosen and evaluated. And only while no earlier
-    page change still waits for a decision: the work goes one page at a time. Returns what is still missing, or None."""
-    from ..models import Competitor, SiteChange
+    Pages are planned for every page of the site in one run (a change waiting for a decision no longer holds the other pages back). Returns what is still missing, or None."""
+    from ..models import Competitor
     sa = b.seo_autopilot or {}
     if not _latest_audits(db, b).get("onpage"):
         return "Waiting for the website audit: pages are planned after the site has been audited and its errors fixed."
@@ -300,8 +300,6 @@ def _not_ready_for_pages(db: Session, b: Business) -> str | None:
     ran = {s.get("action") for r in (sa.get("runs") or []) for s in (r.get("steps") or []) if s.get("status") in ("done", "skipped")}
     if "competitors" not in ran and not db.scalar(select(func.count(Competitor.id)).where(Competitor.business_id == b.id)):
         return "Waiting for the competitor research: it comes before the keywords and pages."
-    if db.scalar(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status == "pending")):
-        return "One page change is waiting for a decision: the next page starts after it is applied or rejected."
     return None
 
 

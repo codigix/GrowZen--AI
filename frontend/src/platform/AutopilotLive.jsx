@@ -313,8 +313,11 @@ export function Workbench({ ov, live, short }) {
               {keys.filter(k => k === 'title' || k === 'description').map(k => (
                 <div key={k} className="mb-1.5 text-12.5">
                   <div className="text-11 font-semibold uppercase tracking-wide text-slate-400">{FIELD[k] || k}</div>
-                  {c.before?.[k] != null && <div className="break-words rounded bg-red-500/15 px-2 py-1 text-red-200 line-through decoration-red-300/50">{String(c.before[k]).slice(0, 160) || '(empty)'}</div>}
-                  <div className="mt-0.5 break-words rounded bg-emerald-500/15 px-2 py-1 text-emerald-100">{String(c.fields[k]).slice(0, 200)}</div>
+                  {c.before?.[k] != null && String(c.before[k]).trim() === String(c.fields[k]).trim()
+                    ? <div className="break-words rounded bg-white/5 px-2 py-1 text-slate-300">{String(c.fields[k]).slice(0, 200)} <span className="text-slate-500">(already like this, kept)</span></div>
+                    : <>
+                      {c.before?.[k] != null && <div className="break-words rounded bg-red-500/15 px-2 py-1 text-red-200 line-through decoration-red-300/50">{String(c.before[k]).slice(0, 160) || '(empty)'}</div>}
+                      <div className="mt-0.5 break-words rounded bg-emerald-500/15 px-2 py-1 text-emerald-100">{String(c.fields[k]).slice(0, 200)}</div></>}
                 </div>))}
               {keys.some(k => !['title', 'description', 'focus_keyword'].includes(k)) && <div className="mb-1 flex flex-wrap gap-1">{keys.filter(k => !['title', 'description', 'focus_keyword'].includes(k)).map(k => <span key={k} className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-11 text-indigo-100">+ {FIELD[k] || k.replace(/_/g, ' ')}</span>)}</div>}
               {c.note && <div className="text-12 text-slate-400">{String(c.note).slice(0, 140)}</div>}
