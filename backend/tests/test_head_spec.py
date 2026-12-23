@@ -478,3 +478,18 @@ def test_xray_reuses_the_pages_the_audit_crawled():
              {"url": "https://shop.example/gone/", "status": 404}, {"url": "https://other.example/", "status": 200}, {"url": "https://shop.example/admin/", "status": 200},
              {"url": "https://shop.example/b/", "status": 200, "canonical": "https://shop.example/a/"}]
     assert hist.pick_urls(b, pages, 60) == ["https://shop.example/", "https://shop.example/a/"]
+
+
+def test_bridge_check_confirms_only_a_current_bridge(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import site_changes as sc
+    assert sc.bridge_version() == "1.1"
+    row = SimpleNamespace(platform="wordpress", method="wordpress", status="connected")
+    monkeypatch.setattr(sc, "_integration", lambda db, b: row)
+    for answer, ok, state in [({"installed": False, "note": "The bridge file is not on the site yet."}, False, "missing"),
+                              ({"installed": True, "version": "1.0", "rank_math": True}, False, "old"),
+                              ({"installed": True, "version": "1.1", "rank_math": True}, True, "ok")]:
+        monkeypatch.setattr(sc, "bridge_state", lambda r, a=answer: a)
+        out = sc.bridge_check(None, SimpleNamespace(id=1))
+        assert (out["ok"], out["state"]) == (ok, state)
+    assert "Rank Math" in out["message"]

@@ -124,6 +124,8 @@ export default function SiteChangesPanel({ b }) {
   const [err, setErr] = useState('');
   const [edit, setEdit] = useState(false);
   const [hist, setHist] = useState(false);
+  const [chk, setChk] = useState(null); // the answer of "Check the bridge"
+  const [checking, setChecking] = useState(false);
   if (o.error) return <Card title="Website changes"><ErrorNote>{o.error.message}</ErrorNote></Card>;
   if (!o.data) return <Card title="Website changes"><SkList rows={3} /></Card>;
   const { capabilities: c, changes } = o.data;
@@ -135,6 +137,10 @@ export default function SiteChangesPanel({ b }) {
       const r = await api(`/businesses/${b.id}/site-changes/bridge-plugin`, { raw: true });
       const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'growzen-seo-bridge.php'; a.click();
     } catch (e) { setErr(e.message); }
+  };
+  const check = async () => {
+    setErr(''); setChecking(true); setChk(null);
+    try { setChk(await api(`/businesses/${b.id}/site-changes/bridge-check`, { method: 'POST' })); o.reload(true); } catch (e) { setErr(e.message); } finally { setChecking(false); }
   };
   return (
     <Card title="Website changes" subtitle="Title and description from each page plan, set on the live page, read back to prove it worked, and undoable."
@@ -149,8 +155,10 @@ export default function SiteChangesPanel({ b }) {
       {c.needs?.length > 0 && <ul className="mt-2 list-disc pl-5 space-y-1 text-13 text-amber-800">{c.needs.map(n => <li key={n}>{n}</li>)}</ul>}
       {c.method === 'wordpress' && <div className="mt-3 flex flex-wrap items-center gap-2 text-13 text-slate-600">
         <Button size="sm" icon={Download} onClick={download}>Download the GrowZen SEO Bridge</Button>
+        <Button size="sm" icon={Check} busy={checking} onClick={check} title="Asks the site now whether the file is uploaded and up to date. Nothing is changed on the site.">Check the bridge</Button>
         <span>Upload it to <code>wp-content/mu-plugins/</code> on the site. It only sets the SEO title, description and focus keyword (Rank Math or Yoast) for a logged-in editor.</span>
       </div>}
+      {chk && <div className={`mt-2 rounded-lg px-3 py-2 text-13 ring-1 ${chk.ok ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}><b>{chk.ok ? 'Confirmed. ' : 'Not confirmed. '}</b>{chk.message}</div>}
       <ErrorNote>{err}</ErrorNote>
       <div className="mt-4">
         {!changes.length ? <p className="text-13 text-slate-500">No changes yet. Write a page's SEO plan on the Page SEO page; the autopilot prepares the change from it.</p>

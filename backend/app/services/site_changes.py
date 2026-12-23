@@ -138,6 +138,34 @@ def bridge_state(row: SiteIntegration) -> dict[str, Any]:
         return {"installed": False, "note": str(exc)[:160]}
 
 
+def bridge_version() -> str:
+    """The version of the bridge file this server hands out (its header line)."""
+    import re
+    m = re.search(r"^\s*\*\s*Version:\s*([\d.]+)", BRIDGE_FILE.read_text(encoding="utf-8", errors="ignore"), re.M)
+    return m.group(1) if m else "?"
+
+
+def bridge_check(db: Session, b: Business) -> dict[str, Any]:
+    """Asks the site now whether the bridge file is uploaded and current. Nothing is changed on the site."""
+    row = _integration(db, b)
+    if row is None or not (row.platform == "wordpress" or row.method == "wordpress"):
+        return {"ok": False, "state": "not_wordpress", "message": "This project is not connected to WordPress, so it needs no bridge file."}
+    if row.status != "connected":
+        return {"ok": False, "state": "not_connected", "message": "Connect WordPress first (site address, user and application password): the check uses that login."}
+    st = bridge_state(row)
+    want = bridge_version()
+    if not st.get("installed"):
+        return {"ok": False, "state": "missing", "want": want, "message": (st.get("note") or "The bridge file is not on the site.") + " Upload it to wp-content/mu-plugins/ (directly in that folder), then check again."}
+    have = str(st.get("version") or "")
+    def key(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in re.findall(r"\d+", v)) or (0,)
+    if key(have) < key(want):
+        return {"ok": False, "state": "old", "version": have, "want": want, "message": f"The bridge on the site is version {have}; this server has {want}. Download the new file and upload it again, over the old one."}
+    seo = "Rank Math" if st.get("rank_math") else "Yoast" if st.get("yoast") else None
+    return {"ok": True, "state": "ok", "version": have, "want": want, "seo_plugin": seo,
+            "message": f"Confirmed: the bridge (version {have}) is on the site and answers." + (f" {seo} was found." if seo else " Neither Rank Math nor Yoast was found, so the title, description and focus keyword are saved in the bridge's own fields.")}
+
+
 def capabilities(db: Session, b: Business) -> dict[str, Any]:
     """How changes can reach this project's website right now, and what is missing."""
     row = _integration(db, b)

@@ -101,6 +101,12 @@ def reject(cid: int, b: Business = Depends(get_business), db: Session = Depends(
     return sc.public(ch)
 
 
+@router.post("/bridge-check")
+def bridge_check(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Asks the WordPress site right now whether the GrowZen SEO Bridge is uploaded and current."""
+    return sc.bridge_check(db, b)
+
+
 @router.get("/bridge-plugin")
 def bridge_plugin(b: Business = Depends(get_business)):
     return FileResponse(sc.BRIDGE_FILE, media_type="text/x-php", filename="growzen-seo-bridge.php")
