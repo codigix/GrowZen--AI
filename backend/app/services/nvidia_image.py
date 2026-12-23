@@ -122,10 +122,6 @@ def plan_for(b: Any, title: str | None, body: str | None, post_type: str = "Upda
                       "high quality, no borders, no frames, no boxes. No text, no letters, no words, no logos, no watermarks." + (" No people." if health else "")), "points": points}
 
 
-def scene_for(b: Any, title: str | None, body: str | None, post_type: str = "Update") -> str:
-    return plan_for(b, title, body, post_type)["scene"]
-
-
 def draw(prompt: str) -> bytes:
     """Draw the photo for an already written prompt."""
     return _draw(prompt)

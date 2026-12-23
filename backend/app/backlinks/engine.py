@@ -391,15 +391,3 @@ def run_batch(db: Session, fetcher: PageFetcher, limit: int = 10, max_hops: int 
         db.commit()
     return results
 
-
-def schedule_verifications(db: Session, limit: int = 500, now: datetime | None = None) -> int:
-    """Queue source pages of backlinks that are due for re-verification (one frontier row per source page)."""
-    now = now or utcnow()
-    n = 0
-    due = db.execute(select(BiPage.normalized_url).join(Backlink, Backlink.source_page_id == BiPage.id)
-                     .where(Backlink.next_verify_at.is_not(None), Backlink.next_verify_at <= now).group_by(BiPage.normalized_url).limit(limit))
-    for (url,) in due:
-        row = frontier.enqueue(db, url, "recheck", 0, priority=80.0, queue="verification", now=now)
-        if row is not None:
-            n += 1
-    return n

@@ -108,7 +108,7 @@ const RAW_SECTIONS = [
     id: 'seo', label: 'SEO', title: 'SEO', icon: TrendingUp, groups: [
       { items: [link('/plan/seo', 'Growth Plan'), link('/seo-autopilot', 'SEO Autopilot')] },
       { items: [link('/areas/seo', 'SEO overview')] },
-      { title: 'Audit & fix', items: [page('/website-audit', { label: 'Website audit' }), link('/fix-plan/seo', 'Fix Plan'), link('/page-indexing', 'Page Indexing')] },
+      { title: 'Audit & fix', items: [page('/website-audit', { label: 'Website audit' }), link('/page-indexing', 'Page Indexing')] },
       { title: 'Research · Competitors', items: [page('/competitor-finder'), link('/competitor-finder?tab=keywords', 'Competitor Keywords'), link('/organic-rankings/page', 'Organic Rankings')] },
       {
         title: 'Research · Keywords', items: [

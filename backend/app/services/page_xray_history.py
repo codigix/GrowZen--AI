@@ -272,6 +272,11 @@ def discover_pages(b: Business, max_pages: int) -> list[str]:
     cfg = dict(b.audit_config or {})
     cfg["subdomains"] = False
     site = crawler.crawl(b.website, max_pages=max_pages, options=cfg)
+    return pick_urls(b, site.get("pages", []), max_pages)
+
+
+def pick_urls(b: Business, pages: list[dict[str, Any]], max_pages: int) -> list[str]:
+    """From crawled pages (a crawl just made here, or the Site Audit's own) the ones worth an X-Ray: own host, answered 200, not admin, filters, removed or duplicate-canonical pages."""
     own = _host(b.website)
     try:
         from . import removed_pages
@@ -279,7 +284,7 @@ def discover_pages(b: Business, max_pages: int) -> list[str]:
     except Exception:  # noqa: BLE001
         gone = set()
     urls: list[str] = []
-    for p in site.get("pages", []):
+    for p in pages:
         u = str(p.get("url") or "")
         if not u or _host(u) != own or u in urls:
             continue
@@ -294,8 +299,9 @@ def discover_pages(b: Business, max_pages: int) -> list[str]:
     return urls[:max_pages]
 
 
-def run_site_scan(db: Session, job_id: int) -> None:
-    """Background job (see deps.in_background): find the pages, X-Ray each (3 at a time) and save every result as history."""
+def run_site_scan(db: Session, job_id: int, urls: list[str] | None = None) -> None:
+    """Background job (see deps.in_background): find the pages, X-Ray each (3 at a time) and save every result as history.
+    `urls` are pages already found (the audit that just ran crawled the site): then the site is not crawled a second time."""
     job = db.get(PageXRayJob, job_id)
     if not job:
         return
@@ -303,7 +309,7 @@ def run_site_scan(db: Session, job_id: int) -> None:
     with _lock:
         _ACTIVE.add(job.id)
     try:
-        urls = discover_pages(b, job.max_pages)
+        urls = list(urls)[:job.max_pages] if urls else discover_pages(b, job.max_pages)
         job.total, job.phase = len(urls), "scanning"
         if not urls:
             job.status, job.error, job.finished_at = "done", "No pages were found on the website to scan.", datetime.now(timezone.utc)
@@ -313,7 +319,14 @@ def run_site_scan(db: Session, job_id: int) -> None:
         pages: list[dict[str, Any]] = []
         with _SiteMemo(), ThreadPoolExecutor(max_workers=WORKERS) as pool:
             futures = {pool.submit(_call_run, u, b.website): u for u in urls}
+            from . import cancel
             for fut in as_completed(futures):
+                try:
+                    cancel.check()
+                except BaseException:  # Stop: the pages not started yet are dropped, those running finish
+                    for f in futures:
+                        f.cancel()
+                    raise
                 u = futures[fut]
                 try:
                     report = fut.result()
@@ -327,11 +340,13 @@ def run_site_scan(db: Session, job_id: int) -> None:
                 db.commit()
         job.status, job.finished_at = "done", datetime.now(timezone.utc)
         db.commit()
-    except Exception as exc:  # noqa: BLE001 - the reason is shown on the page
+    except BaseException as exc:  # noqa: BLE001 - the reason is shown on the page; a Stop from the autopilot is closed the same way, then goes on
         db.rollback()
         job = db.get(PageXRayJob, job_id)
         job.status, job.error, job.finished_at = "failed", str(getattr(exc, "message", None) or exc)[:300], datetime.now(timezone.utc)
         db.commit()
+        if not isinstance(exc, Exception):
+            raise
     finally:
         with _lock:
             _ACTIVE.discard(job_id)

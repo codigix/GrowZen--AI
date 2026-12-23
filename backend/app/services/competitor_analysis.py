@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Business, CompetitorKeyword
@@ -172,6 +172,9 @@ def due_reason(db: Session, b: Business, domain: str, cfg: dict[str, Any], now: 
     if last.status == "analyzing":
         return "retry" if age > 30 * 60 else None  # a read that never finished (the server stopped)
     if last.status == "analyzed":
+        from ..models import CompetitorKeyword  # noqa: PLC0415
+        if int((last.snapshot or {}).get("keywords") or 0) > 0 and not db.scalar(select(func.count()).select_from(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id, CompetitorKeyword.domain == domain)):
+            return "rebuild"  # that read found keywords, but they are gone (cleared by a person): read it again so the keyword step has them
         return "refresh" if cfg["refresh_days"] and age > cfg["refresh_days"] * 86400 else None
     tries = 0
     for r in runs:  # failed or half-done reads in a row, newest first

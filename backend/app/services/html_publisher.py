@@ -819,19 +819,6 @@ def prepare(s: dict, dep: hd.Deployer, a: Article, b: Business, steps: list[dict
             "verify": (url, f'content="{a.id}"')}
 
 
-def export_zip(prep: dict, s: dict) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p, d in prep["files"].items():
-            z.writestr(p, d)
-        z.writestr("GROWZEN-README.txt", "\n".join([
-            f"Files for {s['website_url']} (made by GrowZen on {_now()[:16].replace('T', ' ')} UTC).", "",
-            "Upload these files to your website, keeping the folders exactly as they are here (they replace the files of the same name).",
-            "Only these files are new or changed; keep every other file of your website.", "", *[f"  {p}" for p in prep["files"]], "",
-            f"The article will then be at: {prep['url']}"]))
-    return buf.getvalue()
-
-
 # ── background jobs ─────────────────────────────────────────────────────────────
 
 def _wait_live(url: str, needle: str, seconds: int) -> bool:

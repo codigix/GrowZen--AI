@@ -124,6 +124,10 @@ def run(db: Session, b: Business, kind: str, **options: Any) -> Audit:
         audit.score, audit.issues, audit.result, audit.data_source, audit.status = score, issues, result, source, "done"
     except Exception as exc:  # one failed area must not stop the others
         audit.status, audit.error = "failed", str(exc)[:1000]
+    except BaseException:  # a person pressed Stop in the SEO autopilot: the audit is closed as stopped, then the stop goes on
+        audit.status, audit.error, audit.finished_at = "failed", "Stopped by a person.", _now()
+        db.commit()
+        raise
     audit.finished_at = _now()
     db.commit()
     try:  # a new critical problem starts the SEO autopilot at once (it does nothing for a project that has not switched it on)
@@ -134,8 +138,13 @@ def run(db: Session, b: Business, kind: str, **options: Any) -> Audit:
     return audit
 
 
-def run_all(db: Session, b: Business, kinds: list[str] | None = None) -> list[Audit]:
-    done = [run(db, b, k) for k in (kinds or KINDS)]
+def run_all(db: Session, b: Business, kinds: list[str] | None = None, onpage_pages: int | None = None) -> list[Audit]:
+    """`onpage_pages` caps how many pages the on-page audit reads (the SEO autopilot's daily run); without it the project's own Site Audit limit applies."""
+    from . import cancel
+    done = []
+    for k in (kinds or KINDS):
+        cancel.check()
+        done.append(run(db, b, k, **({"max_pages": onpage_pages} if k == "onpage" and onpage_pages else {})))
     b.last_audit_score = overall(db, b)
     db.commit()
     return done

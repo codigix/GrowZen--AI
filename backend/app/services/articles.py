@@ -206,43 +206,6 @@ _trends_state = {"fails": 0, "blocked_until": 0.0}
 _trends_cache: dict[str, tuple[float, list[str]]] = {}
 
 
-def trends_related(topic: str) -> tuple[list[str], str]:
-    """Related and rising queries for a topic. Returns (queries, status) with status ok | cached | cooldown | busy | unavailable.
-    After a failure Google is left alone for 5, 10, 20, then 30 minutes; nothing here waits longer than TRENDS_BUDGET_SECONDS."""
-    key, now = " ".join(topic.lower().split()), time.time()
-    hit = _trends_cache.get(key)
-    if hit and now - hit[0] < TRENDS_CACHE_SECONDS:
-        return hit[1], "cached"
-    if now < _trends_state["blocked_until"]:
-        return [], "cooldown"
-    if not _trends_lock.acquire(blocking=False):  # a slow request is still running: do not pile another one on
-        return [], "busy"
-
-    def fetch() -> list[str]:
-        try:
-            from . import google_trends_client as gt  # imported late: it pulls in pandas / pytrends
-            status, data = gt.related(key, "IN", "past_30_days", 20)
-            if status != 200:
-                raise RuntimeError(f"Google Trends answered {status}")
-            return [r["keyword"] for r in (data.get("rising_keywords") or []) + (data.get("related_keywords") or [])]
-        finally:
-            _trends_lock.release()
-
-    pool = _CallPool(max_workers=1)  # the process-wide limit applies: a call that hangs past its deadline keeps one place until it ends, so hangs cannot pile up threads
-    try:
-        found = pool.submit(fetch).result(timeout=TRENDS_BUDGET_SECONDS)
-    except (FutureTimeout, Exception) as exc:  # 429s, timeouts, a missing pytrends: Ollama carries on alone
-        _trends_state["fails"] += 1
-        _trends_state["blocked_until"] = now + min(300 * 2 ** (_trends_state["fails"] - 1), 1800)
-        log.warning("Google Trends unavailable for '%s' (%s); skipping it for %d min", key, exc or "timeout", (_trends_state["blocked_until"] - now) // 60)
-        return [], "unavailable"
-    finally:
-        pool.shutdown(wait=False)
-    _trends_state["fails"] = 0
-    _trends_cache[key] = (now, found)
-    return found, "ok"
-
-
 # ── Google Ads Keyword Planner: related ideas + real monthly search volumes for the article keywords ──
 
 PLANNER_BUDGET_SECONDS = 20

@@ -306,6 +306,9 @@ def _pattern(p: str) -> "re.Pattern[str]":
     return re.compile(".*".join(re.escape(x) for x in p.strip().split("*")), re.I)
 
 
+CRAWL_WORKERS = 8
+
+
 def _get(client: httpx.Client, url: str, tries: int = 2):
     """One GET, tried again once when the site is slow to answer: a busy shared server often times out the first request and answers the second."""
     for n in range(tries):
@@ -400,45 +403,63 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
         queue = deque([start, *listed])  # the homepage first, then every page the sitemap lists; links found on pages are added behind them
         pages: list[dict[str, Any]] = []
         broken: list[dict[str, str]] = []
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=CRAWL_WORKERS)
+        from . import cancel
         while queue and len(pages) < max_pages:
-            url = queue.popleft()
-            if _norm_url(url) in seen:
+            cancel.check()  # a person pressed Stop in the SEO autopilot
+            batch: list[str] = []  # up to CRAWL_WORKERS pages are fetched at the same moment: a site answers many requests at once, and one at a time was the slow part of every audit
+            while queue and len(batch) < min(CRAWL_WORKERS, max_pages - len(pages)):
+                nxt = queue.popleft()
+                if _norm_url(nxt) in seen:
+                    continue
+                seen.add(_norm_url(nxt))
+                batch.append(nxt)
+            if not batch:
                 continue
-            seen.add(_norm_url(url))
-            report({"step": "fetching", "url": url, "done": len(pages), "queued": len(queue)})
-            try:
-                r = _get(client, url)
-            except httpx.HTTPError as exc:
-                broken.append({"url": url, "error": str(exc)[:120] or type(exc).__name__})
-                continue
-            if "text/html" not in r.headers.get("content-type", ""):
-                continue
-            if _root(_norm_host(urlparse(str(r.url)).netloc)) != root:  # a redirect to another website (another domain) is never read as this one
-                broken.append({"url": url, "error": "redirects to another website: " + _norm_host(urlparse(str(r.url)).netloc)})
-                continue
-            resolved = _norm_url(str(r.url))
-            if resolved in fetched:
-                continue  # this URL redirected to a page already crawled: same content, not a new one
-            fetched.add(resolved)
-            seen.add(resolved)  # the fetched URL may differ from the queued one after a redirect
-            if not pages:  # the start URL may redirect to a different host (e.g. www -> bare domain)
-                host = _norm_host(urlparse(str(r.url)).netloc) or host
-            p = analyse_html(str(r.url), r.status_code, r.text)
-            p["frameable"] = frameable(r.headers)
-            h = r.headers
-            p["sec"] = {"hsts": bool(h.get("strict-transport-security")), "csp": bool(h.get("content-security-policy")), "nosniff": (h.get("x-content-type-options") or "").lower() == "nosniff",
-                        "referrer": bool(h.get("referrer-policy")), "frame": not p["frameable"]}
-            p["elapsed_ms"] = int(r.elapsed.total_seconds() * 1000)
-            p["compressed"] = bool(h.get("content-encoding"))
-            p["cached"] = bool(h.get("cache-control") or h.get("etag") or h.get("expires"))
-            if r.status_code >= 400:
-                broken.append({"url": url, "error": str(r.status_code)})
-            pages.append(p)
-            for link in p["links"] if mode != "sitemap" else []:  # sitemap-only: the pages the sitemap lists, not the links found on them
-                href = clean(link["href"])
-                if host_ok(_norm_host(urlparse(href).netloc)) and _norm_url(href) not in seen and not SKIP_EXT.search(href) and permitted(href):
-                    queue.append(href)
-            report({"step": "page", "page": {k: v for k, v in p.items() if k != "links"}, "queued": len(queue)})
+            report({"step": "fetching", "url": batch[0], "done": len(pages), "queued": len(queue)})
+
+            def _one(u: str):
+                try:
+                    return _get(client, u), None
+                except httpx.HTTPError as exc:
+                    return None, exc
+            got = list(pool.map(_one, batch)) if len(batch) > 1 else [_one(batch[0])]
+            for url, (r, exc) in zip(batch, got):
+                if len(pages) >= max_pages:
+                    break
+                if exc is not None:
+                    broken.append({"url": url, "error": str(exc)[:120] or type(exc).__name__})
+                    continue
+                if "text/html" not in r.headers.get("content-type", ""):
+                    continue
+                if _root(_norm_host(urlparse(str(r.url)).netloc)) != root:  # a redirect to another website (another domain) is never read as this one
+                    broken.append({"url": url, "error": "redirects to another website: " + _norm_host(urlparse(str(r.url)).netloc)})
+                    continue
+                resolved = _norm_url(str(r.url))
+                if resolved in fetched:
+                    continue  # this URL redirected to a page already crawled: same content, not a new one
+                fetched.add(resolved)
+                seen.add(resolved)  # the fetched URL may differ from the queued one after a redirect
+                if not pages:  # the start URL may redirect to a different host (e.g. www -> bare domain)
+                    host = _norm_host(urlparse(str(r.url)).netloc) or host
+                p = analyse_html(str(r.url), r.status_code, r.text)
+                p["frameable"] = frameable(r.headers)
+                h = r.headers
+                p["sec"] = {"hsts": bool(h.get("strict-transport-security")), "csp": bool(h.get("content-security-policy")), "nosniff": (h.get("x-content-type-options") or "").lower() == "nosniff",
+                            "referrer": bool(h.get("referrer-policy")), "frame": not p["frameable"]}
+                p["elapsed_ms"] = int(r.elapsed.total_seconds() * 1000)
+                p["compressed"] = bool(h.get("content-encoding"))
+                p["cached"] = bool(h.get("cache-control") or h.get("etag") or h.get("expires"))
+                if r.status_code >= 400:
+                    broken.append({"url": url, "error": str(r.status_code)})
+                pages.append(p)
+                for link in p["links"] if mode != "sitemap" else []:  # sitemap-only: the pages the sitemap lists, not the links found on them
+                    href = clean(link["href"])
+                    if host_ok(_norm_host(urlparse(href).netloc)) and _norm_url(href) not in seen and not SKIP_EXT.search(href) and permitted(href):
+                        queue.append(href)
+                report({"step": "page", "page": {k: v for k, v in p.items() if k != "links"}, "queued": len(queue)})
+        pool.shutdown(wait=False)
         # Internal linking: how many other crawled pages link to each page (0 = an orphan), and links going out.
         keys = {_norm_url(p["url"]) for p in pages}
         inbound: dict[str, set[str]] = {}

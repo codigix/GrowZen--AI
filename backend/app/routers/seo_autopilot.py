@@ -156,16 +156,25 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
 
 
 @router.post("/run")
-def run_now(only: str | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+def run_now(only: str | None = None, resume: bool = False, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Starts the run in the background and answers at once: watch GET /live. `only` runs a single step (a test)."""
     from fastapi import HTTPException
     if only and only not in sa.RUNNERS:
         raise HTTPException(400, "Unknown step.")
-    started = sa.start_in_background(b.id, only)
+    started = sa.start_in_background(b.id, only, resume=resume)
     return {"started": started, "message": None if started else "A run is already in progress."}
+
+
+@router.post("/stop")
+def stop_now(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Stops the run that is going: the step in progress ends at its next progress line, the rest is not started. Nothing already done is undone; POST /run?resume=true goes on from there."""
+    res = sa.request_stop(db, b, user.name)
+    log(db, user.name, "seo_autopilot_stop", b.id, stopping=res["stopping"])
+    db.commit()
+    return res
 
 
 @router.get("/live")
 def live(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     db.refresh(b)
-    return {"live": sa.live_state(b), "last_run": sa.settings(b)["last_run"]}
+    return {"live": sa.live_state(b), "last_run": sa.settings(b)["last_run"], "paused": sa.paused_info(b)}

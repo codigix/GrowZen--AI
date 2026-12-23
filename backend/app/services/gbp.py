@@ -943,14 +943,6 @@ def import_location(db: Session, conn: GoogleConnection, loc: dict[str, Any], ac
     return b
 
 
-def refresh_status(client: GbpClient, b: Business) -> dict[str, Any]:
-    """Re-read the listing's state from Google (verification, open status, pending edits, links)."""
-    loc = client.location(b.gbp_location) | {"voice_of_merchant": client.voice_of_merchant(b.gbp_location)}
-    status = listing_status(loc) | {k: (b.gbp_status or {}).get(k) for k in ("account_name", "account_role", "account_type", "live")}
-    b.verification, b.duplicate_listing, b.gbp_status = status["verification"], status["duplicate"], status
-    return status
-
-
 def _hhmm(t: dict[str, Any] | None) -> str | None:
     return f"{int((t or {}).get('hours', 0)):02d}:{int((t or {}).get('minutes', 0)):02d}" if t is not None else None
 

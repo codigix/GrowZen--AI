@@ -430,3 +430,51 @@ def test_toxic_trend_rising_only_with_two_more_sites():
     assert toxic_trend(tl) == {"change": 3, "weeks": 2, "rising": True}
     assert toxic_trend([{"toxic": n} for n in (1, 1, 2, 9)])["rising"] is False
     assert toxic_trend([{"toxic": 1}, {"toxic": 5}])["change"] is None
+
+
+def test_stop_ends_the_step_and_resume_skips_what_was_done(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import seo_autopilot as sa
+    b = SimpleNamespace(id=999001, seo_autopilot={"live": {"running": True, "started": "T1", "current": "keywords", "updated": "x"}})
+    sa._STOPS[999001] = "T1"
+    try:
+        sa._check_stop(b, b.seo_autopilot["live"])
+        raise AssertionError("should have stopped")
+    except sa.StopRun:
+        pass
+    assert not isinstance(sa.StopRun(), Exception)  # `except Exception` inside a step cannot swallow it
+    sa._STOPS.pop(999001, None)
+    steps = [{"action": "audit", "label": "Audit", "status": "done", "note": "ok"}, {"action": "keywords", "label": "Keywords", "status": "stopped"}, {"action": "mapping", "label": "Map", "status": "waiting"}, {"action": "social", "label": "Social", "status": "off"}]
+    p = sa._pause_of(steps, "keywords", "Sam", "now", "Stopped by a person.")
+    assert (p["step"], p["number"], p["total"], p["done"], p["left"]) == ("keywords", 2, 3, ["audit"], ["keywords", "mapping"])
+
+
+def test_stop_closes_a_dead_run_at_once_and_a_crawl_notices_the_stop():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.services import cancel, seo_autopilot as sa
+
+    class Db:
+        def add(self, _): pass
+        def commit(self): pass
+    old = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+    steps = [{"action": "audit", "label": "Audit", "status": "running"}, {"action": "keywords", "label": "Keywords", "status": "waiting"}]
+    b = SimpleNamespace(id=999002, seo_autopilot={"live": {"running": True, "started": "T9", "current": "audit", "updated": old, "steps": steps}})
+    assert sa.request_stop(Db(), b, "Sam") == {"stopping": False, "stopped": True}
+    assert b.seo_autopilot["live"]["running"] is False and b.seo_autopilot["paused"]["step"] == "audit"
+    calls = []
+    cancel.set_check(lambda: calls.append(1))
+    cancel.check()
+    cancel.set_check(None)
+    cancel.check()
+    assert calls == [1]
+
+
+def test_xray_reuses_the_pages_the_audit_crawled():
+    from types import SimpleNamespace
+    from app.services import page_xray_history as hist
+    b = SimpleNamespace(website="https://shop.example/", seo_autopilot={}, audit_config={})
+    pages = [{"url": "https://shop.example/", "status": 200}, {"url": "https://shop.example/a/", "status": 200}, {"url": "https://shop.example/a/?x=1", "status": 200},
+             {"url": "https://shop.example/gone/", "status": 404}, {"url": "https://other.example/", "status": 200}, {"url": "https://shop.example/admin/", "status": 200},
+             {"url": "https://shop.example/b/", "status": 200, "canonical": "https://shop.example/a/"}]
+    assert hist.pick_urls(b, pages, 60) == ["https://shop.example/", "https://shop.example/a/"]

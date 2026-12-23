@@ -35,11 +35,6 @@ def key_of(label: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (label or "").lower())
 
 
-def search_url(label: str, name: str) -> str:
-    from urllib.parse import quote_plus
-    return f"https://www.google.com/search?q={quote_plus(f'add business to {label} {name}'.strip())}"
-
-
 def catalog_for(country: str | None, audit_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The listing sites to track for a business in this country, plus any site the automatic check reported that is not in the catalog."""
     c = countries.code(country)

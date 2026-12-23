@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, ListChecks, FileText, Bot, CheckCircle2, AlertTriangle, MinusCircle, Loader2, CircleDashed, Zap, Power, Play, Rocket, Terminal, Wrench, Sparkles, ChevronRight } from 'lucide-react';
+import { BarChart3, ListChecks, FileText, Bot, CheckCircle2, AlertTriangle, MinusCircle, Loader2, CircleDashed, Zap, Power, Play, Rocket, Terminal, Wrench, Sparkles, ChevronRight, Square, RotateCcw } from 'lucide-react';
 
 /**
  * The look of "an AI doing the work for you": a hero with the agent and what it is doing right now, a pipeline that lights up step by step,
@@ -70,11 +70,11 @@ function Typed({ text, speed = 14, className = '' }) {
   return <span className={className}>{t.slice(0, n)}{n < t.length && <span className="ap-cursor">▌</span>}</span>;
 }
 
-const STEP_ICON = { waiting: [CircleDashed, 'text-slate-500'], running: [Loader2, 'text-indigo-300 animate-spin'], done: [CheckCircle2, 'text-emerald-400'], skipped: [MinusCircle, 'text-slate-500'], failed: [AlertTriangle, 'text-red-400'], off: [MinusCircle, 'text-slate-600'] };
+const STEP_ICON = { waiting: [CircleDashed, 'text-slate-500'], running: [Loader2, 'text-indigo-300 animate-spin'], done: [CheckCircle2, 'text-emerald-400'], skipped: [MinusCircle, 'text-slate-500'], failed: [AlertTriangle, 'text-red-400'], stopped: [Square, 'text-amber-400'], off: [MinusCircle, 'text-slate-600'] };
 const DID = ['code_fixes', 'website_changes', 'blog_publish'];
 
 /** The agent: avatar with rings, what it works on right now (typed), a moving progress line and four live counters. */
-export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun, short }) {
+export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun, onStop, onResume, paused, short }) {
   const steps = live?.steps || [];
   const active = steps.filter(x => x.status !== 'off');
   const finished = active.filter(x => ['done', 'skipped', 'failed'].includes(x.status)).length;
@@ -106,7 +106,7 @@ export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun,
         <div className="min-w-0 flex-1 basis-72">
           <div className="flex flex-wrap items-center gap-2 text-12 font-semibold uppercase tracking-widest text-indigo-200/90">
             <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 ${mood === 'run' ? 'bg-emerald-400/15 text-emerald-300' : mood === 'idle' ? 'bg-indigo-400/15 text-indigo-200' : 'bg-slate-600/40 text-slate-300'}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${mood === 'run' ? 'bg-emerald-400 animate-pulse' : mood === 'idle' ? 'bg-indigo-300' : 'bg-slate-400'}`} />{mood === 'run' ? 'Working now' : mood === 'idle' ? 'Standing by' : 'Switched off'}
+              <span className={`h-1.5 w-1.5 rounded-full ${mood === 'run' ? 'bg-emerald-400 animate-pulse' : mood === 'idle' ? 'bg-indigo-300' : 'bg-slate-400'}`} />{mood === 'run' ? (live?.stopping ? 'Stopping' : 'Working now') : paused ? 'Stopped' : mood === 'idle' ? 'Standing by' : 'Switched off'}
             </span>
             <span className="normal-case tracking-normal text-indigo-200/70">for {b.name}</span>
           </div>
@@ -124,9 +124,16 @@ export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun,
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={onFull} disabled={busy === 'full'} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-13 font-semibold text-white ring-1 ring-white/20 transition hover:bg-white/20 disabled:opacity-60"><Zap size={15} />Full automation</button>
           <button type="button" onClick={onToggle} disabled={busy === 'enabled'} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-13 font-semibold text-white ring-1 ring-white/20 transition hover:bg-white/20 disabled:opacity-60"><Power size={15} />{d.enabled ? 'Turn off' : 'Turn on'}</button>
-          <button type="button" onClick={onRun} disabled={running} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-4 text-13 font-bold text-white shadow-lg shadow-indigo-900/40 transition hover:brightness-110 disabled:opacity-70">{running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}{running ? 'Running' : 'Run it now'}</button>
+          {running && <button type="button" onClick={onStop} disabled={busy === 'stop'} title="Stop every step now. What is already done stays; you can restart from the same place." className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-500 px-4 text-13 font-bold text-white shadow-lg shadow-red-900/40 transition hover:bg-red-400 disabled:opacity-70">{live?.stopping ? <Loader2 size={15} className="animate-spin" /> : <Square size={15} />}{live?.stopping ? 'Stopping…' : 'Stop automation'}</button>}
+          {!running && paused && <button type="button" onClick={onResume} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-500 px-4 text-13 font-bold text-white shadow-lg shadow-emerald-900/40 transition hover:bg-emerald-400"><RotateCcw size={15} />Restart from {paused.label}</button>}
+          <button type="button" onClick={onRun} disabled={running} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-4 text-13 font-bold text-white shadow-lg shadow-indigo-900/40 transition hover:brightness-110 disabled:opacity-70">{running ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}{running ? 'Running' : paused ? 'Start over' : 'Run it now'}</button>
         </div>
       </div>
+      {!running && paused && (
+        <div className="relative mt-4 rounded-xl bg-amber-400/10 px-4 py-3 text-13 text-amber-100 ring-1 ring-amber-300/30">
+          <div className="flex flex-wrap items-center gap-2"><Square size={14} className="text-amber-300" /><b className="text-white">Stopped at step {paused.number} of {paused.total}: {paused.label}</b><span className="text-amber-200/80">{paused.by ? `by ${paused.by}` : 'by the server'} · {rel(paused.at)}</span></div>
+          <p className="mt-1 text-amber-100/85">{paused.why} {paused.done.length} step{paused.done.length === 1 ? '' : 's'} done before it, {paused.left.length} not finished. Restart goes on from “{paused.label}” and does not repeat the finished steps; “Start over” runs everything again. Nothing that was already changed is undone.</p>
+        </div>)}
       <div className="relative mt-5 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         {[['Steps done', doneSteps, running ? 'in this run' : 'in the last run', Sparkles], ['Changes shipped', shipped, 'to the live site', Rocket], ['Problems fixed', fixed, 'in 14 days, verified live', Wrench], ['Pages in Google', typeof indexed === 'number' ? indexed : '–', 'indexed now', Terminal]].map(([k, v, sub, Icon]) => (
           <div key={k} className="group rounded-xl bg-white/[0.06] px-3.5 py-3 ring-1 ring-white/10 backdrop-blur transition hover:bg-white/[0.1]">

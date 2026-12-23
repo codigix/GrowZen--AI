@@ -564,12 +564,24 @@ def _issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
-def _site_xray(db: Session, b: Business, max_pages: int = 60) -> str:
+AUDIT_PAGES = 60  # pages the daily on-page audit and the whole-site X-Ray read
+
+
+def _site_xray(db: Session, b: Business, max_pages: int = AUDIT_PAGES) -> str:
     """A Page X-Ray of every page of the website (the crawler finds them; admin, filter and removed pages are left out), kept in each page's history. The weakest
     pages and the averages are saved on the project so the dashboard shows the whole site, not one page."""
     from . import page_xray_history as hist
     job = hist.start_site_scan(db, b, max_pages, "SEO Autopilot")
-    hist.run_site_scan(db, job.id)
+    urls = None
+    try:  # the audit that just ran already crawled the site: its pages are X-Rayed, the site is not crawled again
+        from . import audits
+        au = audits.latest(db, b).get("onpage")
+        if au is not None and au.status == "done" and (_age_days(au.finished_at) or 99) < 0.05:
+            urls = hist.pick_urls(b, (au.result or {}).get("pages") or [], max_pages) or None
+    except Exception:  # noqa: BLE001 - without them the scan crawls by itself, as before
+        db.rollback()
+        urls = None
+    hist.run_site_scan(db, job.id, urls)
     db.expire_all()
     j = db.get(hist.PageXRayJob, job.id)
     pages = [p for p in (j.pages or []) if p.get("seo") is not None]
@@ -593,7 +605,8 @@ def _step_audit(db: Session, b: Business) -> dict[str, Any]:
     fresh = bool(((b.seo_autopilot or {}).get("live") or {}).get("fresh_audit"))  # a run started by a person audits the site again, so it works on the current site
     due = kinds if fresh else [k for k in kinds if not (old.get(k) and old[k].status == "done" and (_age_days(old[k].finished_at) or 99) < 1)]
     if due:
-        audits.run_all(db, b, due)
+        cap = min(AUDIT_PAGES, int((b.audit_config or {}).get("limit") or AUDIT_PAGES))
+        audits.run_all(db, b, due, onpage_pages=cap)  # the daily run reads the first pages only; the Site Audit page crawls the whole site when a person asks
     if fresh or due:
         try:  # a new Page X-Ray of the home page is saved with every audit, so the Checks tab and the Growth Plan list read today's site and not an older scan
             from . import growth_metrics
@@ -817,8 +830,82 @@ _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _s
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
+class StopRun(BaseException):
+    """A person pressed Stop. A BaseException on purpose: the `except Exception` blocks inside the steps must not swallow it, so the step ends at its next progress line."""
+
+
+_RUNNING: set[int] = set()  # projects whose run is going in THIS server process
+_DEAD: set[str] = set()  # runs (by start time) a person stopped: the page shows them stopped at once, and their thread ends at its next check without writing anything again
+_STOPS: dict[int, str] = {}  # business id -> the run (its start time) a person asked to stop; the same process sees it at once
+
+
+def _stop_for(business_id: int) -> str | None:
+    """The run a person asked to stop, from memory or (another server process) from the project's saved settings, read in a short session of its own."""
+    if business_id in _STOPS:
+        return _STOPS[business_id]
+    try:
+        from ..db import SessionLocal
+        with SessionLocal() as s:
+            row = s.get(Business, business_id)
+            return (((row.seo_autopilot or {}).get("stop") or {}).get("run")) if row else None
+    except Exception:  # noqa: BLE001 - not being able to read it never stops a run
+        return None
+
+
+def _check_stop(b: Business, live: dict[str, Any]) -> None:
+    if live.get("started") and (live["started"] in _DEAD or (live.get("running") and _stop_for(b.id) == live["started"])):
+        raise StopRun()
+
+
+def request_stop(db: Session, b: Business, who: str | None = None) -> dict[str, Any]:
+    """Asks the run that is going to stop at once: the step ends at its next progress line and the rest of the run is not started. Nothing already done is undone."""
+    lv = live_state(b)
+    if not lv or not lv.get("running"):
+        return {"stopping": False, "message": "No run is going."}
+    _DEAD.add(lv["started"])  # the run's own thread ends at its next check; it writes nothing more
+    steps = [dict(x) for x in lv.get("steps", [])]
+    key = lv.get("current") or next((x["action"] for x in steps if x["status"] in ("running", "waiting")), None)
+    for x in steps:
+        if x["action"] == key and x["status"] == "running":
+            x.update(status="stopped", note="Stopped by a person.")
+    now = datetime.now(timezone.utc).isoformat()
+    cur = {k: v for k, v in (b.seo_autopilot or {}).items() if k != "stop"}
+    b.seo_autopilot = {**cur, "stop": {"run": lv["started"], "at": now, "by": who},  # kept for another server process that may be running it
+                       "live": {**{k: v for k, v in lv.items() if k not in ("stopping", "stale")}, "steps": steps, "running": False, "current": None, "finished": now, "stopped": True, "updated": now},
+                       "paused": _pause_of(steps, key, who, now, "Stopped by a person.") if key else None}
+    db.add(b)
+    log(db, "seo_autopilot", "stopped", b.id, step=key, by=who)
+    db.commit()
+    invalidate(b.id)
+    return {"stopping": False, "stopped": True}
+
+
+def paused_info(b: Business) -> dict[str, Any] | None:
+    """Where the agent stopped, when a person stopped it (or the server did): the step, what was done before and what is left, so it can go on from there."""
+    cur = b.seo_autopilot or {}
+    if cur.get("paused"):
+        return cur["paused"]
+    lv = live_state(b) or {}
+    if lv.get("steps") and not lv.get("running") and not lv.get("finished") and not lv.get("only"):  # the server stopped in the middle of a run
+        steps = lv["steps"]
+        at = next((x for x in steps if x["status"] == "running"), None) or next((x for x in steps if x["status"] == "waiting"), None)
+        if at:
+            return _pause_of(steps, at["action"], None, lv.get("updated"), "The server stopped or restarted while the agent was working.")
+    return None
+
+
+def _pause_of(steps: list[dict[str, Any]], key: str, who: str | None, at: str | None, why: str) -> dict[str, Any]:
+    active = [x for x in steps if x["status"] != "off"]
+    return {"at": at or datetime.now(timezone.utc).isoformat(), "by": who, "why": why, "step": key, "label": next((x["label"] for x in steps if x["action"] == key), key),
+            "number": 1 + sum(1 for x in active if x["status"] in ("done", "skipped", "failed")), "total": len(active),
+            "done": [x["action"] for x in steps if x["status"] in ("done", "skipped")], "left": [x["action"] for x in steps if x["status"] in ("waiting", "running", "stopped")],
+            "steps": [{"action": x["action"], "status": x["status"], "note": x.get("note")} for x in steps if x["status"] in ("done", "skipped")]}
+
+
 def _live(db: Session, b: Business, live: dict[str, Any]) -> None:
     """What the agent is doing right now, kept in the project so every page and every server process sees it."""
+    if live.get("started") in _DEAD:
+        raise StopRun()  # a person stopped this run: it must not write over what the page shows
     live["updated"] = datetime.now(timezone.utc).isoformat()
     b.seo_autopilot = {**(b.seo_autopilot or {}), "live": live}
     db.add(b)
@@ -877,11 +964,15 @@ def progress(db: Session, b: Business, text: str) -> None:
         lv = dict((b.seo_autopilot or {}).get("live") or {})
         if not lv.get("running") or not lv.get("current"):
             return
+        _check_stop(b, lv)
         steps = [dict(x) for x in lv.get("steps", [])]
         for x in steps:
             if x["action"] == lv["current"]:
                 x["log"] = ((x.get("log") or []) + [{"at": datetime.now(timezone.utc).isoformat(), "text": text[:160]}])[-12:]
         _live(db, b, {**lv, "steps": steps})
+    except StopRun:
+        db.rollback()
+        raise
     except Exception:  # noqa: BLE001 -- progress lines must never break a fix
         db.rollback()
 
@@ -918,6 +1009,8 @@ def live_state(b: Business) -> dict[str, Any] | None:
         age = _age_days(_dt(lv.get("updated")))
         if age is None or age * 1440 > 4:  # a live run beats every minute (see _heartbeat); silence for 4 minutes means its server stopped
             return {**lv, "running": False, "stale": True}
+        if _STOPS.get(b.id) == lv.get("started") or ((b.seo_autopilot or {}).get("stop") or {}).get("run") == lv.get("started"):
+            return {**lv, "stopping": True}
     return lv
 
 
@@ -925,8 +1018,8 @@ def on_audit_done(db: Session, b: Business, audit: Any) -> bool:
     """A website audit just finished: when it found a critical problem the agent has not seen before, start the autopilot run now instead of waiting for the daily one.
     Only for a project that switched the autopilot on, at most one such run every 6 hours, and never while a run is already going (the run's own audit does not start another)."""
     try:
-        if audit is None or audit.status != "done" or audit.kind not in WEBSITE_AUDITS or not settings(b)["enabled"]:
-            return False
+        if audit is None or audit.status != "done" or audit.kind not in WEBSITE_AUDITS or not settings(b)["enabled"] or (b.seo_autopilot or {}).get("paused"):
+            return False  # a person stopped the agent: nothing restarts it but a person
         crit = {f"{audit.kind}:{i.get('code') or i.get('id') or i.get('title')}" for i in (audit.issues or []) if isinstance(i, dict) and i.get("level") == "critical"}
         cur = dict(b.seo_autopilot or {})
         seen = set(cur.get("critical_seen") or [])
@@ -950,7 +1043,7 @@ def on_audit_done(db: Session, b: Business, audit: Any) -> bool:
     return False
 
 
-def start_in_background(business_id: int, only: str | None = None) -> bool:
+def start_in_background(business_id: int, only: str | None = None, resume: bool = False) -> bool:
     """Starts a run in its own thread and returns at once; progress is in live_state(). False when one is already running."""
     import threading
 
@@ -964,18 +1057,32 @@ def start_in_background(business_id: int, only: str | None = None) -> bool:
     def work() -> None:
         with SessionLocal() as db2:
             try:
-                run(db2, db2.get(Business, business_id), force=True, only=only)
+                run(db2, db2.get(Business, business_id), force=True, only=only, resume=resume)
+            except StopRun:
+                pass  # a person stopped it
             except Exception:  # noqa: BLE001
                 logger.exception("seo autopilot background run failed for %s", business_id)
+            finally:
+                from . import cancel
+                cancel.set_check(None)
+                _RUNNING.discard(business_id)
     threading.Thread(target=work, daemon=True).start()
     return True
 
 
-def run(db: Session, b: Business, force: bool = False, only: str | None = None) -> dict[str, Any]:
-    """Do what is due for this project, in journey order. A step that fails or cannot run is reported and the next still runs. `only` runs one step."""
+def run(db: Session, b: Business, force: bool = False, only: str | None = None, resume: bool = False) -> dict[str, Any]:
+    """Do what is due for this project, in journey order. A step that fails or cannot run is reported and the next still runs. `only` runs one step.
+    `resume` goes on from where a person stopped the agent (or the server stopped): the steps already done are not run again."""
     st = settings(b)
     if not st["enabled"] and not force:
         return {"skipped": "off"}
+    if (b.seo_autopilot or {}).get("paused") and not force:
+        return {"skipped": "paused"}  # the daily run waits until a person restarts the agent
+    prior = paused_info(b) if resume and not only else None
+    skip_done = {x["action"]: x for x in (prior or {}).get("steps", [])}
+    _STOPS.pop(b.id, None)
+    _RUNNING.add(b.id)
+    b.seo_autopilot = {k: v for k, v in (b.seo_autopilot or {}).items() if k not in ("paused", "stop")}
     from . import flow
     journey = flow.evaluate(db, b)
     try:  # the agent learns its project again every week (and the first time), before the work starts
@@ -987,10 +1094,12 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None) 
         db.rollback()
     todo = [k for k in RUNNERS if only in (None, k)]
     started = datetime.now(timezone.utc).isoformat()
-    live = {"running": True, "started": started, "current": None, "only": only, "fresh_audit": bool(force and only in (None, "audit")),
+    live = {"running": True, "started": started, "current": None, "only": only, "resumed": bool(prior), "fresh_audit": bool(force and only in (None, "audit") and not prior),
             "steps": [{"action": k, "label": ACTIONS[k]["label"], "mode": st["policy"][k], "status": "off" if st["policy"][k] == "never" else "waiting"} for k in todo]}
     _live(db, b, live)
     _heartbeat(b.id, started)
+    from . import cancel
+    cancel.set_check(lambda: _check_stop(b, live))  # a crawl or page scan inside a step stops at its next unit of work
     results = []
     for key, fn in RUNNERS.items():
         if key not in todo:
@@ -1001,15 +1110,48 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None) 
         if mode == "never":
             results.append({**row, "status": "off", "note": "Switched off in the policy."})
             continue
+        if key in skip_done:  # finished before the stop: not run again
+            slot.update(status=skip_done[key]["status"], note=skip_done[key].get("note"), finished=datetime.now(timezone.utc).isoformat())
+            results.append({**row, "status": skip_done[key]["status"], "note": skip_done[key].get("note")})
+            continue
         slot["status"], live["current"], slot["started"] = "running", key, datetime.now(timezone.utc).isoformat()
         _live(db, b, live)
         try:
+            _check_stop(b, live)
             from . import agent_profile
             with agent_profile.active(b):  # every AI request in this step knows which business it writes for
                 out, tries = _self_heal(db, b, key, fn)
             row.update(status="skipped" if out.get("skipped") else "done", note=out.get("skipped") or out.get("note"), count=out.get("done", 0))
             if tries > 1:
                 row["note"] = f"{row.get('note') or ''} (worked on attempt {tries}: the agent recovered from an error by itself)".strip()
+        except StopRun:
+            db.rollback()
+            who = (((b.seo_autopilot or {}).get("stop")) or {}).get("by")
+            try:
+                db.refresh(b)
+                who = (((b.seo_autopilot or {}).get("stop")) or {}).get("by") or who
+            except Exception:  # noqa: BLE001
+                pass
+            cancel.set_check(None)
+            _RUNNING.discard(b.id)
+            try:
+                db.refresh(b)
+                seen = (b.seo_autopilot or {}).get("live") or {}
+                if seen.get("started") != live["started"] or seen.get("stopped"):  # the stop already closed this run (see request_stop)
+                    return {"stopped": True, "step": key}
+            except Exception:  # noqa: BLE001
+                pass
+            slot.update(status="stopped", note="Stopped by a person.", finished=datetime.now(timezone.utc).isoformat())
+            live.update(running=False, current=None, finished=datetime.now(timezone.utc).isoformat(), stopped=True)
+            pause = _pause_of(live["steps"], key, who, live["finished"], "Stopped by a person.")
+            _STOPS.pop(b.id, None)
+            cur = {k: v for k, v in (b.seo_autopilot or {}).items() if k != "stop"}
+            b.seo_autopilot = {**cur, "live": {**live, "updated": live["finished"]}, "paused": pause}
+            db.add(b)
+            log(db, "seo_autopilot", "stopped", b.id, step=key, by=who)
+            db.commit()
+            invalidate(b.id)
+            return {"stopped": True, "step": key}
         except Exception as exc:  # noqa: BLE001 -- one failing step never stops the others
             db.rollback()
             logger.exception("seo autopilot %s failed for %s", key, b.id)
@@ -1018,6 +1160,8 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None) 
         slot["log"] = next((x.get("log") for x in ((b.seo_autopilot or {}).get("live") or {}).get("steps", []) if x["action"] == key), None)
         slot.update(status=row["status"], note=row.get("note"), finished=datetime.now(timezone.utc).isoformat())
         _live(db, b, live)
+    cancel.set_check(None)
+    _RUNNING.discard(b.id)
     for key, spec in ACTIONS.items():
         if not spec["live"] and only in (None, key):
             results.append({"action": key, "label": spec["label"], "mode": st["policy"][key], "status": "coming", "note": spec["why"]})
@@ -1311,7 +1455,7 @@ def overview(db: Session, b: Business) -> dict[str, Any]:
     """The whole page's data. Built from about 80 small reads, so it is kept for a minute per project; anything that changes the project calls invalidate()."""
     hit = _OV.get(b.id)
     if hit and time.monotonic() - hit[0] < 60:
-        return {**hit[1], "live": live_state(b)}  # the running state is always current
+        return {**hit[1], "live": live_state(b), "paused": paused_info(b)}  # the running state is always current
     tok = _audit_memo.set({})
     try:
         out = _overview(db, b)
@@ -1376,7 +1520,7 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         db.rollback()
         focus, kprog = [], None
-    return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
+    return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),
             "removed_pages": __import__("app.services.removed_pages", fromlist=["x"]).summary(b),

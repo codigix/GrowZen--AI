@@ -116,10 +116,6 @@ def discovery_status():
     return _call("GET", "/discovery/status")
 
 
-def discovery_statistics():
-    return _call("GET", "/discovery/statistics")
-
-
 def global_status():
     return _call("GET", "/crawler/global-status")
 

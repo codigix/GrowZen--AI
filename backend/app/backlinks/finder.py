@@ -41,22 +41,6 @@ class ParsedTarget:
     normalized_value: str
 
 
-def parse_target(raw: str) -> ParsedTarget:
-    """Classify what was given: an exact URL (has a path beyond the bare host), a bare registrable domain, or a subdomain of one."""
-    raw = (raw or "").strip()
-    if not raw:
-        raise ValueError("Enter a domain, subdomain or URL")
-    host = host_of(raw)
-    if not host or "." not in host:
-        raise ValueError("Enter a valid domain, subdomain or URL, e.g. example.com, blog.example.com or example.com/page")
-    probe = raw if "://" in raw else f"http://{raw}"
-    path = (urlsplit(probe).path or "").rstrip("/")
-    if path:
-        return ParsedTarget(kind="url", host=host, normalized_value=normalize_url(raw))
-    reg = registrable_domain(host)
-    return ParsedTarget(kind=("domain" if host == reg else "subdomain"), host=host, normalized_value=host)
-
-
 def matches(target: "BacklinkFinderTarget | TargetSnapshot", link_target_url: str) -> bool:
     if target.kind == "url":
         try:

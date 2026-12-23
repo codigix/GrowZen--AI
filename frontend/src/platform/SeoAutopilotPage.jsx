@@ -28,7 +28,7 @@ const KPI = [['tracked_keywords', 'Keywords tracked', false], ['top10', 'Keyword
 
 
 const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (Number.isNaN(m)) return ''; if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return `${Math.round(m / 1440)} days ago`; };
-const SICON = { waiting: [CircleDashed, 'text-slate-300'], running: [Loader2, 'text-indigo-600 animate-spin'], done: [CheckCircle2, 'text-emerald-600'], skipped: [MinusCircle, 'text-slate-400'], failed: [AlertTriangle, 'text-red-600'], off: [MinusCircle, 'text-slate-300'] };
+const SICON = { waiting: [CircleDashed, 'text-slate-300'], running: [Loader2, 'text-indigo-600 animate-spin'], done: [CheckCircle2, 'text-emerald-600'], skipped: [MinusCircle, 'text-slate-400'], failed: [AlertTriangle, 'text-red-600'], stopped: [MinusCircle, 'text-amber-500'], off: [MinusCircle, 'text-slate-300'] };
 
 function AgentStatus({ d, ov, live }) {
   const lv = live; const steps = lv?.steps || [];
@@ -471,19 +471,23 @@ function Body({ b }) {
   const [toast, toastNode] = useToast();
   const d = o.data; const ov = ovr.data;
   const [live, setLive] = useState(null);
+  const [paused, setPaused] = useState(undefined); // where the agent was stopped; undefined until the live answer comes
   const poll = useRef(null);
   useEffect(() => { if (ov && live === null) setLive(ov.live || { none: true }); }, [ov]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!live?.running) return undefined;
-    poll.current = setInterval(async () => {
+  const wasRunning = useRef(false);
+  useEffect(() => { wasRunning.current = !!live?.running; }, [live?.running]);
+  useEffect(() => { // the page follows the run all the time: every 2 s while one is going, every 8 s otherwise, so a run started elsewhere (the schedule, another tab, a restart) shows up without a reload
+    const tick = async () => {
       try {
         const r = await api(`/businesses/${b.id}/seo-autopilot/live`);
-        setLive(r.live || { none: true });
-        if (!r.live?.running) { clearInterval(poll.current); o.reload(true); ovr.reload(true); }
+        const now = !!r.live?.running;
+        setLive(r.live || { none: true }); setPaused(r.paused || null);
+        if (now !== wasRunning.current) { wasRunning.current = now; o.reload(true); ovr.reload(true); }
       } catch { /* the next tick tries again */ }
-    }, 2000);
+    };
+    poll.current = setInterval(tick, live?.running ? 2000 : 8000);
     return () => clearInterval(poll.current);
-  }, [live?.running]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [live?.running, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!live?.running) return undefined;
     const t = setInterval(() => ovr.reload(true), 6000);
@@ -495,16 +499,23 @@ function Body({ b }) {
     setBusy(key); setError('');
     try { o.setData(await api(`/businesses/${b.id}/seo-autopilot`, { method: 'PUT', body })); await ovr.reload(true); } catch (e) { setError(e.message); } finally { setBusy(''); }
   };
-  const startRun = async (only) => {
+  const startRun = async (only, resume) => {
     setError('');
     try {
-      const r = await api(`/businesses/${b.id}/seo-autopilot/run${only ? `?only=${only}` : ''}`, { method: 'POST' });
+      const r = await api(`/businesses/${b.id}/seo-autopilot/run${only ? `?only=${only}` : resume ? '?resume=true' : ''}`, { method: 'POST' });
+      if (r.started) setPaused(null);
       if (!r.started) { toast(r.message || 'A run is already in progress'); }
       const l = await api(`/businesses/${b.id}/seo-autopilot/live`);
       setLive(l.live || { none: true }); setView('live');
     } catch (e) { setError(e.message); }
   };
   const runNow = () => startRun();
+  const stopRun = async () => {
+    if (!window.confirm('Stop the automation now?\n\nThe step that is running ends at its next safe point and the rest is not started. Nothing already done is undone. The page will show where it stopped, and you can restart from there.')) return;
+    setBusy('stop'); setError('');
+    try { await api(`/businesses/${b.id}/seo-autopilot/stop`, { method: 'POST' }); toast('Stopped. Restart it from the same place when you are ready.'); const l = await api(`/businesses/${b.id}/seo-autopilot/live`); setLive(l.live || { none: true }); setPaused(l.paused || null); ovr.reload(true); } catch (e) { setError(e.message); } finally { setBusy(''); }
+  };
+  const pz = paused !== undefined ? paused : ov?.paused;
   const fullAuto = async () => {
     if (!window.confirm(`Allow the agent to work by itself on ${b.name}?\n\nIt will learn the project, set every action to Automatic and run every day: it can commit fixes to the website's code, change page titles and descriptions, publish blogs and send link-building emails. It applies to this project only, and you can turn it off at any time.`)) return;
     setBusy('full'); setError('');
@@ -521,7 +532,7 @@ function Body({ b }) {
   return (
     <div className="space-y-4">
       <AutopilotStyles />
-      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} />
+      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} onStop={stopRun} onResume={() => startRun(undefined, true)} paused={pz} />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[['Agent focus', ov.growth_mode ? 'Growing: competitors, keywords, blogs' : 'Fixing site errors first', ov.growth_mode ? 'text-emerald-600' : 'text-amber-600'], ['Run on their own', `${auto} steps`, 'text-slate-900'], ['Waiting for you', `${waiting} item${waiting === 1 ? '' : 's'}`, waiting ? 'text-amber-600' : 'text-slate-900'], ['Next run', ov.next_run_at && d.enabled ? when(ov.next_run_at) : 'not scheduled', 'text-slate-900']].map(([k, v, c]) => (
           <div key={k} className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`truncate text-14 font-semibold ${c}`}>{v}</div></div>))}

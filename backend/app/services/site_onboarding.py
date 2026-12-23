@@ -36,13 +36,3 @@ def detect_and_store(db: Session, b: Business, url: str | None = None) -> dict |
     db.commit()
     return found
 
-
-def detect_in_background(db: Session, business_id: int) -> None:
-    """Background-task entry point: never raises (a slow or broken website must not affect creating the business)."""
-    try:
-        b = db.get(Business, business_id)
-        if b is not None:
-            detect_and_store(db, b)
-    except Exception:
-        db.rollback()
-        log.exception("Background site detection failed for business %s", business_id)
