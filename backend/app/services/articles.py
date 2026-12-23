@@ -603,6 +603,22 @@ def slugify(text: str | None, limit: int = 80) -> str:
     return s
 
 
+_SLUG_SKIP = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "your", "our", "is", "are", "how", "what", "do", "does"}
+
+
+def blog_slug(keyword: str | None, title: str | None = None, taken: set[str] | None = None, max_words: int = 6) -> str:
+    """The address of a blog post: the main keyword's meaningful words, short (at most `max_words`, 60 characters), lower case, hyphen-joined, no filler words, no stray numbers
+    from "8.1 km", and different from every address already used (`taken`)."""
+    base = re.sub(r"(\d)\.(\d)", r"\1\2", (keyword or "").lower())
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", base).split() if w]
+    keep = words if len(words) <= max_words else ([w for w in words if w not in _SLUG_SKIP] or words)[:max_words]  # filler words go only when the address would be too long
+    s = slugify("-".join(keep), 60) or slugify(title, 60) or "post"
+    out, n = s, 2
+    while taken and out in taken:
+        out, n = f"{s[:56]}-{n}", n + 1
+    return out
+
+
 def explicit_slug(a) -> str | None:
     """The words the article's address is to end with: the one set on it, else its primary keyword's. None for an article that is already live under an address an older rule made
     (re-publishing must never move a live page), so nothing is sent for it."""
@@ -2658,7 +2674,9 @@ def run_article(db: Session, article_id: int) -> None:
         wf_runner._record(wf, "write_article", "done", {"words": len(_text(d["body"]).split()), "used_brief": bool(wf.get("brief")),
                                                          "basis": "Written from the confirmed content brief" if wf.get("brief") else "Planned by the writer (no research brief)"})
         a.title, a.meta_description = d["title"][:255] or a.keyword.title(), d["meta"]
-        a.slug = a.slug or slugify(a.keyword)
+        if not a.slug:
+            used = {x for x in db.scalars(select(Article.slug).where(Article.business_id == a.business_id, Article.id != a.id)) if x}
+            a.slug = blog_slug(a.keyword, a.title, used)  # a short address from the main keyword, never one already used
         a.suggested_keywords, a.body, a.headings, a.warnings = d["tags"], d["body"], headings_of(d["body"]), d["warnings"]
         a.model, a.generated_at = getattr(get_settings(), "claude_model", "claude-haiku-5-5"), utcnow()
         a.stats = {**(a.stats or {}), **d["stats"], "workflow": wf}  # keep the workflow (research, brief, stage results) with the article

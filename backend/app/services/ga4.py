@@ -102,6 +102,15 @@ class Ga4:
         d = self._req("GET", f"{ADMIN}/{prop}/dataStreams", params={"pageSize": 50})
         return sorted({host_of((s.get("webStreamData") or {}).get("defaultUri")) for s in d.get("dataStreams", []) if (s.get("webStreamData") or {}).get("defaultUri")})
 
+    def measurement_id(self, prop: str, host: str) -> str | None:
+        """The measurement ID (G-XXXX) of the property's web data stream for this site: the value a page's Google tag needs."""
+        d = self._req("GET", f"{ADMIN}/{prop}/dataStreams", params={"pageSize": 50})
+        for s in d.get("dataStreams", []):
+            w = s.get("webStreamData") or {}
+            if w.get("measurementId") and host_of(w.get("defaultUri")) == host:
+                return w["measurementId"]
+        return None
+
     def timezone(self, prop: str) -> ZoneInfo:
         """The property's reporting time zone (Admin > Property Settings). GA4's own UI buckets "today"/"last N days" by
         this zone, not the caller's; using the wrong one shifts day boundaries and can change totals near midnight."""

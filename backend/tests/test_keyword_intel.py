@@ -243,3 +243,16 @@ def test_page_title_that_is_only_the_keyword_is_rejected():
     from app.routers.page_seo import text_problems
     assert text_problems("Plant Shop Near Me", "", "plant shop near me")
     assert text_problems("Buy Plants in Muscat: Indoor, Outdoor & Garden Plants", "x" * 140, "buy plants in muscat") == []
+
+
+def _catalog_pages():
+    base = "https://shop.example"
+    paths = ["/", "/products", "/rent/sarees/", "/rent/lehengas/", "/rent/earrings/", "/rent/necklaces/", "/about", "/contact"]
+    return [{"url": base + p, "title": t, "h1": t, "schema_types": []} for p, t in zip(paths, ["Shop home", "All products", "Sarees", "Lehengas", "Earrings", "Necklaces", "About us", "Contact us"])]
+
+
+def test_a_catalogue_site_never_gets_a_page_for_a_broad_keyword_it_goes_on_the_listing():
+    pages = _catalog_pages()
+    assert ki.catch_all(pages)["url"].endswith("/products")
+    assert ki.catch_all(pages[:3]) is None                                  # two category pages are not a catalogue
+    assert ki.catch_all([p for p in pages if "/products" not in p["url"]])["url"].rstrip("/").endswith("example")   # no listing: the home page

@@ -1045,7 +1045,7 @@ def _heading_order(ctx: dict[str, Any], files: dict[str, str], say) -> int:
 
 
 _FIT_MARK = "growzen: fit title and description"
-_FIT_JS = """  // growzen: fit title and description (Google shows about 60 characters of a title and 160 of a description; cut at a word, never mid-word)
+_FIT_JS = """  // growzen: fit title and description (only a backstop for an over-long title: it cuts at 65 characters and 170 for a description, the same limits the safety check allows, so it never shortens what the meta engine approved; cut at a word)
   const fit = (t: string, n: number) => {
     if (t.length <= n) return t;
     const cut = t.slice(0, n + 1);
@@ -1056,14 +1056,14 @@ _FIT_JS = """  // growzen: fit title and description (Google shows about 60 char
   };
   const brandTail = ` | ${siteName}`;
   const plainTitle = fullTitle.replace(new RegExp('\\\\s*[|\\\\-\u2013]\\\\s*' + siteName + '$', 'i'), '');
-  const shownTitle = !title ? fullTitle : fit(plainTitle, 60 - brandTail.length) + brandTail;
-  const metaDesc = description ? fit(description, 160) : description;
+  const shownTitle = !title ? fullTitle : fit(plainTitle, 65 - brandTail.length) + brandTail;
+  const metaDesc = description ? fit(description, 170) : description;
 """
 
 
 def _fit_meta(ctx: dict[str, Any], files: dict[str, str], say) -> int:
-    """SEO.tsx is the one place every page's <title> and meta description pass through: it keeps the title at 25-60 characters with the brand
-    (cut at a word) and the description at 160, so a long product, blog or category name can no longer break the limits."""
+    """SEO.tsx is the one place every page's <title> and meta description pass through: it cuts a title over 65 characters with the brand
+    (at a word) and a description over 170 (the safety check's limits), so a long product, blog or category name can no longer break the limits."""
     path = next((p for p in ctx["paths"] if re.search(r"(^|/)src/components/common/SEO\.tsx$", p)), None)
     if not path:
         return 0
@@ -1083,7 +1083,7 @@ def _fit_meta(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     if "shownTitle}</title>" not in t:
         return 0
     files[path] = t
-    say("Titles are fitted to 60 characters and descriptions to 160 where every page's tags are written")
+    say("Over-long titles (65+) and descriptions (170+) are cut at a word where every page's tags are written")
     return 1
 
 

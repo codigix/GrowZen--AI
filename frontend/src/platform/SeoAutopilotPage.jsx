@@ -196,6 +196,7 @@ function Step({ n, s, busy, save, test, running }) {
         <div className="flex flex-wrap items-center gap-2 text-14.5 font-bold text-slate-900">{s.label}{!s.live && <Badge tone="amber">Coming</Badge>}{s.last_note && <Badge tone={tone}>{lab}</Badge>}</div>
         <div className="mt-1 rounded-lg bg-indigo-50/70 px-2.5 py-1.5 text-13 text-slate-700"><span className="font-bold text-indigo-700">Today </span>{s.will}</div>
         {s.last_note && <div className="mt-1.5 flex items-start gap-1.5 text-12.5 text-slate-600"><Icon size={14} className={`mt-0.5 shrink-0 ${TONE[tone]}`} /><span className="min-w-0 break-words">{linkify(s.last_note)}</span></div>}
+        {s.head_changes && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-12.5 text-slate-700"><span className="font-semibold">Canonical, share tags and structured data:</span><ModeSwitch value={s.head_changes} modes={['ask', 'auto']} labels={{ auto: 'Auto', ask: 'Ask me' }} disabled={busy === s.key} onChange={m => save({ head_changes: m }, s.key)} /></div>}
         <details className="mt-1"><summary className="cursor-pointer text-12 text-slate-500 hover:text-slate-700">What this step does</summary><p className="mt-1 max-w-3xl text-12.5 text-slate-600">{s.why}</p></details>
       </div>
       <div className="col-start-2 flex flex-wrap items-center gap-2 lg:col-start-3 lg:self-start">
@@ -208,7 +209,7 @@ function Step({ n, s, busy, save, test, running }) {
 
 function Attention({ ov }) {
   const w = ov.waiting; const items = [
-    ['keywords', 'keyword suggestions', '/keyword-management'], ['website_changes', 'website changes to apply', null], ['social_posts', 'social posts to approve', null]].filter(([k]) => w[k] > 0);
+    ['keywords', 'keyword suggestions', '/keyword-management'], ['website_changes', 'website changes to apply', null], ['social_posts', 'social posts to approve', null], ['backlink_toxic', 'toxic linking sites to review (Backlink Audit)', '/backlink-audit'], ['backlink_rising', 'alert: toxic links are rising, open the Backlink Audit', '/backlink-audit']].filter(([k]) => w[k] > 0);
   const rp = ov.removed_pages;
   if (!items.length && !ov.critical.length && !ov.problems.length && !rp?.items?.length) return null;
   return (
@@ -515,7 +516,7 @@ function Body({ b }) {
   };
   const j = d.journey; const last = d.last_run;
   const auto = ov.phases.flatMap(p => p.steps).filter(s => s.mode === 'auto').length;
-  const waiting = (ov.waiting.keywords || 0) + (ov.waiting.website_changes || 0) + (ov.waiting.social_posts || 0);
+  const waiting = (ov.waiting.keywords || 0) + (ov.waiting.website_changes || 0) + (ov.waiting.social_posts || 0) + (ov.waiting.backlink_toxic || 0) + (ov.waiting.backlink_rising || 0);
   let n = 0;
   return (
     <div className="space-y-4">

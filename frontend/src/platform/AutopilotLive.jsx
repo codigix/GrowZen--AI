@@ -278,7 +278,7 @@ export function Workbench({ ov, live, short }) {
   // Only what is happening now: changes not finished yet, plus the ones this run has just applied. Finished older changes are not listed.
   const since = live?.started ? new Date(live.started).getTime() : null;
   const inRun = (c) => since && [c.applied_at, c.verified_at].some(t => t && new Date(t).getTime() >= since - 1000);
-  const list = (ov.changes || []).filter(c => !['undone', 'rejected', 'dismissed', 'failed'].includes(c.status) && (chStage(c) < 3 && !c.applied_at ? true : running0(live) && inRun(c))).slice(0, 4);
+  const list = (ov.changes || []).filter(c => !['undone', 'rejected', 'dismissed', 'failed'].includes(c.status) && (chStage(c) < 3 && !c.applied_at ? true : running0(live) && inRun(c)));
   const running = !!live?.running;
   if (!running && !list.length) return null;
   return (
@@ -303,12 +303,13 @@ export function Workbench({ ov, live, short }) {
               <div className="mb-2 flex items-center justify-between gap-2"><a href={c.url} target="_blank" rel="noreferrer" className="truncate text-13 font-semibold text-indigo-200 hover:underline">{path}</a>
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-11 font-bold uppercase ${failed ? 'bg-red-500/30 text-red-200' : st === 3 ? 'bg-emerald-500/25 text-emerald-200' : 'bg-amber-400/25 text-amber-100'}`}>{failed ? 'Failed' : CH_STEPS[st - 1]}</span></div>
               <div className="mb-2 flex gap-1">{CH_STEPS.map((_, i) => <span key={i} className={`h-1 flex-1 rounded-full ${failed ? 'bg-red-500/50' : i < st ? 'bg-emerald-400' : i === st && running ? 'bg-indigo-400 ap-shimmer' : 'bg-white/10'}`} />)}</div>
-              {keys.slice(0, 2).map(k => (
+              {keys.filter(k => k === 'title' || k === 'description').map(k => (
                 <div key={k} className="mb-1.5 text-12.5">
                   <div className="text-11 font-semibold uppercase tracking-wide text-slate-400">{FIELD[k] || k}</div>
                   {c.before?.[k] != null && <div className="break-words rounded bg-red-500/15 px-2 py-1 text-red-200 line-through decoration-red-300/50">{String(c.before[k]).slice(0, 160) || '(empty)'}</div>}
                   <div className="mt-0.5 break-words rounded bg-emerald-500/15 px-2 py-1 text-emerald-100">{String(c.fields[k]).slice(0, 200)}</div>
                 </div>))}
+              {keys.some(k => !['title', 'description', 'focus_keyword'].includes(k)) && <div className="mb-1 flex flex-wrap gap-1">{keys.filter(k => !['title', 'description', 'focus_keyword'].includes(k)).map(k => <span key={k} className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-11 text-indigo-100">+ {FIELD[k] || k.replace(/_/g, ' ')}</span>)}</div>}
               {c.note && <div className="text-12 text-slate-400">{String(c.note).slice(0, 140)}</div>}
             </div>);
         })}
@@ -695,6 +696,18 @@ export function DailyPlan({ ov, d, live, last, short, PH, busy, save, test, runn
                   <li key={t.key} className="px-3 py-2"><span className={`rounded px-1.5 py-0.5 text-10.5 font-bold uppercase ${cls}`}>{tag}</span><span className="ml-2 text-13 font-semibold text-slate-900">{short[t.key] || t.key}</span><p className="mt-0.5 text-12.5 text-slate-600">{t.target}</p></li>); })}</ul>
                   : <p className="px-3 py-3 text-12.5 text-slate-500">Only the daily routine runs on this day.</p>}
               </div>
+              {ov.keyword_plan && ov.keyword_plan.rows.length > 0 && (
+                <div className="rounded-xl ring-1 ring-slate-200">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2"><span className="text-12 font-bold uppercase tracking-wide text-slate-500">Keyword plan · wave {ov.keyword_plan.active} of {ov.keyword_plan.total}</span><span className="text-11.5 text-slate-500">{ov.keyword_plan.live}/{ov.keyword_plan.rows.length} pages live</span></div>
+                  {ov.keyword_plan.maturity && <div className="border-b border-slate-100 px-3 py-1.5 text-12 text-slate-600"><b>{ov.keyword_plan.maturity.label}</b>: {ov.keyword_plan.size} primary keywords per wave{ov.keyword_plan.size_is_manual ? ' (set by you)' : ' (grows as the site matures)'}. {ov.keyword_plan.maturity.why}</div>}
+                  <ul className="max-h-72 divide-y divide-slate-100 overflow-auto">{ov.keyword_plan.rows.map(f => (
+                    <li key={f.keyword} className="px-3 py-2 text-13"><div className="flex items-center gap-2"><b className="text-slate-900">{f.keyword}</b>{(ov.focus || []).find(x => x.keyword === f.keyword)?.current && <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-10.5 font-bold uppercase text-white">Now</span>}{f.live && <span className="text-11 font-semibold text-emerald-700">live {f.live_days}d</span>}<span className="ml-auto tabular-nums text-12 text-slate-500">{f.rank != null ? `#${f.rank}` : 'rank not measured'}</span></div>
+                      <div className="truncate text-12 text-slate-500">{(() => { try { return new URL(f.url).pathname; } catch { return f.url; } })()}</div>
+                      {f.secondary.length > 0 && <div className="mt-0.5 text-12 text-slate-600">+ {f.secondary.slice(0, 4).join(' · ')}{f.secondary.length > 4 ? ` · ${f.secondary.length - 4} more` : ''}</div>}</li>))}</ul>
+                  <div className="border-t border-slate-100 px-3 py-2 text-12 text-slate-600">{ov.keyword_plan.why}
+                    {ov.keyword_plan.active < ov.keyword_plan.total && <div className="mt-1.5 flex gap-2"><button type="button" disabled={!ov.keyword_plan.ready || busy === 'kwave'} onClick={() => save({ keyword_wave: 'next' }, 'kwave')} className="cursor-pointer rounded bg-indigo-600 px-2.5 py-1 text-12 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Start the next wave</button>
+                      {!ov.keyword_plan.ready && <button type="button" disabled={busy === 'kwave'} onClick={() => { if (window.confirm('The active wave has no results yet. Start the next wave anyway?')) save({ keyword_wave: 'force' }, 'kwave'); }} className="cursor-pointer rounded px-2 py-1 text-12 font-semibold text-slate-600 ring-1 ring-slate-300">Start anyway</button>}</div>}</div>
+                </div>)}
               {ov.blog_pace && (
                 <div className="rounded-xl ring-1 ring-slate-200">
                   <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2"><span className="text-12 font-bold uppercase tracking-wide text-slate-500">Next blog posts</span><span className="text-12 text-slate-500">{ov.blog_pace.week} a week</span></div>

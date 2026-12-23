@@ -3,6 +3,7 @@ import { Download, Check, Undo2, X, RefreshCw, Copy, ExternalLink, Loader2 } fro
 import { Card, Button, Badge, ErrorNote, SkList, inputCls } from './SeoUi';
 import { api, useApi } from './seoApi';
 
+const HEAD_LABEL = { canonical: 'Canonical address', og_title: 'Share title', og_description: 'Share description', og_type: 'Share type', og_url: 'Share address', og_site_name: 'Share site name', og_image: 'Share image', twitter_card: 'Twitter card', twitter_title: 'Twitter title', twitter_description: 'Twitter description', twitter_image: 'Twitter image', jsonld: 'Structured data', analytics_id: 'Google Analytics tag' };
 const ST = { pending: ['Waiting', 'amber'], applied: ['Applied', 'sky'], verified: ['Live and confirmed', 'green'], failed: ['Not working', 'red'], reverted: ['Undone', 'gray'], rejected: ['Rejected', 'gray'], manual: ['Paste needed', 'amber'] };
 const METHOD = { wordpress: 'WordPress', git: 'the site files', manual: 'copy and paste' };
 
@@ -21,7 +22,8 @@ function Change({ b, c, onDone }) {
   const [err, setErr] = useState('');
   const act = async (what) => { setBusy(what); setErr(''); try { await api(`/businesses/${b.id}/site-changes/${c.id}/${what}`, { method: 'POST', timeout: 180000 }); await onDone(); } catch (e) { setErr(e.message); } finally { setBusy(''); } };
   const [lab, tone] = ST[c.status] || ST.pending;
-  const code = `<title>${c.fields?.title || ''}</title>\n<meta name="description" content="${c.fields?.description || ''}">`;
+  const extra = Object.entries(c.fields || {}).filter(([k, v]) => !['title', 'description', 'focus_keyword'].includes(k) && v && (!Array.isArray(v) || v.length));
+  const code = c.snippet || `<title>${c.fields?.title || ''}</title>\n<meta name="description" content="${c.fields?.description || ''}">`;
   return (
     <li className="py-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -36,8 +38,21 @@ function Change({ b, c, onDone }) {
       </div>
       <Pair label="Title" before={c.before?.title} after={c.fields?.title} />
       <Pair label="Description" before={c.before?.description} after={c.fields?.description} />
+      {extra.length > 0 && (
+        <details className="rounded-lg bg-slate-50 px-3 py-2 text-12.5 ring-1 ring-slate-200">
+          <summary className="cursor-pointer font-semibold text-slate-700">Also added to the page head ({extra.length}): {extra.map(([k]) => HEAD_LABEL[k] || k).join(', ')}</summary>
+          <ul className="mt-1.5 space-y-1">{extra.map(([k, v]) => <li key={k} className="break-all"><span className="font-semibold text-slate-600">{HEAD_LABEL[k] || k}: </span><span className="text-slate-700">{k === 'jsonld' ? (v || []).map(n => n['@type']).join(', ') : String(v)}</span></li>)}</ul>
+        </details>)}
+      {c.result && (
+        <div className="rounded-lg bg-emerald-50 px-3 py-2 text-12.5 ring-1 ring-emerald-200">
+          <div className="font-semibold text-emerald-900">Page SEO re-checked after the change: {c.result.fixed.length ? `${c.result.fixed.length} check${c.result.fixed.length === 1 ? '' : 's'} turned green` : 'no check changed'} · must-fix items {c.result.red_before} → {c.result.red_after}</div>
+          {c.result.fixed.length > 0 && <div className="text-emerald-800">Now passing: {c.result.fixed.join(', ')}</div>}
+          {c.result.worse.length > 0 && <div className="font-semibold text-red-700">Got worse: {c.result.worse.join(', ')}</div>}
+          {c.result.still.length > 0 && <div className="text-slate-600">Still open: {c.result.still.map(x => `${x.check} (${x.level === 'red' ? 'must fix' : 'recommended'}: ${x.value})`).join(' · ')}</div>}
+        </div>)}
+      {c.impact && <div className="rounded-lg bg-sky-50 px-3 py-2 text-12.5 text-sky-900 ring-1 ring-sky-200"><span className="font-semibold">Search results after the change: </span>{c.impact.ready ? c.impact.verdict : c.impact.note}</div>}
       {c.note && <p className="text-12.5 text-slate-600">{c.note}</p>}
-      {c.status === 'manual' && <button type="button" onClick={() => navigator.clipboard?.writeText(code)} className="inline-flex cursor-pointer items-center gap-1 text-12.5 font-semibold text-indigo-700 hover:underline"><Copy size={12} />Copy the code to paste</button>}
+      {c.status === 'manual' && <button type="button" onClick={() => navigator.clipboard?.writeText(code)} className="inline-flex cursor-pointer items-center gap-1 text-12.5 font-semibold text-indigo-700 hover:underline"><Copy size={12} />Copy all the head tags to paste</button>}
       <ErrorNote>{err}</ErrorNote>
     </li>
   );
@@ -108,9 +123,12 @@ export default function SiteChangesPanel({ b }) {
   const o = useApi(`/businesses/${b.id}/site-changes`);
   const [err, setErr] = useState('');
   const [edit, setEdit] = useState(false);
+  const [hist, setHist] = useState(false);
   if (o.error) return <Card title="Website changes"><ErrorNote>{o.error.message}</ErrorNote></Card>;
   if (!o.data) return <Card title="Website changes"><SkList rows={3} /></Card>;
   const { capabilities: c, changes } = o.data;
+  const hidden = changes.filter(x => ['rejected', 'reverted'].includes(x.status)).length;
+  const shown = hist ? changes : changes.filter(x => !['rejected', 'reverted'].includes(x.status));
   const download = async () => {
     setErr('');
     try {
@@ -136,7 +154,11 @@ export default function SiteChangesPanel({ b }) {
       <ErrorNote>{err}</ErrorNote>
       <div className="mt-4">
         {!changes.length ? <p className="text-13 text-slate-500">No changes yet. Write a page's SEO plan on the Page SEO page; the autopilot prepares the change from it.</p>
-          : <ul className="divide-y divide-slate-100">{changes.map(ch => <Change key={ch.id} b={b} c={ch} onDone={() => o.reload(true)} />)}</ul>}
+          : <>
+            <ul className="divide-y divide-slate-100">{shown.map(ch => <Change key={ch.id} b={b} c={ch} onDone={() => o.reload(true)} />)}</ul>
+            {!shown.length && <p className="text-13 text-slate-500">Nothing is waiting or live. Rejected and undone changes are hidden.</p>}
+            {hidden > 0 && <button type="button" onClick={() => setHist(h => !h)} className="mt-2 cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{hist ? 'Hide' : 'Show'} {hidden} rejected or undone change{hidden === 1 ? '' : 's'} (history)</button>}
+          </>}
       </div>
     </Card>
   );

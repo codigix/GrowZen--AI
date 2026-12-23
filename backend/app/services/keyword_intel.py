@@ -313,6 +313,7 @@ def not_a_search(keyword: str) -> str | None:
 
 def generic_words(pages: list[dict[str, Any]]) -> frozenset[str]:
     """Words that most pages of the site carry (the brand, the town, the word 'rent'): they say nothing about which page a keyword belongs on."""
+    pages = [p for p in pages if page_type(p) != "product"]  # single product pages repeat the same words ("lehenga" in fifty product names) and would make a real category word look generic
     docs = [words_of(" ".join([p.get("title") or "", re.sub(r"[-_/]+", " ", urlsplit(p["url"]).path)])) for p in pages]
     if len(docs) < 5:
         return frozenset()
@@ -342,6 +343,23 @@ def page_serves(ptype: str, intent: str) -> bool:
 def cover(words: frozenset[str], text: str) -> float:
     have = words_of(text)
     return len(words & have) / len(words) if words else 0.0
+
+
+_CATALOG_SEGMENTS = {"product", "products", "item", "items", "shop", "store", "collection", "collections", "category", "categories", "catalog", "catalogue", "rent", "hire", "buy", "listing", "listings"}
+
+
+def catch_all(pages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """For a site whose pages come from a catalogue (product or category pages under one folder, four or more): the page that lists everything on offer, else the home page.
+    On such a site a new page is a new product or category added in the shop, not a page written for a keyword, so a broad phrase goes to the listing or the home page."""
+    by_seg: dict[str, int] = Counter()
+    for p in pages:
+        parts = [x for x in urlsplit(p["url"]).path.strip("/").split("/") if x]
+        if len(parts) == 2 and parts[0].lower() in _CATALOG_SEGMENTS:
+            by_seg[parts[0].lower()] += 1
+    if not by_seg or max(by_seg.values()) < 4:
+        return None
+    listing = next((p for p in pages if re.fullmatch(r"/(products?|shop|store|collections?|catalog|catalogue)/?", urlsplit(p["url"]).path, re.I)), None)
+    return listing or next((p for p in pages if not urlsplit(p["url"]).path.strip("/")), None)
 
 
 def decide(cl: dict[str, Any], pages: list[dict[str, Any]], rank_urls: dict[str, str], taken: dict[str, dict[str, Any]], crawled: bool) -> dict[str, Any]:
@@ -396,6 +414,13 @@ def decide(cl: dict[str, Any], pages: list[dict[str, Any]], rank_urls: dict[str,
     if not relevant or prim.get("score") is None or cl["confidence"] < 0.3 or prim.get("priority") == "low":
         ev.append("Not enough evidence for a new page: " + ("relevance to the business is not confirmed" if not relevant else "the opportunity is low or not rated yet") + ".")
         return {"decision": "hold", "url": None, "confidence": 0.3, "evidence": ev}
+    catch = catch_all(pages) if intent != "informational" else None
+    if catch is not None:  # a catalogue site: its pages are its products and categories, never a page per keyword
+        if best and best["cover"] > 0 and best["type"] != "product":  # a category page that shares a word of the phrase (lehengas for "bridal lehenga rental") takes it before the general listing does
+            ev.append(f"The site's pages come from its catalogue, so no page is made for a keyword: the {urlsplit(best['p']['url']).path} page shares the phrase's key word and takes it.")
+            return {"decision": "optimize_existing", "url": best["p"]["url"], "confidence": round(0.4 + 0.3 * best["cover"], 2), "evidence": ev}
+        ev.append(f"The site's pages come from its catalogue (products and categories), so a new page is not made for a keyword: “{prim['keyword']}” is added to {urlsplit(catch['url']).path or '/'}, which lists everything on offer.")
+        return {"decision": "optimize_existing", "url": catch["url"], "confidence": 0.5, "evidence": ev}
     ev.append(f"No page on the site can serve this {intent} search, and the keyword is relevant with {prim['priority']} priority.")
     return {"decision": "create_new", "url": None, "confidence": round(min(0.9, 0.4 + 0.5 * cl["confidence"]), 2), "evidence": ev}
 
@@ -774,7 +799,20 @@ def blog_plan(db: Any, b: Any, limit: int = 8) -> list[dict[str, Any]]:
                     "supporting": [k for k in dict.fromkeys([*qs, *support]) if k != (prim if informational else qs[0])][:9], "links_to": None if informational else c.get("url"),
                     "from_group_intent": c.get("intent")})
     out.sort(key=lambda x: (x["from_group_intent"] != "informational", -x["score"]))
-    return out[:limit]
+    out = out[:limit]
+    # the Strategy Builder's narrower pages (weekly, from the best keywords): a searched topic that is a question or an informational search and that no group or article covers yet
+    have = {" ".join(str(x["keyword"]).lower().split()) for x in out} | used | {" ".join(str(c.get("primary") or "").lower().split()) for c in clusters}
+    extra = []
+    from .providers.base import intent_of
+    for t in ((b.seo_autopilot or {}).get("strategy") or {}).get("topics") or []:
+        for p in t.get("pages") or []:
+            k = " ".join(str(p.get("lead") or "").lower().split())
+            if k and k not in have and (p.get("volume") or 0) >= 50 and intent_of(k) == "informational":
+                have.add(k)
+                extra.append({"keyword": k, "intent": "informational", "group": t.get("topic"), "score": min(60, round(math.log10((p.get("volume") or 0) + 1) * 15)), "priority": "strategy", "supporting": [],
+                              "links_to": None, "from_group_intent": "informational", "source": "strategy"})
+    extra.sort(key=lambda x: -x["score"])
+    return out + extra[:3]
 
 
 def save_new_page_plans(db: Any, b: Any) -> int:
@@ -799,3 +837,147 @@ def save_new_page_plans(db: Any, b: Any) -> int:
     if made:
         db.commit()
     return made
+
+
+WAVE_SIZE = 12  # primary keywords worked on together when the site's stage is not known
+WAVE_BY_STAGE = {"new": 10, "growing": 15, "established": 20, "competitive": 25}  # a young site wins few searches at a time; a stronger domain can carry more, and the plan grows with it
+
+
+def maturity(db: Any, b: Any) -> dict[str, Any]:
+    """The site's stage (set by a person, or worked out from its referring domains, pages in Google and keywords in the top 10) and how many primary keywords a wave holds at that stage."""
+    from .blog_agent import stage
+    s = stage(db, b)
+    return {"key": s["key"], "label": s["label"], "why": s["why"], "auto": s["auto"], "wave": WAVE_BY_STAGE.get(s["key"], WAVE_SIZE)}
+
+
+def _scored(db: Any, b: Any) -> list[dict[str, Any]]:
+    """Each group's main keyword that has a page to go on (map / optimise), with its opportunity score, best first. Only readings that exist: no score, not queued."""
+    from ..models import Keyword
+    from sqlalchemy import select
+    st = (b.seo_autopilot or {}).get("keyword_intel") or {}
+    want = {c["primary"]: c for c in st.get("clusters") or [] if c.get("decision") in ("map_existing", "optimize_existing") and c.get("url") and isinstance(c.get("primary"), str)}
+    if not want:
+        return []
+    kws = {k.keyword: k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.keyword.in_(list(want))))}
+    rows = []
+    one_item = re.compile(r"/(product|item)/[^/]+/?$", re.I)  # a single product's page: its own name is what it ranks for, a general phrase belongs on the page that lists the products
+    listing = next((c["url"] for c in want.values() if re.fullmatch(r"/(products?|shop|store|collections?|catalog|catalogue)/?", urlsplit(c["url"]).path, re.I)), None)
+    for kw, c in want.items():
+        k = kws.get(kw)
+        sc = ((k.source or {}).get("eval") or {}).get("score") if k else None
+        if sc is None:
+            continue
+        url = c["url"]
+        if one_item.search(urlsplit(url).path):
+            if not listing:
+                continue
+            url = listing
+        rows.append({"keyword": kw, "url": url, "score": sc, "decision": c["decision"], "intent": c.get("intent"), "cluster": c})
+    rows.sort(key=lambda r: -r["score"])
+    return rows
+
+
+def wave_plan(db: Any, b: Any, size: int | None = None) -> dict[str, Any]:
+    """The keyword plan, in waves. Wave 1 = the best `size` primary keywords, ONE PER PAGE (two primaries on one page would split it), each with its own secondary keywords:
+    the other groups that belong to the same page, the long searches and the questions, shared out so no secondary is given to two primaries. Later waves hold the next best, in order."""
+    mat = maturity(db, b)
+    manual = ((b.seo_autopilot or {}).get("keyword_plan") or {}).get("size")
+    size = max(3, min(30, int(size or manual or mat["wave"])))
+    rows = _scored(db, b)
+    by_url: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_url.setdefault(url_key(r["url"]), []).append(r)
+    heads = sorted((v[0] for v in by_url.values()), key=lambda r: -r["score"])  # the best keyword of each page leads it
+    taken = {h["keyword"] for h in heads}
+    items = []
+    for h in heads:
+        c = h["cluster"]
+        same_page = [r["keyword"] for r in by_url[url_key(h["url"])][1:]]  # other groups that belong to this page
+        pool = [*same_page, *(c.get("secondary") or []), *(c.get("long_tail") or []), *(c.get("questions") or [])]
+        sec = []
+        for k in pool:
+            if k not in taken and k not in sec:
+                sec.append(k)
+            if len(sec) >= 8:
+                break
+        taken.update(sec)
+        items.append({"keyword": h["keyword"], "url": h["url"], "score": h["score"], "decision": h["decision"], "intent": h["intent"], "secondary": sec})
+    waves = [items[i:i + size] for i in range(0, len(items), size)]
+    return {"size": size, "waves": waves, "maturity": mat, "size_is_manual": bool(manual)}
+
+
+def _plan_state(b: Any) -> dict[str, Any]:
+    cur = (b.seo_autopilot or {}).get("keyword_plan") or {}
+    return {"size": cur.get("size"), "active": max(1, int(cur.get("active") or 1)), "started": cur.get("started") or {}}
+
+
+def wave_progress(db: Any, b: Any, plan: dict[str, Any] | None = None) -> dict[str, Any]:
+    """How the active wave is doing, and whether the next one may start: every primary's page has a change confirmed live, the newest was confirmed at least 14 days ago (search figures
+    lag), and at least half of the primaries have a Google position reading. Only readings that exist; the rest say so."""
+    from ..models import Keyword, SiteChange
+    from sqlalchemy import select
+    plan = plan or wave_plan(db, b)
+    state = _plan_state(b)
+    wave = (plan["waves"][state["active"] - 1] if state["active"] <= len(plan["waves"]) else [])
+    if not wave:
+        return {"active": state["active"], "total": len(plan["waves"]), "size": plan["size"], "maturity": plan["maturity"], "size_is_manual": plan["size_is_manual"], "ready": False, "why": "There is no wave to measure yet.", "rows": [], "live": 0}
+    ver = {}
+    for u, at in db.execute(select(SiteChange.url, SiteChange.verified_at).where(SiteChange.business_id == b.id, SiteChange.status == "verified")):
+        k = url_key(u)
+        if at and (k not in ver or at > ver[k]):
+            ver[k] = at
+    ranks = {k.keyword: k.rank for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.keyword.in_([w["keyword"] for w in wave])))}
+    now = datetime.now(timezone.utc)
+    rows = []
+    for w in wave:
+        at = ver.get(url_key(w["url"]))
+        rows.append({**w, "live": at is not None, "live_days": (now - (at if at.tzinfo else at.replace(tzinfo=timezone.utc))).days if at else None, "rank": ranks.get(w["keyword"])})
+    live = sum(1 for r in rows if r["live"])
+    read = sum(1 for r in rows if r["rank"] is not None)
+    old = all(r["live_days"] is not None and r["live_days"] >= 14 for r in rows)
+    top20 = sum(1 for r in rows if r["rank"] is not None and r["rank"] <= 20)
+    ready = live == len(rows) and old and read * 2 >= len(rows)
+    why = ("Ready: every page of this wave is live for 14+ days and " f"{read} of {len(rows)} keywords have a Google position ({top20} in the top 20)." if ready else
+           f"Not yet: {live} of {len(rows)} pages are live" + ("" if live < len(rows) or old else ", and the newest is under 14 days old") + f"; {read} of {len(rows)} keywords have a Google position (half are needed).")
+    return {"active": state["active"], "total": len(plan["waves"]), "size": plan["size"], "maturity": plan["maturity"], "size_is_manual": plan["size_is_manual"], "ready": ready, "why": why, "rows": rows, "live": live, "with_rank": read, "top20": top20}
+
+
+def advance_wave(db: Any, b: Any, force: bool = False) -> dict[str, Any]:
+    """Starts the next wave when the active one is ready (or when a person insists)."""
+    plan = wave_plan(db, b)
+    prog = wave_progress(db, b, plan)
+    if prog["active"] >= len(plan["waves"]):
+        return {"ok": False, "message": "This is the last wave: every keyword with a page is already in a wave."}
+    if not prog["ready"] and not force:
+        return {"ok": False, "message": prog["why"]}
+    cur = _plan_state(b)
+    cur["active"] += 1
+    cur["started"] = {**cur["started"], str(cur["active"]): datetime.now(timezone.utc).isoformat()}
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "keyword_plan": cur}
+    db.commit()
+    return {"ok": True, "message": f"Wave {cur['active']} started.", "active": cur["active"]}
+
+
+def set_wave_size(db: Any, b: Any, size: int) -> dict[str, Any]:
+    cur = _plan_state(b)
+    cur["size"], cur["active"] = (max(3, min(30, int(size))) if size else None), 1  # 0 = follow the site's stage again
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "keyword_plan": cur}
+    db.commit()
+    return cur
+
+
+def focus_queue(db: Any, b: Any) -> list[dict[str, Any]]:
+    """The keywords being worked on, ONE AT A TIME inside the active wave, best first. `current` is the first whose page has no change confirmed yet. Keywords of later waves are not queued."""
+    from ..models import SiteChange
+    from sqlalchemy import select
+    plan = wave_plan(db, b)
+    state = _plan_state(b)
+    wave = [w for i, ws in enumerate(plan["waves"], 1) if i <= state["active"] for w in ws]
+    if not wave:
+        return []
+    done = {url_key(r[0]) for r in db.execute(select(SiteChange.url).where(SiteChange.business_id == b.id, SiteChange.status == "verified"))}
+    rows = [{"keyword": w["keyword"], "url": w["url"], "score": w["score"], "decision": w["decision"], "secondary": w["secondary"], "done": url_key(w["url"]) in done} for w in wave]
+    cur = next((r for r in rows if not r["done"]), None)
+    for r in rows:
+        r["current"] = r is cur
+    return rows

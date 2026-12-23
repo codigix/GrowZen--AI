@@ -295,6 +295,13 @@ def audit_themes_save(body: ThemesIn, b: Business = Depends(get_business), db: S
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/audit/disavow/draft")
+def audit_disavow_draft(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """A draft disavow file (Google's format) for the toxic sites still waiting for a decision. A person checks it and uploads it in Search Console."""
+    from . import audit as backlink_audit
+    return backlink_audit.disavow_draft(db, b)
+
+
 @router.get("/audit/health")
 def audit_health(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """The Overall Toxicity verdict and what still needs a decision, kept for a few hours: cheap enough for the sidebar to ask on every page."""

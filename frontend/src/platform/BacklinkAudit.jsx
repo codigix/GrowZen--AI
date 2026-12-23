@@ -221,12 +221,20 @@ function DisavowTab({ b, rep, toast }) {
     });
   };
   const confirm = () => run('confirm', async () => { const r = await api(`/businesses/${b.id}/backlink-hub/audit/disavow/confirm`, { method: 'POST' }); toast(`${r.confirmed} site${r.confirmed === 1 ? '' : 's'} marked as disavowed.`); rep.reload(true); });
+  // a draft of the toxic sites nobody has decided about: only downloaded, never sent anywhere
+  const draft = () => run('draft', async () => {
+    const r = await api(`/businesses/${b.id}/backlink-hub/audit/disavow/draft`);
+    if (!r.count) { toast('No toxic sites are waiting for a decision.'); return; }
+    const url = URL.createObjectURL(new Blob([r.text], { type: 'text/plain' }));
+    const el = document.createElement('a'); el.href = url; el.download = `disavow-draft-${data.domain}.txt`; el.click(); URL.revokeObjectURL(url);
+    toast(`Draft with ${r.count} toxic site${r.count === 1 ? '' : 's'} downloaded. Check each one before you upload it.`);
+  });
   const csv = () => downloadCsv(`disavow-${data.domain}`, ['Domain', 'Status', 'Toxicity Score', 'Backlinks', 'First seen'], shown.map(d => [d.domain, d.review === 'disavowed' ? 'Disavowed' : 'In file, not uploaded yet', d.toxicity ?? '', d.links, date(d.first_seen)]));
   // the three steps, each with its own button and a state that follows the data
   const steps = [
     {
       n: 1, title: 'Build the list', state: rows.length ? 'done' : 'now', text: rows.length ? `${rows.length} site${rows.length === 1 ? ' is' : 's are'} on the list.` : 'Press Disavow on a site in the Audit tab, or import a file you already have.',
-      action: <Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button>
+      action: <div className="flex flex-wrap gap-2"><Button size="sm" icon={Download} busy={busy2 === 'draft'} onClick={draft} title="Download a draft of the toxic sites nobody has decided about. Nothing is sent.">Draft from toxic sites</Button><Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button></div>
     },
     {
       n: 2, title: 'Export and upload', state: !rows.length ? 'wait' : waiting.length ? 'now' : 'done', text: 'Upload the whole file in Google Search Console, Disavow links tool. A new file replaces the old one, and Google can take weeks to apply it.',

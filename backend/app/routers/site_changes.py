@@ -17,6 +17,7 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import Business, PagePlan, SiteChange
+from ..services import change_impact as ci
 from ..services import site_changes as sc
 from ..services.activity import log
 
@@ -42,7 +43,8 @@ def _get(db: Session, b: Business, cid: int) -> SiteChange:
 @router.get("")
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict[str, Any]:
     rows = db.scalars(select(SiteChange).where(SiteChange.business_id == b.id).order_by(SiteChange.id.desc()).limit(60)).all()
-    return {"capabilities": sc.capabilities(db, b), "changes": [sc.public(r) for r in rows]}
+    im = ci.impacts(db, list(rows))
+    return {"capabilities": sc.capabilities(db, b), "changes": [{**sc.public(r), "impact": im.get(r.id)} for r in rows]}
 
 
 @router.post("/connect-files")

@@ -50,7 +50,7 @@ export function summarize(P) {
       : health == null
         ? { state: 'empty', reason: 'The website has not been audited yet.', to: '/website-audit', cta: 'Run the audit', facts: [['Keywords tracked', fmt(counts.keywords_tracked ?? 0)], ['Pages known', fmt(counts.pages_known ?? 0)]] }
         : { state: 'ok', value: `${health}%`, tone: toneOf(health), label: 'Site health', change: m.site_health?.delta,
-            facts: [['Errors', m.errors?.value ?? '—'], ['Warnings', m.warnings?.value ?? '—'], ['Pages crawled', fmt(row?.pages_crawled ?? 0)], ['Keywords in top 10', `${counts.ranking_top10 ?? 0} of ${counts.keywords_tracked ?? 0}`], ['Pages indexed', counts.pages_known ? `${counts.pages_indexed ?? 0} of ${counts.pages_known}` : '—']] };
+            facts: [['SEO score (website audits only)', ov.data?.seo_score?.score != null ? `${ov.data.seo_score.score}/100 · ${ov.data.seo_score.parts.map(x => `${x.label} ${x.score}`).join(', ')}${ov.data.seo_score.not_audited?.length ? ` · not audited: ${ov.data.seo_score.not_audited.join(', ')}` : ''}` : 'not audited'], ['Errors', m.errors?.value ?? '—'], ['Warnings', m.warnings?.value ?? '—'], ['Pages crawled', fmt(row?.pages_crawled ?? 0)], ['Keywords in top 10', `${counts.ranking_top10 ?? 0} of ${counts.keywords_tracked ?? 0}`], ['Pages indexed', counts.pages_known ? `${counts.pages_indexed ?? 0} of ${counts.pages_known}` : '—']] };
   }
 
   // ---- Google Business Profile (GMB)
@@ -241,7 +241,7 @@ export function KeyFigures({ P }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <Tile icon={Activity} label="Overall score" value={P.ov.data?.overall != null ? `${P.ov.data.overall}/100` : '—'} tone={toneOf(P.ov.data?.overall)} hint="All checks together" />
-      <Tile icon={Globe} label="Site health" value={S.seo.state === 'ok' ? S.seo.value : '—'} tone={S.seo.state === 'ok' ? S.seo.tone : undefined} hint={S.seo.state === 'ok' ? `${S.seo.facts[0][1]} errors · ${S.seo.facts[1][1]} warnings` : 'Not audited'} />
+      <Tile icon={Globe} label="Site health" value={S.seo.state === 'ok' ? S.seo.value : '—'} tone={S.seo.state === 'ok' ? S.seo.tone : undefined} hint={S.seo.state === 'ok' ? `${S.seo.facts[1][1]} errors · ${S.seo.facts[2][1]} warnings` : 'Not audited'} />
       <Tile icon={Search} label="Keywords tracked" value={fmt(c.keywords_tracked ?? 0)} hint={`${c.ranking_top3 ?? 0} in top 3 · ${c.ranking_top10 ?? 0} in top 10`} />
       <Tile icon={Link2} label="Backlinks" value={S.backlinks.state === 'ok' ? S.backlinks.value : '—'} hint={S.backlinks.state === 'ok' ? `${S.backlinks.facts[0][1]} referring domains` : 'Not read yet'} />
       <Tile icon={Star} label="Rating" value={c.rating ?? '—'} hint={`${fmt(c.reviews ?? 0)} reviews · ${c.reviews_unreplied ?? 0} unreplied`} />

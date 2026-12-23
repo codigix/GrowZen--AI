@@ -176,6 +176,24 @@ def overall(db: Session, b: Business) -> int | None:
     return round(mean(scores)) if scores else None
 
 
+WEBSITE_SCORE_KINDS = (("technical", "Technical SEO"), ("onpage", "On-page SEO"), ("backlinks", "Backlinks"))
+
+
+def seo_score(db: Session, b: Business, found: dict[str, Audit] | None = None) -> dict[str, Any]:
+    """The SEO score of the WEBSITE only: the newest technical, on-page and backlink audits, averaged. Google Business Profile, citations and AI areas are not in it (they have their own scores),
+    and sample data never counts. Each part is listed with the date of its audit, so an old score shows as old. Rankings have no audit score and are not part of the average."""
+    found = found if found is not None else latest(db, b, with_result=False)
+    parts, missing = [], []
+    for kind, label in WEBSITE_SCORE_KINDS:
+        a = found.get(kind)
+        if a is None or a.score is None or a.data_source == "sample":
+            missing.append(label)
+            continue
+        parts.append({"kind": kind, "label": label, "score": a.score, "at": a.finished_at.isoformat() if a.finished_at else None})
+    return {"score": round(mean(p["score"] for p in parts)) if parts else None, "parts": parts, "not_audited": missing,
+            "oldest": min((p["at"] for p in parts if p["at"]), default=None)}
+
+
 LIGHTHOUSE_DB_CHECK_SECONDS = 10  # how often the database is looked at while waiting, when the runner has not said the audit is finished
 
 

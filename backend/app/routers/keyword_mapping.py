@@ -138,11 +138,42 @@ class IntelRunIn(BaseModel):
     force: bool = False     # evaluate again even if nothing changed
 
 
+@router.post("/keyword-intel/new-page-plans")
+def keyword_intel_new_page_plans(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Saves the evaluation's new-page proposals as draft page plans (only when a person asks). A plan is not a page: nothing is created on the website."""
+    from ..services import keyword_intel
+    return {"saved": keyword_intel.save_new_page_plans(db, b)}
+
+
 @router.get("/keyword-intel")
 def keyword_intel_state(b: Business = Depends(get_business)):
     """Latest keyword evaluation: groups, main keywords, page decisions, cannibalization and signals."""
     from ..services import keyword_intel
     return {"weights": keyword_intel.weights_of(b), **((b.seo_autopilot or {}).get("keyword_intel") or {})}
+
+
+class WaveIn(BaseModel):
+    size: int | None = None  # primary keywords per wave (3 to 30)
+    advance: bool = False  # start the next wave
+    force: bool = False  # even though the active wave is not ready
+
+
+@router.get("/keyword-intel/plan")
+def keyword_plan(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The keyword plan in waves: the primary keywords (one per page) with their secondary keywords, the active wave, and whether the next one may start."""
+    from ..services import keyword_intel
+    plan = keyword_intel.wave_plan(db, b)
+    return {**plan, "progress": keyword_intel.wave_progress(db, b, plan)}
+
+
+@router.post("/keyword-intel/plan")
+def keyword_plan_change(body: WaveIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    from ..services import keyword_intel
+    if body.size is not None:
+        keyword_intel.set_wave_size(db, b, body.size)
+    out = keyword_intel.advance_wave(db, b, body.force) if body.advance else {"ok": True}
+    plan = keyword_intel.wave_plan(db, b)
+    return {**out, **plan, "progress": keyword_intel.wave_progress(db, b, plan)}
 
 
 @router.post("/keyword-intel/run")

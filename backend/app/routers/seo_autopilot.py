@@ -23,6 +23,8 @@ router = APIRouter(prefix="/businesses/{business_id}/seo-autopilot", tags=["seo-
 class SettingsIn(BaseModel):
     enabled: bool | None = None
     policy: dict[str, str] = Field(default_factory=dict)
+    head_changes: str | None = None  # "auto" | "ask": canonical, share tags and structured data
+    keyword_wave: str | None = None  # "next" (when the active wave is ready) | "force" (start the next wave anyway)
     preset: str | None = None  # "full": switch on and set every action to automatic
     digest_to: list[str] | None = None  # who gets the weekly review email
     blog_stage: str | None = None  # "auto" or a website stage: how many blog posts a week the agent keeps to
@@ -142,6 +144,11 @@ def link_draft_act(body: LinkActIn, b: Business = Depends(get_business), db: Ses
 
 @router.put("")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if body.keyword_wave in ("next", "force"):
+        from ..services import keyword_intel
+        res = keyword_intel.advance_wave(db, b, force=body.keyword_wave == "force")
+        if not res["ok"]:
+            raise HTTPException(400, res["message"])
     sa.save_settings(db, b, body.model_dump(), who=user.name)
     log(db, user.name, "seo_autopilot_settings", b.id, enabled=body.enabled, policy=body.policy)
     db.commit()

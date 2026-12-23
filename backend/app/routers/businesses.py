@@ -354,6 +354,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         "profile": {"score": gbp_score.score, "factors": gbp_score.factors, "top_fixes": gbp_score.top_fixes, "alerts": gbp_score.alerts},
         "areas": {k: {"score": a.score, "data_source": a.data_source, "finished_at": a.finished_at.isoformat() if a.finished_at else None} for k, a in latest.items()},
         "overall": audits.overall(db, b),
+        "seo_score": audits.seo_score(db, b, latest),
         "failed": _latest_failures(db, b),
         "insights": {"last_30": sums(since, date.today()), "previous_30": sums(prev, since)},
         "daily": rows(db.scalars(select(InsightDay).where(InsightDay.business_id == b.id, InsightDay.day > since).order_by(InsightDay.day))),

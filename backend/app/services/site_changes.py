@@ -11,7 +11,9 @@ Nothing here posts to Google or a social network.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -49,7 +51,7 @@ def read_live(url: str) -> dict[str, Any]:
     d = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
     k = soup.find("meta", attrs={"name": re.compile(r"^keywords$", re.I)})
     return {"status": r.status_code, "title": (soup.title.string or "").strip() if soup.title and soup.title.string else "", "description": (d.get("content") or "").strip() if d else "",
-            "keywords": (k.get("content") or "").strip() if k else ""}
+            "keywords": (k.get("content") or "").strip() if k else "", "html": r.text or ""}
 
 
 def _integration(db: Session, b: Business) -> SiteIntegration | None:
@@ -172,6 +174,67 @@ def capabilities(db: Session, b: Business) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------------------------------- appliers
+class _Batch:
+    """Edits of one run are collected here and written as ONE commit (one deploy). Reads see what is already queued, so two edits of the same file build on each other."""
+
+    def __init__(self, dep):
+        self.dep, self.files, self.ids = dep, {}, []
+
+    def read(self, path):
+        return self.files[path] if path in self.files else self.dep.read(path)
+
+    def write(self, files, message):
+        self.files.update(files)
+
+    def __getattr__(self, name):
+        return getattr(self.dep, name)
+
+
+_BATCH: dict[int, _Batch] = {}
+
+
+def begin_batch(b: Business) -> None:
+    _BATCH[b.id] = _Batch(None)  # the deployer is attached by the first edit
+
+
+def _deployer(db: Session, b: Business):
+    from . import html_deploy as hd
+    batch = _BATCH.get(b.id)
+    if batch is None:
+        return hd.for_site(b.website, _deploy_of(_integration(db, b)))
+    if batch.dep is None:
+        batch.dep = hd.for_site(b.website, _deploy_of(_integration(db, b)))
+    return batch
+
+
+def end_batch(db: Session, b: Business) -> dict[str, int]:
+    """One commit for everything queued, then each change is checked on the live page. A failed commit fails every queued change with the reason."""
+    batch = _BATCH.pop(b.id, None)
+    if batch is None or not batch.ids:
+        return {"applied": 0, "failed": 0}
+    rows = [db.get(SiteChange, i) for i in batch.ids]
+    try:
+        batch.dep.write(batch.files, f"SEO: update the head of {len(rows)} page{'s' if len(rows) != 1 else ''}")
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        for ch in (db.get(SiteChange, i) for i in batch.ids):
+            ch.status, ch.note = "failed", f"The one commit for this run failed: {str(exc)[:200]}"
+            db.commit()
+        return {"applied": 0, "failed": len(rows)}
+    n = bad = 0
+    for ch in rows:
+        ch.applied_at, ch.status = _now(), "applied"
+        ch.note = (ch.note or "").replace(" Queued for this run's single commit.", "")
+        db.commit()
+        verify(db, ch)
+        _plan_status(db, b, ch)
+        if ch.status == "failed":
+            bad += 1
+        else:
+            n += 1
+    return {"applied": n, "failed": bad}
+
+
 def _apply_wordpress(db: Session, b: Business, ch: SiteChange) -> None:
     base, auth = _wp(_integration(db, b))
     with site_client(30) as c:
@@ -180,6 +243,16 @@ def _apply_wordpress(db: Session, b: Business, ch: SiteChange) -> None:
             raise RuntimeError(f"The site could not find the page ({got.status_code}): {got.text[:120]}")
         ch.before = {**(ch.before or {}), **{k: got.json().get(k) or "" for k in FIELDS}}
         body = {"url": ch.url, **{k: v for k, v in (ch.fields or {}).items() if k in FIELDS and v}}
+        from . import head_spec
+        want = {k: v for k, v in (ch.fields or {}).items() if k in head_spec.HEAD_FIELDS and v}
+        if want:
+            ping = c.get(f"{base}/wp-json/growzen/v1/ping", auth=auth)
+            ver = (ping.json().get("version") if ping.status_code == 200 else "") or "0"
+            if tuple(int(x) for x in re.findall(r"\d+", ver)[:2] or [0]) >= (1, 1):
+                body["head"] = want
+            else:  # an older bridge ignores these values: they are not sent, and the change says so
+                ch.before = {**(ch.before or {}), "_skipped": list(want)}
+                ch.note = f"Not set, because the GrowZen SEO Bridge on the site is version {ver} (1.1 is needed): {', '.join(head_spec.LABELS[k] for k in want)}. Download the new bridge file from Website changes and upload it again."
         r = c.post(f"{base}/wp-json/growzen/v1/seo", json=body, auth=auth)
         if r.status_code != 200:
             raise RuntimeError(f"WordPress refused the change ({r.status_code}): {r.text[:140]}")
@@ -204,7 +277,8 @@ def edit_html(html: str, fields: dict[str, Any]) -> str:
         tag = f'<meta name="description" content="{esc(desc)}">'
         pat = re.compile(r"<meta\s+[^>]*name=[\"']description[\"'][^>]*>", re.I)
         out = pat.sub(lambda _m: tag, out, count=1) if pat.search(out) else re.sub(r"</head>", lambda _m: f"{tag}\n</head>", out, count=1, flags=re.I)
-    return out
+    from . import head_spec
+    return head_spec.edit_head_html(out, fields)  # canonical, share tags, Twitter card, structured data
 
 
 def strip_brand(title: str, name: str | None) -> str:
@@ -244,12 +318,20 @@ def _route_file(dep, app_src: str, app_path: str, path: str, paths: list[str]) -
     return next((stem + e for e in (".tsx", ".jsx", ".ts", ".js", "/index.tsx", "/index.jsx") if stem + e in paths), None)
 
 
-def _edit_seo_component(src: str, title: str, desc: str) -> str:
-    """Set title and description on the page's <SEO ... /> (react-helmet) component; add the component when the page has none."""
+def _edit_seo_component(src: str, title: str, desc: str, extra: dict[str, Any] | None = None) -> str:
+    """Set title and description on the page's <SEO ... /> (react-helmet) component; add the component when the page has none. `extra`: the other head values the component takes,
+    by its own property names ({"ogImage": "https://..."}); a property the page already sets is replaced (text values) or left alone (structured data)."""
     q = lambda v: v.replace("\\", "\\\\").replace('"', "&quot;")  # noqa: E731
     m = re.search(r"<SEO\b[^>]*?/>|<SEO\b[^>]*?>", src, re.S)
     if m:
         tag = m.group(0)
+        for prop, val in (extra or {}).items():
+            if isinstance(val, (list, dict)):
+                if not re.search(r"\s" + prop + r"=", tag):
+                    tag = re.sub(r"<SEO\b", lambda _m: "<SEO " + prop + "={" + json.dumps(val, ensure_ascii=False) + "}", tag, count=1)  # added only when the page sets none
+                continue
+            pat = re.compile(r"(\s)" + prop + r"=(?:\"[^\"]*\"|\{[^}]*\})")
+            tag = pat.sub(lambda mm: f'{mm.group(1)}{prop}="{q(str(val))}"', tag, count=1) if pat.search(tag) else re.sub(r"<SEO\b", lambda _m: f'<SEO {prop}="{q(str(val))}"', tag, count=1)
         for prop, val in (("title", title), ("description", desc)):
             if not val:
                 continue
@@ -272,6 +354,10 @@ def _seo_import(_src: str) -> str:
     return "@@SEO@@"
 
 
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _apply_category(dep, ch: SiteChange, b: Business, slug: str, paths: list[str]) -> bool:
     """A /rent/<category>/ page has no file of its own: one component renders every category from src/seo-category.json, so its title and description are edited there."""
     import json
@@ -285,7 +371,9 @@ def _apply_category(dep, ch: SiteChange, b: Business, slug: str, paths: list[str
     if new == data:
         raise RuntimeError("The page already has these values.")
     ch.before = {**(ch.before or {}), "_file": f, "_source": json.dumps(data, indent=2, ensure_ascii=False), "_spa": True}
-    dep.write({f: (json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode("utf-8")}, f"SEO: update title and description of /rent/{slug}/")
+    out = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
+    ch.before["_after_sha"] = _sha(out)
+    dep.write({f: out.encode("utf-8")}, f"SEO: update title and description of /rent/{slug}/")
     ch.note = f"Edited the category entry in {f}." + (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
     return True
 
@@ -307,7 +395,12 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     src = dep.read(f).decode("utf-8", "replace")
     brand = re.escape((b.name or "").split()[0]) if b.name else ""
     title = strip_brand((ch.fields or {}).get("title") or "", b.name)
-    new = _edit_seo_component(src, title.strip(), ((ch.fields or {}).get("description") or "").strip())
+    from . import head_spec
+    props = head_spec.supported_props((dep.read(seo) or b"").decode("utf-8", "replace"))
+    want = {k: v for k, v in (ch.fields or {}).items() if k in head_spec.HEAD_FIELDS and v}
+    extra = {props[k]: v for k, v in want.items() if k in props}
+    left = [head_spec.LABELS[k] for k in want if k not in props]
+    new = _edit_seo_component(src, title.strip(), ((ch.fields or {}).get("description") or "").strip(), extra)
     if "@@SEO@@" in new:  # a relative import path from the page to the SEO component
         a, c = f.rsplit("/", 1)[0].split("/"), seo.rsplit(".", 1)[0].split("/")
         while a and c and a[0] == c[0] and len(c) > 1:
@@ -316,26 +409,33 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     if new == src:
         raise RuntimeError("The page already has these values.")
     ch.before = {**(ch.before or {}), "_file": f, "_source": src, "_spa": True}
+    ch.before["_after_sha"] = _sha(new)
     dep.write({f: new.encode("utf-8")}, f"SEO: update title and description of {urlsplit(ch.url).path or '/'}")
-    ch.note = f"Edited the SEO component in {f}." + (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
+    ch.note = f"Edited the SEO component in {f}." + (f" Also set: {', '.join(head_spec.LABELS[k] for k in want if k in props)}." if extra else "") + \
+              (f" Not set (this site's SEO component has no place for it): {', '.join(left)}." if left else "") + (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
     return True
 
 
 def _apply_git(db: Session, b: Business, ch: SiteChange) -> None:
-    from . import html_deploy as hd
-    row = _integration(db, b)
-    dep = hd.for_site(b.website, _deploy_of(row))
+    dep = _deployer(db, b)
     for path in _html_path_candidates(ch.url):
         raw = dep.read(path)
         if raw is not None:
             html = raw.decode("utf-8", "replace")
             now = read_live(ch.url)
             ch.before = {**(ch.before or {}), "title": now["title"], "description": now["description"], "_file": path, "_source": html}
-            new = edit_html(html, ch.fields or {})
+            from . import head_spec
+            fields, skipped = dict(ch.fields or {}), []
+            if path == "index.html" and head_spec.is_shell(html):  # the shell is served for every route: an address-specific tag here would be wrong on all the other pages
+                skipped = [k for k in head_spec.PAGE_ONLY if k in fields]
+                fields = {k: v for k, v in fields.items() if k not in skipped}
+            ch.before["_skipped"] = skipped
+            new = edit_html(html, fields)
             if new == html:
                 raise RuntimeError("The page file already has these values.")
+            ch.before["_after_sha"] = _sha(new)
             dep.write({path: new.encode("utf-8")}, f"SEO: update title and description of {urlsplit(ch.url).path or '/'}")
-            ch.note = f"Edited {path}." + (" The host rebuilds the site, so the page changes in a few minutes." if dep.rebuilds else "")
+            ch.note = f"Edited {path}." + (f" Not written, because this file is served for every page of the site: {', '.join(head_spec.LABELS[k] for k in skipped)}." if skipped else "") + (" The host rebuilds the site, so the page changes in a few minutes." if dep.rebuilds else "")
             return
     if _apply_source(dep, ch, b):
         return
@@ -346,22 +446,61 @@ APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git}
 
 
 # ---------------------------------------------------------------------------------------------------------- the queue
+def _ga_id(db: Session, b: Business) -> str | None:
+    """The Google Analytics measurement ID (G-XXXX) of the project's connected GA4 property for its website. Asked once a week and remembered, also when there is none."""
+    from . import ga4
+    mem = (b.seo_autopilot or {}).get("analytics") or {}
+    at = mem.get("at")
+    if at and (_now() - datetime.fromisoformat(at)).days < 7:
+        return mem.get("id")
+    gid = None
+    try:
+        if b.connection is not None and b.website:
+            host = ga4.host_of(b.website)
+            chosen, _seen = ga4.match_properties(ga4.Ga4(b.connection), {host})
+            if chosen:
+                gid = ga4.Ga4(b.connection).measurement_id(chosen[0]["property"], host)
+    except Exception:  # noqa: BLE001 - Analytics not connected or not answering: no tag is installed
+        gid = None
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "analytics": {"id": gid, "at": _now().isoformat()}}
+    db.commit()
+    return gid
+
+
+def _checks_of(url: str, live: dict[str, Any]) -> dict | None:
+    from . import page_checks
+    try:
+        return page_checks.of_html(url, live["status"], live.get("html") or "")
+    except Exception:  # noqa: BLE001 - a page that cannot be analysed is simply not measured
+        return None
+
+
 def propose(db: Session, b: Business, url: str, plan: dict[str, Any]) -> SiteChange | None:
     """A change for one page from its SEO plan, with what the live page has now. None when the page already says this."""
+    if plan.get("new_page"):
+        return None  # a plan for a page that is not on the website: there is nothing to change (new pages are never made by the automation)
     live = read_live(url)
+    if live["status"] != 200:
+        return None  # the page does not answer: there is nothing on it to change
     fields = {"title": (plan.get("title") or "").strip(), "description": (plan.get("description") or "").strip(),
               "focus_keyword": (plan.get("primary") if isinstance(plan.get("primary"), str) else (plan.get("primary") or {}).get("keyword", "")) or ""}
     if fields["title"] and not 30 <= len(fields["title"]) <= 62 and len(live.get("title") or "") >= 30:
         fields["title"] = ""  # a plan's title that is too short or too long is never put on a page that has a proper one
     fields = {k: v for k, v in fields.items() if v}
-    if not fields or (_norm(live["title"]) == _norm(fields.get("title", live["title"])) and _norm(live["description"]) == _norm(fields.get("description", live["description"]))):
+    from . import head_spec
+    try:  # the rest of what the page's head needs (canonical, share tags, Twitter card, structured data): only what is missing or wrong
+        head = head_spec.build(url, live.get("html") or "", b, fields.get("title") or live["title"], fields.get("description") or live["description"], analytics_id=_ga_id(db, b))
+    except Exception:  # noqa: BLE001 - a page that cannot be read for its head still gets its title and description
+        head = {}
+    fields.update(head)
+    if not fields or (_norm(live["title"]) == _norm(fields.get("title", live["title"])) and _norm(live["description"]) == _norm(fields.get("description", live["description"])) and not head):
         return None
     open_ = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == url, SiteChange.status.in_(("pending", "applied", "manual"))))
     if open_ is not None:
-        open_.fields, open_.before = fields, {"title": live["title"], "description": live["description"]}
+        open_.fields, open_.before = fields, {"title": live["title"], "description": live["description"], "_checks": _checks_of(url, live)}
         db.commit()
         return open_
-    ch = SiteChange(business_id=b.id, url=url, fields=fields, before={"title": live["title"], "description": live["description"]}, status="pending")
+    ch = SiteChange(business_id=b.id, url=url, fields=fields, before={"title": live["title"], "description": live["description"], "_checks": _checks_of(url, live)}, status="pending")
     db.add(ch)
     db.commit()
     return ch
@@ -375,8 +514,26 @@ def verify(db: Session, ch: SiteChange) -> bool:
         return False
     f = ch.fields or {}
     ok = live["status"] == 200 and (not f.get("title") or _norm(live["title"]) == _norm(f["title"])) and (not f.get("description") or _norm(live["description"]) == _norm(f["description"]))
+    from . import head_spec
+    if ok:  # the rest of the head: each value that was set must be on the live page (a page the browser draws cannot be read from its HTML: those values are noted, not failed)
+        seen = head_spec.read_head(live.get("html") or "", ch.url)
+        miss = [head_spec.LABELS[k] for k in head_spec.HEAD_FIELDS if f.get(k) and k not in (ch.before or {}).get("_skipped", []) and (
+            (k == "jsonld" and not {n.get("@type") for n in f[k]} <= set(seen["schema_types"])) or (k == "analytics_id" and f[k] not in (live.get("html") or ""))
+            or (k not in ("jsonld", "analytics_id") and _norm(seen.get(k)) != _norm(f[k])))]
+        if miss and (ch.before or {}).get("_spa"):
+            ch.note = (ch.note or "").split(" The live page")[0] + f" Could not confirm from the page's HTML (the browser draws this page): {', '.join(miss)}."
+        elif miss:
+            ok = False
+            ch.note = (ch.note or "").split(" The live page")[0] + f" The live page does not show yet: {', '.join(miss)}."
+            db.commit()
+            return False
     ch.verified_at = _now() if ok else None
     if ok:
+        from . import page_checks
+        before = (ch.before or {}).get("_checks")
+        after = _checks_of(ch.url, live)
+        if before and after:  # which Page SEO checks this change turned green
+            ch.before = {**ch.before, "_result": page_checks.compare(before, after)}
         ch.status = "verified"
         ch.note = (ch.note or "").split(" The live page")[0] + " The live page now shows it."
     else:
@@ -394,6 +551,11 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
         return ch
     try:
         APPLIERS[ch.method](db, b, ch)
+        if ch.method == "git" and b.id in _BATCH:  # written later, with the rest of the run, in one commit
+            _BATCH[b.id].ids.append(ch.id)
+            ch.note = (ch.note or "") + " Queued for this run's single commit."
+            db.commit()
+            return ch
         ch.applied_at, ch.status = _now(), "applied"
         db.commit()
         verify(db, ch)
@@ -440,7 +602,20 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
                 c.post(f"{base}/wp-json/growzen/v1/seo", json={"url": ch.url, **{k: back.get(k, "") for k in ("title", "description")}}, auth=auth).raise_for_status()
         elif ch.method == "git" and ch.before.get("_file") and ch.before.get("_source"):
             from . import html_deploy as hd
-            hd.for_site(b.website, _deploy_of(_integration(db, b))).write({ch.before["_file"]: ch.before["_source"].encode("utf-8")}, "SEO: undo the change")
+            dep = hd.for_site(b.website, _deploy_of(_integration(db, b)))
+            f = ch.before["_file"]
+            now = (dep.read(f) or b"").decode("utf-8", "replace")
+            if ch.before.get("_after_sha") and _sha(now) != ch.before["_after_sha"]:  # the file was edited again after this change: putting the old copy back would erase those edits
+                if f.endswith("seo-category.json"):
+                    slug = (urlsplit(ch.url).path or "").strip("/").rsplit("/", 1)[-1]
+                    old, cur = json.loads(ch.before["_source"] or "{}"), json.loads(now or "{}")
+                    if slug in old:
+                        cur[slug] = old[slug]
+                    dep.write({f: (json.dumps(cur, indent=2, ensure_ascii=False) + "\n").encode("utf-8")}, "SEO: undo the change")
+                else:
+                    raise RuntimeError("The file was changed again after this edit, so putting the old copy back would erase those later changes. Undo it by hand.")
+            else:
+                dep.write({f: ch.before["_source"].encode("utf-8")}, "SEO: undo the change")
         else:
             raise RuntimeError("This change was not applied by the software, so there is nothing to undo here.")
         ch.status, ch.note = "reverted", "Put back what the page had before."
@@ -469,6 +644,12 @@ def watchdog(db: Session, b: Business) -> int:
     return n
 
 
+def _snippet(ch: SiteChange) -> str:
+    from . import head_spec
+    f = ch.fields or {}
+    return head_spec.snippet(f, f.get("title", ""), f.get("description", ""))
+
+
 def public(ch: SiteChange) -> dict[str, Any]:
-    return {"id": ch.id, "url": ch.url, "fields": ch.fields, "before": {k: v for k, v in (ch.before or {}).items() if not k.startswith("_")}, "method": ch.method, "status": ch.status, "note": ch.note,
+    return {"id": ch.id, "url": ch.url, "fields": ch.fields, "result": (ch.before or {}).get("_result"), "snippet": _snippet(ch), "before": {k: v for k, v in (ch.before or {}).items() if not k.startswith("_")}, "method": ch.method, "status": ch.status, "note": ch.note,
             "applied_at": ch.applied_at.isoformat() if ch.applied_at else None, "verified_at": ch.verified_at.isoformat() if ch.verified_at else None}

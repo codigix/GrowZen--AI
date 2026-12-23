@@ -78,7 +78,7 @@ function Body({ b }) {
   // Keywords with no difficulty yet (added without one): it is read now from the real Google results, kept for the project, and the list reloads with it. Once per keyword and visit.
   const kdTried = useRef(new Set());
   useEffect(() => {
-    const need = all.filter(x => x.kd == null && !kdTried.current.has(x.keyword)).slice(0, 10).map(x => x.keyword);
+    const need = all.filter(x => x.kd == null && !kdTried.current.has(x.keyword)).slice(0, 6).map(x => x.keyword); // the endpoint takes at most 6 at a time
     if (!need.length) return undefined;
     need.forEach(k => kdTried.current.add(k));
     let alive = true;

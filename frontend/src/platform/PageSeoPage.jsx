@@ -5,7 +5,7 @@ import { SeoShell, Card, Button, ErrorNote, useToast, inputCls } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { downloadCsv } from './DataTable';
 
-const T = [25, 60], D = [120, 160];
+const T = [20, 65], D = [70, 170];  // the same limits the automatic safety check allows
 const vol = (v) => (v == null ? 'not measured' : Number(v).toLocaleString('en-US'));
 const inRange = (n, [lo, hi]) => n >= lo && n <= hi;
 const cut = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
@@ -34,8 +34,8 @@ function checks(p) {
     { ok: p.status === 200, label: 'Page loads', value: `HTTP ${p.status || '?'}`, fix: 'Fix the page or redirect it (301) to the closest live page.' },
     { ok: !p.noindex, label: 'Can be indexed', value: p.noindex ? 'noindex is set' : 'Allowed', fix: 'Remove the noindex tag if this page should rank.' },
     { ok: !p.js_only, label: 'Text is in the HTML', value: p.js_only ? 'Empty without JavaScript' : 'Yes', fix: 'Server-render or pre-render the page so Google sees the title, headings and text without running JavaScript.' },
-    { ok: inRange(p.title_length, T), label: 'Title length', value: p.title_length ? `${p.title_length} characters` : 'Missing', fix: 'Write a unique title of 25–60 characters with the main keyword near the start.' },
-    { ok: inRange(p.description_length, D), label: 'Meta description', value: p.description_length ? `${p.description_length} characters` : 'Missing', fix: 'Write 120–160 characters with the keyword and a reason to click.' },
+    { ok: inRange(p.title_length, T), label: 'Title length', value: p.title_length ? `${p.title_length} characters` : 'Missing', fix: 'Write a unique title of 20–65 characters with the main keyword near the start.' },
+    { ok: inRange(p.description_length, D), label: 'Meta description', value: p.description_length ? `${p.description_length} characters` : 'Missing', fix: 'Write 70–170 characters with the keyword and a reason to click.' },
     { ok: !dupOf(DUP.t, p.title), label: 'Unique title', value: dupOf(DUP.t, p.title) ? `Same title on ${dupOf(DUP.t, p.title)} pages` : 'Unique', fix: 'Give every page its own title: two pages with one title compete with each other.' },
     { ok: !dupOf(DUP.d, p.description), label: 'Unique description', value: dupOf(DUP.d, p.description) ? `Same description on ${dupOf(DUP.d, p.description)} pages` : 'Unique', fix: 'Write a different description for each page.', soft: true },
     { ok: p.h1_count === 1, label: 'One H1', value: `${p.h1_count ?? 0} H1`, fix: 'Use exactly one H1 that says what the page is about.' },

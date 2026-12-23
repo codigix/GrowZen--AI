@@ -71,3 +71,27 @@ def test_history_keeps_every_version():
     p2 = me.remember(p1, {"title": "C", "description": "d2"}, None, "a person")
     assert [h["title"] for h in p2["history"]] == ["A", "B", "C"]
     assert me.remember(p2, {"title": "C", "description": "d2"}, None, "a person")["history"] == p2["history"]
+
+
+def test_a_plan_for_a_page_that_does_not_exist_is_never_proposed_as_a_change():
+    from app.services import site_changes as sc
+    assert sc.propose(None, None, "https://x.com/new-page/", {"new_page": True, "title": "A Title That Is Long Enough To Pass"}) is None
+
+
+def test_blog_slug_is_short_readable_and_unique():
+    from app.services.articles import blog_slug
+    assert blog_slug("wedding dresses for women") == "wedding-dresses-for-women"
+    assert blog_slug("diabetologist near me within 8.1 km") == "diabetologist-near-me-within-81-km"
+    assert len(blog_slug("how to choose a saree for a wedding in pune near me").split("-")) <= 6
+    assert blog_slug("wedding dresses for women", taken={"wedding-dresses-for-women"}) == "wedding-dresses-for-women-2"
+
+
+def test_competitors_are_chosen_by_relevance_and_need_a_website():
+    from app.services import competitor_flow as cf
+    found = [{"name": "A", "website": "https://a.com", "appearances": 3, "best_rank": 1, "reviews": 400, "lat": 18.5, "lng": 73.8},
+             {"name": "B", "website": "https://b.com", "appearances": 1, "best_rank": 9, "reviews": 5, "lat": 19.5, "lng": 74.8},
+             {"name": "C", "website": "", "appearances": 4, "best_rank": 1, "reviews": 900},
+             {"name": "D", "website": "https://d.com", "appearances": 2, "best_rank": 3, "reviews": 80, "lat": 18.52, "lng": 73.85}]
+    top = cf.choose(found, 18.51, 73.80, keep=2)
+    assert [c["name"] for c in top] == ["A", "D"]          # C has no website; B is far and shown once
+    assert top[0]["relevance"] > top[1]["relevance"]

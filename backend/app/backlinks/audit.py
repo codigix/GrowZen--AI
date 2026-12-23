@@ -200,7 +200,7 @@ def report(db: Session, b: Business) -> dict[str, Any]:
 
     counts = Counter(d["group"] for d in out)
     overview_part = _overview_part(rows, live, lost, out, by_dom, scores, reviews, now)
-    _keep_health(b.id, overview_part["summary"], out, len(live))
+    _keep_health(b.id, overview_part["summary"], out, len(live), overview_part.get("timeline"))
     return {
         **overview_part,
         "state": "ok", "domain": domain,
@@ -573,14 +573,37 @@ HEALTH_KIND = "bl_audit_health"
 HEALTH_DAYS = 0.25  # a reading is good for six hours, or until a decision is made
 
 
-def _keep_health(business_id: int, summary: dict[str, Any], doms: list[dict[str, Any]], live_links: int) -> dict[str, Any]:
+def disavow_draft(db: Session, b: Business) -> dict[str, Any]:
+    """A disavow file in Google's format for the sites the audit marks toxic and nobody has decided about yet, each with the reason. Nothing is sent anywhere: Google has no way to receive it
+    except a person uploading it in Search Console, and a disavow is only right for sites the owner has checked."""
+    r = report(db, b)
+    if r.get("state") != "ok":
+        return {"count": 0, "text": "", "domains": []}
+    pick = [d for d in r["domains"] if d["band"] == "toxic" and d["group"] == "review"]
+    lines = [f"# Draft from the GrowZen backlink audit for {r['domain']}: review every site before uploading."]
+    for d in pick:
+        why = (d.get("reason") or ", ".join(m for m in d["markers"][:3]) or "toxic markers").replace("\n", " ")[:120]
+        lines += [f"# {why} ({d['links']} link{'s' if d['links'] != 1 else ''})", f"domain:{d['domain']}"]
+    return {"count": len(pick), "text": "\n".join(lines) + "\n", "domains": [{"domain": d["domain"], "toxicity": d["toxicity"], "links": d["links"], "reason": d.get("reason")} for d in pick]}
+
+
+def toxic_trend(timeline: list[dict[str, Any]], weeks: int = 2) -> dict[str, Any]:
+    """How many MORE toxic referring sites stand now than `weeks` weeks ago (the weekly picture, sites already disavowed not counted). `rising` only when at least 2 more: one site is noise."""
+    done = timeline[:-1] if len(timeline) > 1 else timeline  # this week is not over
+    if len(done) <= weeks:
+        return {"change": None, "rising": False}
+    change = done[-1]["toxic"] - done[-1 - weeks]["toxic"]
+    return {"change": change, "weeks": weeks, "rising": change >= 2}
+
+
+def _keep_health(business_id: int, summary: dict[str, Any], doms: list[dict[str, Any]], live_links: int, timeline: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The few figures the sidebar and the top of the audit page need, kept so that reading them costs nothing."""
     from ..services import provider_cache  # noqa: PLC0415
     worst = sorted((d for d in doms if d["band"] == "toxic"), key=lambda d: (-(d["toxicity"] or 0), -d["links"]))[:3]
     toxic = [d for d in doms if d["band"] == "toxic"]
     h = {"risk": summary.get("risk"), "toxic_share": summary.get("toxic_share"), "domains_toxic": summary.get("domains_toxic", 0), "domains_potential": summary.get("domains_potential", 0),
          "links_toxic": summary.get("toxic_links", 0), "links": live_links, "domains": len(doms), "review_toxic": sum(1 for d in toxic if d["group"] == "review"), "handled_toxic": sum(1 for d in toxic if d["group"] != "review"),
-         "worst": [{"domain": d["domain"], "toxicity": d["toxicity"], "links": d["links"]} for d in worst]}
+         "worst": [{"domain": d["domain"], "toxicity": d["toxicity"], "links": d["links"]} for d in worst], "trend": toxic_trend(timeline or [])}
     provider_cache.put(HEALTH_KIND, str(business_id), h)
     return h
 
