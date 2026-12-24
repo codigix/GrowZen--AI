@@ -34,7 +34,8 @@ def discover_site_entries(base_url: str, max_pages: int, *, client: httpx.Client
     """Up to max_pages (url, lastmod) pairs from the site's sitemaps; lastmod is the sitemap's own date for the page, or None."""
     validated = resolve_and_validate(base_url)
     origin = f"{validated.scheme}://{validated.hostname}" + (f":{validated.port}" if validated.port not in (80, 443) else "")
-    candidates = [urljoin(origin + "/", "sitemap.xml")]
+    # the usual places: Rank Math and Yoast answer on /sitemap_index.xml, WordPress itself on /wp-sitemap.xml
+    candidates = [urljoin(origin + "/", p) for p in ("sitemap.xml", "sitemap_index.xml", "wp-sitemap.xml", "sitemap-index.xml", "sitemap/sitemap.xml")]
 
     owns_client = client is None
     if client is None:
@@ -107,4 +108,7 @@ def _same_host(url: str, hostname: str) -> bool:
         host = urlsplit(url).hostname
     except ValueError:
         return False
-    return host is not None and host.lower() == hostname.lower()
+    def bare(h: str) -> str:
+        h = h.lower()
+        return h[4:] if h.startswith("www.") else h  # www.example.com and example.com are the same site
+    return host is not None and bare(host) == bare(hostname)
