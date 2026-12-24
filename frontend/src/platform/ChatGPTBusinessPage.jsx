@@ -6,6 +6,7 @@ import { SeoShell, Card, Button, Badge, Field, Modal, ErrorNote, inputCls, areaC
 import { api, useApi } from './seoApi';
 import { useCrumb } from './crumbs';
 import Select from '../components/Select';
+import { useCopy } from './ShareKit';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
 
 const HUB_URL = 'https://chatgpt.com/business-hub';
@@ -24,18 +25,6 @@ const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
 
 // ---------- small pieces
 
-function useCopy() {
-  const [done, setDone] = useState('');
-  const copy = async (key, text) => {
-    try { await navigator.clipboard.writeText(text || ''); } catch {
-      const t = document.createElement('textarea'); t.value = text || ''; document.body.appendChild(t); t.select();
-      try { document.execCommand('copy'); } catch { /* the browser blocked it */ }
-      t.remove();
-    }
-    setDone(key); setTimeout(() => setDone(d => (d === key ? '' : d)), 1600);
-  };
-  return [done, copy];
-}
 
 function CopyBtn({ id, text, copy, done, children, size = 'sm', disabled }) {
   const on = done === id;

@@ -53,8 +53,6 @@ function Body({ b }) {
     const first = (label) => (res?.blocks || []).find(x => x.label.startsWith(label))?.text || '';
     if (tab === 'blog') return { to: `/ai-content-generation/blog?keyword=${q}`, label: 'Write the post with the writer' };
     if (tab === 'page') return { to: `/ai-content-generation/blog?keyword=${q}`, label: 'Write the whole page with the writer' };
-    if (tab === 'post') return { to: `/google-posts?topic=${encodeURIComponent(res?.topic || keyword)}`, label: 'Open Google Posts with this topic' };
-    if (tab === 'profile') return { to: `/gmb-profile/profile?sub=edit&step=about&kw=${q}&service=${encodeURIComponent(first('Service to add'))}&suggest=${encodeURIComponent(first('A sentence'))}`, label: 'Open the profile About step with this sentence' };
     if (tab === 'ai') return { to: '/ai-questions', label: 'Open the AI questions tracker' };
     if (tab === 'faq' || tab === 'meta') {
       const fit = page || item?.other_fits?.[0] || null; // the page this keyword is meant for, else the page where it fits best

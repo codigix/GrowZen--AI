@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Business
+from . import site_theme
 
 
 class Skip(Exception):
@@ -571,6 +572,13 @@ def _category_links(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     cat_json = next((p for p in paths if p.endswith("src/seo-category.json")), None)
     if not (app and seoc and cat_json):
         return 0
+    comp0 = seoc.rsplit("/", 1)[0] + "/CategoryLinks.tsx"
+    cur0 = ctx["read"](comp0)
+    cur0 = cur0.decode("utf-8", "replace") if isinstance(cur0, bytes) else (cur0 or "")
+    if site_theme.needs_upgrade(cur0):  # written earlier in the plain look: restyle it to this site once
+        files[comp0] = site_theme.links_tsx(ctx)
+        say("Restyled the category links to match the site")
+        return 1
     t = files.get(app)
     if t is None:
         r = ctx["read"](app)
@@ -585,7 +593,7 @@ def _category_links(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     t = t[:imp.end()] + f'\nimport CategoryLinks from "{rel}";' + t[imp.end():]
     t = t.replace("<SeoContent />", "<SeoContent /><CategoryLinks />", 1)
     files[app] = t
-    files[comp] = _LINKS_TSX
+    files[comp] = site_theme.links_tsx(ctx)
     say("Linked the category pages from every page")
     return 1
 
@@ -781,8 +789,9 @@ def _ai_signals(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[st
     done: list[dict[str, str]] = []
     rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
     seoc = next((p for p in paths if p.endswith("components/layout/SeoContent.tsx")), None)
-    if seoc and "<time" not in (files.get(seoc) or rd(seoc)):
-        files[seoc] = _SEOC_V2
+    cur_s = (files.get(seoc) or rd(seoc)) if seoc else ""
+    if seoc and ("<time" not in cur_s or site_theme.needs_upgrade(cur_s)):
+        files[seoc] = site_theme.seoc_tsx(ctx)
         done.append({"code": "aeo:markup", "label": "Mark up the author, the date and the questions in the page text"})
     app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
     if app:
@@ -1345,7 +1354,7 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
         return {}, [], ["Page text: the AI could not write the text this time; it tries again next run"]
     files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
     if not ctx["read"](comp_path):
-        files[comp_path] = _SEOC_TSX.replace("\\\\/", "\\/")
+        files[comp_path] = site_theme.seoc_tsx(ctx)
     t = (ctx["read"](app) or b"").decode("utf-8", "replace")
     if "SeoContent" not in t and "<Footer" in t:
         t = re.sub(r'(import Footer from "[^"]+";)', r'\1\nimport SeoContent from "./components/layout/SeoContent";', t, 1)

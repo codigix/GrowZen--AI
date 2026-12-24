@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck, Star, Smartphone, Monitor, Eye } from 'lucide-react';
-import { SeoShell, Drawer, Card, Tabs, LinkTabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
+import { RefreshCw, CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck, Star, Smartphone, Monitor, Eye } from 'lucide-react';
+import { Segmented, SeoShell, Drawer, Card, Tabs, LinkTabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
 import GbpLive from './GbpLive';
+import { QuickTiles } from './GbpOverviewExtras';
 import GbpAudit from './GbpAudit';
 import { AutopilotPanel, ItemCard, waitingFor } from './AutopilotPanels';
 import { BusinessTraffic } from './TrafficPage';
@@ -139,7 +140,7 @@ function usePublicGoogle(b) {
 /** One step of the profile editor. Defined outside ProfileTab on purpose: inside it, it would be a new component on every keystroke and the inputs would lose focus after each letter. */
 function Sect({ sec, id, icon: I, title, hint, children, action }) {
   return (
-    <section className={`ai-glass-card rounded p-5 ${sec === id ? '' : 'hidden'}`}>
+    <section id={`sec-${id}`} className={`rounded-xl bg-white p-4 ring-1 ring-slate-200 ${sec === id ? '' : 'hidden'}`}>
       <div className="flex items-start gap-3 mb-4">
         <span className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><I size={16} /></span>
         <div className="flex-1 min-w-0"><h3 className="text-15 font-semibold text-slate-900">{title}</h3>{hint && <p className="text-12 text-slate-500 mt-0.5">{hint}</p>}</div>
@@ -150,7 +151,7 @@ function Sect({ sec, id, icon: I, title, hint, children, action }) {
   );
 }
 
-function ProfileTab({ b, toast }) {
+function ProfileTab({ b, toast, onSync, syncing = false }) {
   const pub = usePublicGoogle(b);
   const countryRows = useCountries();
   const [p, setP] = useState(() => ({ name: b.name, primary_category: b.primary_category || '', secondary_categories: b.secondary_categories || [], phone: b.phone || '', website: b.website || '', address: b.address || '', area: b.area || '', city: b.city || '', country: b.country || 'IN', description: b.description || '', services: b.services || [], attributes: b.attributes || [], booking_url: b.booking_url || '', labels: b.labels || [], additional_phones: b.additional_phones || [], action_links: (b.action_links || []).filter(x => x.type !== 'APPOINTMENT'), lat: b.lat ?? '', lng: b.lng ?? '' }));
@@ -196,6 +197,15 @@ function ProfileTab({ b, toast }) {
   const [sec, setSec] = useState(() => { // ?step=contact (and so on) opens that step, so a link can land on it
     try { const q = new URLSearchParams(window.location.search).get('step'); return ['details', 'contact', 'location', 'about', 'services', 'highlights'].includes(q) ? q : 'details'; } catch { return 'details'; }
   });
+  const here = useLocation();
+  useEffect(() => { // a tile such as "Edit services" changes ?step= while this page is already open
+    const q = new URLSearchParams(here.search).get('step');
+    if (['details', 'contact', 'location', 'about', 'services', 'highlights'].includes(q)) { setSec(q); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  }, [here.search]);
+  const scoreQ = useApi(`/businesses/${b.id}/gbp/score`); const heroScore = scoreQ.data?.score ?? null;
+  const [dlg, setDlg] = useState(null);
+  const doSave = async () => { const before = JSON.parse(saved); const ok = await save(); if (ok) { setSaved(JSON.stringify(p)); const L = { name: 'Business name', phone: 'Phone', website: 'Website', description: 'Description', services: 'Services', attributes: 'Attributes', booking_url: 'Booking link', labels: 'Labels', additional_phones: 'Other phones', action_links: 'Action links', primary_category: 'Primary category', secondary_categories: 'Additional categories', address: 'Address', area: 'Area', city: 'City', country: 'Country', lat: 'Latitude', lng: 'Longitude' }; const show = (v) => Array.isArray(v) ? (v.map(x => typeof x === 'string' ? x : x?.name || x?.url || x?.label || JSON.stringify(x)).join(', ') || 'none') : (String(v ?? '').trim() || 'cleared'); setReport({ at: new Date(), rows: Object.keys(L).filter(k => !(linked && ['primary_category', 'secondary_categories', 'address', 'area', 'city', 'lat', 'lng', 'country'].includes(k)) && JSON.stringify(before[k]) !== JSON.stringify(p[k])).map(k => ({ label: L[k], value: show(p[k]) })) }); } };
+  const goto = (id) => { setSec(id); setTimeout(() => document.getElementById(`sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
   const SECS = [
     { id: 'details', label: 'Basics', icon: Store, done: Boolean(p.name && (p.primary_category || linked)) },
     { id: 'contact', label: 'Contact', icon: Phone, done: Boolean(p.phone && p.website) && !problems.any },
@@ -212,34 +222,36 @@ function ProfileTab({ b, toast }) {
   const stars = (r) => '★★★★★'.slice(0, Math.round(r || 0)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(r || 0));
   const Row = ({ icon: I, children }) => <div className="flex items-start gap-3 text-13 text-slate-700"><I size={16} className="text-blue-600 mt-0.5 shrink-0" /><span className="min-w-0 break-words">{children}</span></div>;
   return (
-    <div className="space-y-5">
-      <div className="ai-glass-card rounded overflow-hidden">
-        {b.cover_photo ? <img src={b.cover_photo} alt="Cover" className="h-36 w-full object-cover" /> : <div className="h-36 bg-gradient-to-br from-indigo-100 via-sky-100 to-emerald-100" />}
-        <div className="px-5 pb-4 flex flex-wrap items-end gap-4 -mt-9">
-          <BusinessAvatar name={p.name} src={b.logo} size="w-[76px] h-[76px]" className="ring-4 ring-white shadow-sm text-24" />
-          <div className="flex-1 min-w-[220px] pt-10">
-            <div className="text-20 font-semibold text-slate-900 leading-tight">{p.name || 'Business name'}</div>
-            <div className="text-12.5 text-slate-500 mt-0.5">{b.rating ? <><span className="text-amber-500 font-semibold">{b.rating}</span> <span className="text-amber-400 tracking-tight">{stars(b.rating)}</span> ({b.reviewCount || 0}) · </> : null}{p.primary_category || 'Add a category'}</div>
-          </div>
-          <div className="pt-10 text-12 text-slate-500">{linked ? <Badge tone="green">Linked to Google</Badge> : <Badge tone="amber">Not linked to Google</Badge>}</div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
-        <div className="space-y-5 min-w-0">
-          <div className="ai-glass-card rounded p-3 flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5 pr-3 sm:border-r border-slate-100">
-              <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" fill="none" stroke="#e2e8f0" strokeWidth="5" /><circle cx="22" cy="22" r="18" fill="none" stroke={pct === 100 ? '#10b981' : '#6366f1'} strokeWidth="5" strokeLinecap="round" strokeDasharray={`${pct * 1.131} 113.1`} transform="rotate(-90 22 22)" /></svg>
-              <div><div className="text-13 font-semibold text-slate-800">{pct}% complete</div><div className="text-11.5 text-slate-500">{pct === 100 ? 'Everything is filled in' : 'Fill each step to finish'}</div></div>
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-3 min-w-0">
+          <div className="rounded-xl bg-white ring-1 ring-slate-200">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+              <div className="relative grid h-[56px] w-[56px] shrink-0 place-items-center">
+                <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90"><circle cx="18" cy="18" r="15.5" fill="none" stroke="#e2e8f0" strokeWidth="3" /><circle cx="18" cy="18" r="15.5" fill="none" stroke={(heroScore ?? 0) >= 75 ? '#10b981' : (heroScore ?? 0) >= 50 ? '#f59e0b' : '#f43f5e'} strokeWidth="3" strokeLinecap="round" strokeDasharray={`${(heroScore ?? 0) * 0.974} 100`} /></svg>
+                <div className="text-center leading-none"><div className="text-16 font-bold text-slate-900">{heroScore ?? '–'}</div><div className="text-10 text-slate-400">/100</div></div>
+              </div>
+              <div className="min-w-[220px] flex-1 leading-tight">
+                <div className="truncate text-15 font-bold text-slate-900">{b.name}</div>
+                <div className="mt-0.5 truncate text-12 text-slate-500">{[b.primary_category, b.city].filter(Boolean).join(' · ')}</div>
+                <div className="mt-1 text-12.5"><b className={(heroScore ?? 0) >= 75 ? 'text-emerald-600' : (heroScore ?? 0) >= 50 ? 'text-amber-600' : 'text-rose-600'}>{heroScore == null ? 'Checking…' : heroScore >= 80 ? 'Well optimized' : heroScore >= 50 ? 'Getting there' : 'Needs work'}</b></div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {linked && onSync && <Button size="sm" icon={RefreshCw} busy={syncing} disabled={syncing} onClick={onSync}>{syncing ? 'Syncing…' : 'Sync now'}</Button>}
+                <a href={`/gmb-profile/gmb-audit?project=${b.id}`} className="inline-flex h-8 items-center rounded-lg bg-white px-3 text-12.5 font-semibold text-indigo-700 no-underline ring-1 ring-slate-200 hover:bg-slate-50">View details →</a>
+              </div>
             </div>
-            <nav aria-label="Profile sections" className="flex flex-wrap gap-1 flex-1">
-              {SECS.map((x) => (
-                <button key={x.id} type="button" onClick={() => setSec(x.id)} aria-current={sec === x.id ? 'step' : undefined}
-                  className={`h-9 px-3 rounded-full inline-flex items-center gap-1.5 text-13 font-medium cursor-pointer transition-colors ${sec === x.id ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-                  {x.done && sec !== x.id ? <CheckCircle2 size={14} className="text-emerald-500" /> : <x.icon size={14} />}{x.label}
-                </button>
-              ))}
-            </nav>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 px-4 py-1.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+                {SECS.map(x => { const on = sec === x.id; return <button key={x.id} type="button" aria-current={on ? 'step' : undefined} onClick={() => setSec(x.id)} className={`flex cursor-pointer items-center gap-1.5 border-b-2 px-2 py-1.5 text-12.5 transition ${on ? 'border-indigo-600 font-bold text-slate-900' : 'border-transparent font-medium text-slate-600 hover:text-slate-900'}`}>{x.done ? <CheckCircle2 size={14} className="text-emerald-500" /> : <span className="h-3.5 w-3.5 rounded-full ring-1 ring-slate-300" />}{x.label}</button>; })}
+              </div>
+              <div className="flex shrink-0 items-center gap-2 text-12 text-slate-500"><span>{SECS.filter(x => x.done).length} of {SECS.length} steps done</span><span className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${(SECS.filter(x => x.done).length / SECS.length) * 100}%` }} /></span></div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
+            <div className="mb-1.5 text-12 font-bold uppercase tracking-wide text-slate-400">Edit &amp; manage</div>
+            <QuickTiles b={b} unreplied={b.unreplied_reviews || 0} compact="list" />
           </div>
           <Sect sec={sec} id="details" icon={Store} title="Business details" hint="The real name on your signage. No keywords or city names.">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -398,7 +410,6 @@ function ProfileTab({ b, toast }) {
             <span className="text-12 text-slate-400">Step {at + 1} of {SECS.length}</span>
             <Button variant="primary" disabled={at >= SECS.length - 1} onClick={() => setSec(SECS[at + 1].id)}>Next</Button>
           </div>
-
           {b.google_watch && (
             <div className="rounded-lg bg-sky-50 ring-1 ring-sky-100 px-4 py-3 flex flex-wrap items-center gap-3" role="status">
               <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
@@ -408,7 +419,6 @@ function ProfileTab({ b, toast }) {
               <Button size="sm" busy={checking} onClick={checkNow}>Check now</Button>
             </div>
           )}
-
           {rules.length > 0 && (
             <div className="ai-glass-card rounded p-4 space-y-2" role="status">
               <div className="text-13 font-semibold text-slate-900">Google's rules for this profile</div>
@@ -423,17 +433,16 @@ function ProfileTab({ b, toast }) {
               <p className="text-11.5 text-slate-500">A red item must be fixed before saving. An amber item is allowed, but it goes against Google's guidelines and may be removed or hurt the profile.</p>
             </div>
           )}
-
           {report && <div className="rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-4 py-3 text-13 text-emerald-900"><div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={14} />Saved{linked ? ' and sent to Google' : ''}: {report.rows.length ? `${report.rows.length} ${report.rows.length === 1 ? 'detail' : 'details'} updated` : 'nothing changed'}<button type="button" onClick={() => setReport(null)} className="ml-auto text-emerald-700 hover:underline text-12 cursor-pointer">Dismiss</button></div>{report.rows.length > 0 && <ul className="mt-1.5 space-y-0.5">{report.rows.map(r => <li key={r.label}><span className="font-medium">{r.label}:</span> <span className="break-words">{r.value.length > 160 ? r.value.slice(0, 160) + '…' : r.value}</span></li>)}</ul>}</div>}
           <div className={`sticky bottom-3 z-10 rounded-lg px-4 py-3 flex items-center gap-3 shadow-lg ring-1 transition-colors ${dirty ? 'bg-white ring-indigo-200' : 'bg-white/80 ring-slate-200'}`}>
             <span className={`w-2 h-2 rounded-full ${dirty ? 'bg-amber-500' : 'bg-emerald-500'}`} />
             <span className="flex-1 text-13 text-slate-600">{problems.any || ruleErrors.length ? <span className="text-red-600">Fix the highlighted fields to save</span> : dirty ? 'You have unsaved changes' : 'All changes saved'}</span>
             <Button disabled={!dirty} onClick={() => setP(JSON.parse(saved))}>Discard</Button>
-            <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!dirty || problems.any || ruleErrors.length > 0} title={problems.any ? 'Fix the highlighted phone numbers or links first' : ''} onClick={async () => { const before = JSON.parse(saved); const ok = await save(); if (ok) { setSaved(JSON.stringify(p)); const L = { name: 'Business name', phone: 'Phone', website: 'Website', description: 'Description', services: 'Services', attributes: 'Attributes', booking_url: 'Booking link', labels: 'Labels', additional_phones: 'Other phones', action_links: 'Action links', primary_category: 'Primary category', secondary_categories: 'Additional categories', address: 'Address', area: 'Area', city: 'City', country: 'Country', lat: 'Latitude', lng: 'Longitude' }; const show = (v) => Array.isArray(v) ? (v.map(x => typeof x === 'string' ? x : x?.name || x?.url || x?.label || JSON.stringify(x)).join(', ') || 'none') : (String(v ?? '').trim() || 'cleared'); setReport({ at: new Date(), rows: Object.keys(L).filter(k => !(linked && ['primary_category', 'secondary_categories', 'address', 'area', 'city', 'lat', 'lng', 'country'].includes(k)) && JSON.stringify(before[k]) !== JSON.stringify(p[k])).map(k => ({ label: L[k], value: show(p[k]) })) }); } }}>Save changes</Button>
+            <Button variant="primary" icon={Save} busy={busy === 'save'} disabled={!dirty || problems.any || ruleErrors.length > 0} onClick={doSave}>Save changes</Button>
           </div>
         </div>
 
-        <aside className="xl:sticky xl:top-20 space-y-3 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto xl:pr-1">
+        <aside className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <span className="text-12 font-semibold uppercase tracking-wide text-slate-400">How it looks on Google</span>
             <span className="text-11 text-emerald-600 font-medium inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Live preview</span>
@@ -533,7 +542,7 @@ function GooglePreview({ b, p, stars, pub }) {
           <span className="text-12">Add a cover photo in Photos &amp; Media</span>
         </div>}
       <div className="px-5 pt-4 pb-5">
-        <div className="text-22 text-slate-900 leading-snug" style={{ fontFamily: 'Google Sans, Roboto, Arial, sans-serif' }}>{p.name || 'Business name'}</div>
+        <div className="text-16 text-slate-900 leading-snug" style={{ fontFamily: 'Google Sans, Roboto, Arial, sans-serif' }}>{p.name || 'Business name'}</div>
         <div className="flex flex-wrap items-center gap-x-1.5 text-13 text-slate-600 mt-1">
           {rating ? <><span className="text-slate-800">{rating}</span><span className="text-amber-400 tracking-tight">{stars(rating)}</span><button type="button" onClick={() => setTab('reviews')} className="text-blue-700 hover:underline cursor-pointer">({count})</button></> : <span className="text-slate-400">No reviews yet</span>}
           <span className="text-slate-300">·</span><span>{category || 'Add a category'}</span>
@@ -795,7 +804,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
                 {linked && <Button icon={ImageIcon} onClick={() => setPick(v => !v)}>{pick ? 'Hide profile photos' : 'Profile photos'}</Button>}
                 <input className={`${inputCls} flex-1 min-w-[180px]`} placeholder="or paste a public image link (https://…)" value={broken ? '' : edit.image_url || ''} onChange={e => { setBroken(false); set({ image_url: e.target.value.trim() }); }} onBlur={e => { const u = e.target.value.trim(); if (/^https?:\/\//i.test(u)) autoWrite({ image_url: u }); }} />
               </div>
-              
+
               {pick && (photos.length === 0 ? <p className="text-12 text-slate-400 mt-3">No photos on the profile yet.</p> : (
                 <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 mt-3">{photos.map(m => <button key={m.id} type="button" onClick={() => { setBroken(false); set({ image_url: m.url }); setPick(false); autoWrite({ image_url: m.url }); }} className="aspect-square rounded-md overflow-hidden ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400 cursor-pointer"><img src={m.thumb || m.url} alt="" className="w-full h-full object-cover" loading="lazy" /></button>)}</div>
               ))}
@@ -817,7 +826,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
                       <div className="flex flex-wrap gap-1.5">{!card.ai_photo && card.styles.map(st => <button key={st} type="button" onClick={() => makeCard(st, false, card.layout)} aria-pressed={card.style === st} className={`h-8 px-3 rounded-full text-12 capitalize cursor-pointer ring-1 ring-inset ${card.style === st ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}>{st}</button>)}</div>
                       <div className="text-11.5 text-slate-500">{card.width} × {card.height} px · JPG · {Math.round(card.size / 1024)} KB</div>
                       <div className="flex gap-2 pt-1"><Button variant="primary" icon={Upload} busy={busy === 'up'} onClick={useCard}>Use this picture</Button><Button onClick={() => setCard(null)}>Discard</Button></div>
-                      
+
                     </div>
                   </div>
                 )}
@@ -1310,8 +1319,8 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  useEffect(() => { if (tab === 'traffic') navigate('/traffic', { replace: true }); }, [tab]); // website traffic lives under SEO
-  const section = (tab === 'performance' && params.get('view')) ? 'traffic' : (TAB_ALIAS[tab] || tab); // old ?tab=performance&view=… links
+  const rawSection = TAB_ALIAS[tab] || tab;
+  const section = rawSection === 'traffic' ? 'overview' : rawSection; // website traffic is an SEO page: the profile manager never shows it or sends you there
   const sub = params.get('sub') || (tab === 'hours' || tab === 'faq' ? tab : 'live');
   const setSub = (v) => { const n = new URLSearchParams(params); n.delete('tab'); n.set('sub', v); navigate(`${viewPath(location.pathname, 'profile')}?${n.toString()}`, { replace: true }); };
   const trafficView = TRAFFIC_VIEWS.some(v => v.id === params.get('view')) ? params.get('view') : 'overview';
@@ -1331,19 +1340,21 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
   return (
     <div className="space-y-4">
       {section === 'overview' && <button type="button" onClick={() => navigate('/gmb-profile/overview')} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer inline-flex items-center gap-1">← All projects</button>}
-      <ClientBar b={b} onConnect={onConnect} onSync={sync} syncing={syncing} version={version} onCreate={isLinked(b) ? onCreate : undefined} />
+      {!(section === 'profile' && sub === 'edit') && <ClientBar b={b} onConnect={onConnect} onSync={sync} syncing={syncing} version={version} onCreate={isLinked(b) ? onCreate : undefined} />}
       {!(b.gbp_location && b.connection_id) && <ListingStatus b={b} toast={toast} onFind={() => { onConnect('email'); setTimeout(() => document.querySelector('input[aria-label="Business email"]')?.focus(), 400); }} />}
       <div className="grid grid-cols-1 gap-5 items-start">
         <div className="min-w-0" key={version}>
           {['overview', 'gmb-audit', 'profile'].includes(section) && (
-            <LinkTabs label="Project overview" compact tabs={[{ id: 'overview', label: 'Overview', to: `/gmb-profile/project${location.search}`, icon: LayoutDashboard }, { id: 'gmb-audit', label: 'GMB Audit', to: `/gmb-profile/gmb-audit${location.search}`, icon: ShieldCheck }, { id: 'profile', label: 'Profile & optimization', to: `/gmb-profile/profile${location.search}`, icon: Pencil }]} active={section} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <LinkTabs className="min-w-0 flex-1" label="Project overview" compact tabs={[{ id: 'overview', label: 'Overview', to: `/gmb-profile/project${location.search}`, icon: LayoutDashboard }, { id: 'gmb-audit', label: 'GMB Audit', to: `/gmb-profile/gmb-audit${location.search}`, icon: ShieldCheck }, { id: 'profile', label: 'Profile & optimization', to: `/gmb-profile/profile${location.search}`, icon: Pencil }]} active={section} />
+              {section === 'profile' && <Segmented label="Profile view" size="sm" value={sub} onChange={setSub} options={[{ id: 'live', label: 'Live from Google', icon: Eye }, { id: 'edit', label: 'Edit profile', icon: Pencil }].concat(sub === 'hours' ? [{ id: 'hours', label: 'Hours', icon: Clock }] : sub === 'faq' ? [{ id: 'faq', label: 'Q&A / FAQs', icon: FileText }] : [])} />}
+            </div>
           )}
           {section === 'overview' && <AccessGate b={b} kind="gmb"><OverviewSection b={b} go={go} onOpen={setPanel} /></AccessGate>}
           {section === 'profile' && (
             <div className="mt-3 space-y-3">
-              <Tabs value={sub} onChange={setSub} tabs={[{ id: 'live', label: 'Live from Google' }, { id: 'edit', label: 'Edit profile' }, { id: 'hours', label: 'Hours' }, { id: 'faq', label: 'Q&A / FAQs' }]} />
               {sub === 'live' && <AccessGate b={b} kind="gmb"><GbpLive b={b} toast={toast} onConnect={onConnect} /></AccessGate>}
-              {sub === 'edit' && <div className="space-y-6"><ProfileTab b={b} toast={toast} /><EditExtras b={b} /></div>}
+              {sub === 'edit' && <div className="space-y-3"><ProfileTab b={b} toast={toast} onSync={sync} syncing={syncing} /><EditExtras b={b} /></div>}
               {sub === 'hours' && <HoursTab b={b} toast={toast} />}
               {sub === 'faq' && <FaqTab b={b} toast={toast} />}
             </div>

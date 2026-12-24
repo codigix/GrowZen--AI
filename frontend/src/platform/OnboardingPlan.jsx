@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Target, Star, MapPin, FileText, CheckCircle2, Circle, Bot, User, Briefcase, Copy, Download, Check, ArrowRight, Flag } from 'lucide-react';
 import { profileGaps, decisions, outsideFixes } from './OnboardingAssistant';
 import { countryInfo } from './countries';
+import { useSide, SideSwitch, sideOfItem } from './side';
 
 /**
  * The plan of action for a business being onboarded: 90-day goals and four phases of concrete steps, built
@@ -117,7 +118,12 @@ function asText(form, plan) {
 }
 
 export default function ActionPlan({ form, res, source, planName, jobs }) {
-  const plan = useMemo(() => buildPlan({ form, res, source, planName, jobs: Object.fromEntries(jobs) }), [form, res, source, planName, jobs]);
+  const { side } = useSide();
+  const full = useMemo(() => buildPlan({ form, res, source, planName, jobs: Object.fromEntries(jobs) }), [form, res, source, planName, jobs]);
+  // SEO and GMB each get their own plan: a step stays on the side it belongs to (a few, like the baseline audit, are on both).
+  const plan = useMemo(() => ({ ...full,
+    goals: full.goals.filter(g => (g.label === 'Website') === (side === 'seo')),
+    phases: full.phases.map(p => ({ ...p, steps: p.steps.filter(s => /baseline audit|disagree|missing details|details complete/i.test(s.text) || sideOfItem(s.to, s.text) === side) })).filter(p => p.steps.length) }), [full, side]);
   const [copied, setCopied] = useState(false);
   const total = plan.phases.reduce((n, p) => n + p.steps.length, 0);
   const done = plan.phases.reduce((n, p) => n + p.steps.filter(s => s.done).length, 0);
@@ -143,10 +149,10 @@ export default function ActionPlan({ form, res, source, planName, jobs }) {
       <div className="px-4 py-3 border-b border-t-0 border-slate-100 flex flex-wrap items-center gap-2">
         <Flag size={15} className="text-indigo-600" />
         <div className="min-w-0">
-          <div className="text-14 font-bold text-slate-900">Plan of action</div>
+          <div className="text-14 font-bold text-slate-900">{side === 'gmb' ? 'Google profile plan of action' : 'Website SEO plan of action'}</div>
           <div className="text-11.5 text-slate-500">{total} steps over 90 days · {auto} run by the AI agents on {planName} · {done} already done</div>
         </div>
-        <div className="ml-auto flex gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5"><SideSwitch />
           <button type="button" onClick={copy} className="h-8 px-2.5 rounded-lg text-12 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 inline-flex items-center gap-1.5 cursor-pointer">{copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}{copied ? 'Copied' : 'Copy'}</button>
           <button type="button" onClick={download} className="h-8 px-2.5 rounded-lg text-12 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 inline-flex items-center gap-1.5 cursor-pointer"><Download size={13} /> Download</button>
         </div>

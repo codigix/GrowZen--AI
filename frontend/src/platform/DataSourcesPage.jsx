@@ -4,6 +4,7 @@ import { CheckCircle2, CircleOff, Database, Layers } from 'lucide-react';
 import { SeoShell, Card, Badge, ErrorNote, Tabs, SkList } from './SeoUi';
 import { useApi } from './seoApi';
 import DataTable from './DataTable';
+import { useSide, SideSwitch, sideOfItem } from './side';
 
 const KIND_TONE = { Google: 'blue', AI: 'violet', 'Our own tools': 'green', 'Open data': 'amber', System: 'gray', Software: 'gray' };
 
@@ -22,7 +23,10 @@ const Status = ({ on }) => (on
 function Page() {
   const data = useApi('/system/data-sources');
   const [view, setView] = useState('source');
-  const list = data.data?.sources || [];
+  const { side } = useSide();
+  const all = data.data?.sources;
+  // SEO and GMB each list only the sources of their own pages
+  const list = useMemo(() => (all || []).map(s => ({ ...s, pages: s.pages.filter(p => sideOfItem(p.path, p.label) === side) })).filter(s => s.pages.length), [all, side]);
   const byPage = useMemo(() => {
     const m = new Map();
     for (const s of list) for (const p of s.pages) { const e = m.get(p.label) || { path: p.path, label: p.label, sources: [] }; e.sources.push(s); m.set(p.label, e); }
@@ -41,6 +45,7 @@ function Page() {
           <div className="rounded-lg bg-white ring-1 ring-slate-200 px-3.5 py-1.5"><span className="block text-20 leading-tight font-bold tabular-nums text-slate-900">{byPage.length}</span><span className="block text-11.5 text-slate-500">pages using them</span></div>
         </div>}
       </div>
+      <SideSwitch />
       <ErrorNote>{data.error?.message}</ErrorNote>
       <Tabs value={view} onChange={setView} tabs={[{ id: 'source', label: 'By source' }, { id: 'page', label: 'By page' }]} />
       {!data.data ? <Card><SkList rows={6} avatar={false} /></Card> : view === 'source' ? (

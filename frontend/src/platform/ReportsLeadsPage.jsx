@@ -6,6 +6,7 @@ import ProcessTasks from './ProcessTasks';
 import { useUrlTab, SeoShell, Card, Tabs, Stat, Badge, Button, Modal, Field, inputCls, ErrorNote, StatusPill, useToast, useAction, SkTable, SkPage } from './SeoUi';
 import { api, useApi, fmtDate } from './seoApi';
 import Select from '../components/Select';
+import { useSide, SideSwitch } from './side';
 
 const TYPE_ICON = { call: Phone, whatsapp: MessageCircle, form: FileText, direction: Navigation, booking: CalendarCheck, other: FileText };
 const STATUS_TONE = { new: 'blue', contacted: 'amber', won: 'green', lost: 'gray' };
@@ -13,6 +14,7 @@ const change = (a, b) => (b ? Math.round(((a - b) / b) * 100) : 0);
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 function Reports({ b, tab }) {
+  const { side } = useSide();
   const [month, setMonth] = useState(thisMonth());
   const rep = useApi(`/businesses/${b.id}/report?month=${month}`);
   const leads = useApi(`/businesses/${b.id}/leads`);
@@ -37,6 +39,11 @@ function Reports({ b, tab }) {
   const setStatus = (l, status) => run(`s${l.id}`, async () => { const out = await api(`/businesses/${b.id}/leads/${l.id}?status=${status}`, { method: 'PATCH' }); leads.setData(list => list.map(x => x.id === l.id ? out : x)); });
   const shown = (leads.data || []).filter(l => typeFilter === 'all' || l.lead_type === typeFilter);
   const s = rep.data;
+  const isGbp = (k) => /^(gbp|local|reviews?|maps)/i.test(String(k || ''));
+  const fixes = s ? s.top_fixes.filter(x => isGbp(x.area) === (side === 'gmb')) : [];
+  const scoreRows = s ? Object.entries(s.scores).filter(([k]) => isGbp(k) === (side === 'gmb')) : [];
+  const nums = scoreRows.map(([, v]) => v).filter(v => typeof v === 'number');
+  const avg = nums.length ? Math.round(nums.reduce((a, c) => a + c, 0) / nums.length) : null;
 
   return (
     <>
@@ -50,25 +57,25 @@ function Reports({ b, tab }) {
           <ErrorNote>{error || rep.error?.message}</ErrorNote>
           {!s ? <SkPage header={false} statLabels={["Calls", "Directions", "Website clicks", "Profile views", "Leads"]} chart={false} tableTitle="Leads" tableHeaders={["Name", "Source", "Status", "Date"]} /> : (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4 mt-2">
+              {side === 'gmb' && <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4 mt-2">
                 <Stat icon={Phone} label="Calls" value={s.insights.calls} delta={change(s.insights.calls, s.previous.calls)} hint="vs last month" />
                 <Stat icon={Navigation} label="Directions" value={s.insights.directions} delta={change(s.insights.directions, s.previous.directions)} />
                 <Stat label="Website clicks" value={s.insights.website_clicks} delta={change(s.insights.website_clicks, s.previous.website_clicks)} />
                 <Stat label="Profile views" value={s.insights.views.toLocaleString('en-IN')} delta={change(s.insights.views, s.previous.views)} />
                 <Stat label="Leads" value={s.leads} hint={`${s.new_reviews} new reviews`} />
-              </div>
+              </div>}
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                <Card title="In plain words" subtitle="Written by the Reporter agent" className="xl:col-span-2">
-                  <p className="text-13 text-gray-700 leading-relaxed whitespace-pre-line">{s.plain_words}</p>
+                <Card title={side === "gmb" ? "What to do on the Google profile" : "In plain words"} subtitle={side === "gmb" ? "From the profile audit" : "Written by the Reporter agent"} className="xl:col-span-2">
+                  {side === "seo" && <p className="text-13 text-gray-700 leading-relaxed whitespace-pre-line">{s.plain_words}</p>}
                   <div className="mt-4 text-13 font-medium text-gray-900">Next steps</div>
-                  {s.top_fixes.length === 0 ? <div className="text-12 text-gray-500 mt-1">Run an audit to get next steps.</div> : (
-                    <ul className="mt-1 space-y-1.5">{s.top_fixes.map((f, i) => <li key={i} className="flex gap-2 text-13"><StatusPill level={f.level || 'info'}>{f.area}</StatusPill><span className="text-gray-800">{f.title}</span></li>)}</ul>
+                  {fixes.length === 0 ? <div className="text-12 text-gray-500 mt-1">Run an audit to get next steps.</div> : (
+                    <ul className="mt-1 space-y-1.5">{fixes.map((f, i) => <li key={i} className="flex gap-2 text-13"><StatusPill level={f.level || 'info'}>{f.area}</StatusPill><span className="text-gray-800">{f.title}</span></li>)}</ul>
                   )}
                 </Card>
                 <Card title="Scores">
-                  <div className="text-3xl font-semibold text-gray-900">{s.overall ?? '—'}<span className="text-sm text-gray-500 font-normal">/100 overall</span></div>
-                  <div className="mt-3 space-y-1.5 text-13">{Object.entries(s.scores).map(([k, v]) => <div key={k} className="flex justify-between"><span className="text-gray-600 capitalize">{k}</span><span className="tabular-nums">{v ?? '—'}</span></div>)}</div>
-                  {s.keywords.length > 0 && <><div className="mt-4 text-12 text-gray-500">Keyword positions</div><div className="mt-1 space-y-1 text-12">{s.keywords.map(k => <div key={k.keyword} className="flex justify-between"><span className="truncate">{k.keyword}</span><span className="tabular-nums">#{k.rank}</span></div>)}</div></>}
+                  <div className="text-3xl font-semibold text-gray-900">{avg ?? "—"}<span className="text-sm text-gray-500 font-normal">/100 {side === "gmb" ? "profile" : "website"}, average of the scores below</span></div>
+                  <div className="mt-3 space-y-1.5 text-13">{scoreRows.map(([k, v]) => <div key={k} className="flex justify-between"><span className="text-gray-600 capitalize">{k}</span><span className="tabular-nums">{v ?? '—'}</span></div>)}</div>
+                  {side === "seo" && s.keywords.length > 0 && <><div className="mt-4 text-12 text-gray-500">Keyword positions</div><div className="mt-1 space-y-1 text-12">{s.keywords.map(k => <div key={k.keyword} className="flex justify-between"><span className="truncate">{k.keyword}</span><span className="tabular-nums">#{k.rank}</span></div>)}</div></>}
                 </Card>
               </div>
             </>
@@ -112,13 +119,19 @@ function Reports({ b, tab }) {
 }
 
 export default function ReportsLeadsPage() {
-  const [tab, setTab] = useUrlTab('report', ['report', 'tasks', 'progress', 'leads']);
-  useCrumb({ report: 'Monthly report', tasks: 'All tasks', progress: 'Weekly & monthly progress', leads: 'Leads' }[tab]);
+  const { side } = useSide();
+  const [tabRaw, setTab] = useUrlTab('report', ['report', 'tasks', 'progress', 'leads']);
+  // SEO and GMB each have their own reports: SEO = monthly SEO report, all tasks, weekly and monthly progress; GMB = the Google profile report and the leads.
+  const mine = side === 'gmb' ? ['report', 'leads'] : ['report', 'tasks', 'progress'];
+  const tab = mine.includes(tabRaw) ? tabRaw : 'report';
+  const LABEL = { report: side === 'gmb' ? 'Google profile report' : 'Monthly SEO report', tasks: 'All tasks', progress: 'Weekly & monthly progress', leads: 'Leads' };
+  useCrumb(LABEL[tab]);
   return (
-    <SeoShell step="report" title="Reports & leads" subtitle="Calls, directions, clicks and leads in one place, plus the monthly PDF">
+    <SeoShell step={side === 'seo' ? 'report' : null} title={side === 'gmb' ? 'GMB reports & leads' : 'SEO reports'} subtitle={side === 'gmb' ? 'Calls, directions, profile views and leads from the Google profile, plus the monthly PDF' : 'Scores, keyword positions and what to fix on the website, plus the monthly PDF'}>
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'report', label: 'Monthly report' }, { id: 'tasks', label: 'All tasks' }, { id: 'progress', label: 'Weekly & monthly progress' }, { id: 'leads', label: 'Leads' }]} />
+          <div className="mb-3"><SideSwitch /></div>
+          <Tabs value={tab} onChange={setTab} tabs={mine.map(id => ({ id, label: LABEL[id] }))} />
           {tab === 'tasks' ? <ProcessTasks b={b} /> : tab === 'progress' ? <ProgressReports key={b.id} b={b} /> : <Reports key={b.id} b={b} tab={tab} />}
         </>
       )}

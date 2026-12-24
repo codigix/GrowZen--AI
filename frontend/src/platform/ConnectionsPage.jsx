@@ -4,6 +4,7 @@ import { SeoShell, Card, Tabs, StatusPill, Badge, useToast, SkList, useBusinesse
 import EngineConnect from './EngineConnect';
 import { useApi, fmtDateTime, SEO_API } from './seoApi';
 import { PLANS } from './plans';
+import { useSide, SideSwitch } from './side';
 
 // What each backend setting switches on (names match backend/.env).
 const SOURCES = [
@@ -23,17 +24,21 @@ function Connections() {
   const conns = useApi('/connections');
   const [, toastNode] = useToast();
   const s = status.data;
+  const { side } = useSide();
+  const ownerOf = { google_oauth: 'gmb', pagespeed: 'seo', ai: 'seo', geo: 'seo' }; // the rest (mail, webhook, scheduler) serves both sides: shown on each
+  const mySources = SOURCES.filter(([k]) => (ownerOf[k] || side) === side);
   return (
     <>
+      <div className="mb-3"><SideSwitch /></div>
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'connections', label: 'Data sources' }, { id: 'google', label: 'Google accounts' }, { id: 'plans', label: 'Plans' }, { id: 'rules', label: 'Safety rules' }]} />
 
-      {tab === 'connections' && <div className="mb-4"><AiPlatforms /></div>}
+      {tab === 'connections' && side === 'seo' && <div className="mb-4"><AiPlatforms /></div>}
 
       {tab === 'connections' && (
         <Card title="What the SEO backend is connected to" subtitle={`Set in backend/.env · API ${SEO_API}`}>
           {!s ? (status.error ? <div className="text-13 text-red-700">{status.error.message}</div> : <SkList rows={4} />) : (
             <div className="divide-y divide-gray-100">
-              {SOURCES.map(([id, name, env, on, extra]) => (
+              {mySources.map(([id, name, env, on, extra]) => (
                 <div key={id} className="flex flex-wrap items-center gap-3 py-3">
                   <span className="w-8 h-8 rounded bg-gray-100 text-gray-600 flex items-center justify-center"><Plug size={14} /></span>
                   <div className="flex-1 min-w-[260px]"><div className="text-13 font-medium text-gray-900">{name}</div><div className="text-11 text-gray-500 ">{env}</div></div>
@@ -55,7 +60,7 @@ function Connections() {
                 <div key={c.id} className="flex flex-wrap items-center gap-3 py-2.5 text-13">
                   <Mail size={14} className="text-gray-400" />
                   <span className="flex-1 text-gray-900">{c.email} <span className="text-gray-500 text-12">· {c.businesses} businesses · synced {c.last_sync_at ? fmtDateTime(c.last_sync_at) : 'never'}</span></span>
-                  {c.status === 'active' && c.permissions && [['business_profile', 'Business Profile'], ['search_console', 'Search Console'], ['analytics', 'Analytics'], ['google_ads', 'Google Ads']].map(([k, label]) => <span key={k} title={c.permissions[k] ? `${label} access granted` : `${label} access not granted: reconnect this account to allow it`} className={`text-11 px-1.5 py-0.5 rounded ring-1 ring-inset ${c.permissions[k] ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-50 text-slate-400 ring-slate-200 line-through'}`}>{label}</span>)}
+                  {c.status === 'active' && c.permissions && (side === 'gmb' ? [['business_profile', 'Business Profile']] : [['search_console', 'Search Console'], ['analytics', 'Analytics']]).map(([k, label]) => <span key={k} title={c.permissions[k] ? `${label} access granted` : `${label} access not granted: reconnect this account to allow it`} className={`text-11 px-1.5 py-0.5 rounded ring-1 ring-inset ${c.permissions[k] ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-50 text-slate-400 ring-slate-200 line-through'}`}>{label}</span>)}
                   {c.status === 'active' ? <StatusPill level="good">Active</StatusPill> : <Badge>{c.status}</Badge>}
                   {c.last_error && <span className="text-12 text-red-600 max-w-[320px] truncate" title={c.last_error}>{c.last_error}</span>}
                 </div>

@@ -68,8 +68,8 @@ function build(tab, { b, d, f }) {
       S('Add FAQ and structured data', 'FAQ blocks and schema markup help engines read who you are and what you offer.', '/page-xray', 'Open Page X-Ray'),
     ],
     entity: [
-      S('Fill every missing item', 'Add the missing facts to the business profile first, then to the website.', '/gmb-profile/profile', 'Edit profile'),
-      S('List each service by name', 'One clear entry per service, with a short description, lets engines match you to questions.', '/gmb-profile/profile', 'Edit profile'),
+      S('Fill every missing item', 'Add the missing facts to the business profile first, then to the website.', null, null),
+      S('List each service by name', 'One clear entry per service, with a short description, lets engines match you to questions.', null, null),
       S('Keep name, address and phone identical', 'Differences across listings make engines doubt which facts are right.', '/off-page-seo/citations', 'Listings'),
       S('Repeat the facts on your site', 'Put the same name, place and services in the footer, About page and schema.', T('content'), 'Check pages'),
     ],

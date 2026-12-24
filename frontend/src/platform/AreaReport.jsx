@@ -7,7 +7,7 @@ import DataTable from './DataTable';
 import { useFixPlan } from './projectData';
 
 /** Which parts of the fix plan belong to each area. The fix plan scores and lists real findings from page checks, the audit and the profile. */
-const FIX_AREAS = { seo: ['seo', 'local'], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb', 'local'], sxo: ['seo'] };
+const FIX_AREAS = { seo: ['seo'], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb', 'local'], sxo: ['seo'] };
 /** SXO has no checks of its own: it reads the website findings that decide the visitor's experience (speed, mobile, images, broken pages, readability). */
 const SXO_RE = /speed|perf|vital|lcp|cls|mobile|viewport|image|alt|redirect|broken|404|heading|h1|readab|title|description|link/i;
 const SEV = { critical: ['red', 'Critical'], serious: ['red', 'Serious'], warning: ['amber', 'Warning'], info: ['gray', 'Note'] };

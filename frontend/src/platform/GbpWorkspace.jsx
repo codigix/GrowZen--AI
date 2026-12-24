@@ -2,7 +2,7 @@ import ProcessTasks from './ProcessTasks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe, RefreshCw, ClipboardList } from 'lucide-react';
-import { ProfileStrength, QuickTiles, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
+import { ProfileStrength, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
 import { refreshBusinesses, Modal, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
 import { api, useApi, fmt, fmtDateTime } from './seoApi';
@@ -11,6 +11,8 @@ import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './Da
 import { useGbpLive } from './AccessGate';
 import { VerifyPill } from './GbpAccounts';
 import { GmbSteps } from './AreasPage';
+import GbpAnalytics from './GbpAnalytics';
+import { useGrowthReport, GrowthMain, GrowthSide } from './GbpGrowthReport';
 
 /** Where every number on this page comes from, so a calculated or AI figure is never mistaken for Google's own. */
 export const SOURCES = {
@@ -150,6 +152,7 @@ function ProgressByMonth({ b, go }) {
 export function OverviewSection({ b, go, onOpen }) {
   const live = useApi(`/businesses/${b.id}/gbp/live`);
   const score = useApi(`/businesses/${b.id}/gbp/score`);
+  const report = useGrowthReport(b);
   const d = live.data;
   const m = d?.metrics;
   const linked = Boolean(d?.linked);
@@ -160,46 +163,46 @@ export function OverviewSection({ b, go, onOpen }) {
         <>
           {!linked && <div className="rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-4 py-3 text-13 text-amber-900">This client has no Google account connected, so the numbers below are empty. Use <b>Connect Google account</b> above.</div>}
 
-          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="min-w-0 space-y-4">
-          <div className="rounded-2xl bg-sky-50/70 ring-1 ring-sky-100 p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || siteIcon(b.website)} size="w-10 h-10" />
-              <div className="flex-1 min-w-[200px]">
-                <div className="text-16 font-medium text-slate-900" title="Only managers of this profile can see this. Profile strength is our check of what Google rewards; Google does not share its own number.">Your business on Google</div>
-                <div className="text-12.5 text-sky-700 flex items-center gap-1.5"><BarChart3 size={13} />{interactions(m)} customer interactions · last 30 days</div>
+          <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_300px]">
+            {/* Left: who this is, charts, tables and results */}
+            <div className="min-w-0 space-y-3">
+            <div className="flex min-w-0 flex-col gap-3 rounded-2xl bg-gradient-to-br from-indigo-50 via-white to-sky-50 p-4 ring-1 ring-indigo-100">
+              <NewReviewBanner b={b} />
+              <div className="flex flex-wrap items-center gap-4">
+                <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || siteIcon(b.website)} size="w-14 h-14" />
+                <div className="min-w-[220px] flex-1">
+                  <div className="text-18 font-semibold leading-tight text-slate-900">{b.name}</div>
+                  <div className="mt-0.5 text-13 text-slate-500">{[b.primaryCategory || b.primary_category, [b.area, b.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No category or address yet'}</div>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-12.5 text-indigo-700"><BarChart3 size={13} />{interactions(m)} customer interactions · last 30 days</div>
+                </div>
+                {score.data && <div className="rounded-2xl bg-white px-4 py-3 ring-1 ring-indigo-100"><ProfileStrength score={score.data.score} /></div>}
               </div>
-              {score.data && <ProfileStrength score={score.data.score} />}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
+                {[[Star, 'bg-amber-50 text-amber-600', 'Average rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews`],
+              [Search, 'bg-violet-50 text-violet-600', 'Search views', fmt(m.views_search_30), 'last 30 days'],
+              [MapPinned, 'bg-sky-50 text-sky-600', 'Maps views', fmt(m.views_maps_30), 'last 30 days'],
+              [Phone, 'bg-emerald-50 text-emerald-600', 'Calls', fmt(m.calls_30), 'last 30 days'],
+              [Navigation, 'bg-orange-50 text-orange-600', 'Directions', fmt(m.directions_30), 'last 30 days'],
+              [MousePointerClick, 'bg-indigo-50 text-indigo-600', 'Website clicks', fmt(m.website_clicks_30), 'last 30 days']].map(([Ic, tone, label, value, sub]) => (
+                  <div key={label} className="flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 ring-1 ring-slate-200">
+                    <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${tone}`}><Ic size={15} /></span>
+                    <div className="min-w-0"><div className="truncate text-11.5 font-medium text-slate-500">{label}</div><div className="text-18 font-bold leading-tight tabular-nums text-slate-900">{value ?? '—'}</div><div className="truncate text-10.5 text-slate-400">{sub}</div></div>
+                  </div>))}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
-              {[[Star, 'bg-amber-50 text-amber-600', 'Average rating', m.rating ? `${m.rating}★` : '—', `${fmt(m.review_count || 0)} reviews`],
-                [Search, 'bg-violet-50 text-violet-600', 'Search views', fmt(m.views_search_30), 'last 30 days'],
-                [MapPinned, 'bg-sky-50 text-sky-600', 'Maps views', fmt(m.views_maps_30), 'last 30 days'],
-                [Phone, 'bg-emerald-50 text-emerald-600', 'Calls', fmt(m.calls_30), 'last 30 days'],
-                [Navigation, 'bg-orange-50 text-orange-600', 'Directions', fmt(m.directions_30), 'last 30 days'],
-                [MousePointerClick, 'bg-indigo-50 text-indigo-600', 'Website clicks', fmt(m.website_clicks_30), 'last 30 days']].map(([Ic, tone, label, value, sub]) => (
-                <div key={label} className="flex min-w-0 items-center gap-3 rounded-xl bg-white p-3 ring-1 ring-sky-100">
-                  <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tone}`}><Ic size={18} /></span>
-                  <div className="min-w-0"><div className="truncate text-12 font-semibold text-slate-500">{label}</div><div className="text-22 font-bold leading-tight tabular-nums text-slate-900">{value ?? '—'}</div><div className="truncate text-11 text-slate-400">{sub}</div></div>
-                </div>))}
+              <GrowthMain g={report} />
+              {linked && <GbpAnalytics b={b} go={go} />}
             </div>
-            <QuickTiles b={b} unreplied={m.unreplied_reviews || 0} />
-            <NewReviewBanner b={b} />
-          </div>
-
-          {linked && <ProgressByMonth b={b} go={go} />}
-          </div>
-          <div className="min-w-0 space-y-4">
-            <GmbSteps b={b} />
-            <ShareProfileCard b={b} compact />
-            <MissingInfoCard b={b} d={d} />
-            <Card title="Fix next" subtitle="Highest-impact gaps from the profile check">
-              {!score.data ? <SkList rows={4} avatar={false} /> : missing.length === 0 ? <p className="text-13 text-slate-500 py-3">Nothing missing. The profile checklist is complete.</p> : (
-                <ul className="divide-y divide-slate-100">{missing.slice(0, 4).map(i => <li key={i.key} className="py-1.5 flex items-start gap-3"><div className="flex-1 min-w-0"><div className="text-13 text-slate-900">{i.label}</div><div className="text-12 text-slate-500">{i.fix}</div></div><Badge tone="gray">{i.factor}</Badge></li>)}</ul>
-              )}
-              {score.data && <button type="button" onClick={() => go('ai')} className="mt-2 text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">See all recommendations</button>}
-            </Card>
-          </div>
+            {/* Right: the QR people scan, and everything to act on */}
+            <div className="min-w-0 space-y-3">
+            <div className="relative rounded-2xl ring-2 ring-indigo-300 shadow-lg shadow-indigo-100/70">
+              <span className="absolute -top-2.5 left-4 z-10 rounded-full bg-indigo-600 px-2.5 py-0.5 text-11 font-bold uppercase tracking-wide text-white">Share &amp; get found</span>
+              <ShareProfileCard b={b} compact />
+            </div>
+              <GrowthSide g={report} />
+              <MissingInfoCard b={b} d={d} />
+              <GmbSteps b={b} />
+            </div>
           </div>
         </>
       )}
@@ -445,32 +448,24 @@ export function ReviewsSection({ b, toast = () => { }, startWithAll = false }) {
 const TOOLS = {
   'local-seo': {
     title: 'Local SEO', subtitle: 'Rankings, keywords, NAP and citations for this client', sources: ['external', 'crawler', 'calc'], cards: [
-      ['Local rank tracking', 'Google Maps and local search rank, geo-grid ranking by location pin.', '/rank-tracking', 'external'],
-      ['Keyword research & tracking', 'Local keyword ideas, volume and tracked positions.', '/keyword-management', 'external'],
-      ['Website & location page audit', 'Technical errors, meta tags, LocalBusiness schema validation.', '/website-audit', 'crawler'],
-      ['Citations & NAP consistency', 'Listings, backlinks and name-address-phone matching.', '/off-page-seo', 'crawler'],
+      ['Map rank tracking', 'Google Maps rank, geo-grid ranking by location pin.', '/rank-tracking/geo', 'external'],
+      ['Citations & NAP consistency', 'Listings, backlinks and name-address-phone matching.', '/off-page-seo/citations', 'crawler'],
     ]
   },
   aeo: {
     title: 'AEO: Answer Engine Optimization', subtitle: 'Questions and answers that answer engines can use', sources: ['crawler', 'ai', 'calc'], cards: [
       ['FAQs, answers and FAQ schema', 'Manage Q&A for this client; copy ready-made FAQ schema.', 'profile:faq', 'manual'],
-      ['Schema studio', 'Generate and validate structured data.', '/website-audit', 'crawler'],
       ['AI content & FAQ generation', 'Draft answers from the profile, with nothing invented.', '/ai-content-generation', 'ai'],
     ]
   },
   geo: {
     title: 'GEO: Generative Engine Optimization', subtitle: 'Visibility in AI search such as ChatGPT, Gemini and Perplexity', sources: ['external', 'ai', 'calc'], cards: [
       ['AI search visibility tracking', 'Whether and where this brand is cited by AI answers.', '/geo-optimization', 'external'],
-      ['Domain overview', 'Brand authority and traffic for the client website.', '/domain-overview', 'external'],
-      ['Backlink intelligence', 'Citation and authority analysis.', '/backlinks/links', 'external'],
     ]
   },
   competitors: {
     title: 'Competitor Analysis', subtitle: 'Find, add and compare competitors', sources: ['external', 'manual'], cards: [
-      ['Competitor finder', 'Discover competitors by keyword and add them.', '/competitor-finder', 'external'],
-      ['Competitor watch', 'Ratings, review growth and changes over time.', '/competitor-watch', 'external'],
-      ['Compare domains', 'Side-by-side website and keyword comparison.', '/compare-domains', 'external'],
-      ['Keyword gap', 'Keywords competitors rank for and this client does not.', '/keyword-gap', 'external'],
+      ['Maps competitors', 'Compare rating, reviews and photos with the nearby competitors on Google Maps.', '/gmb-profile/competitors', 'external'],
     ]
   },
   reports: {

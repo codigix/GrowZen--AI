@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import QRCode from 'qrcode';
 import {
-  Pencil, MessageSquareText, Image as ImageIcon, Newspaper, TrendingUp, Megaphone, QrCode, Star, Mail, MessageCircle, Facebook, Copy, Check,
+  Clock, HelpCircle, Pencil, MessageSquareText, Image as ImageIcon, Newspaper, TrendingUp, Megaphone, QrCode, Star, Mail, MessageCircle, Facebook, Copy, Check,
   Download, ExternalLink, CheckCircle2, Circle, Plus, X, ArrowRight
 , ListChecks, CalendarCheck } from 'lucide-react';
 import { Card, Button } from './SeoUi';
@@ -10,16 +9,6 @@ import { api, useApi, fmt } from './seoApi';
 
 // ---------- helpers
 
-function useCopy() {
-  const [done, setDone] = useState(false);
-  const copy = async (text) => {
-    try { await navigator.clipboard.writeText(text); } catch {
-      const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch { /* ignore */ } t.remove();
-    }
-    setDone(true); setTimeout(() => setDone(false), 1800);
-  };
-  return [done, copy];
-}
 
 const dismissKey = (id) => `gbp.review.dismissed.${id}`;
 const readDismissed = (id) => { try { return JSON.parse(localStorage.getItem(dismissKey(id)) || '[]'); } catch { return []; } };
@@ -50,7 +39,7 @@ export function ProfileStrength({ score }) {
 
 // ---------- 2. quick-action tiles
 
-export function QuickTiles({ b, unreplied = 0 }) {
+export function QuickTiles({ b, onPick, unreplied = 0, compact = false }) {
   const navigate = useNavigate();
   const tiles = [
     ['Edit profile', Pencil, '/gmb-profile?tab=profile&sub=edit'],
@@ -68,6 +57,58 @@ export function QuickTiles({ b, unreplied = 0 }) {
     if (to === '#share-profile') { document.getElementById('share-profile')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     navigate(to);
   };
+  if (compact === 'list') { // things you can edit or do on the profile; the six profile steps are not repeated here
+    const items = [
+      ['Opening hours', 'Regular and special days', Clock, 'bg-sky-50 text-sky-600', '/gmb-profile?tab=profile&sub=hours'],
+      ['Q&A / FAQs', 'Answer common questions', HelpCircle, 'bg-violet-50 text-violet-600', '/gmb-profile?tab=profile&sub=faq'],
+      ['Photos & media', 'Logo, cover and photos', ImageIcon, 'bg-emerald-50 text-emerald-600', '/media-management'],
+      ['Posts', 'Write and schedule updates', Newspaper, 'bg-blue-50 text-blue-600', '/google-posts'],
+      ['Reviews', unreplied > 0 ? `${unreplied} waiting for a reply` : 'Read and reply', MessageSquareText, 'bg-amber-50 text-amber-600', '/gmb-profile?tab=reviews', unreplied > 0],
+      ['Advertise', 'Promote the profile', Megaphone, 'bg-orange-50 text-orange-600', '/gmb-profile?tab=settings'],
+      ['Profile QR', 'Print or share the link', QrCode, 'bg-indigo-50 text-indigo-600', '#share-profile'],
+    ];
+    return (
+      <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+        {items.filter(i => i[0] !== 'Profile QR').map(([label, sub, Icon, tone, to, dot]) => (
+          <li key={label}><button type="button" title={sub} onClick={() => open(to)} className="group relative flex w-full cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-left ring-1 ring-slate-200 transition hover:bg-white hover:ring-indigo-300">
+            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${tone}`}><Icon size={13} /></span>
+            <span className="min-w-0 flex-1 truncate text-12.5 font-semibold text-slate-800">{label}</span>
+            {dot && <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="New" />}
+            <Pencil size={11} className="shrink-0 text-slate-300 group-hover:text-indigo-500" />
+          </button></li>))}
+      </ul>
+    );
+  }
+  if (compact === 'icons') { // header actions: the edit buttons stand out, the other shortcuts are small round icons
+    const edits = new Set(['Edit profile', 'Edit services', 'Bookings']);
+    const skip = new Set(['Ask for reviews']);
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {tiles.filter(t => edits.has(t[0])).map(([label, Icon, to], i) => (
+          <button key={label} type="button" onClick={() => open(to)} className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-13 font-semibold transition ${i === 0 ? 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700' : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100'}`}>
+            <Icon size={15} />{label}
+          </button>))}
+        <span className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" />
+        {tiles.filter(t => !edits.has(t[0]) && !skip.has(t[0])).map(([label, Icon, to, dot]) => (
+          <button key={label} type="button" onClick={() => open(to)} title={label} aria-label={label} className="relative grid h-9 w-9 cursor-pointer place-items-center rounded-full text-slate-500 ring-1 ring-slate-200 transition hover:bg-slate-50 hover:text-indigo-700 hover:ring-indigo-200">
+            <Icon size={16} />{dot && <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white" aria-label="New" />}
+          </button>))}
+      </div>
+    );
+  }
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
+        <span className="hidden shrink-0 text-11 font-bold uppercase tracking-wider text-slate-400 sm:block">Quick actions</span>
+        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto no-scrollbar">
+          {tiles.map(([label, Icon, to, dot]) => (
+            <button key={label} type="button" onClick={() => open(to)} className="relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-12.5 font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-indigo-50 hover:text-indigo-700 hover:ring-indigo-200">
+              <Icon size={14} className="text-indigo-600" />{label}{dot && <span className="h-2 w-2 rounded-full bg-red-500" aria-label="New" />}
+            </button>))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
       {tiles.map(([label, Icon, to, dot]) => (
@@ -129,38 +170,21 @@ export function MissingInfoCard({ b, d }) {
 
 // ---------- 4. share the profile
 
+import { useCopy as useCopyKit, QrPanel, CopyRow, SocialShare } from './ShareKit';
+
 export function ShareProfileCard({ b, compact = false }) {
   const link = useApi(`/businesses/${b.id}/review-link`);
   const url = link.data?.profile_url;
-  const [qr, setQr] = useState('');
-  const [copied, copy] = useCopy();
-  useEffect(() => { if (url) QRCode.toDataURL(url, { width: 360, margin: 1, errorCorrectionLevel: 'M' }).then(setQr).catch(() => setQr('')); }, [url]);
-  const enc = encodeURIComponent;
+  const [done, copy] = useCopyKit();
   const msg = `Find ${b.name} on Google: ${url || ''}`;
-  const channels = url ? [
-    ['Email', Mail, `mailto:?subject=${enc(b.name)}&body=${enc(msg)}`],
-    ['WhatsApp', MessageCircle, `https://wa.me/?text=${enc(msg)}`],
-    ['Facebook', Facebook, `https://www.facebook.com/sharer/sharer.php?u=${enc(url)}`]
-  ] : [];
   return (
     <div id="share-profile">
       <Card title="Share your profile" subtitle="One link and QR code that open this business on Google Maps and Search">
         {!url ? <p className="text-13 text-slate-500">{link.error ? link.error.message : 'Loading the link…'}</p> : (
-          <div className={compact ? 'flex flex-col-reverse gap-3' : 'grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px] gap-5'}>
-            <div className="space-y-3 min-w-0">
-              <div className="flex items-stretch gap-2">
-                <input readOnly value={url} onFocus={e => e.target.select()} aria-label="Profile link" className="flex-1 min-w-0 h-9 px-3 text-12.5 font-mono rounded border border-slate-200 bg-slate-50" />
-                <Button icon={copied ? Check : Copy} onClick={() => copy(url)}>{copied ? 'Copied' : 'Copy'}</Button>
-              </div>
-              <div className={compact ? 'grid grid-cols-4 gap-1.5' : 'flex flex-wrap gap-2'}>
-                {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer" title={l} aria-label={l}><I size={15} />{!compact && l}</a>)}
-                <a href={url} target="_blank" rel="noreferrer" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer"><ExternalLink size={15} />{!compact && 'Open on Google'}</a>
-              </div>
-            </div>
-            <div className={compact ? 'flex items-center gap-3' : 'flex flex-col items-center gap-2'}>
-              <div className={`${compact ? 'w-[88px] h-[88px] p-1.5' : 'w-[150px] h-[150px] p-2'} shrink-0 rounded-xl ring-1 ring-slate-200 bg-white flex items-center justify-center`}>{qr ? <img src={qr} alt="QR code for the profile" className="w-full h-full" /> : <QrCode size={32} className="text-slate-300" />}</div>
-              <a href={qr || undefined} download={`${b.name.replace(/\W+/g, '-')}-profile-qr.png`} className={`text-13 font-medium inline-flex items-center gap-1.5 ${qr ? 'text-indigo-600 hover:underline cursor-pointer' : 'text-slate-300 pointer-events-none'}`}><Download size={14} />Download QR</a>
-            </div>
+          <div className="flex flex-col gap-3">
+            <QrPanel b={b} url={url} logo={link.data?.icon} kind="profile" bare dense={compact} />
+            <CopyRow value={url} k="profile" done={done} copy={copy} />
+            <SocialShare url={url} message={msg} subject={b.name} />
           </div>
         )}
       </Card>
@@ -202,19 +226,11 @@ export function NewReviewBanner({ b }) {
     if (item.notification) { try { await api(`/notifications/${item.notification.id}/read`, { method: 'POST' }); } catch { /* the banner is hidden either way */ } }
   };
   return (
-    <div className="rounded-2xl bg-white ring-1 ring-slate-200 shadow-sm p-4 flex items-start gap-4 max-w-xl" role="status">
-      <div className="flex-1 min-w-0">
-        <div className="text-15 font-medium text-slate-900">{stars ? `You have a new ${stars}-star review` : 'You have a new review'}</div>
-        <p className="text-13 text-slate-500 mt-1">{good ? 'Reply to this positive feedback to build trust with future customers.' : 'Reply to show customers you care and to put things right.'}</p>
-        <div className="mt-3 flex items-center gap-2">
-          <Button size="sm" variant="primary" icon={ArrowRight} onClick={() => navigate('/gmb-profile?tab=reviews')}>Reply</Button>
-          <Button size="sm" onClick={close}>Dismiss</Button>
-        </div>
-      </div>
-      <div className="flex flex-col items-end gap-3">
-        <button type="button" onClick={close} aria-label="Dismiss" className="text-slate-400 hover:text-slate-700 cursor-pointer"><X size={16} /></button>
-        <span className={`w-11 h-11 rounded-full flex items-center justify-center text-white text-18 font-medium ${good ? 'bg-emerald-600' : 'bg-amber-500'}`}>{(item.author || '★').trim().charAt(0).toUpperCase()}</span>
-      </div>
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-3 py-2 ring-1 ${good ? 'bg-emerald-50 ring-emerald-200' : 'bg-amber-50 ring-amber-200'}`} role="status">
+      <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-12 font-bold text-white ${good ? 'bg-emerald-600' : 'bg-amber-500'}`}>{(item.author || '★').trim().charAt(0).toUpperCase()}</span>
+      <div className="min-w-0 flex-1 text-13 text-slate-700"><b className="text-slate-900">{stars ? `New ${stars}-star review` : 'New review'}</b><span className="hidden sm:inline"> · {good ? 'Reply to build trust with future customers.' : 'Reply to put things right.'}</span></div>
+      <Button size="sm" variant="primary" icon={ArrowRight} onClick={() => navigate('/gmb-profile?tab=reviews')}>Reply</Button>
+      <button type="button" onClick={close} aria-label="Dismiss" className="cursor-pointer text-slate-400 hover:text-slate-700"><X size={15} /></button>
     </div>
   );
 }

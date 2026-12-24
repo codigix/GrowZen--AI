@@ -332,7 +332,7 @@ export function MapsRanking({ b }) {
 function Page({ b }) {
   // One row of views: the page positions, every Landscape view (Overview, Rankings Distribution, Tags, Pages...), the Maps grid and the tasks
   const views = LANDSCAPE_TABS.map(([id, label]) => ({ id, label }));
-  const all = [{ id: 'positions', label: 'Page positions' }, ...views, { id: 'geo', label: 'Maps ranking' }];
+  const all = [{ id: 'positions', label: 'Page positions' }, ...views]; // Maps ranking is the GMB Map Rank Tracker page, not a tab here
   const [tab, setTab] = useUrlTab('positions', all.map(t => t.id));
   useCrumb(all.find(t => t.id === tab)?.label);
   const [stuck, setStuck] = useState(false);
@@ -362,16 +362,33 @@ function Page({ b }) {
       </div>
       <div role="tabpanel" aria-labelledby={`pos-tab-${tab}`} className="min-w-0">
         {tab === 'positions' ? <PagePositions key={b.id} b={b} />
-          : tab === 'geo' ? <MapsRanking key={b.id} b={b} />
               : <PositionLandscape key={b.id} b={b} tab={tab} onTab={setTab} />}
       </div>
     </div>
   );
 }
 
+/** The GMB tool at /rank-tracking/geo: how the business ranks in the Google Maps pack. Its own page, with no SEO tabs, SEO step bar or SEO title. */
+function MapRankTrackerPage() {
+  return (
+    <SeoShell title="Map Rank Tracker" subtitle="How the business ranks in the Google Maps pack: by area and keyword, and on a street grid around the pin">
+      {(b) => (
+        <div className="pos-theme space-y-6 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Link to="/projects" className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-600 hover:underline"><ArrowLeft size={14} />All projects</Link>
+            <span className="text-slate-300" aria-hidden="true">/</span>
+            <span className="text-14 font-semibold text-slate-900">{b.name}</span>
+          </div>
+          <MapsRanking key={b.id} b={b} />
+        </div>)}
+    </SeoShell>
+  );
+}
+
 export default function LocalRankTrackerPage() {
   const [params] = useSearchParams();
   const { tab: routeTab } = useParams();
+  if (routeTab === 'geo' || (!routeTab && params.get('tab') === 'geo')) return <MapRankTrackerPage />;
   // Without a tab the page opens the Landscape of the selected project (the table of every project is on the Dashboard and on Tracking Overview)
   if (!routeTab && !params.get('tab')) return <Navigate to="/rank-tracking/landscape" replace />;
   return (

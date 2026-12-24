@@ -9,6 +9,7 @@ import { useSeoBusiness } from '../platform/SeoUi';
 import AssistantWidget from './AssistantWidget';
 import TableHelp from '../platform/TableHelp';
 import ErrorBoundary from './ErrorBoundary';
+import { SideContext } from '../platform/side';
 
 export { SIDEBAR_GROUPS };
 
@@ -39,7 +40,9 @@ const isActivePath = (pathname, search, to) => {
 };
 
 // An entry can also own other pages (`also`): the merged "My Search Performance" entry stays highlighted on its three views.
-const itemActive = (pathname, search, item) => isActivePath(pathname, search, item.to) || (item.also || []).some(p => pathname === p || pathname.startsWith(`${p}/`));
+const ownedBySomeone = (pathname) => SIDEBAR_SECTIONS.some(sec => sec.groups.some(grp => grp.items.some(i => splitTo(i.to)[0] === pathname)));
+// An `also` prefix never takes a page that another entry owns outright (SEO's Position Tracking covers /rank-tracking/…, but /rank-tracking/geo is the GMB Map Rank Tracker).
+const itemActive = (pathname, search, item) => isActivePath(pathname, search, item.to) || (!(ownedBySomeone(pathname) && splitTo(item.to)[0] !== pathname) && (item.also || []).some(p => pathname === p || pathname.startsWith(`${p}/`)));
 
 // Real numbers only: what the backend reports as connected (GET /status).
 function useConnections() {
@@ -89,6 +92,10 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   const isPlan = (i) => /^\/plan\//.test(i.to) || (i.to === '/growth' && i.label === 'Growth Plan');
   const shownGroups = (section?.groups || []).map(g => ({ ...g, items: g.items.filter(i => !isPlan(i)) })).filter(g => g.items.length); // Growth Plan is shown on its own at the top, not in the list
   useEffect(() => { if (section && section.id !== picked) setPicked(section.id); }, [section?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- remember what is shown, so a link inside a page keeps the section too
+  // SEO and GMB stay separate: a page both of them use (reports, progress, onboarding, connections) shows one side. It follows the menu section you enter, is remembered, and <SideSwitch /> changes it.
+  const [side, setSideState] = useState(() => { try { return localStorage.getItem('gz_side') === 'gmb' ? 'gmb' : 'seo'; } catch (e) { return 'seo'; } });
+  const setSide = (v) => { setSideState(v); try { localStorage.setItem('gz_side', v); } catch (e) { /* private mode */ } };
+  useEffect(() => { if (section?.id === 'GMB' && side !== 'gmb') setSide('gmb'); else if (section?.id === 'seo' && side !== 'seo') setSide('seo'); }, [section?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // A rail tab opens that section's dashboard (its "overview" or "dashboard" page), not the Growth Plan that is listed first.
   const landingOf = (sec) => { const items = sec.groups.flatMap(g => g.items).filter(i => !isPlan(i)); return (items.find(i => /dashboard|overview/i.test(i.label)) || items[0] || sec.groups[0].items[0]).to; };
   const openSection = (sec) => { setPicked(sec.id); setCollapsed(false); if (!holds(sec)) navigate(landingOf(sec)); };
@@ -283,7 +290,7 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
               <b>The server did not start cleanly.</b> Some pages may fail until this is fixed: {connections.problems.map(p => `${p.step} (${p.error})`).join('; ')}. Check the backend log, fix the cause and restart it.
             </div>
           )}
-          <ErrorBoundary key={location.pathname}><Suspense fallback={<LoaderHold />}><Outlet /></Suspense></ErrorBoundary>
+          <ErrorBoundary key={location.pathname}><Suspense fallback={<LoaderHold />}><SideContext.Provider value={{ side, setSide }}><Outlet /></SideContext.Provider></Suspense></ErrorBoundary>
         </main>
       </div>
       <AssistantWidget />

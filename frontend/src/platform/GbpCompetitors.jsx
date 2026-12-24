@@ -216,14 +216,6 @@ export default function CompetitorSection({ b }) {
         </>
       )}
 
-      <Card title="Go deeper" subtitle="More competitor tools, for the website side">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          {[['Competitor finder', 'Discover by keyword', '/competitor-finder'], ['Competitor watch', 'Ratings and review growth over time', '/competitor-watch'], ['Compare domains', 'Side-by-side websites', '/compare-domains'], ['Keyword gap', 'Keywords they rank for and you do not', '/keyword-gap']].map(([t, s, to]) => (
-            <Link key={t} to={to} className="rounded-lg ring-1 ring-slate-200 hover:ring-indigo-300 hover:bg-indigo-50/40 px-3.5 py-3 flex items-center gap-2 cursor-pointer"><div className="flex-1 min-w-0"><div className="text-13 font-semibold text-slate-800">{t}</div><div className="text-11.5 text-slate-500 truncate">{s}</div></div><ArrowRight size={14} className="text-slate-400 shrink-0" /></Link>
-          ))}
-        </div>
-      </Card>
-
       <AddCompetitor b={b} open={adding} onClose={() => setAdding(false)} onDone={reload} />
     </div>
   );

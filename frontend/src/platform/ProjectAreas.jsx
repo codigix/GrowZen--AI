@@ -92,7 +92,7 @@ export function summarize(P) {
     out.aeo = !b.website ? { state: 'off', reason: 'AEO checks the website, and this project has none.', to: '/projects', cta: 'Add the website' }
       : fix.error ? { state: 'off', reason: fix.error.message, to: '/fix-plan/seo', cta: 'Open the fix plan' }
       : !fix.data ? { state: 'loading' }
-      : aeo == null && !openA ? { state: 'empty', reason: 'The pages have not been checked for answer-engine readiness yet.', to: '/gmb-profile/aeo', cta: 'Scan the homepage' }
+      : aeo == null && !openA ? { state: 'empty', reason: 'The pages have not been checked for answer-engine readiness yet.', to: '/page-xray', cta: 'Scan the homepage' }
       : { state: 'ok', value: aeo != null ? `${aeo}/100` : '—', tone: toneOf(aeo), label: 'Answer-engine score', facts: [['Open problems', openA], ['Fixed so far', (fix.data.closed || []).filter(x => x.area === 'aeo').length]] };
 
     out.aio = { state: 'empty', reason: 'Google AI Overviews are read per keyword (SERP features in Position Tracking). There is no project-wide figure yet.', to: '/rank-tracking/landscape', cta: 'Open Position Tracking' };

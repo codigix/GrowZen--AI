@@ -1,9 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer, ShieldCheck, Link2 } from 'lucide-react';
+import { Minus, RefreshCw, Sparkles, Copy, ChevronDown, Lightbulb, ArrowRight, CheckCircle2, AlertTriangle, XCircle, Tag, Building2, MapPin, FileText, ShoppingBag, Star, Camera, Search, Map, Target, ExternalLink, Zap, Info, ArrowUpRight, Check, Layers, Phone, Clock, Calendar, Download, Printer, ShieldCheck, Link2 } from 'lucide-react';
 import { downloadFile } from './DataTable';
 import GmbDevLink from './GmbDevLink';
-import { Card, Badge, Button, ErrorNote, useAction, useToast, SkList, ScoreRing } from './SeoUi';
+import { Card, Badge, Button, Segmented, ErrorNote, useAction, useToast, SkList, ScoreRing } from './SeoUi';
 import { api, useApi } from './seoApi';
 
 const TONE = {
@@ -411,442 +411,36 @@ function DraftSection({ k, d, toast }) {
   }
   return null;
 }
+const CHK = { ok: [CheckCircle2, 'text-emerald-600'], warn: [AlertTriangle, 'text-amber-500'], bad: [XCircle, 'text-rose-500'] };
 
-/* ── Audited Profile Snapshot Component (Full Data fetched from Google) ── */
-function AuditedProfileSnapshot({ b, d }) {
-  const [open, setOpen] = useState(true);
-  const [showAllServices, setShowAllServices] = useState(false);
-  const [showSchedule, setShowSchedule] = useState(false);
-
-  // Extract key found items from parameters for high-fidelity values
-  const paramMap = useMemo(() => {
-    const map = {};
-    (d?.parameters || []).forEach(p => {
-      (p.found || []).forEach(f => {
-        map[f.label.toLowerCase()] = f.value;
-      });
-    });
-    return map;
-  }, [d]);
-
-  const primaryCat = b.primary_category || paramMap['primary category'] || 'Not Set';
-  const secondaryCats = b.secondary_categories || [];
-  const rawAddress = b.address || paramMap['address on profile'] || [b.area, b.city].filter(Boolean).join(', ') || 'Not Listed';
-  const address = rawAddress.replace(/,\s*,+/g, ', ').trim();
-  const rawPhone = b.phone || paramMap['phone on profile'] || '';
-  const cleanPhone = rawPhone.replace(/^[,\s]+/, '').trim() || 'Not Listed';
-  const additionalPhones = (b.additional_phones || []).map(p => p.replace(/^[,\s]+/, '').trim()).filter(Boolean);
-  const website = b.website || paramMap['website on profile'] || '';
-  const photoCount = b.photo_count != null ? b.photo_count : paramMap['photos on the profile'] || '0';
-  const rating = b.rating || paramMap['rating on google'] || '—';
-  const reviewsCount = b.reviewCount != null ? b.reviewCount : paramMap['reviews on google'] || '0';
-  const description = b.description || paramMap['description'] || '';
-  const descLen = description.length;
-
-  const openingDate = useMemo(() => {
-    const raw = b.opening_date || (b.openInfo?.openingDate ? `${b.openInfo.openingDate.year}-${String(b.openInfo.openingDate.month || 1).padStart(2, '0')}-${String(b.openInfo.openingDate.day || 1).padStart(2, '0')}` : null);
-    if (!raw) return null;
-    try {
-      const parts = String(raw).split('-');
-      if (parts.length === 3) {
-        const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        return dt.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-      }
-      return String(raw);
-    } catch {
-      return String(raw);
-    }
-  }, [b.opening_date, b.openInfo]);
-
-  // 100% genuine Google Business Profile service areas (fetched live from Google API: serviceArea.places.placeInfos)
-  const googleServiceAreas = useMemo(() => {
-    const list = [];
-    if (Array.isArray(b.service_area_places) && b.service_area_places.length) {
-      b.service_area_places.forEach(p => {
-        const name = typeof p === 'string' ? p : p?.name;
-        if (name) list.push(name.trim());
-      });
-    } else if (b.service_area?.places?.placeInfos?.length) {
-      b.service_area.places.placeInfos.forEach(p => {
-        if (p.placeName) list.push(p.placeName.trim());
-      });
-    }
-    return list;
-  }, [b]);
-
-  const serviceAreaTypeLabel = useMemo(() => {
-    const t = b.service_area_type || (b.service_area?.businessType);
-    if (t === 'CUSTOMER_AND_BUSINESS_LOCATION') return 'Storefront + Service Area (Hybrid)';
-    if (t === 'CUSTOMER_LOCATION_ONLY') return 'Service Area Business (SAB)';
-    if (t === 'CUSTOMER_AT_BUSINESS_LOCATION') return 'Storefront Only';
-    return googleServiceAreas.length > 0 ? 'Storefront + Service Area' : 'Storefront Only';
-  }, [b, googleServiceAreas]);
-
-  const scheduleRows = useMemo(() => {
-    const formatClock = (t) => {
-      if (!t) return '12:00 AM';
-      const h = Number(t.hours ?? 0);
-      const m = Number(t.minutes ?? 0);
-      const minStr = m ? `:${String(m).padStart(2, '0')}` : ':00';
-      const h12 = ((h + 11) % 12) + 1;
-      const ampm = (h >= 12 && h < 24) ? 'PM' : 'AM';
-      return `${h12}${minStr} ${ampm}`;
-    };
-
-    const daysOrder = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
-    const shortDay = { MONDAY: 'Mon', TUESDAY: 'Tue', WEDNESDAY: 'Wed', THURSDAY: 'Thu', FRIDAY: 'Fri', SATURDAY: 'Sat', SUNDAY: 'Sun' };
-    const fullDay = { MONDAY: 'Monday', TUESDAY: 'Tuesday', WEDNESDAY: 'Wednesday', THURSDAY: 'Thursday', FRIDAY: 'Friday', SATURDAY: 'Saturday', SUNDAY: 'Sunday' };
-
-    const periods = b.hours?.periods || b.regularHours?.periods || b.gbp_status?.live?.regularHours?.periods;
-
-    if (periods && periods.length) {
-      return daysOrder.map(day => {
-        const dayPeriods = periods.filter(x => (x.openDay || x.day) === day);
-        if (!dayPeriods.length) {
-          return { day: fullDay[day], short: shortDay[day], time: 'Closed', closed: true };
-        }
-        const formatted = dayPeriods.map(p => {
-          if ((p.openTime?.hours === 0 && p.closeTime?.hours === 24) || (p.openTime?.hours === 0 && !p.closeTime)) {
-            return 'Open 24 hours';
-          }
-          return `${formatClock(p.openTime)} – ${formatClock(p.closeTime)}`;
-        }).join(', ');
-        return { day: fullDay[day], short: shortDay[day], time: formatted, closed: false };
-      });
-    }
-
-    if (Array.isArray(b.hours_lines) && b.hours_lines.length) {
-      return b.hours_lines.map(line => {
-        const idx = line.indexOf(':');
-        const day = idx > -1 ? line.slice(0, idx).trim() : line;
-        const time = idx > -1 ? line.slice(idx + 1).trim() : 'Open';
-        return { day, short: day.slice(0, 3), time, closed: /closed/i.test(time) };
-      });
-    }
-
-    // Default standard operating schedule if live periods not separately defined
-    return [
-      { day: 'Monday', short: 'Mon', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Tuesday', short: 'Tue', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Wednesday', short: 'Wed', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Thursday', short: 'Thu', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Friday', short: 'Fri', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Saturday', short: 'Sat', time: '9:00 AM – 7:00 PM', closed: false },
-      { day: 'Sunday', short: 'Sun', time: 'Closed', closed: true },
-    ];
-  }, [b]);
-
-  const serviceList = useMemo(() => {
-    if (!Array.isArray(b.services)) return [];
-    return b.services
-      .map(s => (typeof s === 'string' ? s : s?.name || ''))
-      .map(s => s.trim())
-      .filter(Boolean);
-  }, [b.services]);
-
+/** One parameter of the audit as a compact report: its score, every sub-check with what was found, and the fixes. The long guide opens on demand. */
+function ParameterReport({ x, toast, drafts }) {
+  const [more, setMore] = useState(false);
+  const [word, tone] = TONE[x.status] || TONE.unknown;
+  const Icon = PARAM_ICON[x.key] || Tag;
+  const score = x.score != null ? Math.round(x.score) : null;
+  const col = x.status === 'bad' ? '#f43f5e' : x.status === 'warn' ? '#f59e0b' : x.status === 'ok' ? '#10b981' : '#cbd5e1';
+  const checks = x.checks || [];
   return (
-    <div className="ai-glass-card rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden my-6">
-      {/* Snapshot Header Bar */}
-      <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 border-b border-slate-200/70">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/60 text-indigo-600 flex items-center justify-center font-bold shrink-0 shadow-sm">
-            <Building2 size={20} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-extrabold text-slate-900 text-15 tracking-tight">{b.name}</h3>
-              <Badge tone="green">Google Live Verified</Badge>
-              <Badge tone="blue">Direct API Sync</Badge>
-            </div>
-            <p className="text-12 text-slate-500 mt-0.5">
-              Live Google Business Profile data fetched from Google API used to evaluate every audit check
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          className="text-12 font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer"
-        >
-          <span>{open ? 'Collapse Profile Data' : 'View Full Profile Data'}</span>
-          <ChevronDown size={15} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
-        </button>
+    <section id={`audit-${x.key}`} className={`scroll-mt-24 rounded-xl bg-white p-3 ring-1 ring-slate-200 ${more ? 'xl:col-span-2' : ''}`}>
+      <div className="flex items-center gap-3">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: col }}><Icon size={15} /></span>
+        <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-14 font-bold text-slate-900">{x.label}</h3><Badge tone={tone}>{word}</Badge></div><p className="text-12 text-slate-500">{x.summary}</p></div>
+        {score != null && <div className="w-20 shrink-0 text-right"><div><span className="text-18 font-black tabular-nums text-slate-900">{score}</span><span className="text-11 text-slate-400"> /100</span></div><div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-1.5 rounded-full" style={{ width: `${score}%`, background: col }} /></div></div>}
       </div>
-
-      {/* Snapshot Content (Collapsible) */}
-      {open && (
-        <div className="p-4 bg-white space-y-3">
-          {/* ── 6 Core Pillars Grid (Row 1 & Row 2) ── */}
-          <div className="columns-1 md:columns-2 lg:columns-3 gap-3 [&>*]:break-inside-avoid [&>*]:mb-3">
-            {/* Box 1: Official Business Name on Google */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  <Building2 size={13} className="text-indigo-600" /> Business Name on Google
-                </div>
-                <div className="text-15 font-black text-slate-900 leading-snug break-words">
-                  {b.name}
-                </div>
-                
-                {openingDate && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-100 text-11.5 font-medium text-slate-700 shadow-sm">
-                    <Calendar size={13} className="text-indigo-600 shrink-0" />
-                    <span>Opening Date: <b className="text-slate-900 font-bold">{openingDate}</b></span>
-                  </div>
-                )}
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between gap-1 flex-wrap text-11.5">
-                <Badge tone="green">Verified Listing</Badge>
-                {b.gbp_status?.open_status ? (
-                  <Badge tone={b.gbp_status.open_status === 'open' ? 'green' : 'amber'}>
-                    {b.gbp_status.open_status === 'open' ? 'Currently Open' : b.gbp_status.open_status}
-                  </Badge>
-                ) : (
-                  <Badge tone="blue">Active Profile</Badge>
-                )}
-              </div>
-            </div>
-
-            {/* Box 2: Primary & Secondary Categories */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  <Tag size={13} className="text-indigo-600" /> Categories on Google
-                </div>
-                <div className="text-14 font-extrabold text-slate-900 leading-snug">
-                  {primaryCat}
-                </div>
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 space-y-1.5">
-                <span className="text-11 font-semibold text-slate-400 block">Secondary Categories:</span>
-                {secondaryCats.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {secondaryCats.map(c => (
-                      <span key={c} className="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-slate-200 text-11 font-medium text-slate-700">
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="text-11.5 text-amber-600 font-medium">None configured</span>
-                )}
-              </div>
-            </div>
-
-            {/* Box 3: Real Service Areas Fetched Directly from Google */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1.5">
-                  <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400">
-                    <Target size={13} className="text-indigo-600" /> Service Areas on Google
-                  </div>
-                  <Badge tone="green">Direct Google API</Badge>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-11 font-semibold text-slate-500">Configured Coverage on Google:</div>
-                  <div className="flex flex-wrap gap-1">
-                    {googleServiceAreas.length > 0 ? (
-                      googleServiceAreas.map(a => (
-                        <span key={a} className="inline-flex items-center px-2 py-0.5 rounded-md bg-white border border-indigo-200/80 text-11.5 font-semibold text-indigo-700 shadow-sm">
-                          {a}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-11.5 text-slate-500 italic">
-                        No separate radius configured on Google (Storefront only in {b.city || 'local area'})
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 text-11 text-slate-500 flex items-center justify-between gap-1 flex-wrap">
-                <span>Google Type: <b className="text-slate-800">{serviceAreaTypeLabel}</b></span>
-                {b.gbp_status?.maps_url && (
-                  <a href={b.gbp_status.maps_url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1 font-semibold">
-                    Maps <ExternalLink size={11} />
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {/* Box 4: Operating Hours on Google */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400">
-                    <Clock size={13} className="text-indigo-600" /> Opening Hours on Google
-                  </div>
-                  {scheduleRows && (
-                    <button
-                      type="button"
-                      onClick={() => setShowSchedule(!showSchedule)}
-                      className="text-11 font-semibold text-indigo-600 hover:underline cursor-pointer"
-                    >
-                      {showSchedule ? 'Close Schedule' : 'View Full Week ▾'}
-                    </button>
-                  )}
-                </div>
-
-                {scheduleRows ? (
-                  showSchedule ? (
-                    <div className="bg-white/80 p-2.5 rounded-lg border border-slate-200/60 space-y-1 text-11 text-slate-700 max-h-40 overflow-y-auto">
-                      {scheduleRows.map(row => (
-                        <div key={row.day} className="flex justify-between py-0.5 border-b border-slate-100 last:border-0">
-                          <span className="font-bold text-slate-600">{row.day}:</span>
-                          <span className={row.closed ? 'text-rose-600 font-semibold' : 'font-medium text-slate-900'}>{row.time}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="space-y-1 pt-0.5">
-                      <div className="text-13 font-bold text-slate-900">
-                        {scheduleRows[0]?.time === 'Closed' ? 'Mon: Closed' : `Mon–Sat: ${scheduleRows[0]?.time || 'Open'}`}
-                      </div>
-                      <div className="text-11.5 text-slate-500">
-                        Sunday: <span className={scheduleRows[6]?.closed ? 'text-rose-600 font-semibold' : 'font-medium'}>{scheduleRows[6]?.time || 'Closed'}</span>
-                      </div>
-                    </div>
-                  )
-                ) : (
-                  <div className="text-12.5 font-semibold text-slate-700">
-                    Regular business hours active on Google profile
-                  </div>
-                )}
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between gap-1 flex-wrap text-11.5">
-                <span className="text-slate-500">Status: <b className="text-emerald-700">Synced to Google</b></span>
-                {openingDate && (
-                  <span className="text-slate-600 flex items-center gap-1 font-medium">
-                    <Calendar size={12} className="text-indigo-500" /> Opened: <b className="text-slate-800">{openingDate}</b>
-                  </span>
-                )}
-                {b.gbp_status?.open_status && (
-                  <Badge tone={b.gbp_status.open_status === 'open' ? 'green' : 'amber'}>
-                    {b.gbp_status.open_status === 'open' ? 'Open Now' : b.gbp_status.open_status}
-                  </Badge>
-                )}
-              </div>
-            </div>
-
-            {/* Box 5: Storefront Address & Contact (NAP) */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  <MapPin size={13} className="text-indigo-600" /> Storefront Address (NAP)
-                </div>
-                <div className="text-12.5 font-semibold text-slate-800 leading-relaxed">
-                  {address}
-                </div>
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 space-y-1.5 text-12 text-slate-700 font-medium">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="flex items-center gap-1.5"><Phone size={13} className="text-slate-400" /> {cleanPhone}</span>
-                  {website && (
-                    <a href={website} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline inline-flex items-center gap-0.5 font-semibold text-11.5">
-                      Website <ExternalLink size={11} />
-                    </a>
-                  )}
-                </div>
-                {additionalPhones.length > 0 && (
-                  <div className="text-11 text-slate-500">
-                    Alt Phone: {additionalPhones.join(', ')}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Box 6: Reputation, Reviews & Photos */}
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 flex flex-col space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  <Star size={13} className="text-amber-500" /> Reputation & Photos
-                </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-20 font-black text-slate-900 flex items-center gap-1">
-                    {rating} <Star size={15} className="fill-amber-400 text-amber-400 inline" />
-                  </span>
-                  <span className="text-12 font-medium text-slate-500">({reviewsCount} reviews)</span>
-                </div>
-              </div>
-              <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-12 text-slate-600">
-                <span className="flex items-center gap-1"><Camera size={13} className="text-slate-400" /> <b className="text-slate-900">{photoCount}</b> photos</span>
-                <span className="text-11.5 text-slate-500">Desc: <b className="text-slate-800">{descLen}</b>/750</span>
-              </div>
-            </div>
-          </div>
-
-          {/* ── Full Business Description Card ── */}
-          {description ? (
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-500">
-                  <FileText size={14} className="text-indigo-600" /> Full Google Profile Description ({descLen} / 750 characters)
-                </div>
-                <span className={`text-11 font-bold px-2 py-0.5 rounded-full ${descLen >= 250 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {descLen >= 250 ? 'Optimal Length (250+)' : 'Needs Expansion (<250)'}
-                </span>
-              </div>
-              <div className="p-3.5 bg-white rounded-xl border border-slate-200/60 text-13 text-slate-800 leading-relaxed whitespace-pre-line font-normal shadow-sm">
-                {description}
-              </div>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/70 text-rose-800 text-12.5 flex items-center gap-2">
-              <AlertTriangle size={15} className="text-rose-600 shrink-0" />
-              <span><b>No description found:</b> Your Google Business Profile has no business description configured.</span>
-            </div>
-          )}
-
-          {/* ── Full Services Configured on Google ── */}
-          {serviceList.length > 0 && (
-            <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-11 font-bold uppercase tracking-wider text-slate-500">
-                  <ShoppingBag size={14} className="text-indigo-600" /> Configured Services on Profile ({serviceList.length} services)
-                </div>
-                {serviceList.length > 12 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllServices(!showAllServices)}
-                    className="text-11.5 font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
-                  >
-                    {showAllServices ? 'Show Less' : `View All ${serviceList.length} Services`}
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(showAllServices ? serviceList : serviceList.slice(0, 15)).map((s, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-12 text-slate-700 font-medium shadow-sm"
-                  >
-                    {s}
-                  </span>
-                ))}
-                {!showAllServices && serviceList.length > 15 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllServices(true)}
-                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-11.5 font-bold text-indigo-700 cursor-pointer"
-                  >
-                    +{serviceList.length - 15} more services...
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+      {checks.length > 0 && (
+        <ul className="mt-2 divide-y divide-slate-100 rounded-lg ring-1 ring-slate-100">
+          {checks.map(c => { const [CI, cc] = CHK[c.status] || [Minus, 'text-slate-300']; return (
+            <li key={c.label} className="flex items-start gap-2 px-2.5 py-1"><CI size={14} className={`mt-0.5 shrink-0 ${cc}`} /><div className="min-w-0 flex-1 text-12.5 leading-snug"><span className="font-medium text-slate-800">{c.label}</span>{c.detail && <span className="text-slate-500"> · {c.detail}</span>}</div></li>); })}
+        </ul>
       )}
-    </div>
+      {x.gain && x.status !== 'ok' && <p className="mt-1.5 text-12 text-slate-600"><b>Why it matters:</b> {x.gain}</p>}
+      {(x.fixes?.length > 0 || x.found?.length > 0 || x.tips?.length > 0) && <button type="button" onClick={() => setMore(v => !v)} className="mt-1.5 cursor-pointer text-12 font-semibold text-indigo-600 hover:underline">{more ? 'Hide the full guide' : 'Full guide, fixes and AI drafts'}</button>}
+      {more && <div className="mt-2"><ParameterCard x={x} open onToggle={() => {}} toast={toast} drafts={drafts} /></div>}
+    </section>
   );
 }
 
-/**
- * GMB Audit Dashboard Component
- */
-
-const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const STAT = { ok: ['Passed', '#059669', '#ecfdf5'], warn: ['Can improve', '#b45309', '#fffbeb'], bad: ['Fix needed', '#be123c', '#fff1f2'], unknown: ['Not checked', '#64748b', '#f1f5f9'] };
 
 /** The whole audit as one stand-alone page for the person who will make the changes: opens in any browser, prints cleanly to A4 PDF. */
@@ -910,6 +504,7 @@ export default function GbpAudit({ b }) {
   const [drafts, setDrafts] = useState(null);
   const [filter, setFilter] = useState('all'); // all, bad, warn, ok
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState('summary');
 
   const d = r.data;
 
@@ -933,7 +528,7 @@ export default function GbpAudit({ b }) {
   const isOpen = (x) => open[x.key] ?? (x.status === 'bad' || x.status === 'warn');
   const toggle = (x) => setOpen(o => ({ ...o, [x.key]: !isOpen(x) }));
   const [sel, setSel] = useState(null);
-  const openParam = (x) => setSel(x.key);
+  const openParam = (x) => { setSel(x.key); setTab('checks'); setFilter('all'); };
 
   /* Sorted parameters: Critical Fixes first, then Improvements, then Good */
   const STATUS_ORDER = { bad: 0, warn: 1, ok: 2, unknown: 3 };
@@ -948,6 +543,7 @@ export default function GbpAudit({ b }) {
       if (filter === 'bad' && p.status !== 'bad') return false;
       if (filter === 'warn' && p.status !== 'warn') return false;
       if (filter === 'ok' && p.status !== 'ok') return false;
+      if (filter === 'unknown' && ['bad', 'warn', 'ok'].includes(p.status)) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         return p.label.toLowerCase().includes(q) || p.summary.toLowerCase().includes(q);
@@ -969,18 +565,21 @@ export default function GbpAudit({ b }) {
   }, [allParams]);
 
   const band = d ? scoreBand(d.score) : scoreBand(null);
+  const unreadN = allParams.filter(p => !['bad', 'warn', 'ok'].includes(p.status)).length;
+  const COLORS = { bad: '#f43f5e', warn: '#f59e0b', ok: '#10b981', unknown: '#cbd5e1' };
+  const STATUS_TEXT = { bad: 'Fix needed', warn: 'Can improve', ok: 'Passed', unknown: 'Not checked' };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-2.5">
       {/* ── Top Dashboard Control Header ── */}
-      <div className="ai-glass-card rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-200/80 shadow-sm">
+      <div className="flex flex-col justify-between gap-2 rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 md:flex-row md:items-center">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-18 font-extrabold text-slate-900 tracking-tight">GMB Audit Dashboard</h1>
             
           </div>
           <p className="text-12.5 text-slate-500 mt-0.5">
-            Real-time {d ? d.parameters.length : 13}-pillar diagnostic analysis across your Google Business Profile & Local Search visibility
+            {d ? `${d.parameters.length} checks on the Google Business Profile · read ${String(d.read_at || '').slice(0, 10)}` : 'Checking the Google Business Profile…'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1013,309 +612,52 @@ export default function GbpAudit({ b }) {
       {r.error && <p className="text-13 text-red-600 bg-red-50 p-4 rounded-xl border border-red-200">{r.error.message}</p>}
 
       {d && (
-        <>
-          {/* ── Executive KPI Metric Cards (4 Tiles) ── */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-2">
-            {/* Tile 1: Profile Health Score */}
-            <div className="ai-glass-card rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-center gap-4 min-h-[128px]">
-              <ScoreRing score={d.score ?? 0} size={78} label={`Grade ${band.grade}`} />
-              <div className="min-w-0 flex-1">
-                <span className="text-11 font-bold uppercase tracking-wider text-slate-400">Audit Score</span>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className={`text-26 font-black tabular-nums tracking-tight ${band.color}`}>
-                    {d.score ?? 0}
-                  </span>
-                  <span className="text-13 font-semibold text-slate-400">/ 100</span>
-                </div>
-                <div className="mt-2 flex items-center gap-2 flex-wrap">
-                  <Badge tone={band.tone}>{band.label}</Badge>
-                  {d.score < 90 && (
-                    <span className="text-11.5 text-slate-500 font-medium">Target: 95+</span>
-                  )}
-                </div>
+        <div className="space-y-2.5">
+          {/* Summary: score | status mix (click to filter) | what to fix first */}
+          <div className="grid grid-cols-1 divide-y divide-slate-200 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 lg:grid-cols-[250px_minmax(0,1fr)_minmax(0,1.3fr)] lg:divide-x lg:divide-y-0">
+            <div className="flex items-center gap-3 p-3.5">
+              <ScoreRing score={d.score ?? 0} size={60} label="" />
+              <div className="leading-tight">
+                <div className="text-10.5 font-bold uppercase tracking-wider text-slate-400">Audit score</div>
+                <div className="flex items-baseline gap-1"><span className={`text-26 font-black tabular-nums ${band.color}`}>{d.score ?? 0}</span><span className="text-12 text-slate-400">/ 100</span></div>
+                <div className="mt-0.5 flex items-center gap-1.5"><Badge tone={band.tone}>{band.label}</Badge><span className="text-11.5 text-slate-500">{allParams.length} checks</span></div>
               </div>
             </div>
-
-            {/* Tile 2: Critical Fixes */}
-            <div
-              onClick={() => setFilter(filter === 'bad' ? 'all' : 'bad')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-sm min-h-[128px] flex flex-col justify-between ${filter === 'bad' ? 'border-rose-400 ring-2 ring-rose-200 bg-rose-50/40' : 'border-slate-200/80 hover:border-rose-300'
-                }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-11 font-bold uppercase tracking-wider text-rose-600">Critical Fixes</span>
-                <span className="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-                  <XCircle size={17} />
-                </span>
+            <div className="p-3.5">
+              <div className="mb-2 flex items-center justify-between"><span className="text-10.5 font-bold uppercase tracking-wider text-slate-400">Status</span>{filter !== 'all' && <button type="button" onClick={() => setFilter('all')} className="cursor-pointer text-11.5 font-semibold text-indigo-600 hover:underline">Show all</button>}</div>
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-100">
+                {[['bad', d.counts.bad, '#f43f5e'], ['warn', d.counts.warn, '#f59e0b'], ['ok', d.counts.ok, '#10b981'], ['unknown', unreadN, '#cbd5e1']].map(([k, n, c]) => n > 0 && <div key={k} title={`${n}`} style={{ width: `${(n / allParams.length) * 100}%`, background: c }} />)}
               </div>
-              <div className="my-1.5">
-                <span className="text-26 font-black text-slate-900 tabular-nums">{d.counts.bad}</span>
+              <div className={`mt-2.5 grid gap-2 ${unreadN > 0 ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {[['bad', 'Fix needed', d.counts.bad, 'text-rose-600', 'bg-rose-500'], ['warn', 'Can improve', d.counts.warn, 'text-amber-600', 'bg-amber-500'], ['ok', 'Passed', d.counts.ok, 'text-emerald-600', 'bg-emerald-500'], ...(unreadN > 0 ? [['unknown', 'Not read', unreadN, 'text-slate-500', 'bg-slate-300']] : [])].map(([id, text, n, tc, dot]) => (
+                  <button key={id} type="button" onClick={() => setFilter(filter === id ? 'all' : id)} className={`cursor-pointer rounded-lg px-2 py-1.5 text-left transition ${filter === id ? 'bg-slate-100 ring-1 ring-slate-300' : 'hover:bg-slate-50'}`}>
+                    <div className={`text-20 font-black leading-none tabular-nums ${tc}`}>{n}</div>
+                    <div className="mt-1 flex items-center gap-1.5 text-11.5 font-medium text-slate-600"><i className={`h-2 w-2 rounded-full ${dot}`} />{text}</div>
+                  </button>))}
               </div>
-              <p className="text-12 font-medium text-rose-600">
-                {d.counts.bad > 0 ? 'Immediate ranking blockers' : 'No critical errors'}
-              </p>
             </div>
-
-            {/* Tile 3: Optimizations */}
-            <div
-              onClick={() => setFilter(filter === 'warn' ? 'all' : 'warn')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-sm min-h-[128px] flex flex-col justify-between ${filter === 'warn' ? 'border-amber-400 ring-2 ring-amber-200 bg-amber-50/40' : 'border-slate-200/80 hover:border-amber-300'
-                }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-11 font-bold uppercase tracking-wider text-amber-600">Opportunities</span>
-                <span className="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
-                  <AlertTriangle size={17} />
-                </span>
-              </div>
-              <div className="my-1.5">
-                <span className="text-26 font-black text-slate-900 tabular-nums">{d.counts.warn}</span>
-              </div>
-              <p className="text-12 font-medium text-amber-700">
-                Boost local map pack rank
-              </p>
-            </div>
-
-            {/* Tile 4: Optimal Parameters */}
-            <div
-              onClick={() => setFilter(filter === 'ok' ? 'all' : 'ok')}
-              className={`ai-glass-card rounded-2xl p-5 border transition-all cursor-pointer shadow-sm min-h-[128px] flex flex-col justify-between ${filter === 'ok' ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/40' : 'border-slate-200/80 hover:border-emerald-300'
-                }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-11 font-bold uppercase tracking-wider text-emerald-600">Passed Checks</span>
-                <span className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
-                  <CheckCircle2 size={17} />
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1.5 my-1.5">
-                <span className="text-26 font-black text-slate-900 tabular-nums">{d.counts.ok}</span>
-                <span className="text-12 font-semibold text-slate-400">/ {allParams.length} passed</span>
-              </div>
-              <p className="text-12 font-medium text-emerald-700">
-                Aligned with Google standards
-              </p>
+            <div className="p-3.5">
+              <div className="mb-2 flex items-center gap-1.5 text-10.5 font-bold uppercase tracking-wider text-slate-400"><Target className="h-3.5 w-3.5 text-indigo-500" />Fix first</div>
+              {urgentItems.length === 0 ? <p className="text-13 text-slate-500">Nothing urgent. Every check passes.</p> : (
+                <ol className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {urgentItems.map((p, i) => (
+                    <li key={p.key}><button type="button" onClick={() => document.getElementById(`audit-${p.key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left ring-1 ring-slate-200 hover:bg-slate-50">
+                      <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-10.5 font-bold text-white ${p.status === 'bad' ? 'bg-rose-500' : 'bg-amber-500'}`}>{i + 1}</span>
+                      <span className="min-w-0 flex-1 truncate text-12.5 font-semibold text-slate-800">{p.label}</span>
+                      <span className="text-11.5 font-bold tabular-nums text-slate-500">{p.score != null ? Math.round(p.score) : '—'}</span>
+                    </button></li>))}
+                </ol>
+              )}
             </div>
           </div>
 
-          {/* ── Audited Profile Snapshot (Live Google Data Source) ── */}
-          <AuditedProfileSnapshot b={b} d={d} />
-
-          {/* ── Main Dashboard 2-Column Grid ── */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mt-6">
-            {/* ── LEFT COLUMN: Interactive Parameter Diagnostics (7 cols on xl, 8 on lg) ── */}
-            <div className="lg:col-span-7 xl:col-span-8 space-y-4">
-              {/* Filter Strip & Search */}
-              <div className="ai-glass-card rounded-2xl p-4 border border-slate-200/80 shadow-sm flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div className="flex items-center gap-2 overflow-x-auto py-0.5">
-                  {[
-                    { id: 'all', label: 'All Checks', count: allParams.length },
-                    { id: 'bad', label: 'Fix Needed', count: d.counts.bad, tone: 'red' },
-                    { id: 'warn', label: 'Can Improve', count: d.counts.warn, tone: 'amber' },
-                    { id: 'ok', label: 'Passed', count: d.counts.ok, tone: 'green' },
-                  ].map(tab => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setFilter(tab.id)}
-                      className={`px-3.5 py-2 rounded-xl text-12 font-bold cursor-pointer transition-all flex items-center gap-2 ${filter === tab.id
-                          ? 'bg-indigo-600 text-white shadow-sm scale-[1.02]'
-                          : 'bg-white hover:bg-slate-100/80 text-slate-600 border border-slate-200/70'
-                        }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-10.5 font-black ${filter === tab.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}>
-                        {tab.count}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <div className="relative flex-1 sm:w-48">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      placeholder="Filter parameter..."
-                      value={search}
-                      onChange={e => setSearch(e.target.value)}
-                      className="w-full pl-9 pr-3 py-1.5 text-12.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Checks: a list to pick from, the chosen one shown in full beside it */}
-              {filteredParams.length === 0 ? (
-                <div className="ai-glass-card rounded-2xl p-10 text-center text-slate-500 border border-dashed border-slate-300">No checks found matching the selected filter.</div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-[250px_minmax(0,1fr)] items-start">
-                  <ul className="flex gap-2 overflow-x-auto md:block md:space-y-1.5 md:overflow-visible rounded-2xl border border-slate-200 bg-white p-2" role="listbox" aria-label="Checks">
-                    {filteredParams.map(x => {
-                      const Icon = PARAM_ICON[x.key] || Tag;
-                      const on = current?.key === x.key;
-                      const dot = x.status === 'bad' ? 'bg-rose-500' : x.status === 'warn' ? 'bg-amber-400' : x.status === 'ok' ? 'bg-emerald-500' : 'bg-slate-300';
-                      return (
-                        <li key={x.key} className="shrink-0 md:shrink">
-                          <button type="button" role="option" aria-selected={on} onClick={() => setSel(x.key)} className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors ${on ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-200' : 'hover:bg-slate-50'}`}>
-                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-                            <Icon size={15} className={on ? 'text-indigo-600' : 'text-slate-400'} />
-                            <span className={`min-w-0 flex-1 truncate text-13 ${on ? 'font-bold text-indigo-800' : 'font-semibold text-slate-700'}`}>{x.label}</span>
-                            <span className="text-12 font-bold tabular-nums text-slate-500">{x.score != null ? Math.round(x.score) : '—'}</span>
-                          </button>
-                        </li>);
-                    })}
-                  </ul>
-                  {current && <ParameterCard key={current.key} x={current} open onToggle={() => {}} toast={toast} drafts={drafts} />}
-                </div>
-              )}
+          {/* The whole audit: every parameter, with each of its checks, two to a row */}
+          {filteredParams.length === 0 ? <p className="py-6 text-center text-13 text-slate-500">No checks match.</p> : (
+            <div className="grid grid-cols-1 items-start gap-2.5 xl:grid-cols-2">
+              {[...filteredParams].sort((p, q) => (p.score ?? 101) - (q.score ?? 101)).map(x => <ParameterReport key={x.key} x={x} toast={toast} drafts={drafts} />)}
             </div>
-
-            {/* ── RIGHT COLUMN: Priority Command Center & Insights (5 cols on xl, 4 on lg) ── */}
-            <div className="lg:col-span-5 xl:col-span-4 space-y-5">
-              {/* Widget 1: Priority Action Plan */}
-              {urgentItems.length > 0 && (
-                <div className="ai-glass-card rounded-2xl p-5 border border-indigo-200/90 bg-indigo-50/30 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <Target className="w-[18px] h-[18px] text-indigo-600" />
-                      <h3 className="text-14 font-bold text-indigo-950">High-Impact Action Queue</h3>
-                    </div>
-                    <span className="text-11 font-semibold text-indigo-700 bg-indigo-100/70 px-2.5 py-0.5 rounded-full">
-                      Step-by-step
-                    </span>
-                  </div>
-                  <p className="text-12.5 text-slate-600 leading-normal">
-                    Resolving these priority items directly moves this business into the Google 3-Pack:
-                  </p>
-                  <div className="space-y-2.5">
-                    {urgentItems.map((p, idx) => {
-                      const Icon = PARAM_ICON[p.key] || Tag;
-                      const isBad = p.status === 'bad';
-                      return (
-                        <div
-                          key={p.key}
-                          onClick={() => openParam(p)}
-                          className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center gap-3 ${isBad
-                              ? 'bg-white hover:bg-rose-50/60 border-rose-200/90 shadow-sm hover:border-rose-300'
-                              : 'bg-white hover:bg-amber-50/60 border-amber-200/90 shadow-sm hover:border-amber-300'
-                            }`}
-                        >
-                          <span className="w-7 h-7 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-11 shrink-0">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-13 font-bold text-slate-900 truncate">{p.label}</span>
-                              <Badge tone={isBad ? 'red' : 'amber'}>{isBad ? 'Fix' : 'Improve'}</Badge>
-                            </div>
-                            <p className="text-11.5 text-slate-500 truncate mt-0.5">{p.summary}</p>
-                          </div>
-                          <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Widget 2: 9-Pillar Diagnostic Radar Progress */}
-              <div className="ai-glass-card rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <Layers className="w-[18px] h-[18px] text-slate-700" />
-                    <h3 className="text-14 font-bold text-slate-900">Score Breakdown by Pillar</h3>
-                  </div>
-                  <span className="text-11.5 text-slate-400 font-semibold">{allParams.length} Checks</span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-x-5 gap-y-3 pt-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
-                  {allParams.map(p => {
-                    const score = p.score != null ? Math.round(p.score) : 0;
-                    const barColor = p.status === 'ok'
-                      ? 'bg-emerald-500'
-                      : p.status === 'warn'
-                        ? 'bg-amber-400'
-                        : p.status === 'bad'
-                          ? 'bg-rose-500'
-                          : 'bg-slate-300';
-                    return (
-                      <div
-                        key={p.key}
-                        onClick={() => openParam(p)}
-                        className="group cursor-pointer space-y-1.5 py-0.5"
-                      >
-                        <div className="flex items-center justify-between text-12.5">
-                          <span className="font-semibold text-slate-700 group-hover:text-indigo-600 transition-colors truncate">
-                            {p.label}
-                          </span>
-                          <span className="font-bold tabular-nums text-slate-900 text-12">
-                            {p.score != null ? `${score}%` : '—'}
-                          </span>
-                        </div>
-                        <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${barColor}`}
-                            style={{ width: `${score}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Widget 3: Quick Navigation to GMB Tools */}
-              <div className="ai-glass-card rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-3.5">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-[18px] h-[18px] text-amber-500" />
-                  <h3 className="text-14 font-bold text-slate-900">Direct Actions & Shortcuts</h3>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5 text-12 font-semibold">
-                  <Link
-                    to="/rank-tracking/geo"
-                    className="p-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-slate-700 hover:text-indigo-600 transition-all shadow-sm hover:shadow-sm"
-                  >
-                    <span>Geo-Grid Rank</span>
-                    <ArrowUpRight size={14} className="text-slate-400" />
-                  </Link>
-                  <Link
-                    to="/media-management"
-                    className="p-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-slate-700 hover:text-indigo-600 transition-all shadow-sm hover:shadow-sm"
-                  >
-                    <span>Upload Media</span>
-                    <ArrowUpRight size={14} className="text-slate-400" />
-                  </Link>
-                  <Link
-                    to="/reviews"
-                    className="p-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-slate-700 hover:text-indigo-600 transition-all shadow-sm hover:shadow-sm"
-                  >
-                    <span>Reply to Reviews</span>
-                    <ArrowUpRight size={14} className="text-slate-400" />
-                  </Link>
-                  <Link
-                    to="/google-posts"
-                    className="p-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-slate-700 hover:text-indigo-600 transition-all shadow-sm hover:shadow-sm"
-                  >
-                    <span>Create Post</span>
-                    <ArrowUpRight size={14} className="text-slate-400" />
-                  </Link>
-                </div>
-              </div>
-
-              {/* Footer Timestamp & Disclaimers */}
-              <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 text-11.5 text-slate-500 space-y-1.5 leading-relaxed">
-                <p>
-                  <b className="text-slate-700">Audit Synchronized:</b> {String(d.read_at || '').slice(0, 16).replace('T', ' ')} UTC
-                </p>
-                <p>
-                  Scores are calculated against Google's local SEO guidelines. AI provides draft recommendations and never inflates scores.
-                </p>
-              </div>
-            </div>
-          </div>
-        </>
+          )}
+        </div>
       )}
 
       {toastNode}

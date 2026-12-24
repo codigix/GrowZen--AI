@@ -26,6 +26,39 @@ const POST_TONE = { LIVE: 'green', PROCESSING: 'amber', REJECTED: 'red' };
 const kwImpr = (k, key) => (key === 'keyword' ? k.keyword : k.impressions ?? (k.below != null ? k.below - 0.5 : null));
 
 /** The searches that showed the profile: sortable, searchable and paged (Google rounds low values to "< n"). */
+/** A wrapped list of chips that shows the first few and folds the rest. */
+function Chips({ items, limit = 10, mb = false }) {
+  const [all, setAll] = useState(false);
+  return (
+    <div className={mb ? 'mb-3' : ''}>
+      <div className="flex flex-wrap gap-1.5">{all ? items : items.slice(0, limit)}</div>
+      {items.length > limit && <button type="button" onClick={() => setAll(v => !v)} className="mt-1.5 cursor-pointer text-12 font-semibold text-indigo-600 hover:underline">{all ? 'Show fewer' : `+${items.length - limit} more`}</button>}
+    </div>
+  );
+}
+
+/** The ten searches that showed the profile most, as bars; the full sortable list opens below on demand. */
+function TopSearches({ keywords }) {
+  const [open, setOpen] = useState(false);
+  const val = (k) => k.impressions ?? (k.below != null ? k.below - 0.5 : 0);
+  const top = [...keywords].sort((a, b) => val(b) - val(a)).slice(0, 10);
+  const max = Math.max(1, ...top.map(val));
+  return (
+    <div>
+      <ul className="space-y-1.5 px-5 py-3">
+        {top.map(k => (
+          <li key={k.keyword} className="grid grid-cols-[minmax(0,13rem)_1fr_3.5rem] items-center gap-3 text-13 sm:grid-cols-[minmax(0,16rem)_1fr_4rem]">
+            <span className="truncate text-slate-800" title={k.keyword}>{k.keyword}</span>
+            <div className="h-2.5 rounded-full bg-slate-100"><div className="h-2.5 rounded-full bg-indigo-500" style={{ width: `${Math.max(3, (val(k) / max) * 100)}%` }} /></div>
+            <span className="text-right font-bold tabular-nums text-slate-900">{k.impressions != null ? fmt(k.impressions) : `< ${k.below}`}</span>
+          </li>))}
+      </ul>
+      <div className="border-t border-slate-100 px-5 py-2"><button type="button" onClick={() => setOpen(v => !v)} className="cursor-pointer text-12.5 font-semibold text-indigo-600 hover:underline">{open ? 'Hide the full list' : `All ${keywords.length} searches`}</button></div>
+      {open && <TopSearches keywords={keywords} />}
+    </div>
+  );
+}
+
 function SearchKeywordsTable({ keywords, pad }) {
   const [q, setQ] = useState('');
   const kept = useMemo(() => { const n = q.trim().toLowerCase(); return n ? keywords.filter(k => String(k.keyword).toLowerCase().includes(n)) : keywords; }, [keywords, q]);
@@ -68,6 +101,21 @@ function Hours({ hours, special }) {
           <ul className="text-12.5 space-y-1">{special.slice(0, 6).map(s => <li key={s.date} className="flex justify-between"><span className="text-slate-600 inline-flex items-center gap-1.5"><CalendarX size={12} className="text-slate-400" />{s.date}</span><span className="text-slate-900">{s.closed ? 'Closed' : `${s.open}–${s.close}`}</span></li>)}</ul>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Last month's views, calls, directions and website clicks from Google, each against the month before. */
+function PerformanceStrip({ b }) {
+  const months = useApi(`/businesses/${b.id}/gbp/reports/growth?months=2`).data?.months || [];
+  const last = months[months.length - 1], prev = months[months.length - 2];
+  if (!last) return null;
+  return (
+    <div className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <div className="mb-2 text-14 font-bold text-slate-900">Last month <span className="ml-1 text-12 font-normal text-slate-500">vs the month before</span></div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+        {[['Profile views', 'views'], ['Calls', 'calls'], ['Directions', 'directions'], ['Website clicks', 'website_clicks']].map(([l, k]) => { const v = last[k] ?? 0, pv = prev?.[k]; const ch = pv ? Math.round(((v - pv) / pv) * 100) : null; return (<div key={k} className="border-l-2 border-indigo-100 pl-3"><div className="text-20 font-bold leading-tight text-slate-900">{v.toLocaleString()}</div><div className="text-12 text-slate-500">{l}</div>{ch != null && <div className={`text-12 font-semibold ${ch >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{ch >= 0 ? '▲' : '▼'} {Math.abs(ch)}%</div>}</div>); })}
+      </div>
     </div>
   );
 }
@@ -163,8 +211,8 @@ export default function GbpLive({ b, toast, onConnect }) {
             <div className="md:col-span-2"><Label>Description</Label><p className="text-slate-700 leading-relaxed line-clamp-4" title={p.description || undefined}>{p.description || <span className="text-slate-400">No description on Google.</span>}</p></div>
             {(live?.attributes?.length > 0 || live?.service_items?.length > 0) && (
               <div className="md:col-span-2">
-                {live.attributes?.length > 0 && <><Label>Attributes</Label><div className="flex flex-wrap gap-1.5 mb-3">{live.attributes.map(a => <span key={a.id} className="px-2 py-0.5 rounded-full text-12 bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center gap-1"><Tag size={10} />{pretty(a.id).replace(/^Url /, '')}{a.values?.length && a.values[0] !== true ? `: ${a.values.map(v => String(v).replace(/^(sms|tel|mailto):/, '')).join(', ')}` : ''}</span>)}</div></>}
-                {live.service_items?.length > 0 && <><Label>Services</Label><div className="flex flex-wrap gap-1.5">{live.service_items.map((s, i) => <span key={i} className="px-2 py-0.5 rounded-full text-12 bg-indigo-50 text-indigo-700 border border-indigo-100" title={s.description || ''}>{pretty(s.name)}</span>)}</div></>}
+                {live.attributes?.length > 0 && <><Label>Attributes</Label><Chips mb items={live.attributes.map(a => <span key={a.id} className="px-2 py-0.5 rounded-full text-12 bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center gap-1"><Tag size={10} />{pretty(a.id).replace(/^Url /, '')}{a.values?.length && a.values[0] !== true ? `: ${a.values.map(v => String(v).replace(/^(sms|tel|mailto):/, '')).join(', ')}` : ''}</span>)} /></>}
+                {live.service_items?.length > 0 && <><Label>Services</Label><Chips items={live.service_items.map((s, i) => <span key={i} className="px-2 py-0.5 rounded-full text-12 bg-indigo-50 text-indigo-700 border border-indigo-100" title={s.description || ''}>{pretty(s.name)}</span>)} /></>}
               </div>
             )}
           </div>
@@ -189,6 +237,7 @@ export default function GbpLive({ b, toast, onConnect }) {
         </Card>
         </div>
         <div className="space-y-3 min-w-0">
+        {connected && <PerformanceStrip b={b} />}
         <Card title="Opening hours"><Hours hours={p.hours} special={p.special_hours} /></Card>
         <Card title="Reviews" subtitle={`${fmt(m.review_count || 0)} on Google`}>
           <div className="grid grid-cols-1 gap-4">
@@ -196,8 +245,8 @@ export default function GbpLive({ b, toast, onConnect }) {
               <div className="flex items-baseline gap-1.5"><span className="text-26 font-bold text-slate-900">{m.rating ?? '—'}</span><Star size={16} className="fill-amber-400 text-amber-400" /></div>
               <ul className="mt-2 space-y-1.5">{[5, 4, 3, 2, 1].map(n => <li key={n} className="flex items-center gap-2 text-12"><span className="w-3 text-slate-500">{n}</span><span className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${(split[String(n)] / totalReviews) * 100}%` }} /></span><span className="w-6  tabular-nums text-slate-500">{split[String(n)]}</span></li>)}</ul>
             </div>
-            <ul className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-              {d.recent_reviews.length ? d.recent_reviews.map(r => (
+            <ul className="space-y-2.5">
+              {d.recent_reviews.length ? d.recent_reviews.slice(0, 3).map(r => (
                 <li key={r.id} className="text-13">
                   <div className="flex items-center gap-2"><span className="font-semibold text-slate-900">{r.author || 'Google user'}</span><span className="text-amber-500 tabular-nums">{'★'.repeat(r.rating)}</span><span className="text-11.5 text-slate-400">{r.date}</span>{!r.replied && <Badge tone="amber">No reply</Badge>}</div>
                   {r.body && <p className="text-slate-600 line-clamp-2">{r.body}</p>}
@@ -209,8 +258,8 @@ export default function GbpLive({ b, toast, onConnect }) {
         </Card>
         <Card title={`Posts (${posts.length})`} subtitle="Updates, offers and events on the profile">
           {posts.length ? (
-            <ul className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-              {posts.slice(0, 10).map(x => (
+            <ul className="space-y-2.5">
+              {posts.slice(0, 4).map(x => (
                 <li key={x.id} className="flex gap-3">
                   <span className="w-9 h-9 rounded-full bg-sky-50 text-sky-500 flex items-center justify-center shrink-0"><Newspaper size={15} /></span>
                   <div className="min-w-0 flex-1">

@@ -295,7 +295,7 @@ export function EntityPage({ b, f }) {
           <DataTable bare rows={ents} rowKey={e => `${e.type}-${e.name}`} columns={cols} pageSize={10} sizes={[10]} columnsMenu={false} serial={false} minWidth={420} label="entities" />
         </Card>
         <Card title="Entity health"><Donut rows={[{ name: 'Recognised by AI', value: ai }, { name: 'In profile only', value: prof }, { name: 'Missing', value: miss }].filter(r => r.value)} centre={`${score}%`} sub="score" />
-          {miss > 0 && <p className="mt-3 text-12.5 text-slate-600">Add the missing items to the business profile and the website so every engine reads the same facts. <Link to="/gmb-profile/profile" className="font-semibold text-indigo-700 hover:underline">Edit profile</Link></p>}</Card>
+          {miss > 0 && <p className="mt-3 text-12.5 text-slate-600">Add the missing items to the business profile and the website so every engine reads the same facts.</p>}</Card>
       </div>
     </div>
   );

@@ -11,6 +11,19 @@ const Icon = ({ s }) => (s === 'done' ? <span className="w-6 h-6 rounded-full bg
 
 export function useFlow(bid) { return useApi(bid ? `/businesses/${bid}/flow` : null); }
 
+// SEO and GMB are separate: the journey a page shows holds only the steps of its own side, so "Next:" never leads into the other one.
+const GMB_STEPS = new Set(['google', 'publish', 'reviews']);
+const gmbLink = (l) => /^\/(gmb|google-posts|media-management|reviews|plan\/gmb|rank-tracking\/geo)/.test(l || '');
+export const sideOf = (key) => (GMB_STEPS.has(key) ? 'gmb' : 'seo');
+function scope(d, side) {
+  if (!d || !side) return d;
+  const steps = arr(d.steps).filter(x => sideOf(x.key) === side).map((x, i) => ({ ...x, order: i + 1 }));
+  const done = steps.filter(x => x.status === 'done').length;
+  const n = steps.find(x => x.status === 'todo') || steps.find(x => x.status === 'blocked');
+  return { ...d, steps, done, total: steps.length, percent: steps.length ? Math.round((done / steps.length) * 100) : 0,
+    next: n ? { key: n.key, title: n.title, link: n.link, detail: n.detail, order: n.order, blocked_by: n.waiting_for } : null, rhythm: arr(d.rhythm).filter(r => gmbLink(r.link) === (side === 'gmb')) };
+}
+
 const STATE = { done: ['Done', 'bg-emerald-50 text-emerald-700'], blocked: ['Waiting on an earlier step', 'bg-amber-50 text-amber-800'], todo: ['To do', 'bg-indigo-50 text-indigo-700'] };
 
 /** One step inside the side panel: a row that opens to what it is, why it matters, what it needs first, and the button to do it. */
@@ -50,10 +63,10 @@ function StepDetail({ s, onClose }) {
 export function useJourneys() { return useApi('/flow/projects').data?.projects || {}; }
 
 /** One project's journey in a panel on the right: progress, the next step, and all ten steps (each opens to its detail). */
-export function JourneyDrawer({ bid, name, open, onClose }) {
+export function JourneyDrawer({ bid, name, open, onClose, side = null }) {
   const f = useFlow(open ? bid : null);
   const [cur, setCur] = useState(null);
-  const d = f.data;
+  const d = scope(f.data, side);
   const close = () => { setCur(null); onClose(); };
   const show = cur === null ? d?.next?.key : cur;
   return (
@@ -104,8 +117,9 @@ export function JourneyButton({ bid, name, stage, link = false }) {
 export function StepBar({ bid, step }) {
   const f = useFlow(bid);
   const [panel, setPanel] = useState(false);
-  const d = f.data;
   const keys = String(step || '').split('|'); // "connect|track": the page serves the first of them that is not done yet
+  const side = sideOf(keys[0]);
+  const d = scope(f.data, side);
   const here = d && (keys.map(k => arr(d.steps).find(x => x.key === k)).find(x => x && x.status !== 'done') || arr(d.steps).find(x => x.key === keys[keys.length - 1]));
   step = here?.key || keys[0];
   const s = d && arr(d.steps).find(x => x.key === step);
@@ -119,7 +133,7 @@ export function StepBar({ bid, step }) {
         <MapIcon size={13} />Step {s.order} of {d.total}: {s.title}
       </button>
       {upNext && <Link to={upNext.link} title={upNext.detail} className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-12.5 font-semibold text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50">Next: {upNext.title}<ArrowRight size={13} /></Link>}
-      {panel && <JourneyDrawer bid={bid} open onClose={() => setPanel(false)} />}
+      {panel && <JourneyDrawer bid={bid} open onClose={() => setPanel(false)} side={side} />}
     </>
   );
 }

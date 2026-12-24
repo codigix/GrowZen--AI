@@ -163,7 +163,7 @@ function Topics({ b, kw }) {
 
 
 const USE_LABEL = { blog: 'Blog', gmb_post: 'Google posts', aeo: 'AEO answers', geo: 'AI search (GEO)', chatgpt: 'ChatGPT', website: 'Website' };
-const AREA_ORDER = ['website', 'blog', 'gmb_post', 'aeo', 'geo', 'chatgpt'];
+const AREA_ORDER = ['website', 'blog', 'aeo', 'geo', 'chatgpt']; // Google posts belong to GMB, not to this SEO table
 const AREA_HELP = {
   website: 'The keyword appears in your page titles, headings or services.',
   blog: 'A blog article uses the keyword.',
@@ -195,11 +195,11 @@ function UseIt({ b, kw }) {
   const usePage = usePager(useSortedRows, { size: 25, resetKey: `${onlyOpen}|${useQ}` });
   const addQuestion = (k) => run(`g${k.id}`, async () => { const r = await api(`/businesses/${b.id}/keywords/${k.id}/geo-prompt`, { method: 'POST', body: {} }); usage.reload(true); kw.reload(true); toast(r.added ? `Added to AI search: “${r.prompt}”` : 'That question is already tracked in AI search.'); });
   const setUses = (k, uses) => run(`u${k.id}`, async () => { await api(`/businesses/${b.id}/keywords/${k.id}`, { method: 'PATCH', body: { keyword: k.keyword, uses } }); usage.reload(true); kw.reload(true); });
-  if (!d) return usage.error ? <ErrorNote>{usage.error.message}</ErrorNote> : <SkCard title="Keyword Usage" pad={false}><SkTable headers={['Keyword', 'Website', 'Blog', 'Google posts', 'AEO', 'AI search', 'ChatGPT']} rows={6} bare /></SkCard>;
+  if (!d) return usage.error ? <ErrorNote>{usage.error.message}</ErrorNote> : <SkCard title="Keyword Usage" pad={false}><SkTable headers={['Keyword', 'Website', 'Blog', 'AEO', 'AI search', 'ChatGPT']} rows={6} bare /></SkCard>;
   if (!d.total) return <Card><p className="py-10 text-center text-13 text-slate-500">Save some keywords first: find them in <Link to="/keyword-management/workspace" className="font-semibold text-indigo-600 hover:underline">Find Keywords</Link>, then come back to put them to work.</p></Card>;
   const rows = usePage.rows;
   const link = (a, i) => ({
-    blog: `/ai-content-generation/blog?topic=${encodeURIComponent(i.keyword)}`, gmb_post: `/google-posts?topic=${encodeURIComponent(i.keyword)}`,
+    blog: `/ai-content-generation/blog?topic=${encodeURIComponent(i.keyword)}`,
     aeo: '/website-audit?tab=schema', chatgpt: '/chatgpt-business/profile', website: '/website-audit?tab=report'
   }[a]);
   const Cell = ({ a, i }) => {
@@ -207,7 +207,7 @@ function UseIt({ b, kw }) {
     if (used === true) return <span className="inline-flex items-center gap-1 text-12 font-semibold text-emerald-700"><CheckCircle2 size={14} /> Used</span>;
     const action = a === 'geo'
       ? <button type="button" onClick={() => addQuestion(i)} disabled={busy === `g${i.id}`} className="text-12 font-semibold text-indigo-700 hover:underline cursor-pointer">{busy === `g${i.id}` ? 'Adding…' : 'Ask AI engines'}</button>
-      : <Link to={link(a, i)} className="text-12 font-semibold text-indigo-700 hover:underline">{a === 'blog' ? 'Write article' : a === 'gmb_post' ? 'Write post' : a === 'aeo' ? 'Add answer' : a === 'chatgpt' ? 'Open profile' : 'See pages'}</Link>;
+      : <Link to={link(a, i)} className="text-12 font-semibold text-indigo-700 hover:underline">{a === 'blog' ? 'Write article' : a === 'aeo' ? 'Add answer' : a === 'chatgpt' ? 'Open profile' : 'See pages'}</Link>;
     return (
       <span className="flex flex-col items-start gap-0.5">
         <span className={`text-11 font-semibold ${planned ? 'text-indigo-700' : 'text-slate-400'}`}>{planned ? 'Planned' : used === null ? '—' : 'Not yet'}</span>

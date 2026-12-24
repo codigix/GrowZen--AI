@@ -50,7 +50,7 @@ export const AREAS = {
       ['Match conversational queries', 'Write for full spoken questions, not just keywords.', '/serp-xray', 'SERP X-Ray'],
     ],
     steps: [
-      { title: 'Answer readiness', why: 'Structure that answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AEO checks per page'], ['/gmb-profile/aeo', 'AEO', 'Your answer-readiness score']] },
+      { title: 'Answer readiness', why: 'Structure that answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AEO checks per page']] },
       { title: 'Question research', why: 'Find the questions people really ask.', pages: [['/ai-questions', 'Prompt Research', 'Questions and prompts'], ['/serp-xray', 'SERP X-Ray', 'Answer boxes on Google']] },
       { title: 'Write the answers', why: 'A direct answer, then the detail.', pages: [['/seo-brief', 'SEO Brief', 'Questions a page must answer'], ['/ai-content-generation/blog', 'Content Creation', 'FAQ and answer content']] },
       { title: 'Monitor', why: 'See whether the answers are used.', pages: [['/geo-optimization/prompts', 'Prompt Tracking', 'Are you the answer?'], ['/search-insights', 'Search & Visitor Insights', 'Snippet and query data']] },
@@ -69,7 +69,7 @@ export const AREAS = {
       ['Clear relationships', 'Say how concepts connect (service to problem, problem to outcome) so summaries stay accurate.', '/geo-optimization/files', 'llms.txt'],
     ],
     steps: [
-      { title: 'Machine readiness', why: 'Let AI crawlers read and trust the site.', pages: [['/page-xray', 'Page X-Ray', 'GEO checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers'], ['/gmb-profile/geo', 'GEO', 'Your generative-readiness score']] },
+      { title: 'Machine readiness', why: 'Let AI crawlers read and trust the site.', pages: [['/page-xray', 'Page X-Ray', 'GEO checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers']] },
       { title: 'Visibility research', why: 'See how AI answers talk about you.', pages: [['/geo-optimization', 'Visibility Overview', 'How often you are named'], ['/ai-questions', 'Prompt Research', 'What customers ask AI']] },
       { title: 'Create citable content', why: 'Facts, sources and clear structure.', pages: [['/seo-brief', 'SEO Brief', 'What to cover'], ['/ai-content-generation/blog', 'Content Creation', 'Articles AI can cite']] },
       { title: 'Monitor citations', why: 'Track mentions and the pages cited.', pages: [['/geo-optimization/prompts', 'Prompt Tracking', 'Mentions over time'], ['/geo-optimization/sources', 'Cited Sources', 'Which pages are cited']] },
@@ -84,7 +84,7 @@ export const AREAS = {
       { title: 'Reputation', why: 'Reviews, posts and photos that earn trust.', pages: [['/reviews', 'Reviews & Reputation', 'Reply to customers'], ['/google-posts', 'Posts', 'Fresh updates'], ['/media-management', 'Photos', 'Images of the business']] },
       { title: 'Listings & rankings', why: 'Consistent name, address, phone, and map rank.', pages: [['/off-page-seo/citations', 'Listing Management', 'Citations and NAP'], ['/rank-tracking/geo', 'Map Rank Tracker', 'Rank on the map grid'], ['/gmb-profile/competitors', 'Maps Competitors', 'Who outranks you nearby']] },
       { title: 'Optimization', why: 'Improve what the audit found.', pages: [['/gmb-profile/local-seo', 'Local SEO', 'Local actions'], ['/gmb-profile/ai', 'AI Recommendations', 'What to do next']] },
-      { title: 'Measure', why: 'Calls, directions and visits.', pages: [['/gmb-profile/performance', 'Performance', 'Profile actions'], ['/gmb-profile/traffic', 'Website Traffic', 'Visits from the profile'], ['/gmb-profile/reports', 'Reports', 'Send to the client']] },
+      { title: 'Measure', why: 'Calls, directions and visits.', pages: [['/gmb-profile/performance', 'Performance', 'Profile actions'], ['/gmb-profile/reports', 'Reports', 'Send to the client']] },
     ],
   },
 };
@@ -97,7 +97,7 @@ AREAS.ai = {
   question: 'Is there a clear answer on the site for each question customers ask, and do AI engines name the business and cite its pages?',
   practice: dedupe([...AREAS.aeo.practice, ...AREAS.geo.practice], x => x[0]),
   steps: [
-    { title: 'AI readiness', why: 'Structure and files that AI crawlers and answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AI checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers'], ['/gmb-profile/aeo', 'AEO', 'Your answer-readiness score'], ['/gmb-profile/geo', 'GEO', 'Your generative-readiness score']] },
+    { title: 'AI readiness', why: 'Structure and files that AI crawlers and answer engines can read.', pages: [['/page-xray', 'Page X-Ray', 'AI checks per page'], ['/geo-optimization/files', 'llms.txt', 'A guide for AI crawlers']] },
     { title: 'Research', why: 'Find the questions people ask and see how AI talks about you.', pages: [['/geo-optimization', 'Visibility Overview', 'How often you are named'], ['/ai-questions', 'Prompt Research', 'Questions and prompts'], ['/serp-xray', 'SERP X-Ray', 'Answer boxes on Google']] },
     { title: 'Write the answers', why: 'A direct answer, then the detail, with facts and sources.', pages: [['/seo-brief', 'SEO Brief', 'Questions a page must answer'], ['/ai-content-generation/blog', 'Content Creation', 'FAQ and answer content']] },
     { title: 'Monitor', why: 'See whether the answers are used and the pages cited.', pages: [['/geo-optimization/prompts', 'Prompt Tracking', 'Mentions over time'], ['/geo-optimization/sources', 'Cited Sources', 'Which pages are cited'], ['/search-insights', 'Search & Visitor Insights', 'Snippet and query data']] },
@@ -136,4 +136,4 @@ export function areaHealth(area, items) {
 }
 
 /** Which growth-plan areas (services/growth_plan.py) belong to each search area, so each area shows only its own targets and tasks and never another's. */
-export const GROWTH_AREAS = { seo: ['seo', 'local', 'local_seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb'] };
+export const GROWTH_AREAS = { seo: ['seo'], sxo: [], aeo: ['aeo'], geo: ['geo'], ai: ['geo', 'aeo'], gmb: ['gmb', 'local', 'local_seo'] };

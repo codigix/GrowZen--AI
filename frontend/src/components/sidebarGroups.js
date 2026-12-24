@@ -148,7 +148,7 @@ const RAW_SECTIONS = [
   {
     id: 'ai', label: 'AI', title: 'AI Search', icon: Sparkles, groups: [
       { items: [{ to: '/plan/ai', label: 'Growth Plan', also: ['/plan/geo', '/plan/aeo', '/fix-plan/geo', '/fix-plan/aeo'] }] },
-      { items: [{ to: '/areas/ai', label: 'AI Search overview', also: ['/areas/geo', '/areas/aeo'] }, link('/geo-optimization', 'GEO Dashboard'), link('/gmb-profile/aeo', 'AEO Dashboard')] },
+      { items: [{ to: '/areas/ai', label: 'AI Search overview', also: ['/areas/geo', '/areas/aeo'] }, link('/geo-optimization', 'GEO Dashboard')] },
       { title: '1 · AI readiness', items: [link('/ai-readiness', 'AI Readiness'), link('/geo-optimization/files', 'llms.txt'), link('/page-xray', 'Page X-Ray'), link('/serp-xray', 'SERP X-Ray')] },
       { title: '2 · AI research', items: [{ to: '/ai/visibility', label: 'Visibility Overview', also: ['/geo-optimization/visibility'] }, link('/ai-questions', 'Prompt Research'), { to: '/feature/ai-competitors', label: 'Competitor Research', also: ['/geo-optimization/competitors'] }] },
       { title: '3 · Monitor in AI', items: [{ to: '/ai/prompts', label: 'Prompt Tracking', also: ['/geo-optimization/prompts'] }, { to: '/ai/sources', label: 'Cited Sources', also: ['/geo-optimization/sources'] }, { to: '/ai/brand', label: 'Brand Performance', also: ['/geo-optimization/mentions'] }, { to: '/ai/perception', label: 'Perception', also: ['/geo-optimization/entity'] }, soon('ai-narrative')] },
