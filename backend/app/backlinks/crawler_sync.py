@@ -16,7 +16,7 @@ from ..services import crawler_client as cc
 from . import bot, sync, tasks
 from .models import Backlink, BacklinkEvent, BiBotConfig, BiTrackedTarget
 from .repository import LinkRecord, upsert_imported_link
-from .urls import is_noise_page, text_hash
+from .urls import is_noise_page, normalize_url, text_hash
 
 log = logging.getLogger("seo.backlinks.crawler_sync")
 
@@ -37,6 +37,15 @@ def _when(value) -> datetime | None:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=timezone.utc) if " " in str(value) or "T" in str(value) else None
     except ValueError:
         return None
+
+
+def link_dates(item: dict) -> tuple[datetime | None, datetime | None, datetime | None]:
+    """(first date, last date, last verified) of a crawler link. First = published_at as given, else detected_at; last = last_verified_at as given,
+    else last_seen. The older field names (first_seen, last_verified) are used only when the newer ones are missing."""
+    first = _when(item.get("published_at")) or _when(item.get("detected_at")) or _when(item.get("first_seen"))
+    checked = _when(item.get("last_verified_at")) or _when(item.get("last_verified"))
+    last = checked or _when(item.get("last_seen"))
+    return first, last, checked
 
 
 def _rels(rel) -> list[str]:
@@ -62,10 +71,15 @@ def save_link(db: Session, item: dict, now: datetime, instance: int = 0) -> tupl
     rels = _rels(item.get("rel"))
     state = _state_of(item)
     place = _PLACEMENT.get(str(item.get("placement") or "").upper())  # where on the page the crawler found the link (footer and sidebar links are the domain-wide ones)
+    first, last, checked = link_dates(item)
     rec = LinkRecord(source_url=item["source_url"], target_url=item["destination_url"], anchor_text=item.get("anchor_text"), rel_attributes=rels,
-                     link_type="nofollow" if "nofollow" in rels else "dofollow", first_seen=_when(item.get("first_seen")),
-                     last_seen=_when(item.get("last_verified")), is_lost=state.startswith("LOST"), instance=instance, placement=place)
+                     link_type="nofollow" if "nofollow" in rels else "dofollow", first_seen=first,
+                     last_seen=last, is_lost=state.startswith("LOST"), instance=instance, placement=place)
     bl, created = upsert_imported_link(db, rec, SOURCE, "internal", now)
+    if first:
+        bl.first_seen_at = first  # the crawler's date as it is given
+    if last:
+        bl.last_seen_at = last
     if place and bl.placement != place:
         bl.placement = place
     if item.get("anchor_text") is not None:
@@ -73,7 +87,7 @@ def save_link(db: Session, item: dict, now: datetime, instance: int = 0) -> tupl
         bl.anchor_hash = text_hash(item["anchor_text"])
     if str(item.get("verification_status") or item.get("link_status") or "").lower() == "verified" or state.startswith("LOST"):
         bl.verification_status = "CRAWLER_VERIFIED"
-        bl.last_verified_at = _when(item.get("last_verified")) or now
+        bl.last_verified_at = checked or last or now
     if bl.current_status != state:
         prior = bl.current_status
         bl.current_status = state
@@ -142,10 +156,14 @@ def sync_domain(db: Session, domain: str, now: datetime | None = None) -> dict:
             break
         pg += 1
     release_connection(db)  # everything is read from the crawler: saving takes the connection only for each batch
+    seen: dict[tuple[str, str], int] = {}  # every link the crawler reads is kept: several links from one page to the same page are numbered 0, 1, 2...
     for n, item in enumerate(items, 1):
+        key = (normalize_url(item["source_url"]), normalize_url(item["destination_url"]))
+        nth = seen.get(key, 0)
+        seen[key] = nth + 1
         try:
             with db.begin_nested():
-                _, new = save_link(db, item, now)
+                _, new = save_link(db, item, now, nth)
         except Exception:  # one bad row never stops the domain
             log.exception("Could not save a crawler link to %s", domain)
             continue

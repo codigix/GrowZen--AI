@@ -5,6 +5,7 @@ import SectorGrowth from './SectorGrowth';
 import MeasurePlan from './MeasurePlan';
 import { Views as FixPlanViews } from './FixPlanPage';
 import SectorHero from './SectorHero';
+import DevLinkButton from './DevLinkButton';
 
 
 /**
@@ -27,7 +28,8 @@ function Plan({ b, sector, name, kind, fixArea, audit }) {
   return (
     <div className="space-y-3">
       <SectorHero b={b} area={fixArea} name={name} />
-      <div className="flex flex-wrap items-end gap-x-6"><Tabs label={`${name} plan`} className="!mb-0 min-w-0 flex-1" value={tab} onChange={setTab} tabs={tabs} />{tab === 'plan' && <p className="mb-2 ml-auto text-12 text-slate-500">{intro}</p>}</div>
+      <div className="flex flex-wrap items-end gap-x-6"><Tabs label={`${name} plan`} className="!mb-0 min-w-0 flex-1" value={tab} onChange={setTab} tabs={tabs} />{tab === 'plan' && <p className="mb-2 ml-auto text-12 text-slate-500">{intro}</p>}
+        {fixArea === 'seo' && <div className="mb-2 ml-auto flex items-center gap-2"><span className="hidden text-12 text-slate-500 lg:inline">Send every manual fix, with steps and code to copy, to your website developer:</span><DevLinkButton business={b} /></div>}</div>
       {tab === 'plan' && main}
       {tab === 'fixes' && <FixPlanViews b={b} defaultView="all" defaultArea={fixArea} />}
     </div>

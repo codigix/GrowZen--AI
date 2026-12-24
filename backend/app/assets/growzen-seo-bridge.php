@@ -2,7 +2,7 @@
 /**
  * Plugin Name: GrowZen SEO Bridge
  * Description: Lets the GrowZen platform set a page's SEO title, meta description and focus keyword (Rank Math, Yoast or plain), and its canonical address, share tags (Open Graph), Twitter card and structured data (JSON-LD), and read them back. Needs a logged-in user who can edit the page (an application password).
- * Version: 1.1
+ * Version: 1.2
  * Install: upload this file to wp-content/mu-plugins/ (create the folder if it does not exist), or install it as a normal plugin.
  */
 if (!defined('ABSPATH')) { exit; }
@@ -40,7 +40,33 @@ function growzen_seo_clean_head($in) {
 add_action('rest_api_init', function () {
     $can = function () { return current_user_can('edit_pages'); };
     register_rest_route('growzen/v1', '/ping', array('methods' => 'GET', 'permission_callback' => $can, 'callback' => function () {
-        return array('ok' => true, 'version' => '1.1', 'rank_math' => defined('RANK_MATH_VERSION'), 'yoast' => defined('WPSEO_VERSION'));
+        return array('ok' => true, 'version' => '1.2', 'rank_math' => defined('RANK_MATH_VERSION'), 'yoast' => defined('WPSEO_VERSION'), 'site_settings' => true);
+    }));
+    /* Site-wide settings (security headers, redirects). Needs an administrator login, because they affect every page. */
+    $admin = function () { return current_user_can('manage_options'); };
+    register_rest_route('growzen/v1', '/settings', array('methods' => 'GET', 'permission_callback' => $admin, 'callback' => function () {
+        return growzen_site_settings();
+    }));
+    register_rest_route('growzen/v1', '/settings', array('methods' => 'POST', 'permission_callback' => $admin, 'callback' => function ($req) {
+        $cur = growzen_site_settings();
+        $h = $req->get_param('headers');
+        if (is_array($h)) {
+            $ok = array_keys(growzen_header_values());
+            $cur['headers'] = array_values(array_intersect($ok, array_map('sanitize_key', $h)));
+        }
+        $r = $req->get_param('redirects');
+        if (is_array($r)) {
+            $clean = isset($cur['redirects']) && is_array($cur['redirects']) ? $cur['redirects'] : array();
+            foreach ($r as $from => $to) {
+                $from = '/' . trim(wp_parse_url((string) $from, PHP_URL_PATH) ?: '', '/') . '/';
+                if ($to === null || $to === '') { unset($clean[$from]); continue; }
+                $to = esc_url_raw((string) $to);
+                if ($from !== '//' && $to && untrailingslashit($to) !== untrailingslashit(home_url($from))) { $clean[$from] = $to; }
+            }
+            $cur['redirects'] = $clean;
+        }
+        update_option('growzen_site_settings', $cur, false);
+        return $cur;
     }));
     register_rest_route('growzen/v1', '/seo', array('methods' => 'GET', 'permission_callback' => $can, 'callback' => function ($req) {
         $id = growzen_seo_post_id(esc_url_raw($req->get_param('url')));
@@ -59,6 +85,37 @@ add_action('rest_api_init', function () {
         return array('id' => $id, 'saved' => true) + growzen_seo_read($id);
     }));
 });
+/* Site-wide settings saved by GrowZen: which security headers to send, and redirects from removed pages (path => full address, always 301). */
+function growzen_site_settings() {
+    $s = get_option('growzen_site_settings');
+    return is_array($s) ? $s : array('headers' => array(), 'redirects' => array());
+}
+/* Safe values only. Content-Security-Policy is left out on purpose: a wrong one breaks the site, so a person sets it. */
+function growzen_header_values() {
+    return array(
+        'hsts' => array('Strict-Transport-Security', 'max-age=31536000'),
+        'xfo' => array('X-Frame-Options', 'SAMEORIGIN'),
+        'nosniff' => array('X-Content-Type-Options', 'nosniff'),
+        'referrer' => array('Referrer-Policy', 'strict-origin-when-cross-origin'),
+        'permissions' => array('Permissions-Policy', 'camera=(), microphone=(), payment=()'),
+    );
+}
+add_action('send_headers', function () {
+    $s = growzen_site_settings();
+    $all = growzen_header_values();
+    foreach (($s['headers'] ?? array()) as $k) {
+        if (!isset($all[$k])) { continue; }
+        if ($k === 'hsts' && !is_ssl()) { continue; }
+        header($all[$k][0] . ': ' . $all[$k][1]);
+    }
+});
+add_action('template_redirect', function () {
+    $s = growzen_site_settings();
+    if (empty($s['redirects']) || !is_array($s['redirects'])) { return; }
+    $path = '/' . trim((string) wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/') . '/';
+    if (isset($s['redirects'][$path])) { wp_redirect($s['redirects'][$path], 301); exit; }
+}, 1);
+
 /* Sites with no SEO plugin: print the saved title and description. With Rank Math or Yoast active, they print their own tags from the same values. */
 add_filter('pre_get_document_title', function ($t) {
     if (defined('RANK_MATH_VERSION') || defined('WPSEO_VERSION') || !is_singular()) { return $t; }

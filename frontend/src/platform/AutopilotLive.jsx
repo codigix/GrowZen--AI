@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, ListChecks, FileText, Bot, CheckCircle2, AlertTriangle, MinusCircle, Loader2, CircleDashed, Zap, Power, Play, Rocket, Terminal, Wrench, Sparkles, ChevronRight, Square, RotateCcw } from 'lucide-react';
+import { useApi } from './seoApi';
+import { BarChart3, ListChecks, FileText, Bot, CheckCircle2, AlertTriangle, MinusCircle, Loader2, CircleDashed, Zap, Power, Play, Rocket, Terminal, Wrench, Sparkles, ChevronRight, Square, RotateCcw, SkipForward } from 'lucide-react';
 
 /**
  * The look of "an AI doing the work for you": a hero with the agent and what it is doing right now, a pipeline that lights up step by step,
@@ -147,6 +148,110 @@ export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun,
 }
 
 /** The six phases as a lane: a moving line joins them, the working phase glows, each step pops when it finishes. */
+const ISSUE_STATE = {
+  solving: ['Solving now', 'bg-indigo-600 text-white'],
+  queued: ['Next in line for the agent', 'bg-sky-100 text-sky-800'],
+  you: ['Needs you', 'bg-amber-100 text-amber-800'],
+  fixed: ['Fixed', 'bg-emerald-100 text-emerald-800'],
+};
+
+/** The monitor: every critical and serious problem of the site and where it stands (being solved now, next in line for the agent, waiting for you, fixed). Refreshes by itself. */
+export function IssueBoard({ b, running }) {
+  const r = useApi(`/businesses/${b.id}/seo-autopilot/work`);
+  const [all, setAll] = useState(false);
+  useEffect(() => { const t = setInterval(() => r.reload(true), running ? 6000 : 20000); return () => clearInterval(t); }, [running, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const d = r.data;
+  if (r.error) return null;
+  if (!d) return <div className="h-24 animate-pulse rounded-2xl bg-slate-100" />;
+  if (!d.items.length) return null;
+  const list = all ? d.items : d.items.slice(0, 10);
+  return (
+    <div className="rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-14 text-slate-900">Issue board: {d.counts.fixed || 0} of {d.items.length} solved, {d.items.length - (d.counts.fixed || 0)} remaining</b>
+        {Object.entries(ISSUE_STATE).map(([k, [label, cls]]) => <span key={k} className={`rounded-full px-2 py-0.5 text-12 font-semibold ${cls}`}>{d.counts[k] || 0} {label.toLowerCase()}</span>)}
+        {d.next_turn && !d.running && <span className="ml-auto text-12.5 text-slate-500">Its next turn: {clock(d.next_turn)}</span>}
+      </div>
+      <p className="mt-1 text-12.5 text-slate-500">The agent works through these by itself, all day and night, and keeps going one run after another until every problem it can fix is solved. “Remaining” includes {d.counts.you || 0} that only you can fix (hosting, content, settings).</p>
+      <ul className="mt-2 divide-y divide-slate-100">
+        {list.map(x => { const [label, cls] = ISSUE_STATE[x.state]; return (
+          <li key={x.code} className="flex flex-wrap items-center gap-2 py-1.5 text-13">
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-11 font-bold uppercase ${cls}`}>{x.state === 'solving' ? <><Loader2 size={11} className="mr-1 inline animate-spin" />{label}</> : label}</span>
+            <span className={`min-w-0 flex-1 ${x.state === 'fixed' ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{x.title}{x.pages ? <span className="text-slate-400"> · {x.pages} pages</span> : null}</span>
+            <span className={`shrink-0 text-11 font-semibold uppercase ${x.level === 'critical' ? 'text-red-600' : 'text-amber-600'}`}>{x.level}</span>
+            {x.state === 'you' && x.why_not && <span className="w-full pl-1 text-12 text-slate-500">{String(x.why_not).slice(0, 180)}</span>}
+            {x.state !== 'you' && x.what && <span className="w-full pl-1 text-12 text-slate-500">{x.what}</span>}
+          </li>); })}
+      </ul>
+      {d.items.length > 10 && <button type="button" onClick={() => setAll(v => !v)} className="mt-1 cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show all ${d.items.length}`}</button>}
+    </div>);
+}
+
+/** What the agent does right now, in plain words, with the controls: skip the step that is running or one that is coming, or stop everything. */
+export function LiveControl({ live, last, short, busy, onStop, onSkip, enabled, nextRun, paused }) {
+  const [now, setNow] = useState(Date.now());
+  const running = !!live?.running;
+  useEffect(() => { if (!running) return undefined; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [running]);
+  const steps = live?.steps || [];
+  const asked = new Set(live?.skip_asked || []);
+  const cur = steps.find(x => x.status === 'running');
+  const next = steps.filter(x => x.status === 'waiting');
+  const done = steps.filter(x => ['done', 'skipped', 'failed'].includes(x.status));
+  const secs = cur?.started ? Math.max(0, Math.round((now - new Date(cur.started).getTime()) / 1000)) : 0;
+  const mmss = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const name = (x) => short[x.action] || x.label;
+  if (!running) return (
+    <div className="rounded-2xl bg-white p-4 ring-1 ring-slate-200">
+      <div className="flex items-center gap-2 text-14 font-semibold text-slate-900"><span className={`h-2 w-2 rounded-full ${enabled && !paused ? 'bg-emerald-400' : 'bg-slate-300'}`} />{!enabled ? 'Automation is switched off: the agent will not start by itself' : paused ? 'The agent was stopped: it will not start by itself until you restart it' : 'Waiting for its next run: nothing is being changed on your website right now'}</div>
+      <p className="mt-1 text-13 text-slate-600">{last?.at ? `Its last run finished ${rel(last.at)}.` : 'It has not run yet.'}{' '}
+        {enabled && !paused ? <>It starts by itself, you do not have to press anything: {nextRun ? <b>its next turn is {clock(nextRun)}</b> : 'its next turn is scheduled'}. While problems remain that it can fix, it runs again straight away and keeps going until they are solved (if a run solves nothing, it waits 30 minutes before trying again). When nothing is left it looks again every 3 hours. Blog posts follow the posting calendar: each is written the day before and published on its day. A new critical problem found by an audit starts a run at once. “Run it now” is only for you to check the project’s status sooner; the agent does not need it. The Issue board below shows how many are solved and how many remain.</> : 'Press “Run it now” or “Restart” above to start it.'} While a run is going, this box shows each task and lets you skip one or stop everything.</p>
+    </div>);
+  return (
+    <div className="rounded-2xl bg-white p-4 ring-2 ring-indigo-200">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" /></span>
+        <b className="text-14 text-slate-900">{live?.stopping ? 'Stopping…' : 'The agent is working now'}</b>
+        <span className="text-12.5 text-slate-500">{done.length} of {steps.filter(x => x.status !== 'off').length} tasks finished in this run</span>
+        <button type="button" onClick={onStop} disabled={busy === 'stop'} className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-12.5 font-bold text-white hover:bg-red-500 disabled:opacity-60"><Square size={13} />Stop everything</button>
+      </div>
+      {cur && (
+        <div className="mt-3 rounded-xl bg-indigo-50 p-3 ring-1 ring-indigo-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <Loader2 size={15} className="animate-spin text-indigo-600" />
+            <b className="text-14 text-indigo-950">Doing now: {cur.label}</b>
+            <span className="rounded bg-white px-1.5 py-0.5 text-12 tabular-nums text-indigo-700 ring-1 ring-indigo-100">{mmss}</span>
+            {asked.has(cur.action)
+              ? <span className="ml-auto text-12.5 font-semibold text-amber-700">Skipping… it ends at its next safe point</span>
+              : <button type="button" onClick={() => onSkip(cur.action)} className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-12.5 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-50"><SkipForward size={13} />Skip this task</button>}
+          </div>
+          <ul className="mt-2 space-y-0.5 text-13 text-indigo-900">
+            {(cur.log?.length ? cur.log.slice(-4) : [{ text: 'Starting…' }]).map((l, i, a) => <li key={i} className={i === a.length - 1 ? 'font-semibold' : 'text-indigo-800/70'}>{l.at ? <span className="mr-1.5 text-indigo-400">{new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span> : null}{l.text}</li>)}
+          </ul>
+          <p className="mt-2 text-12 text-indigo-800/70">A skipped or stopped task keeps whatever it already did. Changes on the website can be undone from the Website changes list.</p>
+        </div>)}
+      {next.length > 0 && (
+        <div className="mt-3">
+          <div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">Coming next</div>
+          <ul className="mt-1 divide-y divide-slate-100">
+            {next.slice(0, 6).map(x => (
+              <li key={x.action} className="flex items-center gap-2 py-1.5 text-13">
+                <CircleDashed size={14} className="shrink-0 text-slate-400" />
+                <span className={asked.has(x.action) ? 'text-slate-400 line-through' : 'text-slate-800'}>{name(x)}</span>
+                {asked.has(x.action)
+                  ? <span className="ml-auto text-12 font-semibold text-amber-700">Will be skipped</span>
+                  : <button type="button" onClick={() => onSkip(x.action)} className="ml-auto text-12.5 font-semibold text-slate-500 hover:text-red-600">Skip</button>}
+              </li>))}
+          </ul>
+          {next.length > 6 && <div className="pt-1 text-12 text-slate-500">and {next.length - 6} more after those.</div>}
+        </div>)}
+      {done.length > 0 && (
+        <details className="mt-3 text-13">
+          <summary className="cursor-pointer text-12.5 font-semibold text-slate-600">Done in this run ({done.length})</summary>
+          <ul className="mt-1 space-y-1">{done.map(x => <li key={x.action} className="text-slate-600"><b className="font-medium text-slate-800">{name(x)}</b>: {String(x.note || x.status).slice(0, 200)}</li>)}</ul>
+        </details>)}
+    </div>);
+}
+
 export function AgentLane({ ov, live, last, short, PH }) {
   const cur = {};
   (live?.steps?.length ? live.steps : (last?.steps || [])).forEach(x => { cur[x.action] = x; });

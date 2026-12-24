@@ -596,7 +596,8 @@ export function ReportStep({ sa, business, onNext }) {
             <Button size="sm" variant="primary" icon={RotateCw} busy={sa.busy === 'start' || sa.running} onClick={rerun}>Re-check</Button>
           </div>
         </div>
-        {a.error && <div className="mx-6 mt-4 text-12 text-amber-800 bg-amber-50 ring-1 ring-inset ring-amber-200 rounded px-3 py-2">Part of the audit didn't finish, so some scores are missing: {a.error}</div>}
+        {a.error && <div className="mx-6 mt-4 text-12 text-amber-800 bg-amber-50 ring-1 ring-inset ring-amber-200 rounded px-3 py-2">Part of the audit didn't finish, so some scores are missing: {a.error}
+          {/ERR_TIMED_OUT|FAILED_DOCUMENT_REQUEST|ERR_CONNECTION|508|503/i.test(String(a.error)) && <div className="mt-1.5 font-medium">In plain words: Google could not open the website in time. This is almost always the web hosting being slow or at its resource limit, not a mistake in the audit. Wait a few minutes, make sure nothing else is crawling the site, then press Re-check. If it keeps happening, ask the hosting company to raise the limits or move to a bigger plan.</div>}</div>}
 
         <div className={`p-6 grid grid-cols-1 gap-6 items-center ${ps?.screenshot ? 'xl:grid-cols-[300px_minmax(0,1fr)_150px]' : 'xl:grid-cols-[300px_minmax(0,1fr)]'}`}>
           <div className="flex items-center gap-4">

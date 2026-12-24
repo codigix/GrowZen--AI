@@ -189,7 +189,8 @@ def serp_overlap(a: set[str], b: set[str]) -> float:
     return len(a & b) / min(len(a), len(b)) if a and b else 0.0
 
 
-SAME_SERP = 0.30  # three of ten results in common: the same page can answer both
+MIN_GROUP = 2  # keywords a post needs around its main one: a group of at least this many, never one keyword alone
+SAME_SERP = 0.30 # three of ten results in common: the same page can answer both
 SAME_WORDS = 0.60
 
 
@@ -795,24 +796,13 @@ def blog_plan(db: Any, b: Any, limit: int = 8) -> list[dict[str, Any]]:
         if not informational and not qs:
             continue  # a pure buying group is served by its page, not by a post
         support = [*(c.get("secondary") or []), *(c.get("long_tail") or [])]
+        if len([k for k in dict.fromkeys([*qs, *support]) if k != (prim if informational else qs[0])]) < MIN_GROUP - 1:
+            continue  # one keyword alone never gets a post (or a page) of its own: it is added to an existing page or to a post that covers its group
         out.append({"keyword": prim if informational else qs[0], "intent": "informational", "group": c.get("label"), "score": ev.get("score") or 0, "priority": ev.get("priority"),
                     "supporting": [k for k in dict.fromkeys([*qs, *support]) if k != (prim if informational else qs[0])][:9], "links_to": None if informational else c.get("url"),
                     "from_group_intent": c.get("intent")})
     out.sort(key=lambda x: (x["from_group_intent"] != "informational", -x["score"]))
-    out = out[:limit]
-    # the Strategy Builder's narrower pages (weekly, from the best keywords): a searched topic that is a question or an informational search and that no group or article covers yet
-    have = {" ".join(str(x["keyword"]).lower().split()) for x in out} | used | {" ".join(str(c.get("primary") or "").lower().split()) for c in clusters}
-    extra = []
-    from .providers.base import intent_of
-    for t in ((b.seo_autopilot or {}).get("strategy") or {}).get("topics") or []:
-        for p in t.get("pages") or []:
-            k = " ".join(str(p.get("lead") or "").lower().split())
-            if k and k not in have and (p.get("volume") or 0) >= 50 and intent_of(k) == "informational":
-                have.add(k)
-                extra.append({"keyword": k, "intent": "informational", "group": t.get("topic"), "score": min(60, round(math.log10((p.get("volume") or 0) + 1) * 15)), "priority": "strategy", "supporting": [],
-                              "links_to": None, "from_group_intent": "informational", "source": "strategy"})
-    extra.sort(key=lambda x: -x["score"])
-    return out + extra[:3]
+    return out[:limit]  # (the Strategy Builder's lone-keyword topics are no longer added: a keyword with nothing around it does not get a post of its own)
 
 
 def save_new_page_plans(db: Any, b: Any) -> int:

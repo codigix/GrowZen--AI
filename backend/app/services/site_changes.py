@@ -138,6 +138,56 @@ def bridge_state(row: SiteIntegration) -> dict[str, Any]:
         return {"installed": False, "note": str(exc)[:160]}
 
 
+_BRIDGE_SEEN: dict[int, tuple[float, str]] = {}
+
+
+def bridge_has(db: Session, b: Business, minimum: str = "1.2") -> bool:
+    """Is a WordPress bridge of at least this version on the site? Asked at most every 10 minutes (the board and the work count ask often)."""
+    import time
+    row = _integration(db, b)
+    if row is None or row.status != "connected" or not (row.platform == "wordpress" or row.method == "wordpress"):
+        return False
+    hit = _BRIDGE_SEEN.get(b.id)
+    if hit is None or time.monotonic() - hit[0] > 600:
+        st = bridge_state(row)
+        hit = (time.monotonic(), str(st.get("version") or "") if st.get("installed") else "")
+        _BRIDGE_SEEN[b.id] = hit
+    key = lambda v: tuple(int(x) for x in re.findall(r"\d+", v)[:2]) or (0,)  # noqa: E731
+    return bool(hit[1]) and key(hit[1]) >= key(minimum)
+
+
+SECURITY_HEADERS = {"hsts": "strict-transport-security", "xfo": "x-frame-options", "nosniff": "x-content-type-options", "referrer": "referrer-policy", "permissions": "permissions-policy"}
+
+
+def missing_security_headers(url: str) -> list[str]:
+    """Which of the safe security headers the live site does not send now (CSP is never in this list: a person sets it)."""
+    with site_client(25) as c:
+        r = c.get(url)
+    have = {k.lower() for k in r.headers.keys()}
+    return [k for k, h in SECURITY_HEADERS.items() if h not in have and not (k == "hsts" and not str(r.url).startswith("https"))]
+
+
+def push_security_headers(db: Session, b: Business) -> dict[str, Any]:
+    """WordPress with bridge 1.2: turn on the security headers the site lacks, then read the site again to confirm. Returns {sent, confirmed, still_missing, note}."""
+    row = _integration(db, b)
+    if not b.website or not bridge_has(db, b, "1.2"):
+        return {"sent": [], "note": "The WordPress bridge 1.2 is not on the site."}
+    miss = missing_security_headers(b.website)
+    if not miss:
+        return {"sent": [], "still_missing": [], "note": "The site already sends every safe security header."}
+    base, auth = _wp(row)
+    with site_client(30) as c:
+        cur = c.get(f"{base}/wp-json/growzen/v1/settings", auth=auth)
+        if cur.status_code != 200:
+            return {"sent": [], "note": f"The site refused the settings ({cur.status_code}): the saved WordPress login must be an administrator."}
+        on = sorted(set((cur.json() or {}).get("headers") or []) | set(miss))
+        r = c.post(f"{base}/wp-json/growzen/v1/settings", json={"headers": on}, auth=auth)
+        if r.status_code != 200:
+            return {"sent": [], "note": f"WordPress refused the headers ({r.status_code}): {r.text[:120]}"}
+    left = missing_security_headers(b.website)
+    return {"sent": miss, "still_missing": left, "note": f"Turned on {len(miss) - len(left)} of {len(miss)} security headers." + (f" Still not sent: {', '.join(left)} (a cache or the host may remove them)." if left else " Confirmed on the live site.")}
+
+
 def bridge_version() -> str:
     """The version of the bridge file this server hands out (its header line)."""
     import re

@@ -10,6 +10,7 @@ The key is stored on the project (like the client report link), so the link can 
 nothing about the project's other data, and nothing can be changed through it except starting a new audit of the project's own website."""
 import hmac
 import secrets
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -131,6 +132,77 @@ def public(token: str, db: Session = Depends(get_db)):
         out["changes"] = {"since": done[1].finished_at, "fixed": [i for k, i in before.items() if k not in keys], "new": [i["key"] for i in now if i["key"] not in before],
                           "still_open": sum(1 for i in now if i["key"] in before), "score_before": (done[1].result or {}).get("score_by_device", {}).get("mobile", done[1].score)}
     return out
+
+
+FIX_CHECKS, FIX_WINDOW = 60, 3600  # single-fix checks per link per hour (each reads the live site)
+_fix_hits = ratelimit.Hits("dev_fix_check")
+_NOT_WEBSITE = ("fix.gbp.", "fix.listing.", "fix.chatgpt.profile", "fix.review")  # Google profile, listings and reviews are not the website developer's work
+_SEV = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
+
+
+def _fix_item(a, sol: dict) -> dict:
+    ev = a.evidence or {}
+    return {"id": a.id, "key": a.key, "title": sol.get("title") or a.title, "task": a.title, "severity": ev.get("severity"), "status": a.status, "summary": sol.get("summary"),
+            "minutes": sol.get("minutes"), "steps": sol.get("steps") or [], "blocks": [{k: x.get(k) for k in ("label", "where", "lang", "text")} for x in sol.get("blocks") or []],
+            "check": sol.get("check"), "target": sol.get("target"), "checked_at": ev.get("checked_at"), "passed": ev.get("passed"), "details": ev.get("details"), "note": a.note}
+
+
+def _open_manual(db: Session, b: Business) -> list:
+    """The Growth Plan's open website tasks that the agent cannot do on this site: what the developer does by hand."""
+    from ..models import GrowthAction
+    from ..services import seo_autopilot as sa
+    mine = {x["id"] for x in sa._growth_web(db, b) if x["who"] == "agent"}
+    rows = db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.area.in_(("seo", "aeo", "geo")),
+                                                 GrowthAction.status.in_(("todo", "unverified", "failed", "done", "verified")))).all()
+    week = datetime.now(timezone.utc) - timedelta(days=7)
+    keep = lambda a: a.status != "verified" or (a.verified_at is not None and (a.verified_at if a.verified_at.tzinfo else a.verified_at.replace(tzinfo=timezone.utc)) >= week)  # noqa: E731  fixed this week stay listed, ticked
+    return [a for a in rows if a.id not in mine and not a.key.startswith(_NOT_WEBSITE) and keep(a)]
+
+
+def _solution(db: Session, b: Business, a) -> dict:
+    from ..services import growth_solutions as gs
+    sol = (a.evidence or {}).get("solution")
+    if sol:
+        return sol
+    # Nothing is built on a public request (it could start AI calls): the agent prepares every solution after each audit (growth_solutions.prefill), and the Growth Plan's "Start plan" does too.
+    return gs.generic_solution(a, None)
+
+
+@public_router.get("/{token}/fixes")
+def public_fixes(token: str, db: Session = Depends(get_db)):
+    """Every open website fix of the Growth Plan that needs a person, as steps with the exact code or text to copy, and how each is checked."""
+    b = _business(db, token)
+    rows = sorted(_open_manual(db, b), key=lambda a: (_SEV.get((a.evidence or {}).get("severity"), 9), a.id))
+    items, seen = [], {}
+    for a in rows:
+        sol = _solution(db, b, a)
+        sig = (sol.get("title"), tuple(x.get("text") for x in sol.get("blocks") or []))
+        if sig in seen:  # one change answering several tasks is listed once
+            seen[sig]["also"].append(a.title)
+            continue
+        it = _fix_item(a, sol)
+        it["also"] = []
+        seen[sig] = it
+        items.append(it)
+    db.commit()
+    open_ = [i for i in items if i["status"] != "verified"]
+    return {"business": b.name, "website": b.website, "items": items, "open": len(open_), "minutes": sum(int(i["minutes"] or 0) for i in open_)}
+
+
+@public_router.post("/{token}/fixes/{action_id}/check")
+def public_fix_check(token: str, action_id: int, db: Session = Depends(get_db)):
+    """Checks ONE fix against the live website now (the same check as the Growth Plan's “Check my fixes”). It is verified only when the site passes."""
+    from ..services import growth_plan as plan
+    b = _business(db, token)
+    a = next((x for x in _open_manual(db, b) if x.id == action_id), None)
+    if a is None:
+        raise HTTPException(404, "This fix is not on the list.")
+    if not _fix_hits.hit(f"{b.id}", FIX_CHECKS, FIX_WINDOW):
+        raise HTTPException(429, f"A fix can be checked {FIX_CHECKS} times an hour. Try again a little later.")
+    res = plan.verify_action(db, b, a, live=True)
+    log(db, "Developer link", "growth_action_verified", b.id, key=a.key, passed=res.get("passed"))
+    db.commit()
+    return {"item": _fix_item(a, _solution(db, b, a)), "result": {"passed": res.get("passed"), "details": res.get("details"), "checked_at": res.get("checked_at")}}
 
 
 @public_router.post("/{token}/recheck", status_code=202)

@@ -341,7 +341,7 @@ def test_a_site_that_cannot_be_edited_gets_the_whole_head_as_text_to_paste():
     assert text.startswith("<title>My title here for the page</title>") and 'rel="canonical"' in text and 'og:title' in text and "application/ld+json" in text
 
 
-def test_strategy_topics_become_blog_candidates_only_when_nobody_covers_them():
+def test_a_lone_keyword_never_gets_a_blog_post_of_its_own():
     from app.services import keyword_intel as ki
     b = SimpleNamespace(id=1, seo_autopilot={"keyword_intel": {"clusters": [{"primary": "saree rental", "decision": "map_existing", "intent": "transactional", "url": "/rent/sarees/"}]},
                                               "strategy": {"topics": [{"topic": "saree", "pages": [{"lead": "how to wear a saree", "volume": 900}, {"lead": "saree rental", "volume": 5000}, {"lead": "saree price", "volume": 20}]}]}})
@@ -350,7 +350,7 @@ def test_strategy_topics_become_blog_candidates_only_when_nobody_covers_them():
         def scalars(self, *_a, **_k):
             return []
     plan = ki.blog_plan(Db(), b)
-    assert [p["keyword"] for p in plan] == ["how to wear a saree"] and plan[0]["source"] == "strategy"
+    assert plan == []  # strategy topics that are one keyword alone are not turned into posts
 
 
 def _wave_b():
@@ -483,13 +483,60 @@ def test_xray_reuses_the_pages_the_audit_crawled():
 def test_bridge_check_confirms_only_a_current_bridge(monkeypatch):
     from types import SimpleNamespace
     from app.services import site_changes as sc
-    assert sc.bridge_version() == "1.1"
+    assert sc.bridge_version() == "1.2"
     row = SimpleNamespace(platform="wordpress", method="wordpress", status="connected")
     monkeypatch.setattr(sc, "_integration", lambda db, b: row)
     for answer, ok, state in [({"installed": False, "note": "The bridge file is not on the site yet."}, False, "missing"),
                               ({"installed": True, "version": "1.0", "rank_math": True}, False, "old"),
-                              ({"installed": True, "version": "1.1", "rank_math": True}, True, "ok")]:
+                              ({"installed": True, "version": "1.1", "rank_math": True}, False, "old"),
+                              ({"installed": True, "version": "1.2", "rank_math": True}, True, "ok")]:
         monkeypatch.setattr(sc, "bridge_state", lambda r, a=answer: a)
         out = sc.bridge_check(None, SimpleNamespace(id=1))
         assert (out["ok"], out["state"]) == (ok, state)
     assert "Rank Math" in out["message"]
+
+
+def test_noindex_tag_pages_are_not_critical_and_real_categories_are_not_ignored():
+    from app.services import crawler
+    base = {"status": 200, "noindex": True, "title_length": 0, "meta_description_length": 0, "h1_count": 0, "word_count": 20, "canonical": None, "images_missing_alt": 0, "has_viewport": True}
+    tag = crawler._page_issues({**base, "url": "https://x.example/tag/kitchen-design/"})
+    assert [i["code"] for i in tag] == ["archive_noindex"] and tag[0]["level"] == "info"
+    assert crawler.is_archive("https://x.example/category/uncategorized/") and crawler.is_archive("https://x.example/blog/page/3/")
+    cat = crawler._page_issues({**base, "url": "https://x.example/category/modular-kitchens/"})
+    assert [i for i in cat if i["code"] == "noindex"][0]["level"] == "serious"
+    assert [i for i in crawler._page_issues({**base, "url": "https://x.example/contact/"}) if i["code"] == "noindex"][0]["level"] == "critical"
+
+
+def test_skip_ends_only_that_step_and_a_waiting_step_is_not_started():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.services import seo_autopilot as sa
+
+    class Db:
+        def add(self, _): pass
+        def commit(self): pass
+    now = datetime.now(timezone.utc).isoformat()
+    steps = [{"action": "audit", "label": "Audit", "status": "running"}, {"action": "keywords", "label": "Keywords", "status": "waiting"}, {"action": "mapping", "label": "Map", "status": "done"}]
+    b = SimpleNamespace(id=999003, seo_autopilot={"live": {"running": True, "started": "T7", "current": "audit", "updated": now, "steps": steps}})
+    assert sa.request_skip(Db(), b, "mapping", "Sam")["ok"] is False  # finished steps cannot be skipped
+    assert sa.request_skip(Db(), b, "keywords", "Sam")["ok"] is True
+    live = {"running": True, "started": "T7", "current": "audit"}
+    sa._check_stop(b, live)  # the running step is not the skipped one: no exception
+    assert sa.request_skip(Db(), b, "audit", "Sam")["ok"] is True
+    try:
+        sa._check_stop(b, live)
+        raise AssertionError("should skip")
+    except sa.StepSkip:
+        pass
+    assert not isinstance(sa.StepSkip(), Exception) and b.seo_autopilot["live"]["skip_asked"] == ["audit", "keywords"]
+    sa._SKIPS.pop("T7", None)
+
+
+def test_the_agent_comes_back_soon_while_it_has_work_and_later_when_it_has_none(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import seo_autopilot as sa
+    b = SimpleNamespace(id=1)
+    monkeypatch.setattr(sa, "work_left", lambda db, b: 5)
+    assert sa.wake_after(None, b) == sa.WAKE_BUSY_MINUTES == 30
+    monkeypatch.setattr(sa, "work_left", lambda db, b: 0)
+    assert sa.wake_after(None, b) == sa.WAKE_QUIET_MINUTES == 180

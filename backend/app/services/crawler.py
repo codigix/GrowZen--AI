@@ -211,9 +211,19 @@ def page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
     return with_guide(_page_issues(p), p)
 
 
+# Pages a CMS makes by itself that are normally kept out of search on purpose: tag lists, author lists, "page 2, 3..." of a list, the default "uncategorized" category.
+_ARCHIVE = re.compile(r"^/(tag|tags|author|authors|search|feed)(/|$)|/page/\d+/?$|^/(category|categories)/uncategori[sz]ed(/|$)", re.I)
+
+
+def is_archive(url: str) -> bool:
+    return bool(_ARCHIVE.search(urlparse(url).path or "/"))
+
+
 def _page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     path = urlparse(p["url"]).path or "/"
+    if p.get("noindex") and p["status"] < 400 and is_archive(p["url"]):  # kept out of search on purpose: nothing to fix, and no title or description is needed
+        return [{"code": "archive_noindex", "area": "Indexing", "level": "info", "title": f"{path} is an automatic list page kept out of search (noindex)", "fix": "Nothing to do: tag, author and paged lists are normally not shown in search. Leave the noindex as it is."}]
     if p["status"] >= 400:
         return [{"code": "http_error", "area": "Crawlability", "level": "critical", "title": f"{path} returns {p['status']}", "fix": "Fix the page or 301-redirect it to the closest live page."}]
     if p.get("javascript_only"):
@@ -221,7 +231,8 @@ def _page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
                     "fix": "The page content is built in the browser. Use server-side rendering or pre-rendering so search engines and AI crawlers see the text, links and contact details."})
         return out
     if p["noindex"]:
-        out.append({"code": "noindex", "area": "Indexing", "level": "critical", "title": f"{path} has noindex", "fix": "Remove noindex if this page should rank."})
+        cat = bool(re.search(r"^/(category|categories|product-category|collections?)/", path, re.I))  # a real category page that is hidden: worth a look, but it may be on purpose
+        out.append({"code": "noindex", "area": "Indexing", "level": "serious" if cat else "critical", "title": f"{path} has noindex", "fix": "Remove noindex if this page should rank." + (" If it is only a list of posts with nothing of its own to say, leave it." if cat else "")})
     if not p["title_length"]:
         out.append({"code": "missing_title", "area": "On-page", "level": "serious", "title": f"{path} has no title", "fix": "Add a unique 50-60 character title with the keyword near the start."})
     elif p["title_length"] > 60 or p["title_length"] < 25:
@@ -306,7 +317,7 @@ def _pattern(p: str) -> "re.Pattern[str]":
     return re.compile(".*".join(re.escape(x) for x in p.strip().split("*")), re.I)
 
 
-CRAWL_WORKERS = 8
+CRAWL_WORKERS = 4  # pages fetched at the same moment: a shared web server answers 508 "resource limit" when it is asked for more
 
 
 def _get(client: httpx.Client, url: str, tries: int = 2):

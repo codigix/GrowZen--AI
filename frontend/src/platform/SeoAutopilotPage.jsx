@@ -6,7 +6,7 @@ import { api, useApi } from './seoApi';
 import Select from '../components/Select';
 import SiteChangesPanel from './SiteChangesPanel';
 import SocialPanel from './SocialPanel';
-import { AutopilotStyles, AgentHero, AgentLane, AgentConsole, ChangeFeed, Workbench, TabBanner, WeekPlan, BlogPace, BlogPaceBar, FlowTimeline, DailyPlan, Panel as Card, TabPills, ModeSwitch, CountUp } from './AutopilotLive';
+import { AutopilotStyles, AgentHero, LiveControl, IssueBoard, AgentLane, AgentConsole, ChangeFeed, Workbench, TabBanner, WeekPlan, BlogPace, BlogPaceBar, FlowTimeline, DailyPlan, Panel as Card, TabPills, ModeSwitch, CountUp } from './AutopilotLive';
 
 const MODE = { auto: 'Automatic', ask: 'Ask me first', never: 'Never' };
 const STATUS = {
@@ -515,6 +515,10 @@ function Body({ b }) {
     setBusy('stop'); setError('');
     try { await api(`/businesses/${b.id}/seo-autopilot/stop`, { method: 'POST' }); toast('Stopped. Restart it from the same place when you are ready.'); const l = await api(`/businesses/${b.id}/seo-autopilot/live`); setLive(l.live || { none: true }); setPaused(l.paused || null); ovr.reload(true); } catch (e) { setError(e.message); } finally { setBusy(''); }
   };
+  const skipStep = async (key) => {
+    setError('');
+    try { const r = await api(`/businesses/${b.id}/seo-autopilot/skip?step=${encodeURIComponent(key)}`, { method: 'POST' }); if (!r.ok) toast(r.message || 'Could not skip that.'); const l = await api(`/businesses/${b.id}/seo-autopilot/live`); setLive(l.live || { none: true }); } catch (e) { setError(e.message); }
+  };
   const pz = paused !== undefined ? paused : ov?.paused;
   const fullAuto = async () => {
     if (!window.confirm(`Allow the agent to work by itself on ${b.name}?\n\nIt will learn the project, set every action to Automatic and run every day: it can commit fixes to the website's code, change page titles and descriptions, publish blogs and send link-building emails. It applies to this project only, and you can turn it off at any time.`)) return;
@@ -543,6 +547,8 @@ function Body({ b }) {
       <TabPills value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live', icon: Zap, live: !!live?.running }, { id: 'plan', label: 'Daily plan', icon: ListChecks }, { id: 'results', label: 'Results', icon: BarChart3 }, { id: 'fixes', label: 'Fixes & website', icon: Wrench, count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length + (ov.waiting.website_changes || 0) || undefined }, { id: 'content', label: 'Content & social', icon: FileText }, { id: 'agent', label: 'Agent & history', icon: Bot }]} />
 
       {view === 'live' && <>
+        <LiveControl live={live?.steps ? live : null} last={last} short={SHORT} busy={busy} onStop={stopRun} onSkip={skipStep} enabled={d.enabled} nextRun={ov.next_run_at} paused={pz} />
+        <IssueBoard b={b} running={!!live?.running} />
         <AgentLane ov={ov} live={live?.steps ? live : null} last={last} short={SHORT} PH={PH} />
         <div className="grid gap-4 xl:grid-cols-2">
           <AgentConsole live={live?.steps ? live : null} last={last} ov={ov} short={SHORT} />

@@ -16,7 +16,7 @@ from .url_safety import SSRFSafeTransport, SSRFValidationError, resolve_and_vali
 log = logging.getLogger("seo.sitemap")
 
 MAX_SITEMAP_FILES = 10  # sitemap / sitemap-index files followed at most
-FETCH_TIMEOUT_SECONDS = 20
+FETCH_TIMEOUT_SECONDS = 30  # a busy shared server can take 15-20 s to answer
 _NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 
 
@@ -99,8 +99,21 @@ def _sitemaps_from_robots(client: httpx.Client, origin: str) -> list[str]:
 
 
 def _fetch(client: httpx.Client, url: str) -> bytes | None:
-    r = client.get(url)
-    return r.content if r.status_code == 200 else None
+    """A sitemap, tried up to 3 times when the site is overloaded (a shared server answers 429, 503 or 508 "resource limit" when it is busy, or is slow to answer): a short pause and again."""
+    import time
+    for n in range(3):
+        try:
+            r = client.get(url)
+        except (httpx.TimeoutException, httpx.NetworkError):
+            if n == 2:
+                raise
+            time.sleep(3 * (n + 1))
+            continue
+        if r.status_code in (429, 500, 502, 503, 504, 508) and n < 2:
+            time.sleep(3 * (n + 1))
+            continue
+        return r.content if r.status_code == 200 else None
+    return None
 
 
 def _same_host(url: str, hostname: str) -> bool:

@@ -1,4 +1,5 @@
 import AuditReportView from './AuditReportView';
+import CriticalWho from './CriticalWho';
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Globe, Loader2, Search, Check, ScanSearch, ShieldCheck, SlidersHorizontal, Download } from 'lucide-react';
@@ -104,6 +105,8 @@ export function SiteAudit({ b, openFold }) {
           <Button variant="primary" icon={Download} busy={pdfBusy} onClick={downloadClient}>Download client report (PDF)</Button>
           {pdfErr && <div className="w-full text-12.5 text-rose-600">{pdfErr}</div>}
         </div>)}
+
+      <CriticalWho b={b} />
 
       <Tabs value={view} onChange={setView} tabs={[
         ...(sa.report && !sa.report.fromBusiness ? [{ id: 'audit', label: 'Site audit' }] : []),

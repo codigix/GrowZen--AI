@@ -109,6 +109,18 @@ def rankings_refresh(b: Business = Depends(get_business), db: Session = Depends(
         raise HTTPException(400, str(exc)[:300])
 
 
+@router.get("/work")
+def work(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The monitor board: each critical and serious problem, and whether it is fixed, being worked on, queued for the agent, or waiting for a person."""
+    return sa.work_board(db, b)
+
+
+@router.get("/critical")
+def critical(level: str = "critical", b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The critical problems of the latest audits, grouped, each with who solves it: the agent or the person."""
+    return sa.critical_report(db, b, level if level in ("critical", "serious", "warning") else "critical")
+
+
 @router.get("/code-fixes")
 def code_fixes(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     from ..services import fix_agent
@@ -172,6 +184,12 @@ def stop_now(b: Business = Depends(get_business), db: Session = Depends(get_db),
     log(db, user.name, "seo_autopilot_stop", b.id, stopping=res["stopping"])
     db.commit()
     return res
+
+
+@router.post("/skip")
+def skip_step(step: str, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Skips one step of the run that is going (the others go on). A step not started yet is not started; the one running ends at its next check."""
+    return sa.request_skip(db, b, step, user.name)
 
 
 @router.get("/live")

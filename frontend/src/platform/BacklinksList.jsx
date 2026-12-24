@@ -369,7 +369,7 @@ export default function BacklinksList({ b }) {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 divide-x divide-y xl:divide-y-0 divide-slate-100 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
-        <Stat icon={Link2} tint="indigo" label="Total Backlinks" hint="Live links our crawler has found to your website." value={t ? fmt(t.backlinks) : ov.error ? '—' : undefined} change={t?.links_change} onClick={() => pickTab('all')} />
+        <Stat icon={Link2} tint="indigo" label="Total Backlinks" hint="Live links our crawler has found to your website." value={live != null ? fmt(live) : t ? fmt(t.backlinks) : ov.error ? '—' : undefined} sub={live != null ? 'the crawler\'s total' : null} change={t?.links_change} onClick={() => pickTab('all')} />
         <Stat icon={Gauge} tint="amber" label="Domain Rating" hint="How strong your website is, 0 to 100 (its Domain Authority, from Moz)." value={ov.data ? (ov.data.authority?.da ?? '—') : ov.error ? '—' : undefined} sub={ov.data?.authority?.score != null ? `Authority Score ${ov.data.authority.score}` : null} to="/backlinks/reports" />
         <Stat icon={Layers} tint="violet" label="Referring Domains" hint="Different websites that link to you." value={t ? fmt(t.referring_domains) : ov.error ? '—' : undefined} change={t?.domains_change} onClick={() => pickTab('domain')} />
         <Stat icon={Globe} tint="blue" label="Domain-wide Links" hint="Links the crawler found in a footer, sidebar or header: they repeat on every page of that site." value={live != null ? fmt(tiles.domain_wide) : undefined} sub={live != null ? pct(tiles.domain_wide, live) : null} onClick={() => pickTab('domain')} />

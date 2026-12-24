@@ -419,7 +419,7 @@ def test_google_share_and_post_links_are_not_backlinks(client, world):
     assert got["added"] == 1 and got["invalid"] == 1, got
 
 
-def test_directories_are_referring_domains_not_backlinks(client, world):
+def test_directory_links_are_counted_as_the_crawler_holds_them(client, world):
     from datetime import datetime, timezone
     from app.backlinks.repository import LinkRecord, upsert_imported_link
     now = datetime.now(timezone.utc)
@@ -432,9 +432,9 @@ def test_directories_are_referring_domains_not_backlinks(client, world):
         db.commit()
     finally:
         db.close()
-    assert len(report(client, world)["links"]) == before_links, "a directory or submission page is not a backlink"
+    assert len(report(client, world)["links"]) == before_links + 3, "the crawler stored three more links: they are shown, with no second filter"
     ov = client.get(f"/api/v1/businesses/{world}/backlink-hub/overview").json()["totals"]
-    assert ov["backlinks"] == before_ov["backlinks"], (before_ov, ov)
+    assert ov["backlinks"] == before_ov["backlinks"] + 3, (before_ov, ov)
     assert ov["referring_domains"] == before_ov["referring_domains"] + 3, (before_ov, ov)   # but the platforms are referring domains
     doms = client.get(f"/api/v1/businesses/{world}/backlink-hub/domains").json()["domains"]
     assert {d["domain"] for d in doms if d.get("referral_only")} >= {"highrankdirectory.com", "bookmark4you.com", "activesearchresults.com"}

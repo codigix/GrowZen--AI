@@ -346,10 +346,9 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     metrics = metrics_for(db, sorted({d for _, _, d in rows}))
     brand = brand_terms(b, domain)
     all_out = [_link_out(bl, page, dom, scores.get(dom), metrics.get(dom), brand) for bl, page, dom in rows]
-    out = _dedupe(all_out)
-    dup_hidden = len(all_out) - len(out)
-    referral = [x for x in out if x["referral_only"]]  # directories, bookmarking sites and submission forms: referring domains, not backlinks
-    out = [x for x in out if not x["referral_only"]]
+    out = all_out  # the crawler already stores each link once: the list and every count show the links exactly as it holds them, with no second pass of de-duplication
+    dup_hidden = 0
+    referral: list[dict[str, Any]] = []  # directory and listing links are counted as backlinks too
     # Link scope: a domain-wide link is one the crawler found in a part of the page that repeats on every page of that site (footer, sidebar, header, menu).
     # Many links from one site are NOT domain-wide by themselves: a blog platform (Medium, Telegra.ph, a Blogspot blog) holds one link per post, each its own page-level link.
     for x in out:

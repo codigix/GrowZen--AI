@@ -78,7 +78,8 @@ def run_job(db: Session, s: Schedule) -> None:
                 log(db, "scheduler", "search_insights_skipped", b.id, error=str(exc)[:200])
     elif s.job == "seo_autopilot":
         from . import seo_autopilot
-        seo_autopilot.run(db, b)  # does nothing unless the project switched the SEO autopilot on; never changes the website or posts anywhere
+        if seo_autopilot.settings(b)["enabled"] and not (b.seo_autopilot or {}).get("paused"):  # the agent's own turn: it starts by itself, works through what is left, and comes back (see wake_after)
+            seo_autopilot.start_in_background(b.id, scheduled=True)
     elif s.job == "weekly_review":
         from . import weekly_review
         weekly_review.send_digest(db, b)  # only to the addresses chosen on the SEO Autopilot page
@@ -161,6 +162,14 @@ def run_due(db: Session, limit: int = 20, budget_seconds: float = TICK_BUDGET_SE
                 log(job_db, "scheduler", "job_failed", s.business_id, job=s.job, error=str(exc)[:200])
             s.last_run_at = _now()
             s.next_run_at = next_run(s.every)
+            if s.job == "seo_autopilot" and s.last_status == "ok":  # 24/7: the agent comes back in minutes while it has work, not only once a day
+                try:
+                    from . import seo_autopilot
+                    bb = job_db.get(Business, s.business_id)
+                    if bb is not None and seo_autopilot.settings(bb)["enabled"]:
+                        s.next_run_at = _now() + timedelta(minutes=seo_autopilot.wake_after(job_db, bb))
+                except Exception:  # noqa: BLE001 - the daily time stays
+                    job_db.rollback()
             job_db.add(s)
             job_db.commit()
     db.expire_all()  # the jobs saved their results in their own sessions: whatever this session had loaded is read again when it is next needed

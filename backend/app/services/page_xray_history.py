@@ -288,7 +288,7 @@ def pick_urls(b: Business, pages: list[dict[str, Any]], max_pages: int) -> list[
         u = str(p.get("url") or "")
         if not u or _host(u) != own or u in urls:
             continue
-        if p.get("status") not in (None, 200):
+        if p.get("status") not in (None, 200) or (p.get("noindex") and crawler.is_archive(u)):  # pages that fail, and automatic list pages kept out of search, are not X-Rayed
             continue
         if re.search(r"^https?://[^/]+/(admin|adminlogout)(/|$)", u, re.I) or "?" in u or u.rstrip("/").lower() in gone:  # the admin area, filter links and removed pages are not scanned
             continue

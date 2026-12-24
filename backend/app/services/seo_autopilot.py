@@ -115,6 +115,17 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], who: str | Non
     b.seo_autopilot = {**keep, **cur}
     db.add(b)
     db.commit()
+    if cur["enabled"] and not was_on:  # switching it on starts the agent's own turns: its schedule is made sure to be on, and the first turn is due in a couple of minutes
+        try:
+            from ..models import Schedule
+            row = db.scalar(select(Schedule).where(Schedule.business_id == b.id, Schedule.job == "seo_autopilot")) or Schedule(business_id=b.id, job="seo_autopilot", every="daily")
+            if row.every == "off":
+                row.every = "daily"
+            row.next_run_at = datetime.now(timezone.utc) + timedelta(minutes=2)
+            db.add(row)
+            db.commit()
+        except Exception:  # noqa: BLE001 - the daily schedule still applies
+            db.rollback()
     invalidate(b.id)
     return settings(b)
 
@@ -236,10 +247,8 @@ def _step_content_research(db: Session, b: Business) -> dict[str, Any]:
             db.rollback()
     plan = keyword_intel.blog_plan(db, b)
     kws = [p["keyword"] for p in plan][:6]
-    if not kws:  # no evaluated informational group yet: the best evaluated tracked keywords
-        kws = [k["keyword"] for k in blog_flow.keyword_pool(db, b)[:6] if k.get("keyword")]
-    if not kws:
-        return {"skipped": "No evaluated keywords yet to plan blog topics from."}
+    if not kws:  # a post needs a group of keywords: single keywords are never turned into posts or pages of their own
+        return {"skipped": "No keyword group is ready yet for a blog post (a post needs a main keyword with related ones around it)."}
     r = blog_flow.topics(db, b, kws, plan)
     b.seo_autopilot = {**(b.seo_autopilot or {}), "content_plan": {"at": datetime.now(timezone.utc).isoformat(), "method": r["method"], "keywords": r["keywords"], "topics": _merge_topics(cur.get("topics") or [], r["topics"], b, db)}}
     db.commit()
@@ -562,6 +571,55 @@ def _issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
+def critical_report(db: Session, b: Business, level: str = "critical") -> dict[str, Any]:
+    """The critical problems of the latest audits, grouped by kind, each saying who solves it: the agent (it has a fix for it and a way to reach the site) or a person (a developer,
+    the hosting, a decision). Straight from the audit and the fix agent's own list: nothing is guessed."""
+    import re
+    from . import fix_agent, site_changes as sc
+    row = sc._integration(db, b)
+    connected = bool(row and row.status == "connected")
+    github = False
+    try:
+        from . import html_deploy as hd
+        dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
+        github = bool(dep is not None and dep.name == "github")
+    except Exception:  # noqa: BLE001
+        github = False
+    wp = bool(row and (row.platform == "wordpress" or row.method == "wordpress"))
+    done = (b.seo_autopilot or {}).get("fixes") or {}
+    groups: dict[str, dict[str, Any]] = {}
+    for i in _issues(db, b):
+        if i.get("level") != level:
+            continue
+        code = i.get("code") or re.sub(r"\d+", "#", str(i.get("title") or ""))
+        g = groups.setdefault(code, {"code": code, "title": i.get("title"), "area": i.get("area") or i.get("audit"), "fix": (i.get("fix") or "")[:300], "count": 0, "examples": []})
+        g["count"] += 1
+        if len(g["examples"]) < 6:
+            g["examples"].append(str(i.get("title") or ""))
+    items = []
+    for g in groups.values():
+        code = g["code"]
+        in_code = code in fix_agent.FIXERS
+        covered = code in fix_agent.COVERS
+        if in_code and not github:
+            who, why = "you", "The agent fixes this in the site's code, but only when the site's files are connected through GitHub (Website changes panel). It is not connected that way yet."
+        elif in_code:
+            who, why = "agent", fix_agent.FIXERS[code][0]
+        elif covered and (connected or wp):
+            who, why = "agent", fix_agent.COVERS[code]
+        elif covered:
+            who, why = "you", "The agent handles this once the website is connected (Website changes panel)."
+        else:
+            who, why = "you", fix_agent.WHY_NOT.get(code, "It needs a developer, the hosting company or a decision from you. The agent cannot change it by itself.")
+        if code == "http_error" and any(re.search(r"returns (429|50\d)", e) for e in g["examples"]):
+            who, why = "you", "The pages answered with a server error (508 means the hosting hit its resource limit; 429 and 503 mean it was too busy). That is the hosting, not the pages: wait a few minutes with nothing crawling the site and run the audit again. If it keeps happening, ask the hosting company to raise the limits."
+        items.append({**g, "who": who, "how": why, "done": bool(done.get(code)), "title": re.sub(r"^/\S*\s+", "", g["title"] or "") if g["count"] > 1 else g["title"]})
+    items.sort(key=lambda x: (x["who"] != "agent", -x["count"]))
+    total = sum(x["count"] for x in items)
+    return {"level": level, "total": total, "kinds": len(items), "agent": sum(x["count"] for x in items if x["who"] == "agent"), "you": sum(x["count"] for x in items if x["who"] == "you"),
+            "connected": connected, "items": items}
+
+
 AUDIT_PAGES = 60  # pages the daily on-page audit and the whole-site X-Ray read
 
 
@@ -630,6 +688,13 @@ def _step_audit(db: Session, b: Business) -> dict[str, Any]:
         growth_issues.sweep(db, b, live=False)
     except Exception:  # noqa: BLE001 - the audit itself must not fail because the sweep did
         logger.exception("Issue sweep failed")
+    try:  # the exact steps and copy-ready text for every open fix (a few AI-written ones per audit), so the developer link always has them
+        from . import growth_solutions
+        growth_solutions.prefill(db, b, ai_limit=4)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("Preparing the fix steps failed")
     try:  # the Work Plan's research (site-wide checks, security headers, llms.txt) is re-read after each audit, so it shows the live site and not an old scan
         from . import site_research
         prof = site_research.get(db, b)
@@ -658,10 +723,33 @@ def _step_fix_critical(db: Session, b: Business) -> dict[str, Any]:
 
 def _step_code_fixes(db: Session, b: Business) -> dict[str, Any]:
     from . import fix_agent
+    mode = settings(b)["policy"]["code_fixes"]
     try:
-        return fix_agent.run(db, b, settings(b)["policy"]["code_fixes"])
+        return fix_agent.run(db, b, mode)
     except fix_agent.Skip as exc:
-        return {"skipped": str(exc)}
+        wp = _wordpress_fixes(db, b, mode)
+        return wp or {"skipped": str(exc)}
+
+
+def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | None:
+    """A WordPress site has no code repository to edit; what the agent can still do through the GrowZen bridge (1.2) on its own: turn on the safe security headers. None when it does not apply."""
+    from . import site_changes as sc
+    try:
+        if not sc.bridge_has(db, b, "1.2"):
+            return None
+        if mode == "never":
+            return None
+        if mode != "auto":
+            miss = sc.missing_security_headers(b.website)
+            return {"done": 0, "note": f"{len(miss)} security headers can be turned on through the WordPress bridge; they wait because this action is set to ask."} if miss else None
+        progress(db, b, "Turning on the missing security headers through the WordPress bridge")
+        r = sc.push_security_headers(db, b)
+        return {"done": len(r.get("sent") or []) - len(r.get("still_missing") or []), "note": r["note"]}
+    except StopRun:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("WordPress fixes failed")
+        return {"skipped": f"WordPress fixes did not finish: {str(exc)[:140]}"}
 
 
 def _step_blog(db: Session, b: Business) -> dict[str, Any]:
@@ -832,6 +920,11 @@ class StopRun(BaseException):
     """A person pressed Stop. A BaseException on purpose: the `except Exception` blocks inside the steps must not swallow it, so the step ends at its next progress line."""
 
 
+class StepSkip(BaseException):
+    """A person skipped the step that is running: it ends at its next check and the run goes on with the next step. A BaseException for the same reason as StopRun."""
+
+
+_SKIPS: dict[str, set[str]] = {}  # run (start time) -> the steps a person asked to skip
 _RUNNING: set[int] = set()  # projects whose run is going in THIS server process
 _DEAD: set[str] = set()  # runs (by start time) a person stopped: the page shows them stopped at once, and their thread ends at its next check without writing anything again
 _STOPS: dict[int, str] = {}  # business id -> the run (its start time) a person asked to stop; the same process sees it at once
@@ -853,6 +946,25 @@ def _stop_for(business_id: int) -> str | None:
 def _check_stop(b: Business, live: dict[str, Any]) -> None:
     if live.get("started") and (live["started"] in _DEAD or (live.get("running") and _stop_for(b.id) == live["started"])):
         raise StopRun()
+    if live.get("current") and live.get("current") in _SKIPS.get(live.get("started") or "", ()):
+        raise StepSkip()
+
+
+def request_skip(db: Session, b: Business, key: str, who: str | None = None) -> dict[str, Any]:
+    """Skips one step of the run that is going. A step that has not started is not started; the one running ends at its next check. What it already did stays."""
+    lv = live_state(b)
+    if not lv or not lv.get("running"):
+        return {"ok": False, "message": "No run is going."}
+    slot = next((x for x in lv.get("steps", []) if x["action"] == key), None)
+    if slot is None or slot["status"] not in ("waiting", "running"):
+        return {"ok": False, "message": "That step is not waiting or running."}
+    _SKIPS.setdefault(lv["started"], set()).add(key)
+    asked = sorted(_SKIPS[lv["started"]])
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "live": {**lv, "skip_asked": asked, "skip_by": who}}  # shown at once; the run's own writes keep it (see _live)
+    db.add(b)
+    log(db, "seo_autopilot", "skip_step", b.id, step=key, by=who)
+    db.commit()
+    return {"ok": True, "skipping": key}
 
 
 def request_stop(db: Session, b: Business, who: str | None = None) -> dict[str, Any]:
@@ -905,6 +1017,8 @@ def _live(db: Session, b: Business, live: dict[str, Any]) -> None:
     if live.get("started") in _DEAD:
         raise StopRun()  # a person stopped this run: it must not write over what the page shows
     live["updated"] = datetime.now(timezone.utc).isoformat()
+    if live.get("started") in _SKIPS:
+        live["skip_asked"] = sorted(_SKIPS[live["started"]])
     b.seo_autopilot = {**(b.seo_autopilot or {}), "live": live}
     db.add(b)
     db.commit()
@@ -1041,8 +1155,101 @@ def on_audit_done(db: Session, b: Business, audit: Any) -> bool:
     return False
 
 
-def start_in_background(business_id: int, only: str | None = None, resume: bool = False) -> bool:
-    """Starts a run in its own thread and returns at once; progress is in live_state(). False when one is already running."""
+WAKE_BUSY_MINUTES = 30  # work is left that the agent can do: it comes back soon
+MAX_ROUNDS = 25  # runs back to back in one go while each one solves something (then it takes the wake_after break)
+WAKE_QUIET_MINUTES = 180  # nothing is left: it only looks again now and then (new problems, new audits, a changed site)
+
+
+def work_left(db: Session, b: Business) -> int:
+    """How much the agent can still do by itself: audit problems it has a fix for and has not fixed yet, and pages of the site that have no plan yet."""
+    from . import fix_agent
+    n = 0
+    try:
+        n += sum(1 for p in fix_agent.plan(db, b) if p.get("can_fix") and not p.get("done") and p.get("level") in ("critical", "serious"))
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    try:
+        from ..routers import page_seo as ps
+        n += sum(1 for p in ps.pages(b=b, db=db)["pages"] if p.get("primary") and not p.get("plan") and p.get("status") == 200)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    try:  # the Growth Plan's open website tasks (any severity) that the agent does itself: it keeps going until they are done too
+        n += sum(1 for x in _growth_web(db, b) if x["who"] == "agent")
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    return n
+
+
+def work_board(db: Session, b: Business) -> dict[str, Any]:
+    """The monitor: every critical and serious audit problem with its state: fixed, being worked on in this run, next in line for the agent, or waiting for a person. Straight from the audit and the fix agent."""
+    from . import fix_agent
+    lv = live_state(b) or {}
+    cur = lv.get("current") if lv.get("running") else None
+    working = cur in ("code_fixes", "fix_critical", "website_changes", "page_plans")
+    from . import site_changes as sc
+    row = sc._integration(db, b)
+    connected = bool(row and row.status == "connected")
+    github = False
+    try:
+        from . import html_deploy as hd
+        dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
+        github = bool(dep is not None and dep.name == "github")
+    except Exception:  # noqa: BLE001
+        github = False
+    wp = bool(row and (row.platform == "wordpress" or row.method == "wordpress"))
+    items = []
+    for p in fix_agent.plan(db, b):
+        if p.get("level") not in ("critical", "serious"):
+            continue
+        reach = (p["code"] in fix_agent.FIXERS and github) or (p["code"] in fix_agent.COVERS and (connected or wp))  # the agent only fixes what it can reach on this site
+        if reach is False and p.get("can_fix") and not p.get("done"):
+            p = {**p, "can_fix": False, "why_not": "The agent can fix this, but not through this site's connection (code fixes need the site's files on GitHub)."}
+        if p.get("done"):
+            state = "fixed"
+        elif not p.get("can_fix"):
+            state = "you"
+        elif working and cur == "code_fixes":
+            state = "solving"
+        else:
+            state = "queued"
+        items.append({"code": p["code"], "title": p["title"], "level": p["level"], "state": state, "what": p.get("what"), "why_not": p.get("why_not"), "pages": len(p.get("detail") or []) or None})
+    try:  # the Growth Plan's own open website tasks (the Fixes tab of /plan/seo): same board, so one list shows everything the agent is working through
+        seen_titles = {x["title"].lower() for x in items}
+        for g in _growth_web(db, b):
+            if g["title"].lower() in seen_titles:
+                continue
+            seen_titles.add(g["title"].lower())
+            agent_does = g["who"] == "agent"
+            items.append({"code": f"growth:{g['id']}", "title": g["title"], "level": "growth", "state": ("solving" if working and agent_does else "queued") if agent_does else "you", "what": g["how"] if agent_does else None,
+                          "why_not": None if agent_does else g["how"], "pages": None})
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    order = {"solving": 0, "queued": 1, "you": 2, "fixed": 3}
+    items.sort(key=lambda x: (order[x["state"]], x["level"] != "critical"))
+    counts = {k: sum(1 for x in items if x["state"] == k) for k in order}
+    from ..models import Schedule
+    sched = db.scalar(select(Schedule).where(Schedule.business_id == b.id, Schedule.job == "seo_autopilot"))
+    return {"running": bool(lv.get("running")), "current": cur, "counts": counts, "items": items, "work_left": work_left(db, b),
+            "next_turn": sched.next_run_at.isoformat() if sched and sched.next_run_at and settings(b)["enabled"] and not (b.seo_autopilot or {}).get("paused") else None}
+
+
+def wake_after(db: Session, b: Business) -> int:
+    """Minutes until the agent looks at the project again: soon while it has work, later when it has none. It never stops: this is what keeps it working all day and night."""
+    return WAKE_BUSY_MINUTES if work_left(db, b) else WAKE_QUIET_MINUTES
+
+
+def _reschedule(db: Session, b: Business) -> None:
+    from ..models import Schedule
+    row = db.scalar(select(Schedule).where(Schedule.business_id == b.id, Schedule.job == "seo_autopilot"))
+    if row is not None and row.every != "off":
+        row.next_run_at = datetime.now(timezone.utc) + timedelta(minutes=wake_after(db, b))
+        db.add(row)
+        db.commit()
+
+
+def start_in_background(business_id: int, only: str | None = None, resume: bool = False, scheduled: bool = False) -> bool:
+    """Starts a run in its own thread and returns at once; progress is in live_state(). False when one is already running.
+    `scheduled`: the agent's own next turn (not a person's press): it does not audit the site again unless the last audit is a day old, and it does nothing for a project that is off or stopped."""
     import threading
 
     from ..db import SessionLocal
@@ -1054,13 +1261,33 @@ def start_in_background(business_id: int, only: str | None = None, resume: bool 
 
     def work() -> None:
         with SessionLocal() as db2:
+            stopped = False
             try:
-                run(db2, db2.get(Business, business_id), force=True, only=only, resume=resume)
+                force_now, resume_now = not scheduled, resume
+                for _round in range(MAX_ROUNDS):
+                    left_before = work_left(db2, db2.get(Business, business_id)) if not only else 0
+                    run(db2, db2.get(Business, business_id), force=force_now, only=only, resume=resume_now)
+                    force_now, resume_now = False, False
+                    if only:
+                        break
+                    db2.rollback()
+                    b2 = db2.get(Business, business_id)
+                    db2.refresh(b2)
+                    left_after = work_left(db2, b2)
+                    # Back to back while it is getting somewhere: another run starts at once while problems remain and each run solves some. No progress -> it waits (wake_after), so it never loops on what it cannot fix.
+                    if not (settings(b2)["enabled"] and not (b2.seo_autopilot or {}).get("paused") and 0 < left_after < left_before):
+                        break
             except StopRun:
-                pass  # a person stopped it
+                stopped = True  # a person stopped it
             except Exception:  # noqa: BLE001
                 logger.exception("seo autopilot background run failed for %s", business_id)
             finally:
+                if not only and not stopped:
+                    try:  # the next turn: soon while there is work, later when there is none (also after a failed run, so it never waits a week)
+                        db2.rollback()
+                        _reschedule(db2, db2.get(Business, business_id))
+                    except Exception:  # noqa: BLE001
+                        logger.exception("could not set the next turn for %s", business_id)
                 from . import cancel
                 cancel.set_check(None)
                 _RUNNING.discard(business_id)
@@ -1108,6 +1335,11 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None, 
         if mode == "never":
             results.append({**row, "status": "off", "note": "Switched off in the policy."})
             continue
+        if key in _SKIPS.get(started, ()):  # a person skipped it before it started
+            slot.update(status="skipped", note="Skipped by a person.", finished=datetime.now(timezone.utc).isoformat())
+            results.append({**row, "status": "skipped", "note": "Skipped by a person."})
+            _live(db, b, live)
+            continue
         if key in skip_done:  # finished before the stop: not run again
             slot.update(status=skip_done[key]["status"], note=skip_done[key].get("note"), finished=datetime.now(timezone.utc).isoformat())
             results.append({**row, "status": skip_done[key]["status"], "note": skip_done[key].get("note")})
@@ -1122,6 +1354,9 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None, 
             row.update(status="skipped" if out.get("skipped") else "done", note=out.get("skipped") or out.get("note"), count=out.get("done", 0))
             if tries > 1:
                 row["note"] = f"{row.get('note') or ''} (worked on attempt {tries}: the agent recovered from an error by itself)".strip()
+        except StepSkip:
+            db.rollback()
+            row.update(status="skipped", note="Skipped by a person while it was running; what it had already done stays.")
         except StopRun:
             db.rollback()
             who = (((b.seo_autopilot or {}).get("stop")) or {}).get("by")
@@ -1160,6 +1395,7 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None, 
         _live(db, b, live)
     cancel.set_check(None)
     _RUNNING.discard(b.id)
+    _SKIPS.pop(started, None)
     for key, spec in ACTIONS.items():
         if not spec["live"] and only in (None, key):
             results.append({"action": key, "label": spec["label"], "mode": st["policy"][key], "status": "coming", "note": spec["why"]})
@@ -1394,6 +1630,11 @@ def _growth_web(db: Session, b: Business) -> list[dict[str, Any]]:
     meta = ("fix.site.meta", "fix.xray.description", "fix.xray.title", "fix.onpage.title_length", "fix.onpage.duplicate_titles", "fix.onpage.duplicate_desc", "fix.onpage.missing_desc")
     out = []
     try:
+        from . import site_changes as _sc
+        wp_bridge = _sc.bridge_has(db, b, "1.2")
+    except Exception:  # noqa: BLE001
+        wp_bridge = False
+    try:
         rows = fix_agent.growth_open(db, b)
     except Exception:  # noqa: BLE001
         db.rollback()
@@ -1405,6 +1646,8 @@ def _growth_web(db: Session, b: Business) -> list[dict[str, Any]]:
             who, how = "agent", "The agent commits this file to the site."
         elif a.key.startswith(meta):
             who, how = "agent", "Done through the page SEO plans and website changes."
+        elif a.key.startswith("fix.security.") and "csp" not in a.key.lower() and "content-security" not in a.title.lower() and wp_bridge:
+            who, how = "agent", "The agent turns this header on through the WordPress bridge and checks the live site."
         elif a.key.startswith("fix.security.") or re.search(r"content-security|hsts|referrer-policy|x-content-type|x-frame|permissions-policy|inside another site|frame\b", a.title, re.I):
             if (b.seo_autopilot or {}).get("server_pipeline"):
                 who, how = "agent", "The agent writes the settings into the repo and the deploy workflow installs them in nginx (tested first, undone if the test fails)."

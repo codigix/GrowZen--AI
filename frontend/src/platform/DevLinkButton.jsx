@@ -27,7 +27,7 @@ function Panel({ business, toast, onClose }) {
   return (
     <Modal open title="Link for your website developer" onClose={onClose} width="max-w-2xl">
       <div className="space-y-3">
-        <p className="text-13 text-slate-600">One address that shows the audit of this website: each issue with its page, why it matters, where to change it and the target. After the developer changes the site, they press <b>Check again</b> on that page and see what is fixed. The new result also appears here in the software. No sign-in is needed, so share it only with the developer.</p>
+        <p className="text-13 text-slate-600">One address for the developer. <b>Fix steps</b> lists every Growth Plan fix the agent cannot do on this site, with numbered steps and the exact code or text to copy; the developer presses <b>Check now</b> on a fix and the live website is checked at once. <b>Audit findings</b> shows each audit issue with its page, why it matters and where to change it, with a <b>Check again</b> button. The new result also appears here in the software. No sign-in is needed, so share it only with the developer.</p>
         {!d ? <SkList rows={1} avatar={false} /> : !d.enabled ? (
           <Button variant="primary" icon={Link2} busy={busy === 'make'} onClick={make}>Make the link</Button>
         ) : (
