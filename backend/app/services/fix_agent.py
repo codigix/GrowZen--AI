@@ -1688,6 +1688,16 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
         onotes.append(f"Page text: {str(exc)[:100]}")
     try:
         ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
+        from . import content_audit
+        tfiles, tdone, tnotes = content_audit.review(db, b, ctx, say)
+        for path, new in tfiles.items():
+            if path not in before:
+                before[path] = (dep.read(path) or b"").decode("utf-8", "replace")
+        ofiles.update(tfiles); odone += tdone; onotes += tnotes
+    except Exception as exc:  # noqa: BLE001
+        onotes.append(f"Site text: {str(exc)[:100]}")
+    try:
+        ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
         sfiles, sdone, snotes = _structure(ctx, say)
         ofiles.update(sfiles); odone += sdone; onotes += snotes
     except Exception as exc:  # noqa: BLE001
