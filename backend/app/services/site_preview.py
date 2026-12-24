@@ -14,6 +14,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Article, Business
 from . import backlink_checker as bc, blog_tables
+from .elementor_layout import POST_TITLE_KIND  # the publisher's own rule
 
 CACHE_SECONDS = 600
 _cache: dict[str, tuple[float, str]] = {}
@@ -45,10 +47,19 @@ FILL_CSS = ("<style id='growzen-fill'>:where(.growzen-fill) p{margin:0 0 1.1em}:
             ":where(.growzen-fill) li{margin:.3em 0}:where(.growzen-fill) img{max-width:100%;height:auto}</style>")  # tables: services/blog_tables.py, the same as on the website
 
 
+EMBED_NOTE = "<body style='margin:0;display:grid;place-items:center;height:100vh;background:#e2e8f0;color:#64748b;font:13px sans-serif'>Shown on your website</body>"
+
 # The site opens its Jeg Kit FAQ and its contents list with scripts, which never run in the preview: a hidden checkbox does it instead.
-# Each question is there closed and open (two .card-wrapper), so both states keep the site's own look.
-TOGGLE_CSS = ("<style id='growzen-toggles'>.gz-toggle{position:absolute;opacity:0;width:1px;height:1px}label.card-header-button,label.elementor-toc__toggle-button{cursor:pointer}"
-              ".gz-faq:checked+.card-wrapper,.gz-faq:not(:checked)+.card-wrapper+.card-wrapper{display:none!important}"
+# Each question is there closed and open (data-gz-shut, data-gz-open), so both states keep the site's own look; the answer slides as on the site.
+TOGGLE_CSS = ("<style id='growzen-toggles'>.gz-toggle{position:absolute;opacity:0;width:1px;height:1px}.gz-hit{position:absolute;inset:0;z-index:5;margin:0;cursor:pointer}label.elementor-toc__toggle-button{cursor:pointer}"
+              ".gz-faq:checked+[data-gz-shut],.gz-faq:checked+[data-gz-open]+[data-gz-shut],.gz-faq:not(:checked)+[data-gz-open],.gz-faq:not(:checked)+[data-gz-shut]+[data-gz-open]{display:none!important}"
+              ".gz-faq:focus-visible+[data-gz-shut],.gz-faq:focus-visible+[data-gz-shut]+[data-gz-open]{outline:2px solid currentColor;outline-offset:2px}"
+              "[data-gz-shut] [data-gz-panel]{display:none!important}[data-gz-open] [data-gz-panel]{display:block!important}"
+              "@supports(interpolate-size:allow-keywords){[data-gz-panel]{interpolate-size:allow-keywords;overflow:hidden!important}"
+              "@keyframes gz-down{from{height:0;padding-top:0;padding-bottom:0}}@keyframes gz-up{to{height:0;min-height:0;padding-top:0;padding-bottom:0;border-width:0;margin-top:0;margin-bottom:0;visibility:hidden}}"
+              "[data-gz-open] [data-gz-panel]{animation:gz-down .4s ease}[data-gz-shut] [data-gz-panel]{display:block!important;animation:gz-up .4s ease forwards}"
+              "details[data-gz-slide]{interpolate-size:allow-keywords}details[data-gz-slide]::details-content{height:0;overflow:clip;transition:height .4s ease,content-visibility .4s allow-discrete}details[data-gz-slide][open]::details-content{height:auto}"
+              "@media(prefers-reduced-motion:reduce){[data-gz-panel]{animation-duration:1ms!important}details[data-gz-slide]::details-content{transition:none}}}"
               ".gz-toggle:checked~.elementor-toc__body,.gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--collapse{display:none!important}"
               ".gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--expand{display:inline-flex!important}"
               + "".join(f"@media(max-width:{px}px){{.elementor-toc--minimized-on-{at} .gz-toggle:not(:checked)~.elementor-toc__body,.elementor-toc--minimized-on-{at} .gz-toggle:not(:checked)~.elementor-toc__header .elementor-toc__toggle-button--collapse{{display:none!important}}"
@@ -322,7 +333,10 @@ def _clean(soup: BeautifulSoup, base: str) -> None:
     for t in soup.find_all(["div", "aside", "section"]):
         if t.attrs is not None and _is_splash(t):
             t.decompose()
-    for t in soup.find_all(["script", "noscript", "iframe", "object", "embed"]):
+    for t in soup.find_all("iframe"):  # a map or a video keeps its place and size, with nothing loaded in it
+        if t.find_parent("noscript") is None:
+            t.attrs = {**{k: v for k, v in t.attrs.items() if k in ("class", "id", "style", "width", "height", "title")}, "sandbox": "", "srcdoc": EMBED_NOTE}
+    for t in soup.find_all(["script", "noscript", "object", "embed"]):
         t.decompose()
     for t in soup.find_all("link", rel=lambda v: v and any(x in " ".join(v if isinstance(v, list) else [v]) for x in ("preload", "prefetch", "modulepreload", "dns-prefetch"))):
         t.decompose()
@@ -374,7 +388,7 @@ def _pin(soup: BeautifulSoup) -> None:
         on = set([on] if isinstance(on, str) else on or ["desktop", "tablet", "mobile"])
         box = el
         if not s.get("sticky_parent"):  # pinned for the whole page: the widest block that does not hold the article itself, or it would leave with its own small parent
-            while box.parent is not None and box.parent.name not in ("body", "html", "[document]") and (content is None or box.parent not in content.parents) and not box.parent.select_one(".growzen-article"):
+            while box.parent is not None and box.parent.name not in ("body", "html", "[document]") and (content is None or box.parent not in content.parents) and not box.parent.has_attr("data-gz-article") and not box.parent.select_one(".growzen-article,[data-gz-article]"):
                 box = box.parent
         n = len(rules)
         box["data-gz-pin"] = str(n)
@@ -425,8 +439,11 @@ def _own_fonts(html: str, base: str) -> str:
     sheets = [urljoin(base, x["href"]) for x in BeautifulSoup(html, "html.parser").find_all("link", href=True) if "stylesheet" in " ".join(x.get("rel") or [])]
     sheets = [u for u in dict.fromkeys(sheets) if host(u) == host(base)][:45]
     faces: dict[str, str] = {}  # font file -> its rule
+    ratio = re.compile(r"\.elementor-post__thumbnail\s*\{\s*padding-bottom:\s*calc")  # Elementor's script crops the pictures of a post list to this shape
+    cropped = bool(ratio.search(html))
     with ThreadPoolExecutor(8) as pool:
         for sheet, css in zip(sheets, pool.map(_css_text, sheets)):
+            cropped = cropped or bool(ratio.search(css))
             for rule in re.findall(r"@font-face\s*\{[^}]*\}", css):
                 files = [urljoin(sheet, u.strip("'\" ")) for u in re.findall(r"url\(([^)]+)\)", rule) if not u.strip("'\" ").startswith("data:")]
                 best = next((u for ext in (".woff2", ".woff", ".ttf") for u in files if urlsplit(u).path.lower().endswith(ext)), None)
@@ -449,6 +466,8 @@ def _own_fonts(html: str, base: str) -> str:
             kind = urlsplit(u).path.rsplit(".", 1)[-1].lower()
             keep = "".join(f"{m};" for m in re.findall(r"font-(?:family|weight|style|stretch)\s*:[^;}<]+", rule))
             out.append(f"@font-face{{{keep}font-display:block;src:url(data:font/{kind};base64,{base64.b64encode(data).decode()}) format('{'truetype' if kind == 'ttf' else kind}')}}")
+    if cropped:
+        out.append(".elementor-posts-container .elementor-post__thumbnail{position:relative;overflow:hidden}.elementor-posts-container .elementor-post__thumbnail img{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none;object-fit:cover}")
     css = f"<style id='growzen-fonts'>{''.join(out)}</style>" if out else ""
     if len(_fonts) > 40:
         _fonts.clear()
@@ -666,7 +685,6 @@ def _prune_empty(root: Tag) -> None:
 
 CONTENT_KINDS = ("heading", "text-editor")
 # The post's own parts as any Elementor add-on names its widgets (theme-post-title, jkit_post_title, ...): these stay; the old article's headings and text go.
-POST_TITLE_KIND = re.compile(r"post[-_]?title", re.I)
 FEATURED_KIND = re.compile(r"featured[-_]?image", re.I)
 POST_PART_KIND = re.compile(r"post[-_]?(title|info|date|meta|terms|author|list|categor|tags)|featured[-_]?image|theme-post-content|posts?[-_]?(list|grid|carousel)", re.I)
 ACCORDION_KIND = re.compile(r"accordion|faq|toggle", re.I)
@@ -687,27 +705,71 @@ def _content_column(root: Tag) -> Tag | None:
     return best if score >= 2 else None
 
 
-def _fill_jkit_accordion(accordion: Tag, faqs: list[tuple[str, str]], mark) -> None:
-    """This article's questions in the site's Jeg Kit accordion, the first one open. As with the site's own script, opening a question closes the others
-    (one radio group) and a click on the open question closes it (its header picks the hidden "none open" choice)."""
-    cards = accordion.select(".card-wrapper")
-    model, holder = copy.copy(cards[0]), cards[0].parent
-    for c in cards:
-        c.decompose()
-    holder.append(Tag(name="input", attrs={"type": "radio", "name": "gz-faq", "class": "gz-toggle", "id": "gz-faq-none", "aria-label": "Close all questions"}, can_be_empty_element=True))
-    for i, (q, ans) in enumerate(faqs, 1):
-        toggle = Tag(name="input", attrs={"type": "radio", "name": "gz-faq", "class": "gz-toggle gz-faq", "id": f"gz-faq-{i}", "aria-label": q}, can_be_empty_element=True)
-        if i == 1:
+# FAQ widgets of Elementor and its add-ons, whose own markup is refilled. Selectors of one question and its parts, the classes the add-on's script sets on an open one,
+# and how many may be open: one, or many. `first`: the script opens the first question itself (it is not in the page's HTML).
+FAQ_KITS: dict[str, dict[str, Any]] = {
+    "jkit_accordion": {"item": ".card-wrapper", "head": ".card-header-button", "title": ".title", "panel": ".card-expand", "body": ".card-body", "open": {"item": ["expand"]}},
+    "elementskit-accordion": {"item": ".elementskit-card", "head": ".ekit-accordion--toggler", "title": ".ekit-accordion-title", "panel": ".collapse", "body": ".elementskit-card-body",
+                              "open": {"item": ["active"], "panel": ["show"]}, "one": lambda w: w.select_one(".collapse[data-parent]") is not None},
+    "eael-adv-accordion": {"item": ".eael-accordion-list", "head": ".eael-accordion-header", "title": ".eael-accordion-tab-title", "panel": ".eael-accordion-content", "body": None,
+                           "open": {"head": ["active-default", "show", "active"], "panel": ["active-default", "active"]}, "one": lambda w: w.select_one('[data-accordion-type="toggle"]') is None},
+    "accordion": {"item": ".elementor-accordion-item", "head": ".elementor-tab-title", "title": ".elementor-accordion-title", "panel": ".elementor-tab-content", "body": None,
+                  "open": {"head": ["elementor-active"], "panel": ["elementor-active"]}, "first": True},
+    "toggle": {"item": ".elementor-toggle-item", "head": ".elementor-tab-title", "title": ".elementor-toggle-title", "panel": ".elementor-tab-content", "body": None,
+               "open": {"head": ["elementor-active"], "panel": ["elementor-active"]}, "one": lambda w: False},
+}
+
+
+def _faq_items(widget: Tag, kit: dict[str, Any]) -> list[Tag]:
+    """The questions of a FAQ widget that have all the parts the kit names."""
+    return [i for i in widget.select(kit["item"]) if i.select_one(f"{kit['head']} {kit['title']}") is not None and i.select_one(f"{kit['panel']} {kit['body'] or ''}".strip()) is not None]
+
+
+def _fill_faq_kit(widget: Tag, faqs: list[tuple[str, str]], mark) -> None:
+    """This article's questions in the site's own FAQ widget. As with the widget's script: the questions the site starts open are open, a click on an open question closes it, and
+    (unless the site lets several stay open) opening one closes the others: one radio group, where the open question's header picks the hidden "none open" choice."""
+    kit = FAQ_KITS[_kind(widget)]
+    items = _faq_items(widget, kit)
+    one, marks = kit.get("one", lambda w: True)(widget), kit["open"]
+    parts = {"item": lambda i: i, "head": lambda i: i.select_one(kit["head"]), "panel": lambda i: i.select_one(kit["panel"])}
+
+    def is_open(i: Tag) -> bool:
+        return all(set(parts[p](i).get("class") or []) & set(names) for p, names in marks.items())
+    starts = [n for n, i in enumerate(items) if is_open(i)] or ([0] if kit.get("first") else [])
+    everything = not one and len(starts) == len(items)
+    model, holder = copy.copy(items[0]), items[0].parent
+    for i in items:
+        i.decompose()
+
+    def control(ident: str, label: str, faq: bool) -> Tag:
+        return Tag(name="input", attrs={"type": "radio" if one else "checkbox", **({"name": "gz-faq"} if one else {}), "class": f"gz-toggle{' gz-faq' if faq else ''}", "id": ident, "aria-label": label}, can_be_empty_element=True)
+    if one:
+        holder.append(control("gz-faq-none", "Close all questions", False))
+    for n, (q, ans) in enumerate(faqs):
+        ident = f"gz-faq-{n + 1}"
+        toggle = control(ident, q, True)
+        if everything or n in (starts[:1] if one else starts):
             toggle["checked"] = ""
         holder.append(toggle)
-        for is_open in (False, True):
+        for opened in (True, False) if n == len(faqs) - 1 else (False, True):  # a closed last question stays the last child, which themes style on its own
             c = copy.copy(model)
-            c["class"] = [x for x in c.get("class", []) if x != "expand"] + (["expand"] if is_open else [])
-            button, panel = c.select_one(".card-header-button"), c.select_one(".card-expand")
-            button.name, button.attrs = "label", {"class": button.get("class"), "for": "gz-faq-none" if is_open else f"gz-faq-{i}"}
-            _set_text(button.select_one(".title"), q)
-            panel.attrs = {"class": panel.get("class"), "style": f"display:{'block' if is_open else 'none'}"}
-            box = panel.select_one(".card-body")
+            for x in [c, *c.find_all(id=True)]:
+                x.attrs.pop("id", None)  # every question is in the page twice
+            c["data-gz-open" if opened else "data-gz-shut"] = ""
+            for p, names in marks.items():
+                el = parts[p](c)
+                el["class"] = [x for x in el.get("class") or [] if x not in names] + (names if opened else [])
+            head, panel = parts["head"](c), parts["panel"](c)
+            _set_text(head.select_one(kit["title"]), q)
+            for x in [head, *head.find_all("a")]:
+                x.attrs.pop("href", None)
+            if head.has_attr("aria-expanded"):
+                head["aria-expanded"] = "true" if opened else "false"
+            head["style"] = f"{head.get('style') or ''};position:relative".lstrip(";")
+            head.append(Tag(name="label", attrs={"class": "gz-hit", "for": "gz-faq-none" if one and opened else ident, "aria-hidden": "true"}))
+            panel["data-gz-panel"] = ""
+            panel.attrs.pop("style", None)
+            box = panel.select_one(kit["body"]) if kit["body"] else panel
             box.clear()
             box.append(BeautifulSoup(mark(ans), "html.parser"))
             holder.append(c)
@@ -724,6 +786,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
     col = _content_column(root) if root is not None else None
     if col is None:
         return False
+    col["data-gz-article"] = ""  # _pin() never pins the article with the sidebar
     kids = col.find_all(recursive=False)
     first = next(i for i, k in enumerate(kids) if _kind(k) in CONTENT_KINDS)
     head_tpl = next((copy.copy(k) for k in kids if _kind(k) == "heading"), None)
@@ -732,7 +795,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
         return False
     has_cta = bool(col.select('[data-widget_type^="button"]'))
     accordion = root.select_one('[data-widget_type^="nested-accordion"]')
-    jkit = None if accordion is not None else next((w for w in root.select('[data-widget_type^="jkit_accordion"]') if w.select_one(".card-wrapper .card-header-button .title") and w.select_one(".card-wrapper .card-expand .card-body")), None)
+    listed = None if accordion is not None else next((w for w in root.select("[data-widget_type]") if _kind(w) in FAQ_KITS and _faq_items(w, FAQ_KITS[_kind(w)])), None)
     intro, sections, _schema = lay.split_sections(lay.clean_body(body))
     faqs: list[tuple[str, str]] | None = None
     widgets: list[Tag] = []
@@ -759,7 +822,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
         if lay._FAQ_H2.match(title) and accordion is not None:
             faqs = lay.faqs_from(sec)  # shown in the site's FAQ accordion instead
             continue
-        if lay._FAQ_H2.match(title) and jkit is not None and lay.faqs_from(sec):
+        if lay._FAQ_H2.match(title) and listed is not None and lay.faqs_from(sec):
             faqs = lay.faqs_from(sec)
             continue
         if has_cta and lay._CTA_H2.match(title):  # the layout's own call-to-action box stands in for the article's contact block
@@ -795,6 +858,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
                     d.attrs.pop("open", None)
                 if not many:
                     d["name"] = "gz-faq"  # the browser keeps one open at a time
+                d["data-gz-slide"] = ""
                 title_el = d.select_one(".e-n-accordion-item-title-text") or d.find("summary")
                 if title_el is not None:
                     _set_text(title_el, q)
@@ -811,11 +875,11 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
                 top = top.parent
             if top is not accordion and top is not col and col not in top.descendants:
                 top.decompose()
-    if jkit is not None and faqs:
-        _fill_jkit_accordion(jkit, faqs, mark)
+    if listed is not None and faqs:
+        _fill_faq_kit(listed, faqs, mark)
         faq_note = f" and {len(faqs)} FAQ{'s' if len(faqs) != 1 else ''} in its accordion"
-    # an accordion of another add-on (ElementsKit, ...) cannot be filled: it holds the old post's questions, so it goes and this article's FAQs show as its own sections
-    for w in [w for w in root.select("[data-widget_type]") if ACCORDION_KIND.search(_kind(w)) and not _kind(w).startswith("nested-accordion") and not (w is jkit and faqs) and not _inside(w, ("header", "footer", "nav"))]:
+    # a FAQ widget that is not known here cannot be filled (the publisher leaves it out too): it holds the old post's questions, so it goes and this article's FAQs show as its own sections
+    for w in [w for w in root.select("[data-widget_type]") if ACCORDION_KIND.search(_kind(w)) and not _kind(w).startswith("nested-accordion") and not (w is listed and faqs) and not _inside(w, ("header", "footer", "nav"))]:
         if getattr(w, "attrs", None) is None:
             continue
         top = w  # its whole block (the old FAQ heading and intro too), unless that block also holds the article

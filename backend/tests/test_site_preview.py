@@ -393,7 +393,7 @@ def test_a_jeg_kit_post_gets_the_faqs_contents_heading_and_metadata_of_the_new_a
     assert [t.has_attr("checked") for t in toggles] == [True, False]
     # one radio group: opening a question closes the others; the open question's header closes it
     assert {(t["type"], t["name"]) for t in acc.select("input")} == {("radio", "gz-faq")}
-    assert [x["for"] for x in acc.select("label")] == ["gz-faq-1", "gz-faq-none", "gz-faq-2", "gz-faq-none"] and acc.select_one("#gz-faq-none")
+    assert [x["for"] for x in acc.select("label")] == ["gz-faq-1", "gz-faq-none", "gz-faq-none", "gz-faq-2"] and acc.select_one("#gz-faq-none")
     links = s.select(".elementor-toc__body ol a")
     assert links[-1].get_text() == "Answers to Common Questions" and len(links) >= 2 and all(s.find(id=a["href"][1:]).get_text(" ", strip=True) == a.get_text() for a in links)
     assert s.select_one(".elementor-post-date").get_text() == "December 2, 2026"  # another post keeps its date
@@ -470,3 +470,55 @@ def test_the_sites_own_fonts_are_written_into_the_preview(monkeypatch):
     css = sp._own_fonts("<link rel='stylesheet' href='/css/a.css'>", "https://site.example/p/")
     sp._fonts.clear()
     assert css.count("@font-face") == 1 and "font-family:icons" in css and "data:font/woff2;base64,Rk9OVA==" in css
+
+
+def _kit_post(kind: str, widget: str, sidebar: str = "") -> str:
+    """The Jeg Kit page above with another add-on's FAQ widget."""
+    s = BeautifulSoup(JKIT_POST, "html.parser")
+    s.select_one('[data-widget_type^="jkit_accordion"]').replace_with(BeautifulSoup(_w(kind, widget), "html.parser"))
+    if sidebar:
+        s.aside["data-settings"] = sidebar
+        s.aside["class"] = "jkit-sticky-element--enabled"
+    return str(s)
+
+
+def _render(page: str) -> BeautifulSoup:
+    return soup_of(sp.render_post(page, "https://site.example/p/", title="T", body_html=ARTICLE_WITH_FAQ, image=None, notes=[]))
+
+
+def _ekit(q: str, active: bool, parent: str = ' data-parent="#a"') -> str:
+    return (f'<div class="elementskit-card{" active" if active else ""}"><div class="elementskit-card-header"><a href="#c" aria-expanded="{str(active).lower()}" class="ekit-accordion--toggler collapsed">'
+            f'<span class="ekit-accordion-title">{q}</span><i class="icon"></i></a></div><div class="{"show " if active else ""}collapse" id="c"{parent}><div class="elementskit-card-body">Old answer.</div></div></div>')
+
+
+def test_an_elementskit_faq_is_filled_in_its_own_markup_with_one_question_open():
+    s = _render(_kit_post("elementskit-accordion", '<div class="elementskit-accordion">' + _ekit("Old one?", True) + _ekit("Old two?", False) + "</div>"))
+    acc = s.select_one(".elementskit-accordion")
+    assert "Old" not in acc.get_text() and not acc.select("[id=c]")
+    assert [t.has_attr("checked") for t in acc.select(".gz-faq")] == [True, False] and all(t["type"] == "radio" for t in acc.select("input"))
+    assert [(c["class"], c.select_one("a")["aria-expanded"], c.select_one("[data-gz-panel]")["class"]) for c in acc.select("[data-gz-open]")] == [(["elementskit-card", "active"], "true", ["collapse", "show"])] * 2
+    assert all(c["class"] == ["elementskit-card"] and c.select_one("a")["aria-expanded"] == "false" and c.select_one("i.icon") for c in acc.select("[data-gz-shut]"))
+    assert not [h for h in s.find_all("h2") if h.get_text().startswith("Frequently")]  # the site's own FAQ block shows it
+
+
+def test_a_faq_that_lets_several_questions_stay_open_does_so_in_the_preview_and_starts_as_on_the_site():
+    several = _render(_kit_post("elementskit-accordion", '<div class="elementskit-accordion">' + _ekit("Old one?", False, "") + _ekit("Old two?", False, "") + "</div>"))
+    boxes = several.select(".gz-faq")
+    assert len(boxes) == 2 and all(b["type"] == "checkbox" and not b.has_attr("checked") for b in boxes) and several.select_one("#gz-faq-none") is None
+    item = '<div class="elementor-{0}-item"><div class="elementor-tab-title" role="button"><a class="elementor-{0}-title">Old?</a></div><div class="elementor-tab-content">Old answer.</div></div>'
+    for kind, start, control in (("accordion", True, "radio"), ("toggle", False, "checkbox")):
+        s = _render(_kit_post(kind, f'<div class="elementor-{kind}">' + item.format(kind) * 2 + "</div>"))
+        first = s.select_one(".gz-faq")
+        assert (first.has_attr("checked"), first["type"]) == (start, control) and "elementor-active" in s.select_one("[data-gz-open] [data-gz-panel]")["class"] and "Old answer" not in s.get_text()
+
+
+def test_a_pinned_sidebar_never_takes_the_article_with_it():
+    s = _render(_kit_post("jkit_accordion", '<div class="jkit-accordion">' + JKIT_CARD.format(" expand") + "</div>", '{"jkit_sticky_device":"desktop","jkit_sticky_top_position":{"size":0}}'))
+    pinned = s.select_one("[data-gz-pin]")
+    assert pinned is not None and pinned.select_one("[data-gz-article]") is None and not pinned.has_attr("data-gz-article") and pinned.find("aside") is None
+
+
+def test_a_map_keeps_its_place_without_loading_anything():
+    s = _render(JKIT_POST.replace("</body>", '<div class="map"><iframe src="https://maps.example/x" onload="go()" width="300" height="200"></iframe></div></body>'))
+    frame = s.select_one(".map iframe")
+    assert "src" not in frame.attrs and "onload" not in frame.attrs and frame.has_attr("sandbox") and not frame["sandbox"] and frame["height"] == "200" and "script" not in frame["srcdoc"]

@@ -93,10 +93,14 @@ def _walk(nodes, parents=()):
         yield from _walk(n.get("elements"), parents + (n,))
 
 
+# the post title widget of Elementor and of its add-ons (theme-post-title, jkit_post_title, ...): the preview goes by the same rule
+POST_TITLE_KIND = re.compile(r"post[-_]?title", re.I)
+
+
 def is_layout(data: list) -> bool:
     """An Elementor post document usable as the blog layout: it has the post title widget and heading/text sections."""
     kinds = [n.get("widgetType") for n, _ in _walk(data)]
-    return "theme-post-title" in kinds and kinds.count("heading") >= 2 and "text-editor" in kinds
+    return any(POST_TITLE_KIND.search(k or "") for k in kinds) and kinds.count("heading") >= 2 and "text-editor" in kinds
 
 
 def _content_column(data: list) -> dict | None:
@@ -134,6 +138,8 @@ def _renew_ids(node: dict, new_id) -> dict:
 
 
 _FAQ_WIDGET = re.compile(r"accordion|faq|toggle", re.I)
+# FAQ widgets that keep their questions as a list: they get this article's questions. The preview fills the same ones (site_preview.FAQ_KITS).
+FAQ_LISTS = ("jkit_accordion", "elementskit-accordion", "eael-adv-accordion", "accordion", "toggle")
 
 
 def _question_list(widget: dict) -> tuple[str, str, str] | None:
@@ -149,8 +155,9 @@ def _question_list(widget: dict) -> tuple[str, str, str] | None:
 
 def _fill_question_list(widget: dict, faqs: list[tuple[str, str]], new_id) -> None:
     name, q_key, a_key = _question_list(widget)
-    model = widget["settings"][name][0]
-    widget["settings"] = {**widget["settings"], name: [{**copy.deepcopy(model), q_key: q, a_key: a if a.lstrip().startswith("<") else f"<p>{html_lib.escape(a)}</p>", "_id": new_id()} for q, a in faqs]}
+    old = widget["settings"][name]  # the first question may be set to start open: the others are modelled on the second
+    widget["settings"] = {**widget["settings"], name: [{**copy.deepcopy(old[min(i, 1, len(old) - 1)]), q_key: q, a_key: a if a.lstrip().startswith("<") else f"<p>{html_lib.escape(a)}</p>", "_id": new_id()}
+                                                       for i, (q, a) in enumerate(faqs)]}
 
 
 
@@ -181,7 +188,7 @@ def build(layout: list, *, article_key: str, body: str, faqs: list[tuple[str, st
 
     intro, sections, schema = split_sections(body)
     accordion = next((n for n, _ in _walk(data) if n.get("widgetType") == "nested-accordion"), None)
-    faq_list = next((n for n, _ in _walk(data) if n.get("widgetType") == "jkit_accordion" and _question_list(n)), None) if accordion is None else None
+    faq_list = next((n for n, _ in _walk(data) if n.get("widgetType") in FAQ_LISTS and _question_list(n)), None) if accordion is None else None
     faq_items = list(faqs) if faqs is not None else None  # None: read the FAQs from the article's FAQ section
     widgets, dropped = [], []
 
