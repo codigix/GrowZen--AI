@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ListChecks, BarChart3, Wrench, FileText, Bot, Play, Zap, Power, CheckCircle2, AlertTriangle, MinusCircle, Clock, Loader2, ArrowUp, ArrowDown, Minus, FlaskConical, CircleDashed } from 'lucide-react';
 import { SeoShell, Button, Badge, ErrorNote, useToast, SkList } from './SeoUi';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
 import SiteChangesPanel from './SiteChangesPanel';
 import SocialPanel from './SocialPanel';
-import { AutopilotStyles, AgentHero, LiveControl, IssueBoard, AgentLane, AgentConsole, ChangeFeed, Workbench, TabBanner, WeekPlan, BlogPace, BlogPaceBar, FlowTimeline, DailyPlan, Panel as Card, TabPills, ModeSwitch, CountUp } from './AutopilotLive';
+import { AutopilotStyles, AgentHero, AgentStage, LiveControl, IssueBoard, AgentLane, AgentConsole, ChangeFeed, Workbench, TabBanner, WeekPlan, BlogPace, BlogPaceBar, FlowTimeline, DailyPlan, Panel as Card, TabPills, ModeSwitch, CountUp } from './AutopilotLive';
+import { RoutinePanel, SubTabs, ApprovalsPanel, RunHistory, ManualFix } from './AutopilotPro';
 
 const MODE = { auto: 'Automatic', ask: 'Ask me first', never: 'Never' };
 const STATUS = {
@@ -170,10 +171,10 @@ function Growth({ g, bid }) {
   return (
     <Card title="Growth" subtitle={g.compared_with ? `Compared with ${when(g.compared_with)}` : 'The first weekly figures are being kept: changes show from next week.'}>
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 2xl:grid-cols-8">
-        {a && <div className="rounded-xl bg-gradient-to-br from-indigo-50 to-white p-3.5 ring-1 ring-indigo-200 transition hover:-translate-y-0.5 hover:shadow-md"><Link to="/website-audit" title="Open the full audit" className="block hover:text-indigo-700"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">Site audit score</div><div className="text-28 font-bold text-indigo-700">{typeof a.score === 'number' ? <CountUp value={a.score} /> : 'not measured'}</div></Link>
+        {a && <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-md"><Link to="/website-audit" title="Open the full audit" className="block hover:text-indigo-700"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">Site audit score</div><div className="text-28 font-bold text-indigo-700">{typeof a.score === 'number' ? <CountUp value={a.score} /> : 'not measured'}</div></Link>
           <div className="text-12 font-semibold"><Link to={`/growth?project=${bid}&sev=critical#issues`} title="Open only the critical problems" className={`${a.critical ? 'text-red-600' : 'text-slate-500'} hover:underline`}>{a.critical} critical</Link> <span className="text-slate-400">·</span> <Link to={`/growth?project=${bid}&sev=serious#issues`} title="Open only the serious problems" className={`${a.serious ? 'text-orange-600' : 'text-slate-500'} hover:underline`}>{a.serious} serious</Link></div></div>}
         {KPI.map(([k, lab, lower]) => (
-          <Tile key={k} to={KPI_TO[k]} className="rounded-xl bg-gradient-to-br from-slate-50 to-white p-3.5 ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-md">
+          <Tile key={k} to={KPI_TO[k]} className="rounded-xl bg-white p-3.5 ring-1 ring-slate-200 transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{lab}</div>
             <div className="text-28 font-bold text-slate-900">{typeof g.now[k] === 'number' ? <CountUp value={g.now[k]} /> : (g.now[k] ?? <span className="text-14 font-medium text-slate-400">not measured</span>)}</div>
             <Delta v={g.moved?.[k]} lower={lower} />
@@ -211,7 +212,8 @@ function Attention({ ov }) {
   const w = ov.waiting; const items = [
     ['keywords', 'keyword suggestions', '/keyword-management'], ['website_changes', 'website changes to apply', null], ['social_posts', 'social posts to approve', null], ['backlink_toxic', 'toxic linking sites to review (Backlink Audit)', '/backlink-audit'], ['backlink_rising', 'alert: toxic links are rising, open the Backlink Audit', '/backlink-audit']].filter(([k]) => w[k] > 0);
   const rp = ov.removed_pages;
-  if (!items.length && !ov.critical.length && !ov.problems.length && !rp?.items?.length) return null;
+  const shownProblems = ov.problems.filter(p => !/autopilot is off/i.test(p.what));
+  if (!items.length && !ov.critical.length && !shownProblems.length && !rp?.items?.length) return null;
   return (
     <Card title="Needs attention" subtitle="Only what the agent cannot or should not decide alone.">
       <div className="space-y-3">
@@ -260,69 +262,111 @@ function LinkDrafts({ b, ov, reload }) {
 
 const SEV_TONE = { critical: 'red', serious: 'amber', warning: 'amber', info: 'gray' };
 /** The Growth Plan's website problems, here: how many are fixed and how many wait, what closed since the autopilot's last run ("fixed now"), and what closed this fortnight. Links open the Growth Plan list. */
-function GrowthFixed({ ov, bid }) {
+function GrowthFixed({ ov, bid, site }) {
+  const [sev, setSev] = useState('all');
+  const [more, setMore] = useState(false);
   const gf = ov.growth_fixed || { fixed: [], now: 0 };
   const open = (ov.growth_web || []);
   const mine = open.filter(x => x.who === 'agent' || x.who === 'both').length;
   if (!gf.fixed.length && !open.length) return null;
-  const fresh = gf.fixed.filter(x => x.now), older = gf.fixed.filter(x => !x.now);
+  const fresh = gf.fixed.filter(x => x.now);
+  const count = (k) => gf.fixed.filter(x => x.severity === k).length;
+  const rows = gf.fixed.filter(x => sev === 'all' || x.severity === sev).sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+  const list = more ? rows : rows.slice(0, 10);
+  const SEVB = { critical: 'bg-red-50 text-red-700', serious: 'bg-amber-50 text-amber-700', warning: 'bg-slate-100 text-slate-600', info: 'bg-slate-100 text-slate-600' };
   return (
-    <Card title="Growth Plan: fixes" subtitle={`${gf.fixed.length} fixed in the last 14 days · ${open.length} pending${open.length ? ` (${mine} the autopilot does itself)` : ''}. A task closes when the live site passes its check.`}
-      action={<Link to={`/growth?project=${bid}#issues`} className="text-13 font-medium text-indigo-700 hover:underline">Open the full list</Link>}>
-      {fresh.length > 0 && <div role="status" className="mb-3 rounded-lg bg-emerald-50 px-3.5 py-2.5 ring-1 ring-emerald-200">
-        <div className="flex items-center gap-2 text-13.5 font-semibold text-emerald-900"><CheckCircle2 size={16} />Fixed now: {fresh.length} {fresh.length === 1 ? 'problem' : 'problems'} closed since the autopilot's last run began</div>
-        <ul className="mt-1 space-y-0.5 text-13 text-emerald-900">{fresh.map(x => <li key={x.id}>✓ {x.title} <span className="text-12 text-emerald-700">· {when(x.at)}</span></li>)}</ul>
-      </div>}
-      {older.length > 0 && <Limited items={older} n={6}>{(list) => <ul className="divide-y divide-slate-100">{list.map(x => (
-        <li key={x.id} className="flex flex-wrap items-center gap-2 py-2 text-13"><CheckCircle2 size={14} className="text-emerald-600 shrink-0" /><span className="min-w-0 flex-1 text-slate-800">{x.title}</span><Badge tone={SEV_TONE[x.severity] || 'gray'}>{x.severity}</Badge><span className="text-12 text-slate-500">{x.area.toUpperCase()} · {when(x.at)}</span></li>))}</ul>}</Limited>}
-      {!gf.fixed.length && <p className="text-13 text-slate-500">Nothing has closed in the last 14 days yet.</p>}
+    <Card title="Growth Plan: fixes" subtitle="A task closes only when the live site passes its check." action={<Link to={`/growth?project=${bid}#issues`} className="text-13 font-medium text-indigo-700 hover:underline">Open the full list</Link>}>
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-slate-200 sm:grid-cols-4">
+        {[['Fixed in 14 days', gf.fixed.length, 'text-emerald-600'], ['Fixed since last run', fresh.length, fresh.length ? 'text-emerald-600' : 'text-slate-900'], ['Still pending', open.length, open.length ? 'text-amber-600' : 'text-slate-900'], ['The agent does itself', mine, 'text-slate-900']].map(([k, v, cls]) => (
+          <div key={k} className="bg-white px-4 py-3"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`mt-1 text-24 font-bold tabular-nums ${cls}`}>{v}</div></div>))}
+      </div>
+      {gf.fixed.length > 0 ? (<>
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {[['all', 'All', gf.fixed.length], ['critical', 'Critical', count('critical')], ['serious', 'Serious', count('serious')], ['warning', 'Warning', count('warning')]].filter(([k, , n]) => k === 'all' || n > 0).map(([k, l, n]) => (
+            <button key={k} type="button" onClick={() => { setSev(k); setMore(false); }} className={`cursor-pointer rounded-full px-3 py-1 text-12.5 font-semibold ${sev === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l} <span className="tabular-nums opacity-70">{n}</span></button>))}
+        </div>
+        <table className="mt-2 w-full table-fixed text-13">
+          <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="py-2 font-medium">Problem closed</th><th className="w-[100px] py-2 font-medium">Severity</th><th className="hidden w-[80px] py-2 font-medium sm:table-cell">Area</th><th className="w-[130px] py-2 text-right font-medium">Closed</th><th className="hidden w-[120px] py-2 text-right font-medium md:table-cell" aria-label="Action" /></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {list.map(x => (
+              <tr key={x.id} className={x.now ? 'bg-emerald-50/50' : ''}>
+                <td className="py-2.5 pr-3 align-top"><span className="flex items-start gap-2"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" /><span className="leading-snug text-slate-900"><LinkedTitle text={x.title} site={site} /></span></span></td>
+                <td className="py-2.5 align-top"><span className={`rounded-full px-2 py-0.5 text-11.5 font-semibold capitalize ${SEVB[x.severity] || SEVB.info}`}>{x.severity}</span></td>
+                <td className="hidden py-2.5 align-top text-12.5 uppercase text-slate-500 sm:table-cell">{x.area}</td>
+                <td className="py-2.5 text-right align-top text-12.5 tabular-nums text-slate-500">{when(x.at)}</td>
+                <td className="hidden py-2 pl-3 text-right align-top md:table-cell"><Link to={`/growth?project=${bid}#issues`} className="inline-block whitespace-nowrap rounded-md px-3 py-1.5 text-12.5 font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">View task</Link></td>
+              </tr>))}
+          </tbody>
+        </table>
+        {rows.length > 10 && <button type="button" onClick={() => setMore(v => !v)} className="mt-2 cursor-pointer text-13 font-medium text-indigo-700 hover:underline">{more ? 'Show fewer' : `Show all ${rows.length}`}</button>}
+      </>) : <p className="mt-3 text-13 text-slate-500">Nothing has closed in the last 14 days yet.</p>}
     </Card>
   );
 }
 
-function GrowthWeb({ ov }) {
+const PILL = { green: 'bg-emerald-50 text-emerald-700 ring-emerald-200', blue: 'bg-sky-50 text-sky-700 ring-sky-200', amber: 'bg-amber-50 text-amber-700 ring-amber-200', red: 'bg-red-50 text-red-700 ring-red-200', gray: 'bg-slate-100 text-slate-600 ring-slate-200' };
+
+/** One table for every list of problems: who handles it, the problem, and what happens or why not. */
+const siteUrl = (site, p) => { try { return new URL(p, /^https?:/.test(site || '') ? site : `https://${site}`).href; } catch { return null; } };
+/** Page paths inside a title become links to the live page. */
+function LinkedTitle({ text, site }) {
+  const parts = String(text || '').split(/(\/[\w\-./%]*[\w\-/]\/?)/g);
+  return <>{parts.map((p, i) => { const u = i % 2 && site ? siteUrl(site, p) : null; return u ? <a key={i} href={u} target="_blank" rel="noreferrer" title="Open the page" className="text-indigo-700 hover:underline">{p}</a> : <span key={i}>{p}</span>; })}</>;
+}
+
+const fixStep = (text) => (/page SEO plans|website changes|meta description|title/i.test(String(text || '')) ? 'website_changes' : 'code_fixes');
+
+function ProblemTable({ rows, who = 'Who', what = 'What happens', bid, site, onFix, running }) {
+  return (
+    <Limited items={rows} n={8}>{(list) => (
+      <table className="w-full table-fixed text-13">
+        <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="w-[120px] py-2 font-medium">{who}</th><th className="py-2 font-medium">Problem</th><th className="hidden w-[34%] py-2 font-medium md:table-cell">{what}</th><th className="hidden w-[120px] py-2 text-right font-medium md:table-cell" aria-label="Action" /></tr></thead>
+        <tbody className="divide-y divide-slate-100">
+          {list.map(r => (
+            <tr key={r.key}>
+              <td className="py-3 pr-3 align-top"><span className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-11.5 font-semibold ring-1 ${PILL[r.tone] || PILL.gray}`}>{r.tag}</span></td>
+              <td className="py-3 pr-4 align-top leading-snug"><span className="font-medium text-slate-900"><LinkedTitle text={r.title} site={site} /></span>{r.level && <span className={`ml-2 rounded-full px-2 py-0.5 text-11 font-semibold ${r.level === 'critical' ? 'bg-red-50 text-red-700' : r.level === 'serious' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{r.level}</span>}
+                {r.detail?.length > 0 && <ul className="mt-1 space-y-0.5 break-all text-12 text-slate-500">{r.detail.slice(0, 3).map((x, k) => { const m = String(x).match(/https?:\/\/[^\s)]+/); return <li key={k}>{m ? <><a href={m[0]} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">{m[0]}</a>{String(x).replace(m[0], '')}</> : x}</li>; })}</ul>}
+                <div className="mt-1 text-12.5 text-slate-500 md:hidden">{r.text}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-3"><span className="md:hidden">{r.fix && onFix && <button type="button" disabled={running} onClick={() => onFix(r.fix)} title={running ? 'A run is already going' : `The agent runs “${r.fix === 'website_changes' ? 'Put changes on the site' : 'Fix the website code'}” now. If that step is set to Ask me first, it prepares the change for you to approve.`} className="cursor-pointer rounded-md bg-slate-900 px-2.5 py-1 text-12 font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">Fix it now</button>}{r.manual && <ManualFix item={r.manual} site={site} bid={bid} Link={Link} />}</span><Link to={`/growth?project=${bid}#issues`} className="text-12 font-medium text-slate-400 hover:text-indigo-700 hover:underline">Open in Growth Plan ›</Link></div></td>
+              <td className="hidden py-3 pr-3 align-top text-12.5 leading-snug text-slate-600 md:table-cell">{r.text}</td>
+              <td className="hidden py-3 text-right align-top md:table-cell">{r.fix && onFix && <button type="button" disabled={running} onClick={() => onFix(r.fix)} title={running ? 'A run is already going' : `The agent runs “${r.fix === 'website_changes' ? 'Put changes on the site' : 'Fix the website code'}” now. If that step is set to Ask me first, it prepares the change for you to approve.`} className="cursor-pointer whitespace-nowrap rounded-md bg-slate-900 px-3 py-1.5 text-12.5 font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">Fix it now</button>}{r.manual && <ManualFix item={r.manual} site={site} bid={bid} Link={Link} />}</td>
+            </tr>))}
+        </tbody>
+      </table>)}</Limited>
+  );
+}
+
+function GrowthWeb({ ov, bid, site, onFix, running }) {
   const g = ov.growth_web || [];
   if (!g.length) return null;
   const mine = g.filter(x => x.who === 'agent').length;
   return (
-    <Card title="Growth Plan: website tasks" subtitle={`${mine} of ${g.length} open tasks are done by the agent. The rest need a person, and the how-to is in the Growth Plan task.`}>
-      <Limited items={g} n={8}>{(list) => <ul className="divide-y divide-slate-100">{list.map(x => (
-        <li key={x.id} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-3 py-2.5 text-13">
-          <span><Badge tone={x.who === 'agent' ? 'green' : x.who === 'both' ? 'blue' : 'amber'}>{x.who === 'agent' ? 'Agent' : x.who === 'both' ? 'Agent + you' : 'A person'}</Badge></span>
-          <span className="min-w-0"><b className="text-slate-900">{x.title}</b><span className="block text-12.5 text-slate-500">{x.how}</span></span>
-        </li>))}</ul>}</Limited>
+    <Card title="Open website tasks" subtitle={`${mine} of ${g.length} are done by the agent. The rest need a person, and the how-to is in the Growth Plan task.`}>
+      <ProblemTable bid={bid} site={site} onFix={onFix} running={running} who="Handled by" what="How" rows={g.map(x => ({ key: x.id, fix: x.who === 'agent' || x.who === 'both' ? fixStep(x.how) : null, tag: x.who === 'agent' ? 'Agent' : x.who === 'both' ? 'Agent + you' : 'A person', tone: x.who === 'agent' ? 'green' : x.who === 'both' ? 'blue' : 'amber', title: x.title, text: x.how, manual: x.who === 'agent' ? null : { title: x.title, how: x.how } }))} />
     </Card>
   );
 }
 
-function AgentList({ ov }) {
+function AgentList({ ov, bid, site, onFix, running }) {
   const mine = (ov.code_issues || []).filter(i => i.can_fix);
   if (!mine.length) return null;
   return (
     <Card title="Audit problems the agent fixes" subtitle={`${mine.length} problems from the website audit are fixed by the agent itself, in the site's code or through the page SEO plans.`}>
-      <Limited items={mine} n={8}>{(list) => <ul className="divide-y divide-slate-100">{list.map(i => (
-        <li key={i.code} className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-3 py-2.5 text-13">
-          <span><Badge tone={i.done ? 'green' : 'blue'}>{i.done ? 'Done' : 'Agent'}</Badge></span>
-          <span className="min-w-0"><b className="text-slate-900">{i.title}</b><span className="block text-12.5 text-slate-500">{i.what}</span></span>
-        </li>))}</ul>}</Limited>
+      <ProblemTable bid={bid} site={site} onFix={onFix} running={running} who="Status" rows={mine.map(i => ({ key: i.code, fix: i.done ? null : fixStep(i.what), tag: i.done ? 'Done' : 'Agent next', tone: i.done ? 'green' : 'blue', title: i.title, text: i.what }))} />
     </Card>
   );
 }
 
-function CodeIssues({ ov }) {
+function CodeIssues({ ov, part, bid, site, onFix, running }) {
   const items = (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only');
   if (!items.length && !(ov.growth_web || []).length && !(ov.code_issues || []).some(i => i.can_fix)) return null;
   return (
     <>
-    <AgentList ov={ov} />
-    <GrowthWeb ov={ov} />
-    {items.length > 0 && <Card title="Problems the agent cannot fix by itself" subtitle="Each one says why, and the exact files or addresses behind it, so whoever fixes it knows where to look.">
-      <Limited items={items} n={6}>{(list) => <ul className="divide-y divide-slate-100">{list.map(i => (
-        <li key={i.code} className="py-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-13.5 font-semibold text-slate-900">{i.title}<Badge tone={i.level === 'critical' ? 'red' : 'amber'}>{i.level}</Badge></div>
-          <div className="text-12.5 text-slate-600 mt-0.5">{i.why_not}</div>
-          {i.detail?.length > 0 && <ul className="mt-1 list-disc pl-5 text-12 text-slate-500 break-all">{i.detail.slice(0, 4).map((x, k) => <li key={k}>{x}</li>)}</ul>}
-        </li>))}</ul>}</Limited>
+    {(!part || part === 'agent') && <AgentList ov={ov} bid={bid} site={site} onFix={onFix} running={running} />}
+    {(!part || part === 'todo') && <GrowthWeb ov={ov} bid={bid} site={site} onFix={onFix} running={running} />}
+    {(!part || part === 'cannot') && items.length > 0 && <Card title="Problems the agent cannot fix by itself" subtitle="Each one says why, and the exact files or addresses behind it, so whoever fixes it knows where to look.">
+      <ProblemTable bid={bid} site={site} who="Needs" what="Why the agent cannot" rows={items.map(i => ({ key: i.code, tag: 'A person', tone: 'amber', title: i.title, level: i.level, text: i.why_not, detail: i.detail, manual: { title: i.title, level: i.level, why: i.why_not, detail: i.detail } }))} />
     </Card>}
     </>
   );
@@ -334,7 +378,7 @@ function Spark({ line }) {
   const n = (line || []).length - 1 || 1, vs = pts.map(p => p.v), lo = Math.min(...vs), hi = Math.max(...vs, lo + 1);
   const x = i => 2 + (i / n) * 96, y = v => 3 + ((v - lo) / (hi - lo)) * 20;  // a better (lower) position is drawn higher
   const d = pts.map((p, k) => `${k && pts[k - 1].i === p.i - 1 ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
-  return <svg width="100" height="26" viewBox="0 0 100 26" role="img" aria-label="Position over the last days (higher is better)"><path d={d} fill="none" stroke="#4f46e5" strokeWidth="1.6" />{pts.map(p => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="1.8" fill="#4f46e5" />)}</svg>;
+  return <svg width="100" height="26" viewBox="0 0 100 26" role="img" aria-label="Position over the last days (higher is better)"><path d={d} fill="none" stroke="#0f172a" strokeWidth="1.6" />{pts.map(p => <circle key={p.i} cx={x(p.i)} cy={y(p.v)} r="1.8" fill="#0f172a" />)}</svg>;
 }
 
 const Chg = ({ v }) => v == null ? <span className="text-slate-400">–</span> : v === 0 ? <span className="text-slate-500">no change</span> : <span className={`inline-flex items-center gap-0.5 font-semibold ${v > 0 ? 'text-emerald-600' : 'text-red-600'}`}>{v > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(v)}</span>;
@@ -343,43 +387,53 @@ function Rankings({ b }) {
   const r = useApi(`/businesses/${b.id}/seo-autopilot/rankings?days=30`);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [tab, setTab] = useState('kw');
+  const [q, setQ] = useState('');
+  const [flt, setFlt] = useState('all');
   const refresh = async () => { setBusy(true); setMsg(''); try { const x = await api(`/businesses/${b.id}/seo-autopilot/rankings/refresh`, { method: 'POST' }); setMsg(`Read ${x.keyword_days} keyword days and ${x.page_days} page days, newest ${x.newest || 'none'}.`); r.reload(true); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
   const d = r.data;
   if (!d) return <Card title="Rankings"><SkList rows={4} avatar={false} /></Card>;
   const seen = d.keywords.filter(k => k.position != null).length;
   const top10 = d.keywords.filter(k => k.position != null && k.position <= 10).length;
-  const kws = [...d.keywords].sort((x, y) => (x.position ?? 1e9) - (y.position ?? 1e9) || (y.impressions || 0) - (x.impressions || 0));
-  const pgs = [...d.pages].sort((x, y) => (y.impressions || 0) - (x.impressions || 0));
+  const kwAll = [...d.keywords].sort((x, y) => (x.position ?? 1e9) - (y.position ?? 1e9) || (y.impressions || 0) - (x.impressions || 0));
+  const ql = q.trim().toLowerCase();
+  const kws = kwAll.filter(k => (flt === 'all' || (flt === 'seen' ? k.position != null : k.position == null)) && (!ql || `${k.keyword} ${k.url || ''}`.toLowerCase().includes(ql)));
+  const pgs = [...d.pages].sort((x, y) => (y.impressions || 0) - (x.impressions || 0)).filter(p => !ql || `${p.path} ${p.url}`.toLowerCase().includes(ql));
   const avg = seen ? Math.round(10 * d.keywords.filter(k => k.position != null).reduce((a, k) => a + k.position, 0) / seen) / 10 : null;
   return (
     <div className="space-y-4">
       <Card title="Position tracking, day by day" subtitle={d.note}
         action={<div className="flex items-center gap-2">{msg && <span className="text-12 text-slate-500">{msg}</span>}<Button size="sm" busy={busy} onClick={refresh}>Read Search Console now</Button></div>}>
-        <div className="flex flex-wrap items-center gap-2 text-13">
-          <Link to="/organic-rankings" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{d.keywords.length}</b> keywords tracked</Link>
-          <Link to="/organic-rankings" className={`rounded-full px-3 py-1.5 hover:bg-indigo-50 ${seen ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}><b className="tabular-nums">{seen}</b> with a position{seen ? '' : ' (not shown in Google yet)'}</Link>
-          <Link to="/organic-rankings" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{top10}</b> in the top 10</Link>
-          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800">Average position <b>{avg ?? 'not measured'}</b></span>
-          <Link to="/search-insights?tab=pages" className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-indigo-50 hover:text-indigo-700"><b className="tabular-nums">{d.pages.length}</b> pages in Google · newest day {d.newest || 'none yet'}</Link>
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-slate-200 sm:grid-cols-3 xl:grid-cols-5">
+          {[['Keywords tracked', d.keywords.length, '/organic-rankings', 'text-slate-900'], ['With a position', seen, '/organic-rankings', seen ? 'text-emerald-600' : 'text-amber-600'], ['In the top 10', top10, '/organic-rankings', top10 ? 'text-emerald-600' : 'text-slate-900'], ['Average position', avg ?? 'not measured', null, 'text-slate-900'], ['Pages in Google', d.pages.length, '/search-insights?tab=pages', 'text-slate-900']].map(([lab, v, to, cls]) => {
+            const inner = <><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{lab}</div><div className={`mt-1 text-24 font-bold tabular-nums ${cls}`}>{typeof v === 'number' ? v : <span className="text-14 font-medium text-slate-400">{v}</span>}</div></>;
+            return to ? <Link key={lab} to={to} className="bg-white px-4 py-3 hover:bg-slate-50">{inner}</Link> : <div key={lab} className="bg-white px-4 py-3">{inner}</div>;
+          })}
         </div>
-        <p className="mt-2 text-12.5 text-slate-500">The agent reads Search Console every day by itself.</p>
+        <p className="mt-2 text-12.5 text-slate-500">Newest day read: {d.newest || 'none yet'}.</p>
+        <p className="text-12.5 text-slate-500">The agent reads Search Console every day by itself.</p>
       </Card>
-      <Card title="Keywords" subtitle="Each tracked keyword and the page it is aimed at. “Not shown yet” means Google has not shown the site for that search, so there is no position to report.">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5">{[['kw', `Keywords ${d.keywords.length}`], ['pg', `Pages ${d.pages.length}`]].map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`cursor-pointer rounded-md px-3.5 py-1.5 text-13 font-semibold transition ${tab === k ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-white'}`}>{l}</button>)}</div>
+        {tab === 'kw' && <div className="inline-flex gap-1">{[['all', 'All'], ['seen', `Ranking ${seen}`], ['none', `Not shown yet ${d.keywords.length - seen}`]].map(([k, l]) => <button key={k} type="button" onClick={() => setFlt(k)} className={`cursor-pointer rounded-full px-3 py-1 text-12.5 font-semibold ${flt === k ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200' : 'text-slate-500 hover:bg-slate-100'}`}>{l}</button>)}</div>}
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder={tab === 'kw' ? 'Search a keyword or page' : 'Search a page'} aria-label="Search" className="ml-auto h-9 w-full max-w-xs rounded-lg border border-slate-200 px-3 text-13 outline-none focus:border-slate-400 sm:w-64" />
+      </div>
+      {tab === 'kw' && <Card title="Keywords" subtitle="Each tracked keyword and the page it is aimed at. “Not shown yet” means Google has not shown the site for that search, so there is no position to report.">
         <Limited items={kws} n={10}>{(kws) => <div className="overflow-x-auto"><table className="w-full text-13 min-w-[760px]">
           <thead><tr className={TH}><th className="py-2 pr-3">Keyword</th><th className="pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Best</th><th className="pr-3">Impr. (28d)</th><th>Last 30 days</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{kws.map(k => (
             <tr key={k.keyword} className="hover:bg-slate-50"><td className="py-1.5 pr-3 font-medium"><Link to="/organic-rankings" className="text-slate-900 hover:text-indigo-700 hover:underline">{k.keyword}</Link></td><td className="pr-3 text-12.5 break-all">{k.url ? <a href={k.url} target="_blank" rel="noreferrer" title="Open the page" className="text-slate-600 hover:text-indigo-700 hover:underline">{new URL(k.url).pathname + new URL(k.url).search}</a> : <Link to="/page-seo" className="text-amber-700 hover:underline">not assigned</Link>}</td>
               <td className="pr-3 tabular-nums"><Pos v={k.position} /></td><td className="pr-3"><Chg v={k.change} /></td><td className="pr-3 tabular-nums">{k.best ?? '–'}</td><td className="pr-3 tabular-nums">{k.impressions || 0}</td><td><Spark line={k.line} /></td></tr>))}</tbody>
         </table></div>}</Limited>
-      </Card>
-      <Card title="Pages" subtitle="How each page did in Google: its average position over all searches it appeared for, and the search that showed it most.">
+      </Card>}
+      {tab === 'pg' && <Card title="Pages" subtitle="How each page did in Google: its average position over all searches it appeared for, and the search that showed it most.">
         <Limited items={pgs} n={10}>{(pgs) => <div className="overflow-x-auto"><table className="w-full text-13 min-w-[820px]">
           <thead><tr className={TH}><th className="py-2 pr-3">Page</th><th className="pr-3">Position</th><th className="pr-3">Change</th><th className="pr-3">Clicks</th><th className="pr-3">Impr. (28d)</th><th className="pr-3">Top search</th><th className="pr-3">Keywords</th><th>Last 30 days</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{pgs.map(p => (
             <tr key={p.url} className="hover:bg-slate-50"><td className="py-1.5 pr-3 font-medium break-all"><a href={p.url} target="_blank" rel="noreferrer" title="Open the page" className="text-slate-900 hover:text-indigo-700 hover:underline">{p.path}</a></td><td className="pr-3"><Pos v={p.position} /></td><td className="pr-3"><Chg v={p.change} /></td><td className="pr-3 tabular-nums">{p.clicks}</td><td className="pr-3 tabular-nums">{p.impressions}</td><td className="pr-3 text-12.5"><Link to="/search-insights" className="text-slate-600 hover:text-indigo-700 hover:underline">{p.top_query}</Link></td><td className="pr-3 tabular-nums">{p.keywords}</td><td><Spark line={p.line} /></td></tr>))}</tbody>
         </table></div>}</Limited>
         {!d.pages.length && <p className="text-13 text-slate-500">No page has been shown in Google yet.</p>}
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -468,6 +522,11 @@ function Body({ b }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [view, setView] = useState('live');
+  const [sub, setSubs] = useState({});
+  const sv = (tab, def) => sub[tab] || def;
+  const navigate = useNavigate();
+  const go = (tab, s, to) => { if (to) { navigate(`${to}?project=${b.id}`); return; } if (s) setSubs(x => ({ ...x, [tab]: s })); setView(tab); };
+  const setSv = (tab) => (v) => setSubs(s => ({ ...s, [tab]: v }));
   const [toast, toastNode] = useToast();
   const d = o.data; const ov = ovr.data;
   const [live, setLive] = useState(null);
@@ -536,26 +595,27 @@ function Body({ b }) {
   return (
     <div className="space-y-4">
       <AutopilotStyles />
-      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} onStop={stopRun} onResume={() => startRun(undefined, true)} paused={pz} />
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[['Agent focus', ov.growth_mode ? 'Growing: competitors, keywords, blogs' : 'Fixing site errors first', ov.growth_mode ? 'text-emerald-600' : 'text-amber-600'], ['Run on their own', `${auto} steps`, 'text-slate-900'], ['Waiting for you', `${waiting} item${waiting === 1 ? '' : 's'}`, waiting ? 'text-amber-600' : 'text-slate-900'], ['Next run', ov.next_run_at && d.enabled ? when(ov.next_run_at) : 'not scheduled', 'text-slate-900']].map(([k, v, c]) => (
-          <div key={k} className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200"><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div><div className={`truncate text-14 font-semibold ${c}`}>{v}</div></div>))}
-      </div>
+      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} extra={[['Run on their own', auto, 'steps need no approval'], ['Waiting for you', waiting, waiting === 1 ? 'item needs a person' : 'items need a person']]} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} onStop={stopRun} onResume={() => startRun(undefined, true)} paused={pz} />
       <ErrorNote>{error}</ErrorNote>
-      <Workbench ov={ov} live={live?.steps ? live : null} short={SHORT} />
+      {view !== 'live' && <Workbench ov={ov} live={live?.steps ? live : null} short={SHORT} />}
 
       <TabPills value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live', icon: Zap, live: !!live?.running }, { id: 'plan', label: 'Daily plan', icon: ListChecks }, { id: 'results', label: 'Results', icon: BarChart3 }, { id: 'fixes', label: 'Fixes & website', icon: Wrench, count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length + (ov.waiting.website_changes || 0) || undefined }, { id: 'content', label: 'Content & social', icon: FileText }, { id: 'agent', label: 'Agent & history', icon: Bot }]} />
 
-      {view === 'live' && <>
-        <LiveControl live={live?.steps ? live : null} last={last} short={SHORT} busy={busy} onStop={stopRun} onSkip={skipStep} enabled={d.enabled} nextRun={ov.next_run_at} paused={pz} />
-        <IssueBoard b={b} running={!!live?.running} />
-        <AgentLane ov={ov} live={live?.steps ? live : null} last={last} short={SHORT} PH={PH} />
-        <div className="grid gap-4 xl:grid-cols-2">
-          <AgentConsole live={live?.steps ? live : null} last={last} ov={ov} short={SHORT} />
-          <ChangeFeed ov={ov} short={SHORT} bid={b.id} onSeeFixed={() => setView('fixes')} />
-        </div>
-        <Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
-      </>}
+      {view === 'live' && (
+        <div className="space-y-4">
+          <ApprovalsPanel ov={ov} last={last} short={SHORT} go={go} />
+          <RoutinePanel ov={ov} live={live?.steps ? live : null} last={last} short={SHORT} PH={PH} busy={busy} onStop={stopRun} onSkip={skipStep} save={save} />
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="min-w-0 space-y-4">
+              {false && <LiveControl live={live?.steps ? live : null} last={last} short={SHORT} busy={busy} onStop={stopRun} onSkip={skipStep} enabled={d.enabled} nextRun={ov.next_run_at} paused={pz} />}
+              <IssueBoard b={b} running={!!live?.running} />
+            </div>
+            <div className="min-w-0 space-y-4">
+              <Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
+              <ChangeFeed ov={ov} short={SHORT} bid={b.id} limit={4} onSeeFixed={() => setView('fixes')} />
+            </div>
+          </div>
+        </div>)}
 
       {view === 'plan' && <>
         <BlogPaceBar ov={ov} save={save} busy={busy} />
@@ -563,13 +623,14 @@ function Body({ b }) {
         <Attention ov={ov} />
       </>}
 
-      {view === 'results' && <><TabBanner icon={BarChart3} title="Results" text="What the work achieved: scores, keywords, rankings and indexing." stat={ov.growth?.now?.indexed_pages ?? null} statLabel="pages in Google" /><Growth g={ov.growth} bid={b.id} /><Rankings b={b} /></>}
-      {view === 'fixes' && <><TabBanner icon={Wrench} title="Fixes & website" text="Problems the agent closed, changes on your pages, and what still needs a person." stat={(ov.growth_fixed?.fixed || []).length} statLabel="fixed in 14 days" /><GrowthFixed ov={ov} bid={b.id} /><SiteChangesPanel b={b} /><CodeIssues ov={ov} /></>}
-      {view === 'content' && <><TabBanner icon={FileText} title="Content & social" text="Page SEO plans, the content plan and social posts." stat={(ov.page_seo || []).length} statLabel="pages tracked" /><PageSeo ov={ov} /><Plans ov={ov} /><SocialPanel b={b} /></>}
+      {view === 'results' && <><TabBanner icon={BarChart3} title="Results" text="What the work achieved: scores, keywords, rankings and indexing." stat={ov.growth?.now?.indexed_pages ?? null} statLabel="pages in Google" /><SubTabs value={sv('results', 'growth')} onChange={setSv('results')} items={[{ id: 'growth', label: 'Growth' }, { id: 'rank', label: 'Rankings' }]} />{sv('results', 'growth') === 'growth' ? <Growth g={ov.growth} bid={b.id} /> : <Rankings b={b} />}</>}
+      {view === 'fixes' && <><TabBanner icon={Wrench} title="Fixes & website" text="Problems the agent closed, changes on your pages, and what still needs a person." stat={(ov.growth_fixed?.fixed || []).length} statLabel="fixed in 14 days" /><SubTabs value={sv('fixes', 'fixed')} onChange={setSv('fixes')} items={[{ id: 'fixed', label: 'Fixed', count: (ov.growth_fixed?.fixed || []).length }, { id: 'changes', label: 'Website changes' }, { id: 'agent', label: 'Agent fixes', count: (ov.code_issues || []).filter(i => i.can_fix).length }, { id: 'todo', label: 'Needs a person', count: (ov.growth_web || []).length }, { id: 'cannot', label: 'Cannot fix by itself' }]} />{sv('fixes', 'fixed') === 'fixed' && <GrowthFixed ov={ov} bid={b.id} site={b.website} />}{sv('fixes', 'fixed') === 'changes' && <SiteChangesPanel b={b} />}{['agent', 'todo', 'cannot'].includes(sv('fixes', 'fixed')) && <CodeIssues ov={ov} part={sv('fixes', 'fixed')} bid={b.id} site={b.website} onFix={(k) => startRun(k)} running={!!live?.running} />}</>}
+      {view === 'content' && <><TabBanner icon={FileText} title="Content & social" text="Page SEO plans, the content plan and social posts." stat={(ov.page_seo || []).length} statLabel="pages tracked" /><SubTabs value={sv('content', 'pages')} onChange={setSv('content')} items={[{ id: 'pages', label: 'Page SEO', count: (ov.page_seo || []).length }, { id: 'plans', label: 'Content plan' }, { id: 'social', label: 'Social posts' }]} />{sv('content', 'pages') === 'pages' && <PageSeo ov={ov} />}{sv('content', 'pages') === 'plans' && <Plans ov={ov} />}{sv('content', 'pages') === 'social' && <SocialPanel b={b} />}</>}
       {view === 'agent' && <>
         <TabBanner icon={Bot} title="Agent & history" text="What the agent knows about this project, its goals and every past run." stat={(d.runs || []).length || null} statLabel="runs recorded" />
-        <AgentTab b={b} reload={() => ovr.reload(true)} />
-        <Card title="Last run" subtitle={last ? `${when(last.at)} · ${last.stage || ''}` : 'It has not run yet.'}>
+        <SubTabs value={sv('agent', 'profile')} onChange={setSv('agent')} items={[{ id: 'profile', label: 'What the agent knows' }, { id: 'last', label: 'Last run' }, { id: 'history', label: 'Earlier runs & email', count: Math.max(0, (d.runs || []).length - 1) || null }]} />
+        {sv('agent', 'profile') === 'profile' && <AgentTab b={b} reload={() => ovr.reload(true)} />}
+        {sv('agent', 'profile') === 'last' && <Card title="Last run" subtitle={last ? `${when(last.at)} · ${last.stage || ''}` : 'It has not run yet.'}>
           {!last ? <p className="text-13 text-slate-500">Press “Run it now”, or turn it on to run every day.</p> : (
             <ul className="divide-y divide-slate-100">
               {last.steps.map(s => { const [l, tone, Icon] = STATUS[s.status] || STATUS.skipped; return (
@@ -580,16 +641,16 @@ function Body({ b }) {
                   <span className="min-w-0 flex-1 basis-60 text-slate-600">{s.note}</span>
                 </li>); })}
             </ul>)}
-        </Card>
-        {d.runs.length > 1 && <Card title="Earlier runs">
-          <ul className="space-y-1 text-13 text-slate-600">{d.runs.slice(1).map(r => <li key={r.at}>{when(r.at)}: {r.steps.filter(s => s.status === 'done').map(s => s.label).join(', ') || 'nothing needed doing'}{r.steps.some(s => s.status === 'failed') ? ' · something failed' : ''}</li>)}</ul>
         </Card>}
+        {sv('agent', 'profile') === 'history' && <>
+        {d.runs.length > 1 && <RunHistory runs={d.runs.slice(1)} when={when} short={SHORT} />}
         <Card title="Weekly review email" subtitle="Every week the software emails the review of this project (what was done, what waits, what failed, what moved) to these addresses.">
           <div className="flex flex-wrap items-center gap-2">
             <input defaultValue={(d.digest_to || []).join(', ')} onBlur={e => save({ digest_to: e.target.value.split(/[,\s]+/).filter(Boolean) }, 'digest')} placeholder="operator@example.com, owner@example.com" aria-label="Weekly review recipients" className="h-9 w-96 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-13" />
             <span className="text-12 text-slate-500">Saved when you leave the box. See all projects on <Link className="text-indigo-700 hover:underline" to="/weekly-review">Weekly Review</Link>.</span>
           </div>
         </Card>
+        </>}
       </>}
       {toastNode}
     </div>

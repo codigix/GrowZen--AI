@@ -1322,17 +1322,38 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
         have = json.loads(raw.decode("utf-8")) if raw else {}
     except Exception:  # noqa: BLE001
         have = {}
+    from . import content_audit
+    own = content_audit.own_sections(ctx)  # sections a page already has (questions, text about the business, category list): they are updated, a second one is never added
+    own_faq = {k_ for k_, s_ in own.items() if s_.get("faq")}
+    own_intro = {k_ for k_, s_ in own.items() if s_.get("intro")}
+    cleaned = 0
+    for k_, v_ in list(have.items()):
+        if not isinstance(v_, dict):
+            continue
+        if k_ in own_faq and v_.get("faq"):
+            v_.pop("faq", None)
+            cleaned += 1
+        if k_ in own_intro and v_.get("intro"):
+            v_.pop("intro", None)
+            cleaned += 1
+        if k_ in own and own[k_].get("categories") and v_.get("links") is not False:
+            v_["links"] = False
+            cleaned += 1
+        if not v_.get("intro") and not v_.get("faq") and v_.get("links") is not False:
+            have.pop(k_, None)
     plans = db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)).all()
     todo = []
     for pl in plans:
         path = urlsplit(pl.url).path.rstrip("/") or "/"
-        if path in have or re.search(r"/(admin|checkout|login|cart)", path) or path.startswith("/products/") and len(path) > 10:
+        if path in have or (path in own_faq and path in own_intro) or re.search(r"/(admin|checkout|login|cart)", path) or path.startswith("/products/") and len(path) > 10:
             continue
         pp = pl.plan or {}
         if pp.get("primary"):
             todo.append((path, pp))
     todo = todo[:8]
     if not todo:
+        if cleaned:
+            return {data_path: json.dumps(have, indent=2, ensure_ascii=False) + "\n"}, [{"code": "content:no_double_faq", "label": f"Remove {cleaned} duplicate section{'s' if cleaned != 1 else ''} the site already has on its own"}], []
         return {}, [], ["Page text: every planned page already has its text"]
     say(f"Writing the text for {len(todo)} page{'s' if len(todo) != 1 else ''}")
     out = dict(have)
@@ -1346,11 +1367,13 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
                     max_tokens=1400)
                 intro = [str(x).strip() for x in (r.get("intro") or []) if str(x).strip()][:3]
                 faq = [{"q": str(f.get("q", "")).strip(), "a": str(f.get("a", "")).strip()} for f in (r.get("faq") or []) if f.get("q") and f.get("a")][:5]
-                if intro:
+                intro = [] if path in own_intro else intro
+                faq = [] if path in own_faq else faq
+                if intro or faq:
                     out[path] = {"intro": intro, "faq": faq, "author": b.name, "updated": date.today().strftime("%d %B %Y")}
             except Exception:  # noqa: BLE001
                 continue
-    if len(out) == len(have):
+    if len(out) == len(have) and not cleaned:
         return {}, [], ["Page text: the AI could not write the text this time; it tries again next run"]
     files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
     if not ctx["read"](comp_path):
@@ -1361,7 +1384,10 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
         t = re.sub(r"(&&\s*)<Footer\s*/>", r"\1<><SeoContent /><Footer /></>", t, 1) if re.search(r"&&\s*<Footer\s*/>", t) else t.replace("<Footer", "<SeoContent />\n        <Footer", 1)
         files[app] = t
     n = len(out) - len(have)
-    return files, [{"code": "content:page_text", "label": f"Write the text, questions and author for {n} page{'s' if n != 1 else ''}"}], []
+    done_ = [{"code": "content:page_text", "label": f"Write the text, questions and author for {n} page{'s' if n != 1 else ''}"}] if n else []
+    if cleaned:
+        done_.append({"code": "content:no_double_faq", "label": f"Remove {cleaned} duplicate section{'s' if cleaned != 1 else ''} the site already has on its own"})
+    return files, done_, []
 
 
 

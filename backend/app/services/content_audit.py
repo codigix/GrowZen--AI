@@ -20,6 +20,7 @@ import re
 from typing import Any
 
 STATE = "growzen-copy.json"
+AGENT_NOTE = "Written by the SEO agent"
 _SKIP_PATH = re.compile(r"(admin|checkout|login|cart|node_modules|\.test\.|/ui/|/auth/|SeoContent|CategoryLinks|SEO\.tsx|Skeleton)", re.I)
 _PAGE_PATH = re.compile(r"(^|/)src/(pages|components/(home|layout))/.+\.(tsx|jsx)$")
 _CODEY = re.compile(r"[;{}=]|^(\.{0,2}/|https?:|#|@)|\b(className|useState|import|return|const|function)\b")
@@ -138,7 +139,8 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> t
         if state.get(p) == sha(t) or len(prose(t)) < 2:
             continue
         todo.append((p, t))
-    if not todo:
+    faq_files = sorted({f for fs_ in own_faq_files(ctx).values() for f in fs_ if faq_array(rd(f)) and state.get("faq::" + f) != sha(rd(f))})
+    if not todo and not faq_files:
         return {}, [], ["Site text: every page file is already reviewed"]
     kws = db.scalars(select(Keyword).where(Keyword.business_id == b.id)).all()
     seen, top = set(), []
@@ -153,6 +155,7 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> t
     files: dict[str, str] = {}
     notes: list[str] = []
     applied = 0
+    faq_added = 0
     say(f"Reading the text of {min(len(todo), limit_files)} page file{'s' if min(len(todo), limit_files) != 1 else ''}")
     with agent_profile.active(b):
         for path, text in todo[:limit_files]:
@@ -177,8 +180,238 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> t
                 files[path] = new_text
                 applied += n
             state[path] = sha(new_text)
-    if not files and not todo:
+    # the questions section a page already has gets the new questions; no second section is made
+    if faq_files:
+        say("Adding questions to the FAQ section the site already has")
+        with agent_profile.active(b):
+            for path in faq_files:
+                cur_text = files.get(path) or rd(path)
+                try:
+                    new_text, k = add_to_faq(db, b, ctx, path, cur_text, top, facts, facts_text)
+                except Exception as exc:  # noqa: BLE001
+                    notes.append(f"FAQ {path.rsplit('/', 1)[-1]}: {str(exc)[:80]}")
+                    continue
+                if k:
+                    files[path] = new_text
+                    applied += k
+                    faq_added += k
+                state["faq::" + path] = sha(files.get(path) or cur_text)
+    if not files and not todo and not faq_files:
         return {}, [], notes
     files[state_path] = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    done = [{"code": "content:copy", "label": f"Correct and sharpen {applied} line{'s' if applied != 1 else ''} of the site text in {len(files) - 1} file{'s' if len(files) - 1 != 1 else ''}"}] if applied else []
+    label = f"Correct and sharpen {applied - faq_added} line{'s' if applied - faq_added != 1 else ''} of the site text in {len(files) - 1} file{'s' if len(files) - 1 != 1 else ''}"
+    if faq_added:
+        label += f", and add {faq_added} question{'s' if faq_added != 1 else ''} to the FAQ section the site already has"
+    done = [{"code": "content:copy", "label": label}] if applied else []
     return (files if applied or len(files) else {}), done, notes
+
+
+# ── pages that already have a questions section: its content is updated, no second one is added ──────────────
+
+def _strip_comments(t: str) -> str:
+    t = re.sub(r"/\*[\s\S]*?\*/", "", t)
+    return re.sub(r"(^|[^:\"'`])//[^\n]*", r"\1", t)
+
+
+def has_faq(text: str) -> bool:
+    """The component shows a questions-and-answers section of its own (a heading, an accordion or a list of questions with answers)."""
+    t = _strip_comments(text)
+    if AGENT_NOTE in text:
+        return False  # the block the agent wrote itself is not "the page's own"
+    if re.search(r"frequently\s+asked", t, re.I):
+        return True
+    return bool(re.search(r"\b(question|q)\s*:\s*[\"'`]", t) and re.search(r"\b(answer|a)\s*:\s*[\"'`]", t))
+
+
+def _resolve(paths: list[str], base: str, rel: str) -> str | None:
+    import posixpath
+    stem = posixpath.normpath(posixpath.join(posixpath.dirname(base), rel))
+    for ext in (".tsx", ".jsx", "/index.tsx", "/index.jsx"):
+        if stem + ext in paths:
+            return stem + ext
+    return None
+
+
+def own_faq_files(ctx: dict[str, Any]) -> dict[str, list[str]]:
+    """Route path -> the files of that page (the page and the components it imports) that already show a questions section.
+    Only static routes ("/" or "/about"), because the agent's page text is keyed by address."""
+    paths = ctx.get("paths") or []
+    rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    if not app:
+        return {}
+    t = rd(app)
+    imports = {}
+    for m in re.finditer(r"import\s+(\w+)\s+from\s+[\"'](\.[^\"']+)[\"']", t):
+        imports[m.group(1)] = m.group(2)
+    for m in re.finditer(r"const\s+(\w+)\s*=\s*lazy\(\s*\(\)\s*=>\s*import\(\s*[\"'](\.[^\"']+)[\"']", t):
+        imports[m.group(1)] = m.group(2)
+    out: dict[str, list[str]] = {}
+    for m in re.finditer(r"<Route\s+path=[\"']([^\"']+)[\"']\s+element=\{\s*(?:<[A-Za-z]+[^>]*>\s*)*<(\w+)", t):
+        route, comp = m.group(1), m.group(2)
+        if ":" in route or "*" in route or re.search(r"admin|checkout|login|cart", route):
+            continue
+        f = _resolve(paths, app, imports.get(comp, "")) if comp in imports else None
+        if not f:
+            continue
+        body = rd(f)
+        group = [f] + [x for x in (_resolve(paths, f, r) for r in re.findall(r"import\s+\w+\s+from\s+[\"'](\.[^\"']+)[\"']", body)) if x]
+        hit = [g for g in dict.fromkeys(group) if has_faq(rd(g)) and not re.search(r"SeoContent|Footer|Header|SEO\.tsx", g)]
+        if hit:
+            out["/" + route.strip("/") if route.strip("/") else "/"] = hit
+    return out
+
+
+def _array_span(text: str, start: int) -> int:
+    """Index of the ']' that closes the array whose '[' is at `start`, skipping strings and nested brackets."""
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "\"'`":
+            q = ch
+            i += 1
+            while i < n and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+        elif ch in "[{(":
+            depth += 1
+        elif ch in "]})":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+_FAQ_ARRAY = re.compile(r"(?:const|let|var)\s+\w*(?:faq|question)\w*\s*(?::[^=\n]+)?=\s*\[", re.I)
+
+
+def faq_array(text: str) -> tuple[int, int, str, str] | None:
+    """(position of the closing ']', position of the opening '[', question key, answer key) of the questions list in a component."""
+    for m in _FAQ_ARRAY.finditer(text):
+        a = m.end() - 1
+        e = _array_span(text, a)
+        if e < 0:
+            continue
+        body = text[a:e]
+        keys = re.search(r"\b(question|q)\s*:\s*[\"'`][\s\S]*?\b(answer|a)\s*:", body)
+        if keys:
+            return e, a, keys.group(1), keys.group(2)
+    return None
+
+
+def _similar(a: str, b: str) -> bool:
+    wa, wb = set(re.findall(r"[a-z]{3,}", a.lower())), set(re.findall(r"[a-z]{3,}", b.lower()))
+    return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.7
+
+
+_FAQ_SYSTEM = (
+    "You add questions and answers to the FAQ section a business website already has. You receive the business facts, the tracked search "
+    "keywords for the site and the questions already in the section. Reply with JSON only: {\"faqs\":[{\"q\":\"...\",\"a\":\"...\"}]} with 0 to 3 items. "
+    "Each question is something a real customer in that city would ask, and uses one tracked keyword naturally (with the city or area when it fits). "
+    "Each answer is 30 to 60 words, plain and specific, using ONLY the facts given: never a price, deposit, delivery, timing, policy, guarantee, "
+    "discount or number that is not in the facts; if the facts do not answer it, invite the customer to contact the business instead. "
+    "Do not repeat a question already in the section. No HTML, no markdown."
+)
+
+
+def add_to_faq(db: Any, b: Any, ctx: dict[str, Any], path: str, text: str, top: list[dict], facts: dict, facts_text: str) -> tuple[str, int]:
+    """New questions appended to the questions list already in `path`, in the same shape. Returns the new text and how many were added."""
+    from . import ai
+    pos = faq_array(text)
+    if not pos:
+        return text, 0
+    end, start, qk, ak = pos
+    body = text[start:end]
+    existing = [m.group(1) for m in re.finditer(r"\b" + qk + r"\s*:\s*[\"'`]([^\"'`]+)[\"'`]", body)]
+    r = ai.complete_json(_FAQ_SYSTEM, json.dumps({"facts": facts, "keywords": top, "existing_questions": existing}, ensure_ascii=False), max_tokens=900)
+    add = []
+    for f in (r.get("faqs") or [])[:3]:
+        q, a = str(f.get("q", "")).strip(), str(f.get("a", "")).strip()
+        if not q.endswith("?") or len(a) < 40 or re.search(r"[<>{}`]", q + a) or any(_similar(q, e) for e in existing):
+            continue
+        if valid_edit("x" * 5 + "OLD" + "x" * 5, "OLD", a, facts_text) is not None and re.search(r"\d", a):
+            continue  # a figure that is not in the profile
+        add.append((q, a))
+    if not add:
+        return text, 0
+    indent = re.search(r"\n([ \t]*)\{", body)
+    ind = indent.group(1) if indent else "  "
+    items = ",\n".join(f"{ind}{{ {qk}: {json.dumps(q, ensure_ascii=False)}, {ak}: {json.dumps(a, ensure_ascii=False)} }}" for q, a in add)
+    tail = body.rstrip()
+    sep = "" if tail.endswith(",") or tail.endswith("[") else ","
+    new_body = tail + sep + "\n" + items + ("\n" if text[end - 1:end] == "\n" or body.endswith("\n") else "")
+    return text[:start] + new_body + text[end:], len(add)
+
+
+# ── every kind of section: what a page already has is updated, nothing is added twice ────────────────────────
+
+_NOT_INTRO = re.compile(r"faq|testimonial|stories|review|blog|footer|header|contact|gallery|hero|seocontent|categorylinks|breadcrumb|modal|drawer", re.I)
+_INTRO_NAME = re.compile(r"about|intro|story|welcome|overview|legacy|philosophy|whoweare", re.I)
+_CATS_NAME = re.compile(r"categor|collections?\b|shopby|browse", re.I)
+
+
+def _long_sentences(text: str) -> int:
+    t = _strip_comments(text)
+    n = 0
+    for s in prose(t):
+        if len(s.split()) >= 18 and re.search(r"[.!?]$|[a-z]\s[a-z]", s):
+            n += 1
+    return n
+
+
+def has_intro(path: str, text: str) -> bool:
+    """The component is a section of ordinary text about the business or the page (an about section, a story, a long description)."""
+    name = path.rsplit("/", 1)[-1]
+    if AGENT_NOTE in text or _NOT_INTRO.search(name):
+        return False
+    return bool(_INTRO_NAME.search(name)) or _long_sentences(text) >= 2
+
+
+def has_categories(path: str, text: str) -> bool:
+    """The component lists the site's categories with links to them."""
+    name = path.rsplit("/", 1)[-1]
+    if AGENT_NOTE in text or re.search(r"footer|header|menu|nav", name, re.I):
+        return False
+    t = _strip_comments(text)
+    return bool(_CATS_NAME.search(name)) and bool(re.search(r"(?:to|href)=[\"'{`][^\"'`}]*(?:/rent/|/category|/categories|/collection|/products)", t))
+
+
+def own_sections(ctx: dict[str, Any]) -> dict[str, dict[str, list[str]]]:
+    """Route -> {"faq": [files], "intro": [files], "categories": [files]}: the sections each page already shows, in its own files.
+    The agent updates those and adds a section of its own only for a kind the page does not have."""
+    paths = ctx.get("paths") or []
+    rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
+    app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
+    if not app:
+        return {}
+    t = rd(app)
+    imports = {}
+    for m in re.finditer(r"import\s+(\w+)\s+from\s+[\"'](\.[^\"']+)[\"']", t):
+        imports[m.group(1)] = m.group(2)
+    for m in re.finditer(r"const\s+(\w+)\s*=\s*lazy\(\s*\(\)\s*=>\s*import\(\s*[\"'](\.[^\"']+)[\"']", t):
+        imports[m.group(1)] = m.group(2)
+    out: dict[str, dict[str, list[str]]] = {}
+    for m in re.finditer(r"<Route\s+path=[\"']([^\"']+)[\"']\s+element=\{\s*(?:<[A-Za-z]+[^>]*>\s*)*<(\w+)", t):
+        route, comp = m.group(1), m.group(2)
+        if ":" in route or "*" in route or re.search(r"admin|checkout|login|cart", route):
+            continue
+        f = _resolve(paths, app, imports.get(comp, "")) if comp in imports else None
+        if not f:
+            continue
+        body = rd(f)
+        group = [f] + [x for x in (_resolve(paths, f, r) for r in re.findall(r"import\s+\w+\s+from\s+[\"'](\.[^\"']+)[\"']", body)) if x]
+        kinds: dict[str, list[str]] = {}
+        for g in dict.fromkeys(group):
+            if re.search(r"SeoContent|CategoryLinks|Footer|Header|SEO\.tsx", g):
+                continue
+            tx = rd(g)
+            if has_faq(tx):
+                kinds.setdefault("faq", []).append(g)
+            if has_intro(g, tx):
+                kinds.setdefault("intro", []).append(g)
+            if has_categories(g, tx):
+                kinds.setdefault("categories", []).append(g)
+        if kinds:
+            key = "/" + route.strip("/") if route.strip("/") else "/"
+            out[key] = kinds
+    return out

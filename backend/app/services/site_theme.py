@@ -10,7 +10,7 @@ Nothing here knows about one particular website: the same code serves every proj
 import re
 from typing import Any
 
-MARK = "themed:v1"  # in every component written here; a component with the agent's header comment but without it is upgraded once
+MARK = "themed:v2"  # in every component written here; a component with the agent's header comment but without it is upgraded once
 AGENT_NOTE = "Written by the SEO agent"
 
 _ACCENTS = ("accent", "brand", "gold", "secondary", "highlight")
@@ -121,7 +121,7 @@ export default function SeoContent() {
   const { pathname } = useLocation();
   const key = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   const e = (content as Record<string, Entry>)[key];
-  if (!e) return null;
+  if (!e || (!(e.intro || []).length && !(e.faq || []).length)) return null;
   const faq = e.faq || [];
   const date = isoDate(e.updated);
   const ld = JSON.stringify([
@@ -185,13 +185,17 @@ export default function SeoContent() {
 }
 """
 
-_LINKS = r"""import { Link } from "react-router-dom";
+_LINKS = r"""import { Link, useLocation } from "react-router-dom";
 import cats from "../../seo-category.json";
+import content from "../../seo-content.json";
 
 type Cat = { category?: string };
 
 /* __NOTE__: a link to every category page, on every page, so Google can reach them, in the look of this site (__MARK__). The list is src/seo-category.json. */
 export default function CategoryLinks() {
+  const { pathname } = useLocation();
+  const key = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if ((content as Record<string, { links?: boolean }>)[key]?.links === false) return null;
   const items = Object.entries(cats as Record<string, Cat>);
   if (!items.length) return null;
   return (
