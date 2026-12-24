@@ -7,9 +7,12 @@ because its own stylesheets are loaded. The result is shown in a sandboxed frame
 Sites differ, so the content area is found in order: an Elementor post (title and picture kept, the old body replaced), a known content class (entry-content, post-content ...), the
 page's article or main element, and last the page between its header and footer. A site that builds its blog with JavaScript has no readable HTML: the reason is given.
 """
+import base64
 import copy
+import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from urllib.parse import urljoin, urlsplit
 
@@ -18,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Article, Business
-from . import backlink_checker as bc
+from . import backlink_checker as bc, blog_tables
 
 CACHE_SECONDS = 600
 _cache: dict[str, tuple[float, str]] = {}
@@ -39,8 +42,30 @@ REVEAL_CSS = ("<style id='growzen-preview'>.elementor-invisible,.wow,[data-aos],
 # paragraphs would touch and headings would be huge. :where() gives these rules no weight, so any rule of the site itself wins.
 FILL_CSS = ("<style id='growzen-fill'>:where(.growzen-fill) p{margin:0 0 1.1em}:where(.growzen-fill) h2{margin:1.6em 0 .5em;font-size:1.55em;line-height:1.25}"
             ":where(.growzen-fill) h3{margin:1.3em 0 .4em;font-size:1.25em;line-height:1.3}:where(.growzen-fill) ul,:where(.growzen-fill) ol{margin:0 0 1.1em;padding-left:1.4em}"
-            ":where(.growzen-fill) li{margin:.3em 0}:where(.growzen-fill) img{max-width:100%;height:auto}:where(.growzen-fill) table{border-collapse:collapse;width:100%}"
-            ":where(.growzen-fill) th,:where(.growzen-fill) td{border:1px solid #e2e8f0;padding:.5em .7em;text-align:left}</style>")
+            ":where(.growzen-fill) li{margin:.3em 0}:where(.growzen-fill) img{max-width:100%;height:auto}</style>")  # tables: services/blog_tables.py, the same as on the website
+
+
+# The site opens its Jeg Kit FAQ and its contents list with scripts, which never run in the preview: a hidden checkbox does it instead.
+# Each question is there closed and open (two .card-wrapper), so both states keep the site's own look.
+TOGGLE_CSS = ("<style id='growzen-toggles'>.gz-toggle{position:absolute;opacity:0;width:1px;height:1px}label.card-header-button,label.elementor-toc__toggle-button{cursor:pointer}"
+              ".gz-faq:checked+.card-wrapper,.gz-faq:not(:checked)+.card-wrapper+.card-wrapper{display:none!important}"
+              ".gz-toggle:checked~.elementor-toc__body,.gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--collapse{display:none!important}"
+              ".gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--expand{display:inline-flex!important}"
+              + "".join(f"@media(max-width:{px}px){{.elementor-toc--minimized-on-{at} .gz-toggle:not(:checked)~.elementor-toc__body,.elementor-toc--minimized-on-{at} .gz-toggle:not(:checked)~.elementor-toc__header .elementor-toc__toggle-button--collapse{{display:none!important}}"
+                        f".elementor-toc--minimized-on-{at} .gz-toggle:not(:checked)~.elementor-toc__header .elementor-toc__toggle-button--expand,.elementor-toc--minimized-on-{at} .gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--collapse{{display:inline-flex!important}}"
+                        f".elementor-toc--minimized-on-{at} .gz-toggle:checked~.elementor-toc__body{{display:block!important}}.elementor-toc--minimized-on-{at} .gz-toggle:checked~.elementor-toc__header .elementor-toc__toggle-button--expand{{display:none!important}}}}"
+                        for at, px in (("tablet", 1024), ("mobile", 767)))
+              + ".jkit-hamburger-menu,.jkit-close-menu,.elementor-menu-toggle{cursor:pointer}"
+              ".gz-toggle:checked~.jkit-menu-wrapper{left:0!important;right:auto!important;transform:none!important;visibility:visible!important;opacity:1!important}"
+              ".gz-toggle:checked~.elementor-nav-menu--dropdown{display:block!important;transform:none!important;max-height:100vh!important}"
+              ":where(h2,h3,h4):where([id]){scroll-margin-top:120px}</style>")
+
+# An article placed in a column of a site that styles each element by class: its headings and paragraphs carry the site's classes, these rules give them their distances.
+COLUMN_CSS = ("<style id='growzen-column'>.growzen-column p{margin:0 0 1em}.growzen-column h2{margin:1.6em 0 .6em}.growzen-column h3,.growzen-column h4{margin:1.3em 0 .5em}"
+              ".growzen-column ul{list-style:disc}.growzen-column ol{list-style:decimal}.growzen-column ul,.growzen-column ol{margin:0 0 1em;padding-left:1.4em}.growzen-column li{margin:.3em 0}</style>")
+
+NO_IMAGE = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 450'%3E%3Crect width='800' height='450' fill='%23e2e8f0'/%3E"
+            "%3Ctext x='400' y='235' font-family='sans-serif' font-size='30' fill='%2364748b' text-anchor='middle'%3EFeatured image%3C/text%3E%3C/svg%3E")
 
 
 class PreviewError(Exception):
@@ -164,15 +189,15 @@ def _origin(url: str) -> str:
     return f"{p.scheme}://{p.netloc}"
 
 
-def publish_site(db: Session, b: Business) -> dict:
+def publish_site(db: Session, b: Business, destination: str | None = None) -> dict:
     """The website the preview is drawn from: the one set up in Publishing Setup (WordPress, React.js or HTML website) first, else the project's own website.
-    {site: address of the home page, blog: the blog page when Publishing Setup names it, label: the kind of website, host}."""
+    `destination` picks one of several connected websites. {site: address of the home page, blog: the blog page when Publishing Setup names it, label: the kind of website, host}."""
     from . import article_publishing as ap
     try:
         dests = ap.destinations(db, b)
     except Exception:  # noqa: BLE001 - Publishing Setup is only a pointer: the project's website still works
         dests = []
-    for d in dests:
+    for d in [d for d in dests if d.get("id") == destination] or dests:
         target = str(d.get("target") or "").strip()
         if target.startswith("http"):
             p = urlsplit(target)
@@ -186,40 +211,54 @@ def publish_site(db: Session, b: Business) -> dict:
 BLOG_PATH_RE = re.compile(r"/(blog|blogs|news|articles|insights|resources|journal)(/|$)", re.I)
 
 
-def listing_page(db: Session, b: Business) -> tuple[str, str]:
+def listing_page(db: Session, b: Business, destination: str | None = None) -> tuple[str, str]:
     """(url, html) of the page that lists the site's blog posts."""
     from . import sitemap
-    ps = publish_site(db, b)
+    ps = publish_site(db, b, destination)
     site = ps["site"].rstrip("/")
     if not site.startswith("http"):
         raise PreviewError("Add the project's website first: the preview uses its own blog design.")
+    missing = "The site's blog page could not be found, or it builds its posts with JavaScript, which cannot be read here. Publish one post, then try again."
+    searched = f"no blog page: {site}"  # the search takes up to a minute, and one preview asks twice (table design, page)
+    if searched in _cache and time.time() - _cache[searched][0] < 120:
+        raise PreviewError(missing)
     tried: list[str] = [ps["blog"].rstrip("/") + "/"] if ps["blog"] else []
     for (u,) in db.execute(select(Article.wp_url).where(Article.business_id == b.id, Article.wp_status == "publish", Article.wp_url.is_not(None)).order_by(Article.id.desc()).limit(3)):
+        if destination and urlsplit(u or "").hostname != urlsplit(site).hostname:
+            continue
         parts = [x for x in urlsplit(u or "").path.split("/") if x]
         if len(parts) > 1:
             tried.append(f"{_origin(u)}/" + "/".join(parts[:-1]) + "/")
     tried += [site + p for p in LIST_PATHS]
 
     def first_working(urls: list[str]) -> tuple[str, str] | None:
-        for u in dict.fromkeys(urls):
+        def read(u: str) -> str:
             try:
-                html = _fetch(u)
+                return _fetch(u)
             except PreviewError:
-                continue
-            if _cards(BeautifulSoup(html, "html.parser")):
-                return u, html
+                return ""
+        urls = list(dict.fromkeys(urls))
+        for i in range(0, len(urls), 3):  # three at a time, still in this order: on a slow website without a blog page one by one takes over a minute
+            with ThreadPoolExecutor(3) as pool:
+                for u, html in zip(urls[i:i + 3], pool.map(read, urls[i:i + 3])):
+                    if html and _cards(BeautifulSoup(html, "html.parser")):
+                        return u, html
         return None
 
     found = first_working(tried)
     if found:
         return found
     try:  # the usual paths did not work: the sitemap may name the blog page
-        found = first_working([u for u, _ in sitemap.discover_site_entries(site, 300) if urlsplit(u).path.strip("/").lower() in {x.strip("/") for x in LIST_PATHS}])
+        pool = ThreadPoolExecutor(1)
+        entries = pool.submit(sitemap.discover_site_entries, site, 300)
+        pool.shutdown(wait=False)
+        found = first_working([u for u, _ in entries.result(timeout=20) if urlsplit(u).path.strip("/").lower() in {x.strip("/") for x in LIST_PATHS}])
     except Exception:  # noqa: BLE001
         found = None
     if found:
         return found
-    raise PreviewError("The site's blog page could not be found, or it builds its posts with JavaScript, which cannot be read here. Publish one post, then try again.")
+    _cache[searched] = (time.time(), "")
+    raise PreviewError(missing)
 
 
 def _same_site(url: str, b: Business, extra: str = "") -> bool:
@@ -244,16 +283,16 @@ def configured_reference(db: Session, b: Business) -> str | None:
         return None
 
 
-def reference_post(db: Session, b: Business, list_url: str, list_html: str, explicit: str | None = None) -> tuple[str, str]:
+def reference_post(db: Session, b: Business, list_url: str, list_html: str, explicit: str | None = None, destination: str | None = None) -> tuple[str, str]:
     """(url, html) of the post whose design the preview copies: the one named (it must be on the project's own website), else the one the publisher uses, else the first post on the
     site's blog page, else the newest the app published."""
     if explicit:
-        if not _same_site(explicit, b, publish_site(db, b)["site"]):
+        if not _same_site(explicit, b, publish_site(db, b, destination)["site"]):
             raise PreviewError("The layout post must be a page of the project's own website.")
         return explicit, _fetch(explicit)
     urls: list[str] = []
     configured = configured_reference(db, b)
-    if configured:
+    if configured and (not destination or urlsplit(configured).hostname == urlsplit(list_url).hostname):
         urls.append(configured)
     cards = _cards(BeautifulSoup(list_html, "html.parser"))
     urls += [urljoin(list_url, a["href"]) for c in cards[:6] for a in _anchors(c)[:1]]
@@ -269,7 +308,20 @@ def reference_post(db: Session, b: Business, list_url: str, list_html: str, expl
 
 
 # ------------------------------------------------------------------------------------------------------------------------ cleaning a page so it is safe and shows without its scripts
+_SPLASH = re.compile(r"(?:^|\s)(?:(?:pre|page|site|app)[-_]?load(?:er|ing)|loading[-_]?(?:screen|overlay|page)|splash(?:[-_]?screen)?)(?:\s|$)", re.I)
+
+
+def _is_splash(el: Tag) -> bool:
+    """A "Loading…" cover that the site's own script takes away: scripts are off in the preview, so it would hide the page for ever."""
+    named = _SPLASH.search(f'{" ".join(el.get("class") or [])} {el.get("id") or ""}')
+    busy = el.get("aria-busy") == "true" and re.search(r"fixed|load", f'{" ".join(el.get("class") or [])} {el.get("aria-label") or ""}', re.I)
+    return bool(named or busy) and el.find(["article", "main"]) is None and len(el.get_text(" ", strip=True)) < 400
+
+
 def _clean(soup: BeautifulSoup, base: str) -> None:
+    for t in soup.find_all(["div", "aside", "section"]):
+        if t.attrs is not None and _is_splash(t):
+            t.decompose()
     for t in soup.find_all(["script", "noscript", "iframe", "object", "embed"]):
         t.decompose()
     for t in soup.find_all("link", rel=lambda v: v and any(x in " ".join(v if isinstance(v, list) else [v]) for x in ("preload", "prefetch", "modulepreload", "dns-prefetch"))):
@@ -298,7 +350,173 @@ def _clean(soup: BeautifulSoup, base: str) -> None:
     head = soup.head or soup.new_tag("head")
     if soup.head is None:
         (soup.html or soup).insert(0, head)
-    head.insert(0, BeautifulSoup(f"<base href='{base}'><meta name='robots' content='noindex'>{REVEAL_CSS}{FILL_CSS}", "html.parser"))
+    head.insert(0, BeautifulSoup(f"<base href='{base}'><meta name='robots' content='noindex'>{REVEAL_CSS}{FILL_CSS}{TOGGLE_CSS}", "html.parser"))
+
+
+def _pin(soup: BeautifulSoup) -> None:
+    """What the website pins while the reader scrolls (header, sidebar) with its scripts, pinned here with position:sticky. Elementor and Jeg Kit write how into data-settings;
+    a site that pins with its own CSS needs nothing. shortcut: other script-made pinning is not read, add its settings here when a site needs it."""
+    content = _first(soup, TITLE_SELECTORS)
+    rules = []
+    for el in soup.select("[data-settings]"):
+        raw = el.get("data-settings") or ""
+        jkit = "jkit-sticky-element--enabled" in (el.get("class") or [])
+        if not jkit and '"sticky"' not in raw:
+            continue
+        try:
+            s = json.loads(raw)
+        except ValueError:
+            continue
+        if not jkit and s.get("sticky") != "top":
+            continue
+        offset = (s.get("jkit_sticky_top_position") or {}).get("size") if jkit else s.get("sticky_offset")
+        on = s.get("jkit_sticky_device") if jkit else s.get("sticky_on")
+        on = set([on] if isinstance(on, str) else on or ["desktop", "tablet", "mobile"])
+        box = el
+        if not s.get("sticky_parent"):  # pinned for the whole page: the widest block that does not hold the article itself, or it would leave with its own small parent
+            while box.parent is not None and box.parent.name not in ("body", "html", "[document]") and (content is None or box.parent not in content.parents) and not box.parent.select_one(".growzen-article"):
+                box = box.parent
+        n = len(rules)
+        box["data-gz-pin"] = str(n)
+        if box.parent is not None and box.parent.name != "body":
+            box.parent["data-gz-pin-in"] = ""
+        css = f"[data-gz-pin='{n}']{{position:sticky!important;top:{int(offset or 0) if box is el else 0}px;z-index:{99 if box.parent is not None and box.parent.name == 'body' else 2};align-self:flex-start}}"
+        widths = [m for d, m in (("desktop", "(min-width:1025px)"), ("tablet", "(min-width:768px) and (max-width:1024px)"), ("mobile", "(max-width:767px)")) if d in on]
+        rules.append(css if len(widths) in (0, 3) else f"@media {','.join(widths)}{{{css}}}")
+    if rules and soup.head is not None:
+        soup.head.append(BeautifulSoup(f"<style id='growzen-pin'>[data-gz-pin-in]{{align-self:stretch}}{''.join(rules)}</style>", "html.parser"))
+
+
+def _open_menus(soup: BeautifulSoup) -> None:
+    """The phone menu opens with a script on the website; here its button works a hidden checkbox (TOGGLE_CSS)."""
+    for i, b in enumerate(soup.select("button.jkit-hamburger-menu, .elementor-menu-toggle")):
+        box = b.parent
+        b.insert_before(Tag(name="input", attrs={"type": "checkbox", "class": "gz-toggle", "id": f"gz-menu-{i}", "aria-label": "Menu"}, can_be_empty_element=True))
+        for t in [b, *box.select(".jkit-close-menu")]:
+            t.name, t.attrs = "label", {"class": t.get("class"), "for": f"gz-menu-{i}"}
+
+
+def _links(html: str) -> str:
+    """Links of the page work as on the website: a jump link moves down this page, any other opens in a new tab (the preview itself stays)."""
+    def one(m: re.Match) -> str:
+        tag = re.sub(r"""\s(?:target|rel)=(?:"[^"]*"|'[^']*'|[^\s>]+)""", "", m.group(0))
+        href = re.search(r"""\shref=(?:"([^"]*)"|'([^']*)')""", tag)
+        url = (href.group(1) or href.group(2) or "").strip() if href else ""
+        if url.startswith("#") and len(url) > 1:  # a plain #name would mean the address of the page around the frame, or the live site
+            return tag.replace(href.group(0), f' href="about:srcdoc{url}"')
+        if not url or url == "#" or url.lower().startswith(("javascript:", "data:")):  # only a script made it do something
+            return tag.replace(href.group(0), "") if href else tag
+        return tag[:-1] + ' target="_blank" rel="noopener noreferrer">'
+    return re.sub(r"<a\s[^>]*>", one, html)
+
+
+_fonts: dict[str, tuple[float, str]] = {}
+
+
+def _own_fonts(html: str, base: str) -> str:
+    """The website's self-hosted fonts and icon fonts, written into the preview: the frame has no origin, so the browser refuses them unless the site allows every origin.
+    Kept for ten minutes per page. Up to 12 files and 1.2 MB; a font that cannot be read is left out (the site's fallback font shows)."""
+    hit = _fonts.get(base)
+    if hit and time.time() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    from .net import site_client
+    from .site_preview_brand import _css_text
+    host = lambda u: (urlsplit(u).hostname or "").removeprefix("www.")  # noqa: E731
+    sheets = [urljoin(base, x["href"]) for x in BeautifulSoup(html, "html.parser").find_all("link", href=True) if "stylesheet" in " ".join(x.get("rel") or [])]
+    sheets = [u for u in dict.fromkeys(sheets) if host(u) == host(base)][:45]
+    faces: dict[str, str] = {}  # font file -> its rule
+    with ThreadPoolExecutor(8) as pool:
+        for sheet, css in zip(sheets, pool.map(_css_text, sheets)):
+            for rule in re.findall(r"@font-face\s*\{[^}]*\}", css):
+                files = [urljoin(sheet, u.strip("'\" ")) for u in re.findall(r"url\(([^)]+)\)", rule) if not u.strip("'\" ").startswith("data:")]
+                best = next((u for ext in (".woff2", ".woff", ".ttf") for u in files if urlsplit(u).path.lower().endswith(ext)), None)
+                span = re.search(r"unicode-range\s*:([^;}]+)", rule)
+                if best and host(best) == host(base) and (span is None or re.search(r"U\+0{1,4}-|U\+0000", span.group(1), re.I)):
+                    faces.setdefault(best, rule)
+
+        def read(u: str) -> bytes:
+            try:
+                with site_client(15) as c:
+                    r = c.get(u)
+                return r.content if r.status_code == 200 and r.headers.get("access-control-allow-origin") != "*" and len(r.content) <= 600_000 else b""
+            except Exception:  # noqa: BLE001 - a missing font never stops the preview
+                return b""
+        out, total = [], 0
+        for (u, rule), data in zip(faces.items(), pool.map(read, list(faces)[:12])):
+            if not data or total + len(data) > 1_200_000:
+                continue
+            total += len(data)
+            kind = urlsplit(u).path.rsplit(".", 1)[-1].lower()
+            keep = "".join(f"{m};" for m in re.findall(r"font-(?:family|weight|style|stretch)\s*:[^;}<]+", rule))
+            out.append(f"@font-face{{{keep}font-display:block;src:url(data:font/{kind};base64,{base64.b64encode(data).decode()}) format('{'truetype' if kind == 'ttf' else kind}')}}")
+    css = f"<style id='growzen-fonts'>{''.join(out)}</style>" if out else ""
+    if len(_fonts) > 40:
+        _fonts.clear()
+    _fonts[base] = (time.time(), css)
+    return css
+
+
+_KEEP = re.compile(r"related|share|social|author|comment|newsletter|subscribe|cta|breadcrumb", re.I)
+
+
+def _fill_column(soup: BeautifulSoup, body_html: str) -> bool:
+    """A post page without a known class for its text: the article replaces the old text in its own column, and everything around it (sidebar, picture, breadcrumbs, buttons) stays.
+    The column is found by where most of the text is. The site's classes for paragraphs, headings and lists go on the new ones."""
+    main = _first(soup, ["article", "main", "#content", ".site-content", "#primary"])
+    h1 = next((h for h in main.find_all("h1") if not _inside(h, ("header", "footer", "nav", "aside"))), None) if main is not None else None
+    if h1 is None:
+        return False
+    text_tags = ["p", "li", "h2", "h3", "h4", "blockquote", "td"]
+    outside = lambda e: _inside(e, ("aside", "nav", "footer"))  # noqa: E731
+    size = lambda e: sum(len(t.get_text(" ", strip=True)) for t in e.find_all(text_tags) if not outside(t) and t.find_parent(text_tags) is None)  # noqa: E731
+    if size(main) < 300:
+        return False
+    block = main
+    while True:
+        total = size(block)
+        inner = next((c for c in block.find_all(["div", "section", "article", "main"], recursive=False) if size(c) >= total * .6), None)
+        if inner is None:
+            break
+        block = inner
+    if block is main and main.name == "main":  # the text is spread over the page: no column to speak of
+        return False
+
+    def usual(name: str) -> list[str]:
+        seen: dict[tuple, int] = {}
+        for t in block.find_all(name):
+            if not outside(t):
+                cls = tuple(t.get("class") or (t.parent.get("class") or [] if name == "p" and t.parent is not block and t.parent.name == "div" else []))
+                seen[cls] = seen.get(cls, 0) + 1
+        return list(max(seen, key=seen.get)) if seen else []
+    look = {n: usual(n) for n in ("p", "h2", "h3", "h4", "ul", "ol", "li", "blockquote")}
+    new = BeautifulSoup(f"<div class='growzen-article growzen-fill growzen-column'>{body_html}</div>", "html.parser")
+    for n in (*look, "figure"):
+        for t in new.find_all(n):
+            cls = look.get(n) or (look["p"] if n in ("ul", "ol", "figure") else [])
+            if cls and t.find_parent("table") is None:
+                t["class"] = [*(t.get("class") or []), *cls]
+
+    def old_text(e: Tag) -> bool:
+        mark_ = f'{" ".join(e.get("class") or [])} {e.get("id") or ""}'
+        return e.name not in ("aside", "nav", "footer", "header") and not _KEEP.search(mark_) and (e.name in (*text_tags, "ul", "ol", "table") or e.find([*text_tags, "ul", "ol", "table"]) is not None)
+    if block in h1.parents:
+        after = h1
+        while after.parent is not block:
+            after = after.parent
+        old = [e for e in after.find_next_siblings() if old_text(e)]
+        if not old:
+            return False
+        old[0].insert_before(new)
+        for e in old:
+            e.decompose()
+    else:
+        for e in list(block.find_previous_siblings()):  # an intro line between the title and the text belongs to the old post
+            if e.name in ("p", "ul", "ol", "h2") and h1.find_next(e.name) is not None and h1 in e.find_all_previous("h1"):
+                e.decompose()
+        block.clear()
+        block.append(new)
+    soup.head.append(BeautifulSoup(COLUMN_CSS, "html.parser"))
+    return True
 
 
 def _today() -> str:
@@ -309,6 +527,29 @@ def _set_text(el: Tag, text: str) -> None:
     for child in list(el.children):
         child.extract()
     el.append(NavigableString(text))
+
+
+def _set_image(img: Tag, image: str | None, title: str) -> None:
+    """The article's own featured picture, or a placeholder: never the picture of the post whose design is copied."""
+    img["src"] = image or NO_IMAGE
+    img["alt"] = title if image else "Featured image not added yet"
+    for a in ("srcset", "sizes", "data-src", "data-lazy-src"):
+        img.attrs.pop(a, None)
+
+
+def _set_head(soup: BeautifulSoup, title: str, excerpt: str, url: str, image: str | None) -> None:
+    """The page's metadata: the SEO title, description, address and picture of this article, in the tags the site already has."""
+    if soup.title is not None and title:
+        soup.title.string = title
+    values = {"og:title": title, "twitter:title": title, "description": excerpt, "og:description": excerpt, "twitter:description": excerpt,
+              "og:url": url, "og:image": image, "og:image:secure_url": image, "twitter:image": image}
+    for m in soup.find_all("meta"):
+        value = values.get(m.get("property") or m.get("name") or "")
+        if value:
+            m["content"] = value
+    canonical = soup.find("link", rel="canonical")
+    if canonical is not None and url:
+        canonical["href"] = url
 
 
 def _first(soup: Tag, selectors: list[str], skip=("header", "footer", "nav")) -> Tag | None:
@@ -446,6 +687,32 @@ def _content_column(root: Tag) -> Tag | None:
     return best if score >= 2 else None
 
 
+def _fill_jkit_accordion(accordion: Tag, faqs: list[tuple[str, str]], mark) -> None:
+    """This article's questions in the site's Jeg Kit accordion, the first one open. As with the site's own script, opening a question closes the others
+    (one radio group) and a click on the open question closes it (its header picks the hidden "none open" choice)."""
+    cards = accordion.select(".card-wrapper")
+    model, holder = copy.copy(cards[0]), cards[0].parent
+    for c in cards:
+        c.decompose()
+    holder.append(Tag(name="input", attrs={"type": "radio", "name": "gz-faq", "class": "gz-toggle", "id": "gz-faq-none", "aria-label": "Close all questions"}, can_be_empty_element=True))
+    for i, (q, ans) in enumerate(faqs, 1):
+        toggle = Tag(name="input", attrs={"type": "radio", "name": "gz-faq", "class": "gz-toggle gz-faq", "id": f"gz-faq-{i}", "aria-label": q}, can_be_empty_element=True)
+        if i == 1:
+            toggle["checked"] = ""
+        holder.append(toggle)
+        for is_open in (False, True):
+            c = copy.copy(model)
+            c["class"] = [x for x in c.get("class", []) if x != "expand"] + (["expand"] if is_open else [])
+            button, panel = c.select_one(".card-header-button"), c.select_one(".card-expand")
+            button.name, button.attrs = "label", {"class": button.get("class"), "for": "gz-faq-none" if is_open else f"gz-faq-{i}"}
+            _set_text(button.select_one(".title"), q)
+            panel.attrs = {"class": panel.get("class"), "style": f"display:{'block' if is_open else 'none'}"}
+            box = panel.select_one(".card-body")
+            box.clear()
+            box.append(BeautifulSoup(mark(ans), "html.parser"))
+            holder.append(c)
+
+
 def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) -> bool:
     """Put the article into an Elementor post exactly as the app publishes it: the page keeps everything (header, title, date, featured picture, sidebar with Recent Blogs, the
     reviews and clients blocks, footer); only the article's own heading and text widgets are replaced by this article's sections, and the FAQ accordion gets this article's FAQs.
@@ -465,6 +732,7 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
         return False
     has_cta = bool(col.select('[data-widget_type^="button"]'))
     accordion = root.select_one('[data-widget_type^="nested-accordion"]')
+    jkit = None if accordion is not None else next((w for w in root.select('[data-widget_type^="jkit_accordion"]') if w.select_one(".card-wrapper .card-header-button .title") and w.select_one(".card-wrapper .card-expand .card-body")), None)
     intro, sections, _schema = lay.split_sections(lay.clean_body(body))
     faqs: list[tuple[str, str]] | None = None
     widgets: list[Tag] = []
@@ -491,6 +759,9 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
         if lay._FAQ_H2.match(title) and accordion is not None:
             faqs = lay.faqs_from(sec)  # shown in the site's FAQ accordion instead
             continue
+        if lay._FAQ_H2.match(title) and jkit is not None and lay.faqs_from(sec):
+            faqs = lay.faqs_from(sec)
+            continue
         if has_cta and lay._CTA_H2.match(title):  # the layout's own call-to-action box stands in for the article's contact block
             continue
         widgets.append(heading(title))
@@ -515,11 +786,15 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
         faqs = faqs or []
         if faqs and items:
             tpl, holder = copy.copy(items[0]), items[0].parent
+            many = re.search(r'"max_items_expended"\s*:\s*"multiple"', str(accordion.get("data-settings") or ""))  # the site lets several stay open
             for d in items:
                 d.decompose()
-            for q, ans in faqs:
+            for i, (q, ans) in enumerate(faqs):
                 d = copy.copy(tpl)
-                d.attrs.pop("open", None)
+                if i:  # the first one starts open when the site's does
+                    d.attrs.pop("open", None)
+                if not many:
+                    d["name"] = "gz-faq"  # the browser keeps one open at a time
                 title_el = d.select_one(".e-n-accordion-item-title-text") or d.find("summary")
                 if title_el is not None:
                     _set_text(title_el, q)
@@ -536,8 +811,11 @@ def _render_elementor(soup: BeautifulSoup, body: str, mark, notes: list[str]) ->
                 top = top.parent
             if top is not accordion and top is not col and col not in top.descendants:
                 top.decompose()
+    if jkit is not None and faqs:
+        _fill_jkit_accordion(jkit, faqs, mark)
+        faq_note = f" and {len(faqs)} FAQ{'s' if len(faqs) != 1 else ''} in its accordion"
     # an accordion of another add-on (ElementsKit, ...) cannot be filled: it holds the old post's questions, so it goes and this article's FAQs show as its own sections
-    for w in [w for w in root.select("[data-widget_type]") if ACCORDION_KIND.search(_kind(w)) and not _kind(w).startswith("nested-accordion") and not _inside(w, ("header", "footer", "nav"))]:
+    for w in [w for w in root.select("[data-widget_type]") if ACCORDION_KIND.search(_kind(w)) and not _kind(w).startswith("nested-accordion") and not (w is jkit and faqs) and not _inside(w, ("header", "footer", "nav"))]:
         if getattr(w, "attrs", None) is None:
             continue
         top = w  # its whole block (the old FAQ heading and intro too), unless that block also holds the article
@@ -572,7 +850,7 @@ def _post_head_texts(title_el: Tag | None, excerpt: str) -> None:
         return
     box = title_el.parent
     for _ in range(3):
-        if box is None or box.parent is None or box.parent.name in ("body", "html") or box.parent.find(class_=re.compile(r"blog-content|entry-content|post-content|growzen-article")):
+        if box is None or box.parent is None or box.parent.name in ("body", "html") or box.parent.find(class_=re.compile(r"blog-content|entry-content|post-content|growzen-article|elementor-widget-text-editor")):
             break
         box = box.parent
     if box is None:
@@ -636,7 +914,38 @@ def _rebuild_toc(soup: BeautifulSoup) -> None:
         holder.append(new)
 
 
-def render_post(page: str, base: str, *, title: str, body_html: str, image: str | None, notes: list[str], mark=None, excerpt: str = "") -> str:
+def _fill_elementor_toc(soup: BeautifulSoup) -> None:
+    """Elementor's Table of Contents widget is empty until its script runs: this page's headings, in the markup that script writes."""
+    root = next((r for r in soup.select('[data-elementor-type="wp-post"]') if r.select_one(".elementor-toc__body")), None)
+    if root is None:
+        return
+    widget = root.select_one(".elementor-widget-table-of-contents")
+    body = root.select_one(".elementor-toc__body")
+    if widget is None:
+        return
+    try:
+        settings = json.loads(widget.get("data-settings") or "{}")
+    except ValueError:
+        settings = {}
+    # shortcut: one flat list; nest it by level when a site lists more than one heading level
+    heads = [h for h in root.find_all(settings.get("headings_by_tags") or ["h2"]) if widget not in h.parents and h.get_text(strip=True)]
+    items = Tag(name="ul" if settings.get("marker_view") == "bullets" else "ol", attrs={"class": "elementor-toc__list-wrapper"})
+    for i, h in enumerate(heads):
+        h["id"] = h.get("id") or f"gz-toc-{i}"
+        li = BeautifulSoup('<li class="elementor-toc__list-item"><div class="elementor-toc__list-item-text-wrapper"><a class="elementor-toc__list-item-text elementor-toc__top-level"></a></div></li>', "html.parser")
+        li.a["href"], li.a.string = f"#{h['id']}", h.get_text(" ", strip=True)
+        items.append(li)
+    body.clear()
+    body.append(items)
+    header = widget.select_one(".elementor-toc__header")
+    if header is not None:
+        header.insert_before(Tag(name="input", attrs={"type": "checkbox", "class": "gz-toggle", "id": "gz-toc", "aria-label": "Table of contents"}, can_be_empty_element=True))
+        for t in header.select(".elementor-toc__toggle-button"):
+            t.name, t.attrs = "label", {"class": t.get("class"), "for": "gz-toc"}
+
+
+def render_post(page: str, base: str, *, title: str, body_html: str, image: str | None, notes: list[str], mark=None, excerpt: str = "", seo_title: str = "", url: str = "") -> str:
+    """`title` is the Blog title (H1) readers see; `seo_title` goes to the metadata only."""
     mark = mark or (lambda h: h)  # colours the keywords in a piece of HTML (the identity when the preview is plain)
     soup = BeautifulSoup(page, "html.parser")
     _clean(soup, base)
@@ -683,6 +992,9 @@ def render_post(page: str, base: str, *, title: str, body_html: str, image: str 
             marker.replace_with(BeautifulSoup(wrapper_open + mark(article_html(body_html, drop_h1=title_el is not None)) + "</div>", "html.parser"))
         notes.append("Built in your site's Elementor post design.")
         done = True
+    if not done and _fill_column(soup, mark(article_html(body_html, drop_h1=True))):
+        notes.append("Placed in the article column of your site's post page.")
+        done = True
     if not done:
         main = _first(soup, ["article", "main", "#content", ".site-content", "#primary"], skip=("header", "footer", "nav"))
         if main is not None and len(main.get_text(" ", strip=True)) >= 150:
@@ -701,20 +1013,23 @@ def render_post(page: str, base: str, *, title: str, body_html: str, image: str 
     # title, picture, date
     t = _first(soup, TITLE_SELECTORS)
     if t is not None and title:
+        was = " ".join(t.get_text(" ", strip=True).split())
+        for x in soup.body.find_all(string=lambda v: v and " ".join(v.split()) == was) if soup.body is not None and was else []:  # the breadcrumb ends with the title too
+            if x.find_parent("a") is None and t not in x.parents and not _inside(x, ("header", "footer", "aside")):
+                x.replace_with(title)
         _set_text(t, title)
     _post_head_texts(t, excerpt)
     try:
         _rebuild_toc(soup)
+        _fill_elementor_toc(soup)
     except Exception:  # noqa: BLE001 - an unusual contents list is left as it is rather than breaking the preview
         pass
-    if soup.title is not None and title:
-        soup.title.string = title
-    if image:
-        img = _first(soup, IMAGE_SELECTORS) or _hero_image(soup, t)
-        if img is not None:
-            img["src"] = image
-            for a in ("srcset", "sizes", "data-src", "data-lazy-src"):
-                img.attrs.pop(a, None)
+    _pin(soup)
+    _open_menus(soup)
+    _set_head(soup, seo_title or title, excerpt, url, image)
+    img = _first(soup, IMAGE_SELECTORS) or _hero_image(soup, t)
+    if img is not None:
+        _set_image(img, image, title)
     d = _first(soup, DATE_SELECTORS)
     if d is not None:
         inner = d.find("time") or d
@@ -744,12 +1059,9 @@ def render_list(page: str, base: str, *, title: str, excerpt: str, image: str | 
     ex = new.select_one(".elementor-post__excerpt p, .excerpt, .entry-summary p, .post-excerpt, .card-text") or next((p for p in new.find_all("p") if len(p.get_text(strip=True)) > 20), None)
     if ex is not None:
         _set_text(ex, excerpt or "")
-    if image:
-        img = new.find("img")
-        if img is not None:
-            img["src"] = image
-            for a in ("srcset", "sizes", "data-src", "data-lazy-src"):
-                img.attrs.pop(a, None)
+    img = new.find("img")
+    if img is not None:
+        _set_image(img, image, title)
     for d in new.select("time, .elementor-post-date, .entry-date, .post-date"):
         _set_text(d, _today())
     now = datetime.now()
@@ -774,33 +1086,39 @@ def render_list(page: str, base: str, *, title: str, excerpt: str, image: str | 
 
 # ------------------------------------------------------------------------------------------------------------------------ the entry point
 def build(db: Session, b: Business, a: Article, *, view: str, title: str, excerpt: str, body: str, image: str | None, url: str,
-          primary: str | None, secondary: list[str], highlight: bool, reference_url: str | None = None) -> dict:
+          primary: str | None, secondary: list[str], highlight: bool, reference_url: str | None = None, seo_title: str = "", destination: str | None = None) -> dict:
     """The page as the site would show it with this article. When the site's own pages cannot be copied (a site that draws its blog with JavaScript, or a blog page
     that cannot be found), a page in the site's brand is drawn instead (site_preview_brand) and says so. Raises PreviewError only when neither can be built."""
     mark = (lambda h: mark_keywords(h, primary, secondary)) if highlight else (lambda h: h)
     body = inline_content_images(body, b.id, a.id)  # the pictures placed on the Images & Analysis step show in the preview
-    ps = publish_site(db, b)
+    ps = publish_site(db, b, destination)
+    design = blog_tables.design_for(db, b, destination) if "<table" in body.lower() else None
+    body = blog_tables.decorate(body, design)
     info = {"host": ps["host"], "label": ps["label"], "from_setup": ps["from_setup"], "site": ps["site"]}  # which website this preview is of, and whether Publishing Setup named it
     try:
-        out = _build_copy(db, b, view=view, title=title, excerpt=excerpt, body=body, image=image, url=url, mark=mark, reference_url=reference_url, primary=primary)
+        out = _build_copy(db, b, view=view, title=title, excerpt=excerpt, body=body, image=image, url=url, mark=mark, reference_url=reference_url, primary=primary, seo_title=seo_title, destination=destination)
     except PreviewError as exc:
         if reference_url:  # a post the user chose: say why it could not be used
             raise
         from . import site_preview_brand as brand
         if not ps["site"]:
             raise
-        out = brand.render(db, b, a, view=view, title=title, excerpt=excerpt, body_html=body, image=image, url=url, reason=str(exc), mark=mark, site_url=ps["site"])
+        out = brand.render(db, b, a, view=view, title=title, excerpt=excerpt, body_html=body, image=image, url=url, reason=str(exc), mark=mark, site_url=ps["site"], seo_title=seo_title)
+    out["html"] = _links(out["html"])
     out["site"] = info
+    if design:
+        out["notes"].append(blog_tables.note(design))
     return out
 
 
-def _build_copy(db: Session, b: Business, *, view: str, title: str, excerpt: str, body: str, image: str | None, url: str, mark, reference_url: str | None, primary: str | None = None) -> dict:
-    list_url, list_html = listing_page(db, b)
+def _build_copy(db: Session, b: Business, *, view: str, title: str, excerpt: str, body: str, image: str | None, url: str, mark, reference_url: str | None, primary: str | None = None, seo_title: str = "", destination: str | None = None) -> dict:
+    list_url, list_html = listing_page(db, b, destination)
     notes: list[str] = []
     if view == "list":
         html = render_list(list_html, list_url, title=title, excerpt=excerpt, image=image, url=url, notes=notes, tag=(primary or "").strip())
         return {"html": html, "reference_url": list_url, "view": "list", "notes": notes}
-    ref_url, ref_html = reference_post(db, b, list_url, list_html, reference_url)
-    html = render_post(ref_html, ref_url, title=title, body_html=body, image=image, notes=notes, mark=mark, excerpt=excerpt)
+    ref_url, ref_html = reference_post(db, b, list_url, list_html, reference_url, destination)
+    html = render_post(ref_html, ref_url, title=title, body_html=body, image=image, notes=notes, mark=mark, excerpt=excerpt, seo_title=seo_title, url=url)
+    html = html.replace("</head>", _own_fonts(ref_html, ref_url) + "</head>", 1)
     notes.append(f"Design read from {ref_url}.")
     return {"html": html, "reference_url": ref_url, "view": "post", "notes": notes}

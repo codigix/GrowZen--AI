@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Article, Business, ReactSiteConnection, SiteIntegration
-from . import articles as svc, crypto, featured_images as fi, react_site as rs, site_publish as sp
+from . import articles as svc, blog_tables, crypto, featured_images as fi, react_site as rs, site_publish as sp
 
 REACT = "react"  # the destination id of the React.js website (SiteIntegration methods are the others)
 
@@ -28,7 +28,7 @@ def ensure_emphasis(db: Session, a: Article, b: Business | None = None) -> None:
     b = b or db.get(Business, a.business_id)
     if not a.body or b is None:
         return
-    new = svc.emphasize(a.body, a.keyword, a.secondary_keywords or [], svc.brand_of(b))
+    new = svc.emphasize(blog_tables.convert(a.body), a.keyword, a.secondary_keywords or [], svc.brand_of(b))
     if new != a.body:
         a.body = new
         db.commit()
@@ -104,6 +104,7 @@ def record_published(db: Session, a: Article, destination: str, out: dict, at: d
 def publish_site(db: Session, b: Business, a: Article, target: SiteIntegration, mode: str, when: datetime | None, record: bool = True) -> dict:
     """Publish to the connected website (WordPress, Ghost, Shopify, GitHub, webhook) and store the post on the article."""
     ensure_emphasis(db, a, b)
+    blog_tables.remember_design(db, b, a, target.method)
     media_steps: list[dict] = []
     if target.method == "wordpress" and fi.path_of(a.featured_image_path):
         mid, url, media_steps = sp.ensure_wp_featured_media(target, a)
@@ -137,6 +138,7 @@ def publish_react(db: Session, a: Article, conn: ReactSiteConnection, mode: str,
     """Publish (or update) on the React.js website and store the post on the article. A refused login marks the
     connection failed; a renewed access token is kept either way."""
     ensure_emphasis(db, a)
+    blog_tables.remember_design(db, db.get(Business, a.business_id), a, REACT)
     try:
         out = rs.publish(conn, a, mode, when)
     except rs.ReactSiteError as exc:

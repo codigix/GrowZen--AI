@@ -20,7 +20,7 @@ import jwt
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from ..models import Article, SiteIntegration
-from . import crypto
+from . import blog_tables, crypto
 from .net import site_client
 from .url_safety import SSRFValidationError
 
@@ -109,7 +109,8 @@ def _publish_slug(a: Article) -> str:
 
 
 def _article_fields(a: Article, when: datetime | None, draft: bool) -> dict:
-    return {"title": a.title or a.keyword, "date": (when or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00"), "description": a.meta_description or "",
+    from .articles import blog_title_of
+    return {"title": blog_title_of(a), "seo_title": a.title or a.keyword, "date": (when or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00"), "description": a.meta_description or "",
             "slug": _publish_slug(a), "keywords": [a.keyword, *(a.secondary_keywords or [])], "draft": draft}
 
 
@@ -183,7 +184,7 @@ def publish_github(row: SiteIntegration, a: Article, mode: str, when: datetime |
     repo, branch, directory = cfg["repo"], cfg.get("branch") or "main", (cfg.get("directory") or "content/blog").strip("/")
     fmt = cfg.get("body_format", "markdown")
     draft = mode == "draft"
-    body = html_to_markdown(a.body or "") if fmt == "markdown" else (a.body or "")
+    body = html_to_markdown(blog_tables.convert(a.body)) if fmt == "markdown" else blog_tables.site_body(a)
     fields = _article_fields(a, when if mode == "schedule" else None, draft)
     ext = "md" if fmt == "markdown" else "html"
     path = f"{directory}/{fields['slug']}.{ext}"
@@ -269,10 +270,10 @@ def verify_ghost(url: str, admin_key: str) -> tuple[list[dict], dict | None]:
 def publish_ghost(row: SiteIntegration, a: Article, mode: str, when: datetime | None, steps: list[dict]) -> dict:
     status = {"draft": "draft", "publish": "published", "schedule": "scheduled"}[mode]
     schema = re.findall(r"<script\b[^>]*application/ld\+json[^>]*>[\s\S]*?</script>", a.body or "", re.I)  # Ghost has a head field for it
-    html_body = re.sub(r"\s*<script\b[^>]*application/ld\+json[^>]*>[\s\S]*?</script>\s*", "\n", a.body or "", flags=re.I).strip()
-    post = {"title": a.title or a.keyword, "html": html_body, "codeinjection_head": "\n".join(schema) or None, "status": status, "custom_excerpt": (a.meta_description or "")[:300] or None,
-            "tags": [{"name": k} for k in [a.keyword, *(a.secondary_keywords or [])][:5]]}
+    html_body = re.sub(r"\s*<script\b[^>]*application/ld\+json[^>]*>[\s\S]*?</script>\s*", "\n", blog_tables.site_body(a), flags=re.I).strip()
     from . import articles as article_svc
+    post = {"title": article_svc.blog_title_of(a), "meta_title": a.title or a.keyword, "html": html_body, "codeinjection_head": "\n".join(schema) or None, "status": status, "custom_excerpt": (a.meta_description or "")[:300] or None,
+            "tags": [{"name": k} for k in [a.keyword, *(a.secondary_keywords or [])][:5]]}
     if article_svc.explicit_slug(a):
         post["slug"] = article_svc.explicit_slug(a)
     if mode == "schedule":
@@ -356,9 +357,9 @@ def verify_shopify(url: str, token: str, blog_id: str | None = None) -> tuple[li
 
 def publish_shopify(row: SiteIntegration, a: Article, mode: str, when: datetime | None, steps: list[dict]) -> dict:
     cfg = row.config or {}
-    article = {"title": a.title or a.keyword, "body_html": a.body or "", "summary_html": f"<p>{a.meta_description}</p>" if a.meta_description else None,
-               "tags": ", ".join([a.keyword, *(a.secondary_keywords or [])][:8]), "published": mode != "draft"}
     from . import articles as article_svc
+    article = {"title": article_svc.blog_title_of(a), "metafields_global_title_tag": a.title or a.keyword, "body_html": blog_tables.site_body(a), "summary_html": f"<p>{a.meta_description}</p>" if a.meta_description else None,
+               "tags": ", ".join([a.keyword, *(a.secondary_keywords or [])][:8]), "published": mode != "draft"}
     if article_svc.explicit_slug(a):
         article["handle"] = article_svc.explicit_slug(a)
     if mode == "schedule":

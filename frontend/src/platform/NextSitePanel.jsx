@@ -48,7 +48,7 @@ function Choice({ active, icon: Icon, title, hint, onClick }) {
  *  - with an admin panel: the site has its own blog API behind a login or API key (same connection as the React.js website);
  *  - without an admin panel: bevisibe sends each post, signed, to a small route in the site (signed webhook).
  */
-export default function NextSitePanel({ b, article, featured, toast, onChanged, onConnection, defaultWhen, adminConnected, webhookConnected }) {
+export default function NextSitePanel({ b, article, featured, toast, onChanged, onConnection, defaultWhen, adminConnected, webhookConnected, prepare, onEdit }) {
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem(`bevisibe.nextmode.${b.id}`) || ''; } catch { return ''; }
   } );
@@ -63,7 +63,7 @@ export default function NextSitePanel({ b, article, featured, toast, onChanged, 
           hint="No admin needed. bevisibe sends each post, signed, to one route you add to your Next.js project." />
       </div>
       {chosen === 'admin' ? (
-        <ReactSitePanel b={b} article={article} featured={featured} toast={toast} defaultWhen={defaultWhen} onChanged={onChanged} onConnection={onConnection} />
+        <ReactSitePanel b={b} article={article} featured={featured} toast={toast} defaultWhen={defaultWhen} onChanged={onChanged} onConnection={onConnection} prepare={prepare} onEdit={onEdit} />
       ) : (
         <div className="space-y-4">
           <div className="max-w-2xl rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-[12px] text-slate-700 space-y-2">
@@ -76,7 +76,7 @@ export default function NextSitePanel({ b, article, featured, toast, onChanged, 
             <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 text-slate-100 p-3 text-[11px] leading-relaxed font-mono">{RECEIVER_CODE}</pre>
             <Button size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(RECEIVER_CODE).then(() => toast('Next.js route copied'))}>Copy code</Button>
           </div>
-          <SitePublishPanel b={b} article={article} featured={featured} toast={toast} defaultWhen={defaultWhen} onChanged={onChanged} lockMethod="webhook" />
+          <SitePublishPanel b={b} article={article} featured={featured} toast={toast} defaultWhen={defaultWhen} onChanged={onChanged} lockMethod="webhook" prepare={prepare} onEdit={onEdit} />
         </div>
       )}
     </div>

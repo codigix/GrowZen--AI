@@ -44,7 +44,8 @@ CLAIM_PATTERNS = {
     "specific date": rf"\b(?:{_MONTHS})\s+\d{{1,2}}\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTHS})\b",
     "news claim": r"\b(?:announced|unveiled|reportedly|according to|breaking news|just launched|officially launched|press release)\b",
 }
-ALLOWED_TAGS = {"p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "strong", "b", "em", "i", "br", "blockquote", "div", "span", "script", "mark"}
+ALLOWED_TAGS = {"p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "strong", "b", "em", "i", "br", "blockquote", "div", "span", "script", "mark",
+                "table", "thead", "tbody", "tr", "th", "td", "a"}
 PLACEHOLDER = re.compile(r"\[[^\]]{2,}\]|\b(?:lorem ipsum|write about|insert here|to be added|your text here)\b", re.I)
 
 
@@ -458,7 +459,16 @@ def _paragraphs(value) -> list[str]:
 
 
 def _html_paragraphs(value) -> str:
+    from . import blog_tables
     parts = []
+    text = html.unescape(str(value or "")).strip()
+    if "|" in text and any(blog_tables._is_separator(ln) for ln in text.split("\n")):  # the writer answered with a Markdown table
+        for block in re.split(r"\n\s*\n", text):
+            if any(blog_tables._is_separator(ln) for ln in block.split("\n")):
+                parts.append(blog_tables.convert("<p>" + "<br>".join(html.escape(ln, quote=False) for ln in block.split("\n")) + "</p>"))
+            else:
+                parts.append(_html_paragraphs(block))
+        return "\n".join(p for p in parts if p)
     for p in _paragraphs(value):
         if p.startswith("- "):
             parts.append("<ul>" + "".join(f"<li>{html.escape(li[2:], quote=False)}</li>" for li in p.split("\n")) + "</ul>")
@@ -472,7 +482,7 @@ SCHEMA_TOKEN = "GZSCHEMAPLACEHOLDEREND"  # plain text: survives the '<' escaping
 
 def sanitize_html(body: str) -> str:
     """Keep formatting tags, preserve schema script and img attributes."""
-    from . import content_images as ci
+    from . import blog_tables, content_images as ci
     body, placed = ci.keep_placed(body)  # images placed on the Images & Analysis step: kept, rebuilt from their checked parts
     # leftovers of an older placeholder that the '<' escaping below turned into visible text: removed
     body = re.sub(r"\s*(?:&lt;|<)!--SCHEMA_PLACEHOLDER--(?:&gt;|>)", "", body)
@@ -482,12 +492,19 @@ def sanitize_html(body: str) -> str:
     body = re.sub(r"<img\b[^>]*>", "", body, flags=re.I)
     body = re.sub(r"<(script|style|iframe|object|embed)\b[\s\S]*?</\1\s*>", "", body, flags=re.I)
     body = re.sub(r"<!--[\s\S]*?-->", "", body)
+    body = blog_tables.convert(body)  # Markdown and pasted tables become plain <table> elements
     body = re.sub(r"<(?![a-zA-Z/])", "&lt;", body)
 
     def tag_clean(m):
         slash, tag = m.group(1), m.group(2).lower()
         if tag not in ALLOWED_TAGS:
             return ""
+        if tag == "a" and not slash:  # links to web pages, mail and phone only: never javascript: or data:
+            href = re.search(r"""\shref=(?:"([^"]*)"|'([^']*)')""", m.group(0), re.I)
+            url = html.unescape((href.group(1) or href.group(2) or "") if href else "").strip()
+            return f'<a href="{html.escape(url, quote=True)}">' if re.match(r"(?:https?://|mailto:|tel:|/(?!/)|#)", url, re.I) else "<a>"
+        if tag in ("td", "th") and not slash:
+            return f"<{tag}" + "".join(f' {k.lower()}="{v.lower()}"' for k, v in re.findall(r'\s(colspan|rowspan|align)="(\d{1,3}|left|center|right)"', m.group(0), re.I)) + ">"
         if tag == "img":
             src = re.search(r'src="([^"]*)"', m.group(0), re.I)
             alt = re.search(r'alt="([^"]*)"', m.group(0), re.I)
@@ -499,6 +516,7 @@ def sanitize_html(body: str) -> str:
         return f"<{slash}{tag}>"
 
     body = re.sub(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>", tag_clean, body)
+    body = re.sub(r"<a>([\s\S]*?)</a>", r"\1", body)  # a link without a safe address: its text stays
     if scripts:  # back in their place (the first one); a placeholder is never left in the text
         body = re.sub(r"\s*" + SCHEMA_TOKEN, lambda _m: "\n" + "\n".join(scripts), body, count=1)
     body = body.replace(SCHEMA_TOKEN, "")

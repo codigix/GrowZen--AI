@@ -431,9 +431,9 @@ def _id_of(d) -> str | None:
 
 def payload(a: Article, mode: str, when: datetime | None, image_url: str | None) -> dict:
     """The article as JSON, in the shape of the site's own blog records (title, slug, body, SEO fields, image, status)."""
-    from . import articles as svc, elementor_layout as el
+    from . import articles as svc, blog_tables, elementor_layout as el
 
-    body = el.clean_body(a.body or "")
+    body = el.clean_body(blog_tables.site_body(a))
     schema = "\n".join(re.findall(r"<script\b[^>]*application/ld\+json[^>]*>([\s\S]*?)</script>", body))
     body_only = re.sub(r"\s*<script\b[^>]*application/ld\+json[^>]*>[\s\S]*?</script>\s*", "\n", body).strip()
     faqs = [{"question": q, "answer": ans} for q, ans in svc.faqs_of(body_only) if not svc._is_template_faq(q, ans)]

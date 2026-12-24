@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import release_connection
 from ..models import Article, Business, ScheduledPost
-from . import article_publishing as ap, featured_images as fi, react_site as rs, site_publish as sp
+from . import article_publishing as ap, blog_tables, featured_images as fi, final_review, react_site as rs, site_publish as sp
 
 log = logging.getLogger("seo.schedule")
 
@@ -138,7 +138,7 @@ def _check_destination(db: Session, b: Business, destination: str) -> None:
                             + (f" (connected: {', '.join(ids)})." if ids else ". Connect a website first (Publish & Schedule)."))
 
 
-def schedule(db: Session, b: Business, a: Article, date: str, time: str, destination: str) -> ScheduledPost:
+def schedule(db: Session, b: Business, a: Article, date: str, time: str, destination: str, reviewed: str | None = None) -> ScheduledPost:
     if a.status != "completed":
         raise ScheduleError("Only a completed article can be scheduled.")
     try:
@@ -149,10 +149,10 @@ def schedule(db: Session, b: Business, a: Article, date: str, time: str, destina
         raise ScheduleError(f"Pick a date and time in the future ({tz_name()} time).", 422)
     if get_settings().blog_featured_image_required and not fi.path_of(a.featured_image_path):
         raise ScheduleError("Add a featured image before scheduling (Featured image section, above the article body).", 422)
-    return schedule_at(db, b, a, due, destination)
+    return schedule_at(db, b, a, due, destination, reviewed)
 
 
-def schedule_at(db: Session, b: Business, a: Article, due: datetime, destination: str) -> ScheduledPost:
+def schedule_at(db: Session, b: Business, a: Article, due: datetime, destination: str, reviewed: str | None = None) -> ScheduledPost:
     """Hold the article in GrowZen and publish it at `due` (UTC): for websites that have no "publish later" of their own."""
     _check_destination(db, b, destination)
     current = latest_by_article(db, b.id, a.id).get(a.id)
@@ -164,6 +164,7 @@ def schedule_at(db: Session, b: Business, a: Article, due: datetime, destination
         p = ScheduledPost(business_id=b.id, article_id=a.id)
         db.add(p)
     p.method, p.due_at, p.status, p.attempts, p.error, p.finished_at = destination, due, "pending", 0, None, None
+    p.result = {"reviewed": reviewed} if reviewed else None  # the version the person reviewed: only that one is published
     try:
         from . import blog_flow
         blog_flow.schedule_task(db, b, a, due)  # a task on that day; a failure here never blocks the schedule
@@ -248,11 +249,15 @@ def _notify(db: Session, b: Business | None, a: Article | None, ok: bool, method
 
 def _run_one(db: Session, p: ScheduledPost, now: datetime) -> int:
     from .activity import log as activity
-    a = db.get(Article, p.article_id)
+    a = db.get(Article, p.article_id, populate_existing=True)  # as it is saved now, not as this session read it earlier
     b = db.get(Business, p.business_id)
     try:
         if a is None or b is None:
             raise _Gone("The article was deleted.")
+        try:
+            final_review.check(a, p.method, (p.result or {}).get("reviewed"))
+        except final_review.ReviewOutdated:
+            raise _Gone("The blog changed after you reviewed and scheduled it. Open it, review it again and reschedule.") from None
         if p.method == ap.REACT:
             conn = ap.react_target(db, b)
             if not conn:
@@ -271,6 +276,7 @@ def _run_one(db: Session, p: ScheduledPost, now: datetime) -> int:
             if row.method == "wordpress":
                 out = ap.publish_site(db, b, a, row, "publish", None, record=False)  # featured image, post, permalink in the schema
             else:  # GitHub and the others: one publish, as before
+                blog_tables.remember_design(db, b, a, row.method)
                 out = sp.publish(row, a, "publish", None)
                 a.wp_post_id, a.wp_url = out["id"] or None, out["url"] or None
                 a.wp_status, a.publish_method, a.wp_deleted_at = out.get("status") or "publish", row.method, None

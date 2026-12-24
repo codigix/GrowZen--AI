@@ -23,7 +23,7 @@ try:
     from ..services.durable import durable
     from ..models import Article, Business, SiteIntegration
     from ..serialize import row, rows
-    from ..services import articles as svc, crypto, featured_images as fi, site_publish as sp, seo_report as seo
+    from ..services import articles as svc, blog_tables, crypto, featured_images as fi, inflight, site_publish as sp, seo_report as seo
 except (ImportError, ValueError):
     from app.config import get_settings
     from app.db import SessionLocal, get_db, release_connection
@@ -31,7 +31,7 @@ except (ImportError, ValueError):
     from app.services.durable import durable
     from app.models import Article, Business, SiteIntegration
     from app.serialize import row, rows
-    from app.services import articles as svc, crypto, featured_images as fi, site_publish as sp, seo_report as seo
+    from app.services import articles as svc, blog_tables, crypto, featured_images as fi, inflight, site_publish as sp, seo_report as seo
 
 router = APIRouter(prefix="/businesses/{business_id}/articles", tags=["articles"])
 log = logging.getLogger("seo.articles")
@@ -139,6 +139,7 @@ class SitePreviewIn(BaseModel):
     keyword: str | None = Field(default=None, max_length=255)
     secondary_keywords: list[str] | None = Field(default=None, max_length=20)
     highlight: bool = True
+    destination: str | None = Field(default=None, max_length=20)  # one of several connected websites
     reference_url: str | None = Field(default=None, max_length=500)  # a post of the project's own website whose design the preview copies
 
 
@@ -168,9 +169,16 @@ def site_preview(article_id: int, body: SitePreviewIn, b: Business = Depends(get
     secondary = [" ".join(k.lower().split()) for k in (body.secondary_keywords if body.secondary_keywords is not None else a.secondary_keywords or []) if k.strip()]
     slug = svc.slugify(body.slug or "", 100) or svc.explicit_slug(a) or svc.slugify(primary)
     url = f"{base['base']}{slug}" + ("/" if base["trailing_slash"] else "")
+    seo_title = (body.title if body.title is not None else a.title) or primary.title()
+    heading = svc.blog_title_of(Article(title=seo_title, body=body.body or a.body))  # the page shows the Blog title (H1); the SEO title is metadata
+    image = _image_src(a)
     try:
-        return site_prev.build(db, b, a, view=body.view, title=(body.title if body.title is not None else a.title) or primary.title(), excerpt=(body.meta_description if body.meta_description is not None else a.meta_description) or "",
-                               body=svc.prepare_body(body.body, primary, secondary, svc.brand_of(b)) if body.body else (a.body or ""), image=_image_src(a), url=url, primary=primary, secondary=secondary, highlight=body.highlight, reference_url=(body.reference_url or None))
+        out = site_prev.build(db, b, a, view=body.view, title=heading, seo_title=seo_title, excerpt=(body.meta_description if body.meta_description is not None else a.meta_description) or "",
+                               destination=body.destination,
+                               body=svc.prepare_body(body.body, primary, secondary, svc.brand_of(b)) if body.body else blog_tables.convert(a.body), image=image, url=url, primary=primary, secondary=secondary, highlight=body.highlight, reference_url=(body.reference_url or None))
+        if not image and a.featured_image_path:
+            out["notes"].append("The featured image is saved, but its file is missing on this server or over 1.5 MB, so a placeholder is shown.")
+        return out
     except site_prev.PreviewError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -320,7 +328,7 @@ def publishing_destinations(b: Business = Depends(get_business), db: Session = D
 def get_article(article_id: int, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     from ..services import article_schedule as asch
     a = _get(db, b, article_id)
-    return {**row(a), **asch.state_of(a, asch.latest_by_article(db, b.id, a.id).get(a.id))}
+    return {**row(a), "body": blog_tables.convert(a.body) if a.body else a.body, **asch.state_of(a, asch.latest_by_article(db, b.id, a.id).get(a.id))}
 
 
 @router.get("/{article_id}/progress")
@@ -432,7 +440,54 @@ def regenerate_part(article_id: int, body: RegenerateIn, b: Business = Depends(g
         raise HTTPException(exc.code, str(exc))
 
 
+class RenderIn(BaseModel):
+    body: str = Field(max_length=2_000_000)
+
+
+@router.post("/render-body")
+def render_body(body: RenderIn, b: Business = Depends(get_business)):
+    """The draft exactly as saving would keep it (tables, links, safe HTML), for the Article tab of the preview. Nothing is saved."""
+    return {"body": svc.sanitize_html(svc.strip_emphasis(body.body))}
+
+
+class ReviewIn(BaseModel):
+    destination: str = Field(min_length=2, max_length=20)
+
+
+@router.post("/{article_id}/final-review")
+def start_final_review(article_id: int, body: ReviewIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The last look before publishing: the SAVED article as the chosen website will show it, and the version that Confirm & Publish must send back."""
+    import html as _html
+
+    from ..services import article_publishing as ap, final_review, site_preview as site_prev
+    a = _get(db, b, article_id)
+    if a.status != "completed":
+        raise HTTPException(409, "Only a completed article can be published")
+    dest = next((d for d in ap.destinations(db, b) if d["id"] == body.destination), None)
+    if dest is None:
+        raise HTTPException(409, "This website is not connected any more. Connect it in Publishing Setup first.")
+    version = final_review.start(db, b, a, body.destination)
+    try:
+        page = site_preview(article_id, SitePreviewIn(destination=body.destination, highlight=False), b, db)
+    except HTTPException as exc:  # a website that blocks reading its pages must not block publishing: the article is shown on a plain page, and says so
+        title = svc.blog_title_of(a)
+        plain = site_prev.article_html(blog_tables.site_body(a), drop_h1=True)
+        page = {"html": f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="font:17px/1.65 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:24px"><h1>{_html.escape(title)}</h1>{plain}</body></html>',
+                "notes": [f"Your website's design could not be read, so this is a plain page with the exact text that is published. {exc.detail}"], "source": "plain"}
+    return {**page, "version": version, "blog_title": svc.blog_title_of(a), "seo_title": a.title or a.keyword, "meta_description": a.meta_description or "", "destination": dest,
+            "has_image": bool(a.featured_image_path or a.featured_image_url)}
+
+
+def _reviewed_or_409(a: Article, destination: str, reviewed: str | None) -> None:
+    from ..services import final_review
+    try:
+        final_review.check(a, destination, reviewed)
+    except final_review.ReviewOutdated as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 class ScheduleIn(BaseModel):
+    reviewed_version: str | None = Field(default=None, max_length=64)
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")  # in the publishing time zone (default Asia/Kolkata)
     time: str = Field(pattern=r"^\d{2}:\d{2}$")
     destination: str = Field(min_length=2, max_length=20)  # wordpress (or the connected site's method) | react
@@ -445,7 +500,8 @@ def schedule_article(article_id: int, body: ScheduleIn, b: Business = Depends(ge
     from ..services import article_schedule as asch
     a = _get(db, b, article_id)
     try:
-        p = asch.schedule(db, b, a, body.date, body.time, body.destination)
+        _reviewed_or_409(a, body.destination, body.reviewed_version)
+        p = asch.schedule(db, b, a, body.date, body.time, body.destination, body.reviewed_version)
     except asch.ScheduleError as exc:
         raise HTTPException(exc.code, str(exc))
     return {"article": {**row(a, exclude={"body"}), **asch.state_of(a, p)}}
@@ -678,6 +734,7 @@ def chunk_paragraphs(article_id: int, body: ChunkIn, b: Business = Depends(get_b
 class PublishIn(BaseModel):
     mode: Literal["draft", "publish", "schedule"] = "draft"
     scheduled_at: datetime | None = None  # with a time zone; required for "schedule"
+    reviewed_version: str | None = Field(default=None, max_length=64)  # from final-review: refused when the blog changed since
 
 
 def _target(db: Session, b: Business) -> SiteIntegration:
@@ -801,11 +858,15 @@ def publish(article_id: int, body: PublishIn, b: Business = Depends(get_business
     _ready_or_409(db, a, b)
     when = body.scheduled_at.astimezone(timezone.utc) if body.scheduled_at and body.scheduled_at.tzinfo else None
     target = _target(db, b)
+    _reviewed_or_409(a, target.method, body.reviewed_version)
     if body.mode == "schedule" and target.method in sp.LOCAL_SCHEDULE:
-        return _hold_for_later(db, b, a, target, when)
+        return _hold_for_later(db, b, a, target, when, body.reviewed_version)
     from ..services import article_publishing as ap
     try:
-        out = ap.publish_site(db, b, a, target, body.mode, when)
+        with inflight.only_one(("publish-article", a.id)) as first:
+            if not first:
+                raise HTTPException(409, "This blog is already being published. Wait a moment.")
+            out = ap.publish_site(db, b, a, target, body.mode, when)
     except sp.PublishError as exc:
         raise HTTPException(502, str(exc))
     return {**out, "article": row(a)}
@@ -842,11 +903,15 @@ def publish_react(article_id: int, body: PublishIn, b: Business = Depends(get_bu
     when = body.scheduled_at.astimezone(timezone.utc) if body.scheduled_at and body.scheduled_at.tzinfo else None
     from ..services import article_publishing as ap
     try:
-        out = ap.publish_react(db, a, conn, body.mode, when)  # a refused login marks the connection failed there
+        _reviewed_or_409(a, ap.REACT, body.reviewed_version)
+        with inflight.only_one(("publish-article", a.id)) as first:
+            if not first:
+                raise HTTPException(409, "This blog is already being published. Wait a moment.")
+            out = ap.publish_react(db, a, conn, body.mode, when)  # a refused login marks the connection failed there
     except rs.ScheduleHeldByGrowZen as exc:
         from ..services import article_schedule as sched
         try:
-            sched.schedule_at(db, b, a, when, ap.REACT)  # the website cannot publish later: GrowZen keeps it and publishes at that time
+            sched.schedule_at(db, b, a, when, ap.REACT, body.reviewed_version)  # the website cannot publish later: GrowZen keeps it and publishes at that time
         except sched.ScheduleError as err:
             raise HTTPException(err.code, str(err))
         a.react_status = a.react_status if a.react_post_id and a.react_status != "deleted" else "scheduled"  # a deleted post comes back at that time
@@ -903,14 +968,14 @@ def delete_website_post(article_id: int, b: Business = Depends(get_business), db
     return {**out, "article": row(a)}
 
 
-def _hold_for_later(db: Session, b: Business, a: Article, target: SiteIntegration, when: datetime | None) -> dict:
+def _hold_for_later(db: Session, b: Business, a: Article, target: SiteIntegration, when: datetime | None, reviewed: str | None = None) -> dict:
     """GitHub has no "publish later": GrowZen keeps the post and commits it at the chosen time (the scheduler checks every minute)."""
     from ..models import ScheduledPost
     if not when or when <= datetime.now(timezone.utc):
         raise HTTPException(422, "Pick a date and time in the future to schedule the post.")
     for old in db.scalars(select(ScheduledPost).where(ScheduledPost.article_id == a.id, ScheduledPost.status == "pending")):
         old.status = "cancelled"  # scheduling the same article again replaces the earlier time
-    p = ScheduledPost(business_id=b.id, article_id=a.id, method=target.method, due_at=when)
+    p = ScheduledPost(business_id=b.id, article_id=a.id, method=target.method, due_at=when, result={"reviewed": reviewed} if reviewed else None)
     db.add(p)
     if a.wp_status in (None, "deleted", "scheduled"):  # not on the site yet: show it as scheduled
         a.wp_status, a.publish_method = "scheduled", target.method
@@ -1053,9 +1118,9 @@ def extract_manual(body: ManualExtractIn, b: Business = Depends(get_business)):
 def _manual_html(text: str) -> str:
     """Plain text (no tags) becomes paragraphs: a blank line or a new line starts the next one."""
     import html as _html
-    if re.search(r"<(p|h[1-6]|ul|ol|li|div|br)\b", text, re.I):
-        return text
-    return "\n".join(f"<p>{_html.escape(p.strip(), quote=False)}</p>" for p in re.split(r"\n+", text) if p.strip())
+    if re.search(r"<(p|h[1-6]|ul|ol|li|div|br|table)\b", text, re.I):
+        return blog_tables.convert(text)
+    return blog_tables.convert("\n".join(f"<p>{_html.escape(p.strip(), quote=False)}</p>" for p in re.split(r"\n+", text) if p.strip()))
 
 
 @router.post("/manual", status_code=201)

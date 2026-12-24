@@ -272,7 +272,7 @@ def _with_ids(body: str) -> str:
     return re.sub(r"<h2\b", lambda _m: f"<h2 id='gz-s{next(n)}'", body, flags=re.I)
 
 
-def render(db: Session, b: Business, a: Article, *, view: str, title: str, excerpt: str, body_html: str, image: str | None, url: str, reason: str, mark=None, site_url: str = "") -> dict[str, Any]:
+def render(db: Session, b: Business, a: Article, *, view: str, title: str, excerpt: str, body_html: str, image: str | None, url: str, reason: str, mark=None, site_url: str = "", seo_title: str = "") -> dict[str, Any]:
     from .site_preview import article_html
     mark = mark or (lambda h: h)
     br = brand(b, site_url)
@@ -282,7 +282,7 @@ def render(db: Session, b: Business, a: Article, *, view: str, title: str, excer
     notes = [f"Your website draws its blog in the browser, so its page could not be copied ({reason.rstrip('.')})."
              f" This preview uses your site's brand: {'its logo, ' if br['logo'] else ''}colour {br['color']}{', its fonts' if br['fonts'] or br['family'] else ''}"
              f"{f' and {len(posts)} real posts from its blog API' if posts else ''}. The live page's exact layout may differ."]
-    head = f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{H.escape(title)}</title>{_font_link(br)}{_css(br)}</head><body>"
+    head = f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{H.escape(seo_title or title)}</title>{_font_link(br)}{_css(br)}</head><body>"
     new = {"title": title, "excerpt": excerpt, "image": image, "date": datetime.now().strftime("%d %b %Y"), "url": url}
     if view == "list":
         cards = _card(new, initial, new=True) + "".join(_card(p, initial) for p in posts[:8])

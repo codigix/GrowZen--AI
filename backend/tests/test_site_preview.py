@@ -103,7 +103,8 @@ def test_an_elementor_post_keeps_its_whole_layout_and_only_the_article_changes()
     # the FAQ accordion holds this article's questions, in the site's own markup
     items = s.select(".e-n-accordion-item")
     assert [i.select_one(".e-n-accordion-item-title-text").get_text() for i in items] == ["How much does it cost?", "Is it painful?"]
-    assert "It depends on the method" in items[0].get_text() and "Most people feel nothing" in items[1].get_text() and not any(i.has_attr("open") for i in items)
+    assert [i.has_attr("open") for i in items] == [True, False] and {i.get("name") for i in items} == {"gz-faq"}  # one open at a time, as on the site
+    assert "It depends on the method" in items[0].get_text() and "Most people feel nothing" in items[1].get_text()
     assert "Old answer" not in s.get_text()  # also for the newer Elementor markup, where the answer widget has no inner wrapper (the second item in this page)
 
 
@@ -368,3 +369,104 @@ def test_an_elementor_post_built_with_add_on_post_widgets_keeps_its_layout_and_s
     assert "New section" in out and "New intro." in out
     assert "Old intro text" not in out and "Old section" not in out and "Old question" not in out
     assert "Recent one" in out and "jkit_post_date" in out and 'src="https://site.test/new.jpg"' in out
+
+# A post laid out like drshagunrao.com: Elementor, a Jeg Kit FAQ accordion, a contents list and recent posts that the site's scripts fill.
+JKIT_CARD = ('<div class="card-wrapper{0}"><div class="card-header"><a class="card-header-button" href="#x"><span class="title">Old question?</span></a></div>'
+             '<div class="card-expand" id="x" style="display:none"><div class="card-body"><p>Old answer.</p></div></div></div>')
+JKIT_POST = ('<html><head><title>Old SEO</title><meta property="og:title" content="Old SEO"><meta name="description" content="Old"></head><body><div data-elementor-type="wp-post">'
+             '<div class="e-con"><div class="e-con">' + _w("theme-post-title", '<h1 class="elementor-heading-title">Old title</h1>') + '</div></div>'
+             '<div class="e-con"><div class="col">' + _w("theme-post-featured-image", '<img src="/old.jpg">') + _w("heading", '<h2 class="elementor-heading-title">Old heading</h2>') + _w("text-editor", "<p>Old text.</p>") + '</div>'
+             '<aside>' + _w("table-of-contents", '<div class="elementor-toc__header"><h4>Table of Contents</h4><div class="elementor-toc__toggle-button"></div></div><div class="elementor-toc__body"><svg></svg></div>',
+                            ''' data-settings='{"headings_by_tags":["h2"],"marker_view":"numbers"}\'''')
+             + _w("posts", '<article class="elementor-post"><h5>Recent</h5><span class="elementor-post-date">December 2, 2026</span></article>') + '</aside></div>'
+             '<div class="e-con">' + _w("heading", '<h2 class="elementor-heading-title">Answers to Common Questions</h2>')
+             + _w("jkit_accordion", '<div class="jkit-accordion">' + JKIT_CARD.format(" expand") + JKIT_CARD.format("") + "</div>") + '</div></div></body></html>')
+
+
+def test_a_jeg_kit_post_gets_the_faqs_contents_heading_and_metadata_of_the_new_article():
+    s = soup_of(sp.render_post(JKIT_POST, "https://site.example/p/", title="The Blog Title", seo_title="The SEO Title", excerpt="New description.", body_html=ARTICLE_WITH_FAQ, image=None, notes=[]))
+    assert s.find("h1").get_text() == "The Blog Title" and "The SEO Title" not in s.body.get_text()
+    assert s.title.get_text() == s.find("meta", property="og:title")["content"] == "The SEO Title" and s.find("meta", attrs={"name": "description"})["content"] == "New description."
+    acc = s.select_one(".jkit-accordion")
+    assert [c.select_one(".title").get_text() for c in acc.select(".card-wrapper.expand")] == ["How much does it cost?", "Is it painful?"] and "Old" not in acc.get_text()
+    toggles = acc.select("input.gz-faq")
+    assert [t.has_attr("checked") for t in toggles] == [True, False]
+    # one radio group: opening a question closes the others; the open question's header closes it
+    assert {(t["type"], t["name"]) for t in acc.select("input")} == {("radio", "gz-faq")}
+    assert [x["for"] for x in acc.select("label")] == ["gz-faq-1", "gz-faq-none", "gz-faq-2", "gz-faq-none"] and acc.select_one("#gz-faq-none")
+    links = s.select(".elementor-toc__body ol a")
+    assert links[-1].get_text() == "Answers to Common Questions" and len(links) >= 2 and all(s.find(id=a["href"][1:]).get_text(" ", strip=True) == a.get_text() for a in links)
+    assert s.select_one(".elementor-post-date").get_text() == "December 2, 2026"  # another post keeps its date
+
+
+def test_without_faqs_the_jeg_kit_accordion_and_its_old_questions_go():
+    s = soup_of(sp.render_post(JKIT_POST, "https://site.example/p/", title="T", body_html="<p>Intro.</p><h2>One</h2><p>Text.</p>", image=None, notes=[]))
+    assert not s.select(".jkit-accordion") and "Old question" not in s.get_text()
+
+
+def test_the_endpoint_shows_the_blog_title_and_keeps_the_seo_title_in_the_metadata(client, monkeypatch):
+    from app.routers import articles as r
+    seen = {}
+    monkeypatch.setattr(sp, "build", lambda *_a, **k: seen.update(k) or {"html": "", "notes": []})
+    from app.db import SessionLocal
+    from app.models import Business
+    with SessionLocal() as db:
+        b = Business(name="Clinic", website="https://site.example")
+        db.add(b)
+        db.flush()
+        a = Article(business_id=b.id, keyword="anal pain", title="Saved SEO", status="completed", body="<h1>Saved heading</h1><p>x</p>")
+        db.add(a)
+        db.flush()
+        for body, want in ((r.SitePreviewIn(), ("Saved heading", "Saved SEO")), (r.SitePreviewIn(title="Edited SEO"), ("Saved heading", "Edited SEO")),
+                           (r.SitePreviewIn(title="Edited SEO", body="<h1>Edited heading</h1><p>x</p>"), ("Edited heading", "Edited SEO")), (r.SitePreviewIn(body="<p>No heading</p>"), ("Saved SEO", "Saved SEO"))):
+            r.site_preview(a.id, body, b, db)
+            assert (seen["title"], seen["seo_title"]) == want
+        db.rollback()
+
+
+def test_a_loading_cover_that_only_a_script_removes_is_not_left_over_the_page():
+    covers = '<aside aria-busy="true" aria-label="Loading Blog" class="fixed inset-0"><h1>Blog</h1><p>Loading</p></aside><div id="preloader"><span></span></div>'
+    page = POST_PAGE.replace("<header>", covers + "<header>").replace("</article>", '<div class="downloader-box">Kept</div></article>')
+    s = soup_of(sp.render_post(page, "https://site.example/p/", title="T", body_html="<p>New text.</p>", image=None, notes=[]))
+    assert s.find("aside") is None and s.find(id="preloader") is None and s.find(class_="downloader-box") and "New text." in s.get_text()
+
+
+def test_what_the_site_pins_with_scripts_is_pinned_here_too():
+    page = ELEMENTOR_POST.replace('<header>', '''<div class="top-tpl"><div><div class="jkit-sticky-element--enabled" data-settings='{"jkit_sticky_top_position":{"size":10},"jkit_sticky_device":"desktop"}'>Bar</div></div></div><header>''')
+    page = page.replace('<div class="e-con column-b">', '''<div class="e-con column-b" data-settings='{"sticky":"top","sticky_offset":150,"sticky_parent":"yes","sticky_on":["desktop"]}'>''')
+    s = soup_of(sp.render_post(page, "https://site.example/p/", title="T", body_html=ARTICLE_WITH_FAQ, image=None, notes=[]))
+    css = s.find(id="growzen-pin").string
+    assert s.select_one(".top-tpl")["data-gz-pin"] == "0" and "[data-gz-pin='0']{position:sticky!important;top:0px" in css  # the whole header: its own small parent would carry it away
+    assert s.select_one(".column-b")["data-gz-pin"] == "1" and "[data-gz-pin='1']{position:sticky!important;top:150px" in css and "(min-width:1025px)" in css
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_page_without_known_classes_keeps_its_sidebar_and_only_the_article_changes(side):
+    aside = '<aside class="side"><h2>In this article</h2><ul><li><a href="#a">Old A</a></li><li><a href="#b">Old B</a></li></ul><h2>Recent articles</h2><a href="/other/">Other post</a></aside>'
+    col = ('<div class="col"><span>Care</span><h1>Old title</h1><img class="hero" src="/old.jpg"><p class="lead">Old intro line of the old post that goes away.</p><div class="secs">'
+           + "".join(f'<section id="{i}"><h2 class="site-h2">Old {i}</h2><div class="site-p"><p>{"Old words here. " * 15}</p></div></section>' for i in "ab") + '</div><a class="btn" href="/contact/">Talk to us</a></div>')
+    page = f"<html><head></head><body><header>Menu</header><main><article><nav><span>Old title</span></nav><div class='grid'>{aside + col if side == 'left' else col + aside}</div></article></main></body></html>"
+    s = soup_of(sp.render_post(page, "https://site.example/p/", title="New title", body_html=ARTICLE_WITH_FAQ, image=None, notes=[]))
+    art = s.select_one(".col .growzen-article")
+    assert "Teeth whitening pune is popular" in art.get_text() and s.select_one(".col h1").get_text() == "New title" and "Old" not in s.get_text().replace("Other", "")
+    assert s.select_one("aside a[href='/other/']") and s.select_one(".col .btn") and s.select_one("img.hero")["src"].startswith("data:image")
+    assert "site-h2" in art.h2["class"] and "site-p" in art.p["class"]
+    assert [a["href"][1:] for a in s.select("aside ul a")] == [h["id"] for h in art.find_all("h2")]
+
+
+def test_links_jump_inside_the_preview_or_open_in_a_new_tab():
+    out = soup_of(sp._links('<html><head><base href="https://a.example/"></head><body><a href="#x" target="_top">1</a><a class="c" href="/p/">2</a><a href="javascript:go()">3</a><a href="#">4</a></body></html>'))
+    a = out.find_all("a")
+    assert a[0]["href"] == "about:srcdoc#x" and "target" not in a[0].attrs and a[1]["target"] == "_blank" and a[1]["class"] == ["c"] and "href" not in a[2].attrs and "href" not in a[3].attrs
+    assert sp._links('<head></head><a href="#x">1</a>').endswith('<a href="about:srcdoc#x">1</a>')  # a brand-style page has no <base>
+
+
+def test_the_sites_own_fonts_are_written_into_the_preview(monkeypatch):
+    import httpx
+    from app.services import net, site_preview_brand as brand
+    monkeypatch.setattr(brand, "_css_text", lambda u: "@font-face{font-family:icons;font-weight:400;src:url('../f/i.eot'),url('../f/i.woff2?v=1') format('woff2')}@font-face{font-family:x;src:url(https://cdn.example/x.woff2)}")
+    monkeypatch.setattr(net, "site_client", lambda t=15: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"FONT" if r.url.path == "/f/i.woff2" else b"no"))))
+    sp._fonts.clear()
+    css = sp._own_fonts("<link rel='stylesheet' href='/css/a.css'>", "https://site.example/p/")
+    sp._fonts.clear()
+    assert css.count("@font-face") == 1 and "font-family:icons" in css and "data:font/woff2;base64,Rk9OVA==" in css

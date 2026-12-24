@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, Loader2, Send, Save, Unplug, ExternalLink, Settings2, KeyRound, AlertTriangle, FileCode2, Eye, EyeOff, PlugZap, RefreshCw } from 'lucide-react';
 import { Badge, Button, Field, inputCls, useDoubleConfirm } from './SeoUi';
+import FinalReview, { publishReviewed } from './FinalReview';
 import { api, fmtDateTime, usePoll } from './seoApi';
 import Select from '../components/Select';
 import DateTimeAmPm, { nowLocal } from './ScheduleTime';
@@ -66,7 +67,7 @@ function Steps({ steps, busy, label = 'Contacting the website…' }) {
 
 const sectionTitle = 'text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2';
 
-export default function HtmlSitePanel({ b, article = null, toast = console.log, onChanged, onConnection, defaultWhen }) {
+export default function HtmlSitePanel({ b, article = null, toast = console.log, onChanged, onConnection, defaultWhen, prepare, onEdit }) {
   const [site, setSiteState] = useState(null);
   // every change (load, save, test, disconnect) is also reported up, so the destination cards stay current
   const setSite = (s) => { setSiteState(s); if (onConnection) onConnection(s); };
@@ -177,19 +178,20 @@ export default function HtmlSitePanel({ b, article = null, toast = console.log, 
     onConfirm: () => api(`/businesses/${b.id}/html-site`, { method: 'DELETE' }).then(() => { setSteps([]); load(); toast('HTML website disconnected.'); }).catch(e => toast(e.message))
   });
 
-  const publish = () => {
-    if (!article) return;
+  const [reviewing, setReviewing] = useState(false);
+  const publish = (version) => {  // called by the final review with the version it showed
     setBusy('publish'); setPubSteps([]); setError('');
     if (mode === 'schedule') {
       const [date, time] = String(when).split('T');
-      api(`/businesses/${b.id}/articles/${article.id}/schedule`, { method: 'PUT', body: { date, time: (time || '').slice(0, 5), destination: 'html' } })
-        .then(r => { setPubSteps([{ step: 'Schedule', ok: true, detail: `GrowZen will publish it to the HTML website on ${date} at ${(time || '').slice(0, 5)}.` }]); toast('Scheduled: GrowZen will publish it at that time.'); if (onChanged) onChanged(r.article); })
-        .catch(e => setPubSteps([{ step: 'Schedule', ok: false, detail: e.message || String(e) }])).finally(() => setBusy(''));
-      return;
+      return api(`/businesses/${b.id}/articles/${article.id}/schedule`, { method: 'PUT', body: { date, time: (time || '').slice(0, 5), destination: 'html', reviewed_version: version } })
+        .then(r => { setPubSteps([{ step: 'Schedule', ok: true, detail: `GrowZen will publish it to the HTML website on ${date} at ${(time || '').slice(0, 5)}.` }]); toast('Scheduled: GrowZen will publish it at that time.'); if (onChanged) onChanged(r.article); return { message: 'Your blog is scheduled' }; })
+        .catch(e => { setPubSteps([{ step: 'Schedule', ok: false, detail: e.message || String(e) }]); throw e; }).finally(() => setBusy(''));
     }
-    api(`/businesses/${b.id}/html-site/articles/${article.id}/publish`, { method: 'POST' })
-      .then(p => { setPost(p); toast('Publishing to the HTML website…'); if (onChanged) onChanged(); })
-      .catch(e => setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }])).finally(() => setBusy(''));
+    return publishReviewed(b, article.id, 'html', version)
+      .then(r => { toast('Published on the HTML website.'); if (onChanged) onChanged(); return r; })
+      .catch(e => { setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }]); throw e; })
+      .finally(() => api(`/businesses/${b.id}/html-site/articles/${article.id}`).then(setPost).catch(() => { }))
+      .finally(() => setBusy(''));
   };
 
   if (!site) {
@@ -318,7 +320,7 @@ export default function HtmlSitePanel({ b, article = null, toast = console.log, 
         {mode === 'schedule' && <Field label="Publish at"><DateTimeAmPm value={when} onChange={v => { whenTouched.current = true; setWhen(v); }} /></Field>}
         {onSite && <p className="text-slate-600">Already on the website. Publishing again updates the same article instead of creating a duplicate.</p>}
         <div className="flex items-center gap-2">
-          <Button variant="primary" icon={Send} busy={busy === 'publish' || postBusy} disabled={!article || postBusy || (mode === 'schedule' && !when)} onClick={publish}>
+          <Button variant="primary" icon={Send} busy={busy === 'publish' || postBusy} disabled={!article || postBusy || (mode === 'schedule' && !when)} onClick={() => setReviewing(true)}>
             {mode === 'schedule' ? 'Schedule' : onSite ? 'Update and publish' : 'Publish to website'}
           </Button>
           {!article && <span className="text-slate-500">Generate an article in the earlier steps first.</span>}
