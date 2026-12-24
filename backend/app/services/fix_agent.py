@@ -1688,16 +1688,6 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
         onotes.append(f"Page text: {str(exc)[:100]}")
     try:
         ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
-        from . import content_audit
-        tfiles, tdone, tnotes = content_audit.review(db, b, ctx, say)
-        for path, new in tfiles.items():
-            if path not in before:
-                before[path] = (dep.read(path) or b"").decode("utf-8", "replace")
-        ofiles.update(tfiles); odone += tdone; onotes += tnotes
-    except Exception as exc:  # noqa: BLE001
-        onotes.append(f"Site text: {str(exc)[:100]}")
-    try:
-        ctx["read"] = (lambda orig, cur: (lambda q: cur[q].encode("utf-8") if isinstance(cur.get(q), str) else orig(q)))(dep.read, {**files, **mfiles, **hfiles, **ofiles})
         sfiles, sdone, snotes = _structure(ctx, say)
         ofiles.update(sfiles); odone += sdone; onotes += snotes
     except Exception as exc:  # noqa: BLE001
@@ -1748,6 +1738,45 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else "on the main branch: the host is rebuilding the site"
     names = [FIXERS[p["code"]][0] for p in applied] + [g["label"] for g in gdone]
     return {"done": len(names), "note": f"{len(names)} fix{'es' if len(names) != 1 else ''} ({', '.join(names)}) committed {where}." + (f" Skipped: {'; '.join(notes)}" if notes else "")}
+
+
+def run_copy(db: Session, b: Business, mode: str) -> dict[str, Any]:
+    """The visible text of the site's pages: the business name, address and contact details as on the profile, claims nobody can check taken out,
+    headings and introductions that say what is offered and where, with the tracked keywords used naturally (services/content_audit.py).
+    Its own permission in the autopilot: ask = a branch and pull request to review; auto = straight to the main branch (undoable)."""
+    from . import seo_autopilot as sa, content_audit
+    say = lambda t: sa.progress(db, b, t)  # noqa: E731
+    say("Connecting to the site's code repository")
+    dep = _site(db, b)
+    dep.check()
+    paths = dep.list_paths()
+    ctx = {"b": b, "db": db, "paths": paths, "read": dep.read}
+    files, done, notes = content_audit.review(db, b, ctx, say)
+    if not done:
+        # keep the "reviewed" memory even when nothing needed changing, but do not commit a file on its own
+        return {"done": 0, "note": "; ".join(notes)[:300] or "The page text needs no change."}
+    before = {p: (dep.read(p) or b"").decode("utf-8", "replace") for p in files}
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    branch = None if mode == "auto" else f"growzen/seo-copy-{day}"
+    msg = "SEO: " + "; ".join(d["label"] for d in done)[:200]
+    say(f"Committing {len(files)} file{'s' if len(files) != 1 else ''} to " + (branch or dep.branch))
+    dep.write({k: v.encode("utf-8") for k, v in files.items()}, msg, branch=branch)
+    link = f"https://github.com/{dep.repo}/compare/{dep.branch}...{branch}?expand=1" if branch else None
+    pr = None
+    if branch:
+        try:
+            pr = dep.open_pr(branch, msg[:120], "Prepared by the SEO autopilot: the site text corrected and sharpened for search.\n\nNothing is live until this is merged.")
+        except Exception:  # noqa: BLE001
+            pr = None
+    fixes = dict((b.seo_autopilot or {}).get("fixes") or {})
+    fixes["content:copy"] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
+    if not branch:
+        fixes["_undo"] = {"at": _now(), "message": msg, "before": before}
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "fixes": fixes}
+    db.add(b)
+    db.commit()
+    where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else f"on {dep.branch}"
+    return {"done": len(files) - 1, "note": f"{done[0]['label']}, committed {where}." + (f" Skipped: {'; '.join(notes)[:200]}" if notes else "")}
 
 
 def undo(db: Session, b: Business) -> str:

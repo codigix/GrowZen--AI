@@ -72,7 +72,11 @@ ACTIONS.update({
     "link_building": {"label": "Earn new backlinks (outreach)", "step": "links", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                       "why": "Finds sites that link to your competitors but not to you, reads their public contact address, and writes a short email (guest post, listing or link request). Ask: drafts wait here to send or skip. Automatic: sent from the connected Google account, at most 5 a week, nobody twice. Never paid or swapped links."},
 })
-ORDER = ["audit", "fix_critical", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "rank_tracking", "weekly_plan"]
+ACTIONS.update({
+    "page_copy": {"label": "Improve the page text (headings and content) for search", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                  "why": "Edits the words visitors read, in the site's own files: the business name spelled one way, address and contact as on the profile, claims nobody can check taken out, and headings and introductions that say what is offered and where, using the tracked keywords naturally. Ask: the edits go to a branch and pull request for you to review. Automatic: committed straight to the main branch (undoable). Product text kept in an admin database is not touched."},
+})
+ORDER = ["audit", "fix_critical", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "page_copy", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -752,6 +756,14 @@ def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | No
         return {"skipped": f"WordPress fixes did not finish: {str(exc)[:140]}"}
 
 
+def _step_page_copy(db: Session, b: Business) -> dict[str, Any]:
+    from . import fix_agent
+    try:
+        return fix_agent.run_copy(db, b, settings(b)["policy"]["page_copy"])
+    except fix_agent.Skip as exc:
+        return {"skipped": str(exc)}
+
+
 def _step_blog(db: Session, b: Business) -> dict[str, Any]:
     from . import blog_agent
     return blog_agent.run(db, b, settings(b)["policy"]["blog_publish"])
@@ -912,7 +924,7 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
 
 
 _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
+      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -1422,7 +1434,7 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None, 
 PHASES = [
     ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "code_fixes", "indexing", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
-    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "ai_visibility"]),
+    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "page_copy", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
     ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish"]),
     ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["rank_tracking", "weekly_plan"]),
@@ -1466,6 +1478,8 @@ def _week_text(db: Session, b: Business, key: str) -> str:
     if key == "website_changes":
         n = db.scalar(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual", "failed")))) or 0
         return f"Will prepare the changes for up to 40 pages from the plans and apply them in one commit; {n} are not live yet."
+    if key == "page_copy":
+        return "Will read the text of up to 5 changed page files and correct the name, address and unverifiable claims, and put the tracked keywords into headings and introductions where they fit."
     if key == "rank_tracking":
         return "Will read Search Console and save the newest daily positions of every tracked keyword and every page (it also runs by itself every day)."
     if key == "indexing":
@@ -1493,7 +1507,7 @@ def _week_text(db: Session, b: Business, key: str) -> str:
 
 
 # How often each step really does work when the daily run reaches it (the same limits as the step code above).
-CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "indexing": 1, "ai_visibility": 1,
+CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "indexing": 1, "ai_visibility": 1,
            "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "rank_tracking": 1, "weekly_plan": 7}
 
 

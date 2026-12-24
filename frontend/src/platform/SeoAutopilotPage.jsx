@@ -70,7 +70,7 @@ function Limited({ items, n = 8, children }) {
 }
 
 const PH = { foundation: ['1', 'Check the site and fix it'], research: ['2', 'Find keywords'], optimise: ['3', 'Improve the pages'], authority: ['4', 'Get backlinks'], content: ['5', 'Publish content'], review: ['6', 'Track results'] };
-const SHORT = { ai_visibility: 'AI search and answers', audit: 'Audit the website', fix_critical: 'Plan the urgent fixes', code_fixes: 'Fix the website code', services: 'Find what you sell', competitors: 'Study competitors', keywords: 'Pick keywords', mapping: 'Match keywords to pages', page_plans: 'Plan titles and text', website_changes: 'Put changes on the site', indexing: 'Tell Google about new pages', backlinks: 'Check backlinks', link_building: 'Prepare outreach emails', content_research: 'Choose blog topics', blog_publish: 'Write and publish a blog', social: 'Post on social media', rank_tracking: 'Record Google positions', weekly_plan: 'Save the plan and report' };
+const SHORT = { page_copy: 'Improve the page text', ai_visibility: 'AI search and answers', audit: 'Audit the website', fix_critical: 'Plan the urgent fixes', code_fixes: 'Fix the website code', services: 'Find what you sell', competitors: 'Study competitors', keywords: 'Pick keywords', mapping: 'Match keywords to pages', page_plans: 'Plan titles and text', website_changes: 'Put changes on the site', indexing: 'Tell Google about new pages', backlinks: 'Check backlinks', link_building: 'Prepare outreach emails', content_research: 'Choose blog topics', blog_publish: 'Write and publish a blog', social: 'Post on social media', rank_tracking: 'Record Google positions', weekly_plan: 'Save the plan and report' };
 
 function FlowBoard({ ov, live, last }) {
   const cur = {};

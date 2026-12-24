@@ -72,7 +72,7 @@ function Typed({ text, speed = 14, className = '' }) {
 }
 
 const STEP_ICON = { waiting: [CircleDashed, 'text-slate-500'], running: [Loader2, 'text-indigo-300 animate-spin'], done: [CheckCircle2, 'text-emerald-400'], skipped: [MinusCircle, 'text-slate-500'], failed: [AlertTriangle, 'text-red-400'], stopped: [Square, 'text-amber-400'], off: [MinusCircle, 'text-slate-600'] };
-const DID = ['code_fixes', 'website_changes', 'blog_publish'];
+const DID = ['code_fixes', 'website_changes', 'page_copy', 'blog_publish'];
 
 /** The agent: avatar with rings, what it works on right now (typed), a moving progress line and four live counters. */
 export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun, onStop, onResume, paused, short }) {
