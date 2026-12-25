@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Briefcase, Search, Plus, X, Trash2, ArrowRight, Globe, MapPin, RotateCcw, FileDown, Loader2 } from 'lucide-react';
-import { SeoShell, Card, Badge, Button, ErrorNote, SkTable, useDoubleConfirm, useSeoBusiness, useAction, useToast, refreshBusinesses } from './SeoUi';
+import { Briefcase, Search, Plus, X, Trash2, Pencil, ArrowRight, Globe, MapPin, RotateCcw, FileDown, Loader2 } from 'lucide-react';
+import { SeoShell, Card, Badge, Button, ErrorNote, SkTable, Modal, Field, inputCls, useDoubleConfirm, useSeoBusiness, useAction, useToast, refreshBusinesses } from './SeoUi';
 import { encodeProjectId } from './projectUrl';
 import { api, useApi, fmtDate, clearApiCache } from './seoApi';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
@@ -11,6 +11,9 @@ import { usePager, Pager, useSorted, SortTh } from './DataTable';
  * from a project (deleting only that service's stored data) and a way to delete the whole project.
  */
 const MODULES = ['seo', 'geo', 'aeo', 'gmb'];
+/** SEO and GMB are separate: each side lists only its own projects and services. */
+const SIDE_MODS = { seo: ['seo', 'geo', 'aeo'], gmb: ['gmb'] };
+const onSide = (p, side) => (side === 'gmb' ? p.modules.includes('gmb') : p.modules.includes('seo') || p.modules.includes('geo') || p.modules.includes('aeo') || !p.modules.length);
 const META = {
   seo: { label: 'SEO', long: 'Search engine optimisation', tone: 'blue' },
   geo: { label: 'GEO', long: 'Generative engine optimisation (Gemini, Groq, NVIDIA, Claude answers)', tone: 'violet' },
@@ -47,7 +50,7 @@ function Chip({ mod, on, canManage, busy, onRemove, onAdd }) {
 
 const projectValue = (p, k) => (k === 'name' ? p.name : k === 'plan' ? p.plan : k === 'services' ? (p.modules || []).length : k === 'health' ? (p.health == null ? null : Number(p.health)) : k === 'added' ? (p.created_at ? new Date(p.created_at).getTime() : null) : null);
 
-function ProjectsTable({ rows: allRows, busy, stage, onOpen, onRemove, onAdd, onDelete, onAudit }) {
+function ProjectsTable({ rows: allRows, side = 'seo', busy, stage, onOpen, onRemove, onAdd, onDelete, onAudit, onEdit }) {
   const { sorted, sort, onSort } = useSorted(allRows, projectValue);
   const pager = usePager(sorted, { size: 10, resetKey: allRows.length });
   const rows = pager.rows;
@@ -85,9 +88,9 @@ function ProjectsTable({ rows: allRows, busy, stage, onOpen, onRemove, onAdd, on
                 <td className="py-3 px-3 text-slate-700">{p.plan || '—'}</td>
                 <td className="py-3 px-3">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {MODULES.map(m => <Chip key={m} mod={m} on={p.modules.includes(m)} canManage={p.can_manage} busy={busy === `${p.id}-${m}`} onRemove={() => onRemove(p, m)} onAdd={() => onAdd(p, m)} />)}
+                    {SIDE_MODS[side].map(m => <Chip key={m} mod={m} on={p.modules.includes(m)} canManage={p.can_manage} busy={busy === `${p.id}-${m}`} onRemove={() => onRemove(p, m)} onAdd={() => onAdd(p, m)} />)}
                   </div>
-                  {!p.modules.length && <div className="text-12 text-amber-700 mt-1">No service is set up for this project.</div>}
+                  {!SIDE_MODS[side].some(m => p.modules.includes(m)) && <div className="text-12 text-amber-700 mt-1">No {side === 'gmb' ? 'Google profile service' : 'SEO service'} is set up for this project.</div>}
                 </td>
                 <td className="py-3 px-3 text-12.5 text-slate-700 min-w-[130px]">
                   <div className="font-medium">{marketOf(p).country}</div>
@@ -99,6 +102,7 @@ function ProjectsTable({ rows: allRows, busy, stage, onOpen, onRemove, onAdd, on
                     <Button size="sm" variant="primary" busy={busy === `rnd-${p.id}`} onClick={() => onAudit(p)} title="Audit the website, research the market and build the full report with a 90-day plan, as a PDF">
                       {busy === `rnd-${p.id}` ? <Loader2 size={12} className="animate-spin" /> : <FileDown size={12} />} Download audit
                     </Button>
+                    {p.can_manage && <Button size="sm" onClick={() => onEdit(p)} title="Change this project's details"><Pencil size={12} /> Edit</Button>}
                     <Button size="sm" onClick={() => onOpen(p)}>Open <ArrowRight size={12} /></Button>
                     {p.can_manage && <Button size="sm" variant="danger" onClick={() => onDelete(p)} title="Delete this project permanently" aria-label={`Delete ${p.name}`}><Trash2 size={12} /></Button>}
                   </div>
@@ -114,6 +118,48 @@ function ProjectsTable({ rows: allRows, busy, stage, onOpen, onRemove, onAdd, on
   );
 }
 
+/** Change a project's saved details. Only what was changed is sent; the name and website are also updated on the linked Google profile. */
+const FIELDS = [['name', 'Project name'], ['website', 'Website'], ['city', 'City'], ['area', 'Area or locality'], ['country', 'Country code (2 letters, e.g. IN)'], ['target_audience', 'Who are the customers']];
+export function EditProject({ p, onClose, onSaved }) {
+  const full = useApi(`/businesses/${p.id}`);
+  const [form, setForm] = useState(null);
+  const [scope, setScope] = useState('');
+  const [areas, setAreas] = useState('');
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const d = full.data;
+  React.useEffect(() => { if (d && !form) { setForm(Object.fromEntries(FIELDS.map(([k]) => [k, d[k] ?? '']))); setScope(d.target_scope || 'local'); setAreas((d.target_areas || []).join(', ')); } }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    setErr('');
+    const body = {};
+    FIELDS.forEach(([k]) => { const v = String(form[k] ?? '').trim(); if (v !== String(d[k] ?? '')) body[k] = k === 'country' ? v.toUpperCase() : v; });
+    if (body.name === '') return setErr('The project needs a name.');
+    if (scope !== (d.target_scope || 'local')) body.target_scope = scope;
+    const list = areas.split(',').map(x => x.trim()).filter(Boolean);
+    if (list.join('|') !== (d.target_areas || []).join('|')) body.target_areas = list;
+    if (!Object.keys(body).length) return onClose();
+    setSaving(true);
+    try { await api(`/businesses/${p.id}`, { method: 'PATCH', body }); await onSaved(body.name || p.name); } catch (e) { setErr(e.message || 'The change could not be saved.'); setSaving(false); }
+  };
+  const linked = p.modules.includes('gmb');
+  return (
+    <Modal open title={`Edit ${p.name}`} onClose={onClose} width="max-w-xl"
+      footer={<div className="flex justify-end gap-2 w-full"><Button size="sm" onClick={onClose}>Cancel</Button><Button size="sm" variant="primary" busy={saving} disabled={!form || saving} onClick={save}>Save changes</Button></div>}>
+      {full.error ? <ErrorNote>{full.error.message}</ErrorNote> : !form ? <p className="text-13 text-slate-500">Loading the project…</p> : (
+        <div className="grid gap-3">
+          {FIELDS.map(([k, label]) => <Field key={k} label={label}><input className={inputCls} value={form[k]} maxLength={k === 'country' ? 2 : undefined} onChange={e => setForm({ ...form, [k]: e.target.value })} /></Field>)}
+          <Field label="Where customers are">
+            <select className={inputCls} value={scope} onChange={e => setScope(e.target.value)}><option value="local">Local (cities or areas)</option><option value="national">Whole country</option><option value="international">International</option></select>
+          </Field>
+          <Field label="Target areas (separate with commas)"><input className={inputCls} value={areas} onChange={e => setAreas(e.target.value)} /></Field>
+          {linked && <p className="text-12 text-slate-500">This project has a Google profile: a changed name or website is also updated on Google.</p>}
+          <ErrorNote>{err}</ErrorNote>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 /** Where the project sells, from what was saved at onboarding: the country and the languages. */
 const marketOf = (p) => ({ country: p.country_name || p.country || '—', languages: p.languages || p.language || 'English' });
 
@@ -123,12 +169,16 @@ function Projects() {
   const navigate = useNavigate();
   const [ask, confirmNode] = useDoubleConfirm();
   const [toast, toastNode] = useToast();
+  const [editing, setEditing] = useState(null);
   const [busy, error, run] = useAction();
   const [query, setQuery] = useState('');
   const [mod, setMod] = useState('all');
+  const side = 'seo'; // the Projects list is SEO only
+  const mods = SIDE_MODS[side];
   const [stage, setStage] = useState({});
   const say = (id, msg) => setStage(s => ({ ...s, [id]: msg }));
-  const rows = list.data || [];
+  const everyone = list.data || [];
+  const rows = everyone.filter(p => onSide(p, side));
 
   const shown = useMemo(() => rows.filter(p => (mod === 'all' || p.modules.includes(mod)) && (!query || `${p.name} ${p.website || ''} ${p.city || ''} ${p.country_name || ''}`.toLowerCase().includes(query.toLowerCase()))), [rows, query, mod]);
   const count = (m) => rows.filter(p => p.modules.includes(m)).length;
@@ -189,9 +239,10 @@ function Projects() {
   return (
     <div className="space-y-5">
       {confirmNode}{toastNode}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="ai-glass-card rounded p-4"><div className="text-12 text-slate-500 flex items-center gap-1.5"><Briefcase size={13} /> Projects</div><div className="text-2xl font-bold text-slate-900 tabular-nums mt-1">{list.data ? rows.length : '—'}</div></div>
-        {MODULES.map(m => (
+      {editing && <EditProject p={editing} onClose={() => setEditing(null)} onSaved={async (name) => { setEditing(null); toast(`${name} updated`); clearApiCache(); await refresh(); }} />}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="ai-glass-card rounded p-4"><div className="text-12 text-slate-500 flex items-center gap-1.5"><Briefcase size={13} /> {side === 'gmb' ? 'GMB projects' : 'SEO projects'}</div><div className="text-2xl font-bold text-slate-900 tabular-nums mt-1">{list.data ? rows.length : '—'}</div></div>
+        {mods.map(m => (
           <div key={m} className="ai-glass-card rounded p-4" title={META[m].long}>
             <div className="text-12 text-slate-500">{META[m].label} <span className="text-slate-400">projects</span></div>
             <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1">{list.data ? count(m) : '—'}</div>
@@ -206,12 +257,12 @@ function Projects() {
             <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search by name, website, city or country" className="w-full h-9 pl-8 pr-3 text-13 rounded bg-white ring-1 ring-inset ring-slate-200 focus:ring-indigo-400 outline-none text-slate-900 placeholder-slate-400" />
           </label>
           <div className="flex items-center gap-1" role="group" aria-label="Filter by service">
-            {['all', ...MODULES].map(m => (
+            {['all', ...mods].map(m => (
               <button key={m} type="button" onClick={() => setMod(m)} aria-pressed={mod === m} className={`h-8 px-3 rounded-full text-12 font-semibold cursor-pointer ${mod === m ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{m === 'all' ? 'All' : META[m].label}</button>
             ))}
           </div>
           <Button size="sm" onClick={() => list.reload(true)} title="Reload"><RotateCcw size={12} /> Refresh</Button>
-          <Link to="/onboarding" className="ml-auto h-9 px-3.5 inline-flex items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm"><Plus size={14} /> New project</Link>
+          <Link to={side === 'gmb' ? '/gmb-profile/onboarding' : '/onboarding'} className="ml-auto h-9 px-3.5 inline-flex items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm"><Plus size={14} /> New project</Link>
         </div>
         {error && <div className="p-4"><ErrorNote>{error}</ErrorNote></div>}
         {list.error ? <div className="p-4"><ErrorNote>{list.error.message}</ErrorNote></div>
@@ -219,12 +270,12 @@ function Projects() {
             : !rows.length ? (
               <div className="py-14 text-center text-13 text-slate-500">
                 <Briefcase size={28} className="mx-auto text-slate-300 mb-2" />
-                <div className="font-semibold text-slate-700">No projects yet</div>
+                <div className="font-semibold text-slate-700">No {side === 'gmb' ? 'GMB' : 'SEO'} projects yet</div>
                 <div className="mt-1">Add a business with its website and Google profile to get started.</div>
-                <Link to="/onboarding" className="inline-flex mt-4 h-9 px-3.5 items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700"><Plus size={14} /> New project</Link>
+                <Link to={side === 'gmb' ? '/gmb-profile/onboarding' : '/onboarding'} className="inline-flex mt-4 h-9 px-3.5 items-center gap-1.5 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700"><Plus size={14} /> New project</Link>
               </div>
             ) : !shown.length ? <div className="py-12 text-center text-13 text-slate-500">No projects match the current search and filter.</div>
-              : <ProjectsTable rows={shown} busy={busy} stage={stage} onOpen={open} onRemove={remove} onAdd={add} onDelete={del} onAudit={audit} />}
+              : <ProjectsTable rows={shown} side={side} busy={busy} stage={stage} onOpen={open} onRemove={remove} onAdd={add} onDelete={del} onAudit={audit} onEdit={setEditing} />}
       </Card>
       <p className="text-12 text-slate-500 px-1">Removing a service deletes only what this app stored for it. The project and its other services stay, and nothing is changed on Google or on the website. Click + on a greyed service to set it up again.</p>
     </div>

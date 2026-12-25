@@ -55,6 +55,8 @@ ACTIONS.update({
                     "why": "Re-reads the site and the market, and folds the findings into the weekly plan. Repeats monthly."},
     "backlinks": {"label": "Find and audit backlinks", "step": "links", "modes": ("auto", "never"), "default": "auto", "live": True,
                   "why": "Re-checks the links pointing at the site, flags weak or lost ones, and lists related places to earn new links. Repeats weekly."},
+    "page_push": {"label": "Push page-2 keywords to page 1", "step": "pages", "modes": ("auto", "never"), "default": "auto", "live": True,
+                  "why": "Takes the tracked keywords that Google shows on pages 2 and 3 (positions 11 to 30), rewrites the plan of the page that ranks so it targets that keyword, and the page-changes step puts it on the site. The position is measured again by rank tracking; a page is tried at most 3 times, 14 days apart."},
     "rank_tracking": {"label": "Track positions of every keyword and page", "step": "report", "modes": ("auto", "never"), "default": "auto", "live": True,
                       "why": "Reads Google Search Console day by day and saves each tracked keyword's and each page's position, so the trend is real. Runs every day on its own as well."},
     "weekly_plan": {"label": "Make this week's plan", "step": "report", "modes": ("auto", "never"), "default": "auto", "live": True,
@@ -73,10 +75,14 @@ ACTIONS.update({
                       "why": "Finds sites that link to your competitors but not to you, reads their public contact address, and writes a short email (guest post, listing or link request). Ask: drafts wait here to send or skip. Automatic: sent from the connected Google account, at most 5 a week, nobody twice. Never paid or swapped links."},
 })
 ACTIONS.update({
+    "post_check": {"label": "Check the live pages after the changes", "step": "report", "modes": ("auto", "never"), "default": "auto", "live": True,
+                   "why": "Opens each page that received answers and confirms they show on the live site (with the FAQ markup), says which are missing after 2 days, and compares how often AI answers name the business before and after. Changes nothing."},
+    "ai_pages": {"label": "Answers for AI search (AEO, GEO, SXO) on each page", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                 "why": "Adds to each page, from its own live text only, a short direct answer, the questions customers ask with FAQPage markup, and a dated line. Up to 3 pages per run. Next.js sites. Ask: a branch and pull request to review. Automatic: straight to the main branch (undoable)."},
     "page_copy": {"label": "Improve the page text (headings and content) for search", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                   "why": "Edits the words visitors read, in the site's own files: the business name spelled one way, address and contact as on the profile, claims nobody can check taken out, and headings and introductions that say what is offered and where, using the tracked keywords naturally. Ask: the edits go to a branch and pull request for you to review. Automatic: committed straight to the main branch (undoable). Product text kept in an admin database is not touched."},
 })
-ORDER = ["audit", "fix_critical", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_plans", "website_changes", "page_copy", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "rank_tracking", "weekly_plan"]
+ORDER = ["audit", "fix_critical", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "post_check", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -196,7 +202,7 @@ def _step_keywords(db: Session, b: Business) -> dict[str, Any]:
         st = (b.seo_autopilot or {}).get("keyword_intel") or {}
         last = _dt(st.get("discovered_at")) if st.get("discovered_at") else None
         fresh = bool(((b.seo_autopilot or {}).get("live") or {}).get("fresh_audit"))
-        due = fresh or last is None or (_age_days(last) or 99) >= 6.5
+        due = fresh or last is None or (_age_days(last) or 99) >= 6.5 or not st.get("plan")  # a project with no keyword lists yet is prepared at once, not in a week
         r = keyword_intel.run(db, b, discover=due, trigger="autopilot")
         strat = ""
         if due:
@@ -206,6 +212,12 @@ def _step_keywords(db: Session, b: Business) -> dict[str, Any]:
                 db.rollback()
         plans = 0  # a page that does not exist yet is only a proposal (keyword evaluation, "new_pages"); it becomes a plan when a person asks for it
         note = (" ".join((r.get("log") or [])[-4:]) if due else "Keyword discovery runs once a week; the keywords already tracked were re-evaluated.")
+        try:
+            from . import keyword_plan
+            kp = ((b.seo_autopilot or {}).get("keyword_intel") or {}).get("plan")
+            note += (" " + keyword_plan.note(kp)) if kp else ""
+        except Exception:  # noqa: BLE001 - the note is only a summary
+            pass
         return {"done": int(r.get("keywords") or 0) if due else 0, "note": f"{r.get('keywords', 0)} keywords in {r.get('clusters', 0)} groups. {note}{strat}" + (f" {plans} new page plan{'s' if plans != 1 else ''} saved as a draft." if plans else "")[:600]}
     r = autopilot.plan_keywords(db, b)
     if settings(b)["policy"]["keywords"] == "auto":
@@ -250,6 +262,14 @@ def _step_content_research(db: Session, b: Business) -> dict[str, Any]:
             logger.exception("Keyword evaluation failed")
             db.rollback()
     plan = keyword_intel.blog_plan(db, b)
+    if not plan:  # the money groups have no questions of their own: the question and guide searches found for the project (the "learning questions" list) are gathered around them
+        from . import keyword_plan
+        try:
+            plan = keyword_plan.learn_groups(db, b)
+        except Exception:  # noqa: BLE001
+            logger.exception("Learning-question groups failed")
+            db.rollback()
+            plan = []
     kws = [p["keyword"] for p in plan][:6]
     if not kws:  # a post needs a group of keywords: single keywords are never turned into posts or pages of their own
         return {"skipped": "No keyword group is ready yet for a blog post (a post needs a main keyword with related ones around it)."}
@@ -387,6 +407,61 @@ def _step_page_plans(db: Session, b: Business) -> dict[str, Any]:
     return {"done": len(wrote), "note": shop + f"Wrote draft plans for {', '.join(wrote)}" + (f"; {left} more to go." if left > 0 else ".") + (f" {failed} could not be written and are retried next run." if failed else "")}
 
 
+PUSH_PER_RUN, PUSH_GAP_DAYS, PUSH_TRIES = 3, 14, 3
+
+
+def _step_page_push(db: Session, b: Business) -> dict[str, Any]:
+    """Keywords on pages 2-3 of Google (measured by rank tracking): the page that ranks gets a plan aimed at that keyword; website_changes then applies it (a rewritten plan is put on the page again)."""
+    from ..models import PagePlan
+    from ..routers import page_seo as ps
+    from . import ai, site_guard
+    if not ai.is_configured():
+        return {"skipped": "AI is not set up."}
+    plan = ((b.seo_autopilot or {}).get("keyword_intel") or {}).get("plan") or {}
+    push = plan.get("push") or []
+    if not push:
+        return {"skipped": "No tracked keyword is on pages 2-3 of Google right now (measured positions 11 to 30)."}
+    wrote, waits, same = [], 0, 0
+    seen_urls: set[str] = set()
+    for item in push:
+        if len(wrote) >= PUSH_PER_RUN:
+            break
+        url, kw = item.get("url"), (item.get("keyword") or "").strip()
+        if not url or not kw or url in seen_urls or not site_guard.same_host(url, b.website):
+            continue
+        seen_urls.add(url)
+        row = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == url))
+        hist = list(((row.plan or {}).get("pushes") if row else None) or [])
+        if len(hist) >= PUSH_TRIES:
+            continue  # on-page work has been tried; the rest is content and links (weekly plan)
+        last = _dt(hist[-1].get("at")) if hist else None
+        if last is not None and (_age_days(last) or 0) < PUSH_GAP_DAYS:
+            waits += 1
+            continue
+        words = [w for w in re.findall(r"\w+", kw.lower()) if len(w) > 2]
+        cur = ((row.plan or {}).get("title") or "").lower() if row else ""
+        if not hist and words and all(w in cur for w in words) and row and (row.plan or {}).get("primary"):
+            same += 1  # the page title already says it: a new title will not help. The answers step rewrites that page's answers around the keyword and adds related links (ai_pages)
+            continue
+        try:
+            new = ps.suggest(ps.SuggestIn(url=url, focus=kw), b=b, db=db, user=None)
+        except Exception:  # noqa: BLE001 -- one page failing never stops the others
+            db.rollback()
+            continue
+        new["pushes"] = [*hist, {"keyword": kw, "rank": item.get("rank"), "at": datetime.now(timezone.utc).isoformat()}]
+        from . import meta_engine
+        if row is None:
+            row = PagePlan(business_id=b.id, url=url, status="draft")
+            db.add(row)
+        row.plan = meta_engine.remember(row.plan, new, new.get("previous"), "page-2 push")
+        db.commit()
+        wrote.append(f"{kw} (position {item.get('rank')})")
+    if not wrote:
+        why = f"{len(push)} keyword{'s' if len(push) != 1 else ''} on pages 2-3, none due: " + ", ".join(x for x in (f"{waits} tried in the last {PUSH_GAP_DAYS} days" if waits else "", f"{same} already in the page title (the answers step works on their content and links)" if same else "") if x)
+        return {"skipped": why.rstrip(": ") + "."}
+    return {"done": len(wrote), "note": "Re-aimed page plans at: " + "; ".join(wrote) + ". The next step puts them on the site; rank tracking measures the result."}
+
+
 def _step_rank_tracking(db: Session, b: Business) -> dict[str, Any]:
     from . import organic, rank_tracker
     if not b.website:
@@ -490,10 +565,20 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
     progress(db, b, "Re-checking recent changes on the live pages")
     undone = sc.watchdog(db, b)
     redo = _unique_titles(db, b)
+    from . import site_guard, site_ledger
+    ledger = site_ledger.snapshot(db, b)  # the site's own record of what was done on it (None: no Git connection, so the database's record is used)
+    mine = lambda u: site_guard.same_host(u, b.website)  # noqa: E731 - a plan or change collected from another address (the site moved) is never used on this one
     for pl_ in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)):  # a plan that was rewritten after its change went live is put on the page again
-        last = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == pl_.url, SiteChange.status.in_(("applied", "verified"))).order_by(SiteChange.id.desc()))
+        if not mine(pl_.url):
+            continue
+        if ledger is not None:
+            e = ledger.get(pl_.url)
+            last = e if e and e.get("status") in ("applied", "verified") else None
+        else:
+            last = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == pl_.url, SiteChange.status.in_(("applied", "verified"))).order_by(SiteChange.id.desc()))
         want = " ".join(sc.strip_brand((pl_.plan or {}).get("title") or "", b.name).lower().split())
-        if last is not None and want and " ".join(sc.strip_brand((last.fields or {}).get("title") or "", b.name).lower().split()) != want:
+        last_fields = ((last or {}).get("fields") if isinstance(last, dict) else getattr(last, "fields", None)) or {}
+        if last is not None and want and " ".join(sc.strip_brand(last_fields.get("title") or "", b.name).lower().split()) != want:
             redo.add(pl_.url)
     progress(db, b, "Looking for page plans that are not on the site yet")
     sc.begin_batch(b)  # every edit of this run goes out as one commit
@@ -504,7 +589,13 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
                 break
             if (plan.plan or {}).get("new_page"):
                 continue  # not a page of the website yet
-            done = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == plan.url, SiteChange.status.in_(("pending", "verified", "applied", "manual", "rejected", "failed"))))
+            if not mine(plan.url):
+                continue  # collected from another address of this project
+            if ledger is not None:
+                e = ledger.get(plan.url)
+                done = e if e and e.get("status") in ("pending", "verified", "applied", "manual", "rejected", "failed") else None
+            else:
+                done = db.scalar(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.url == plan.url, SiteChange.status.in_(("pending", "verified", "applied", "manual", "rejected", "failed"))))
             if done is not None and plan.url not in redo:
                 continue
             ch = sc.propose(db, b, plan.url, plan.plan or {})
@@ -748,7 +839,20 @@ def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | No
             return {"done": 0, "note": f"{len(miss)} security headers can be turned on through the WordPress bridge; they wait because this action is set to ask."} if miss else None
         progress(db, b, "Turning on the missing security headers through the WordPress bridge")
         r = sc.push_security_headers(db, b)
-        return {"done": len(r.get("sent") or []) - len(r.get("still_missing") or []), "note": r["note"]}
+        out = {"done": len(r.get("sent") or []) - len(r.get("still_missing") or []), "note": r["note"]}
+        try:  # bridge 2.0: llms.txt, robots.txt lines, LocalBusiness data and image descriptions
+            from . import wp_bridge, wp_pages
+            br = wp_bridge.WpBridge.for_business(db, b)
+            if br is not None and br.has("files"):
+                done, notes = wp_pages.site_wide(db, b, br, lambda t: progress(db, b, t))
+                if done:
+                    out["done"] = max(out["done"], 0) + len(done)
+                    out["note"] += " " + "; ".join(d["label"] for d in done) + "."
+                if notes:
+                    out["note"] += " " + "; ".join(notes)[:200]
+        except wp_bridge.BridgeError as exc:
+            out["note"] += f" Bridge 2.0 items did not finish: {str(exc)[:120]}"
+        return out
     except StopRun:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -762,6 +866,22 @@ def _step_page_copy(db: Session, b: Business) -> dict[str, Any]:
         return fix_agent.run_copy(db, b, settings(b)["policy"]["page_copy"])
     except fix_agent.Skip as exc:
         return {"skipped": str(exc)}
+
+
+def _step_ai_pages(db: Session, b: Business) -> dict[str, Any]:
+    from . import fix_agent
+    try:
+        return fix_agent.run_ai_pages(db, b, settings(b)["policy"]["ai_pages"])
+    except fix_agent.Skip as exc:
+        return {"skipped": str(exc)}
+
+
+def _step_post_check(db: Session, b: Business) -> dict[str, Any]:
+    from . import post_check
+    try:
+        return post_check.run(db, b)
+    except Exception as exc:  # noqa: BLE001 - a check never stops the run
+        return {"skipped": f"The check could not run: {str(exc)[:140]}"}
 
 
 def _step_blog(db: Session, b: Business) -> dict[str, Any]:
@@ -786,9 +906,10 @@ def _step_services(db: Session, b: Business) -> dict[str, Any]:
             return {"skipped": "AI is not set up, so the site cannot be read for its services."}
         brief = bu.build(db, b)
     on = _latest_audits(db, b, with_result=True).get("onpage")
-    pages = ((on.result or {}).get("pages") or []) if on and on.status == "done" else []
+    from . import site_guard
+    pages = [p for p in (((on.result or {}).get("pages") or []) if on and on.status == "done" else []) if site_guard.same_host(p.get("url"), b.website)]  # pages of an earlier address are not used
     if not pages:
-        return {"skipped": "No pages are crawled yet, so services cannot be matched to pages."}
+        return {"skipped": "No pages of this address are crawled yet, so services cannot be matched to pages."}
     def words(t: str) -> set[str]:
         return {w for w in re.findall(r"[a-z0-9]{3,}", t.lower()) if w not in ("and", "the", "for", "with", "our")}
     rows = []
@@ -923,8 +1044,8 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
     return {"done": 1, "note": "This week's plan is ready: " + ", ".join(f"{k} {v}" for k, v in (st or {}).items() if isinstance(v, int))[:160]}
 
 
-_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
+_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping, "page_push": _step_page_push,
+      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -1434,10 +1555,10 @@ def run(db: Session, b: Business, force: bool = False, only: str | None = None, 
 PHASES = [
     ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "code_fixes", "indexing", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
-    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_plans", "website_changes", "page_copy", "ai_visibility"]),
+    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
     ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish"]),
-    ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["rank_tracking", "weekly_plan"]),
+    ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["post_check", "rank_tracking", "weekly_plan"]),
 ]
 
 
@@ -1478,6 +1599,13 @@ def _week_text(db: Session, b: Business, key: str) -> str:
     if key == "website_changes":
         n = db.scalar(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual", "failed")))) or 0
         return f"Will prepare the changes for up to 40 pages from the plans and apply them in one commit; {n} are not live yet."
+    if key == "page_push":
+        n = len((((b.seo_autopilot or {}).get("keyword_intel") or {}).get("plan") or {}).get("push") or [])
+        return f"Will aim the page plans at up to 3 of the {n} keywords on pages 2-3 of Google." if n else "No keyword is on pages 2-3 of Google yet (measured by rank tracking)."
+    if key == "post_check":
+        return "Will open the pages that received answers, confirm they are live with their FAQ markup, and compare AI answers that name the business before and after."
+    if key == "ai_pages":
+        return "Will add a direct answer, customer questions (FAQPage markup) and a dated line to up to 3 pages that do not have them yet, written from each page's live text."
     if key == "page_copy":
         return "Will read the text of up to 5 changed page files and correct the name, address and unverifiable claims, and put the tracked keywords into headings and introductions where they fit."
     if key == "rank_tracking":
@@ -1507,7 +1635,7 @@ def _week_text(db: Session, b: Business, key: str) -> str:
 
 
 # How often each step really does work when the daily run reaches it (the same limits as the step code above).
-CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "indexing": 1, "ai_visibility": 1,
+CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
            "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "rank_tracking": 1, "weekly_plan": 7}
 
 

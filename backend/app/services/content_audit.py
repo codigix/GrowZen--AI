@@ -23,6 +23,8 @@ STATE = "growzen-copy.json"
 AGENT_NOTE = "Written by the SEO agent"
 _SKIP_PATH = re.compile(r"(admin|checkout|login|cart|node_modules|\.test\.|/ui/|/auth/|SeoContent|CategoryLinks|SEO\.tsx|Skeleton)", re.I)
 _PAGE_PATH = re.compile(r"(^|/)src/(pages|components/(home|layout))/.+\.(tsx|jsx)$")
+# a Next.js site (App Router): the route pages, and the section components they are built from
+_NEXT_PATH = re.compile(r"(^|/)src/(app/.+/page|components/(home|sections|layout|pages)/.+)\.(tsx|jsx)$|(^|/)src/app/page\.(tsx|jsx)$")
 _CODEY = re.compile(r"[;{}=]|^(\.{0,2}/|https?:|#|@)|\b(className|useState|import|return|const|function)\b")
 
 
@@ -124,15 +126,17 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> t
     paths = ctx["paths"]
     rd = lambda p: (lambda r: r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or ""))(ctx["read"](p))  # noqa: E731
     app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
-    if not app:
-        return {}, [], ["Site text: no App file found"]
-    root = app.rsplit("/src/", 1)[0] + "/src/" if "/src/" in app else "src/"
+    nxt = next((p for p in paths if re.search(r"(^|/)src/app/(\(\w+\)/)?(layout|page)\.(tsx|jsx)$", p)), None) if not app else None
+    if not app and not nxt:
+        return {}, [], ["Site text: no App file (Vite/React) or src/app folder (Next.js) found"]
+    anchor = app or nxt
+    root = anchor.rsplit("/src/", 1)[0] + "/src/" if "/src/" in anchor else "src/"
     state_path = root + STATE
     try:
         state = json.loads(rd(state_path) or "{}")
     except ValueError:
         state = {}
-    cand = [p for p in paths if _PAGE_PATH.search(p) and not _SKIP_PATH.search(p)]
+    cand = [p for p in paths if (_NEXT_PATH if nxt else _PAGE_PATH).search(p) and not _SKIP_PATH.search(p)]
     todo = []
     for p in cand:
         t = rd(p)

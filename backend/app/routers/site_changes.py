@@ -109,4 +109,5 @@ def bridge_check(b: Business = Depends(get_business), db: Session = Depends(get_
 
 @router.get("/bridge-plugin")
 def bridge_plugin(b: Business = Depends(get_business)):
-    return FileResponse(sc.BRIDGE_FILE, media_type="text/x-php", filename="growzen-seo-bridge.php")
+    from fastapi import Response
+    return Response(sc.bridge_zip(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="growzen-seo-bridge.zip"'})

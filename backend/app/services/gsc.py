@@ -5,6 +5,7 @@ position, the queries and pages that earn them, the countries and devices, and t
 without a connected account, the scope or a verified property for the site, the page says what is missing.
 Needs the Search Console API enabled in the Google Cloud project and the read-only scope below.
 """
+import re
 import threading
 import time
 from app.services.fanout import ThreadPoolExecutor
@@ -50,8 +51,9 @@ def host_of(url: str | None) -> str:
 
 
 class SearchConsole:
-    def __init__(self, conn: GoogleConnection):
+    def __init__(self, conn: GoogleConnection, host: str | None = None):
         self.client = gbp.GbpClient(conn)
+        self.host = host  # the site this client is for: a Domain property of the parent domain also holds other subdomains, so its queries are narrowed to this host
 
     def _req(self, method: str, url: str, **kw: Any) -> dict[str, Any]:
         r = httpx.request(method, url, headers={"Authorization": f"Bearer {self.client._token()}"}, timeout=40, **kw)
@@ -73,7 +75,20 @@ class SearchConsole:
     def sites(self) -> list[dict[str, Any]]:
         return self._req("GET", f"{SC}/sites").get("siteEntry", [])
 
+    def _scoped(self, site: str, body: dict[str, Any]) -> dict[str, Any]:
+        """A Domain property (sc-domain:example.com) covers every subdomain. For a project on one subdomain only that host's pages are asked for."""
+        if not self.host or not site.startswith("sc-domain:") or site[len("sc-domain:"):] == self.host:
+            return body
+        flt = {"dimension": "page", "operator": "includingRegex", "expression": r"^https?://(www\.)?" + re.escape(self.host) + "/"}
+        groups = [dict(g) for g in body.get("dimensionFilterGroups") or []]
+        if groups:
+            groups[0] = {**groups[0], "filters": [*groups[0].get("filters", []), flt]}
+        else:
+            groups = [{"groupType": "and", "filters": [flt]}]
+        return {**body, "dimensionFilterGroups": groups}
+
     def query(self, site: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+        body = self._scoped(site, body)
         return self._req("POST", f"{SC}/sites/{quote(site, safe='')}/searchAnalytics/query", json=body).get("rows", [])
 
     def inspect(self, site: str, url: str) -> dict[str, Any]:
@@ -89,6 +104,11 @@ def match_property(sites: list[dict[str, Any]], host: str) -> str | None:
     """The Search Console property for a domain: the domain property, else the https / http address."""
     known = {s["siteUrl"] for s in sites if s.get("permissionLevel") != "siteUnverifiedUser"}
     for cand in (f"sc-domain:{host}", f"https://{host}/", f"https://www.{host}/", f"http://{host}/", f"http://www.{host}/"):
+        if cand in known:
+            return cand
+    parts = host.split(".")
+    for i in range(1, len(parts) - 1):  # a Domain property of a parent domain also covers this subdomain (blog.example.com -> sc-domain:example.com)
+        cand = "sc-domain:" + ".".join(parts[i:])
         if cand in known:
             return cand
     return None

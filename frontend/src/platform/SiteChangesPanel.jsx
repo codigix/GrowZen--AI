@@ -135,7 +135,7 @@ export default function SiteChangesPanel({ b }) {
     setErr('');
     try {
       const r = await api(`/businesses/${b.id}/site-changes/bridge-plugin`, { raw: true });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'growzen-seo-bridge.php'; a.click();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'growzen-seo-bridge.zip'; a.click();
     } catch (e) { setErr(e.message); }
   };
   const check = async () => {
@@ -156,7 +156,7 @@ export default function SiteChangesPanel({ b }) {
       {c.method === 'wordpress' && <div className="mt-3 flex flex-wrap items-center gap-2 text-13 text-slate-600">
         <Button size="sm" icon={Download} onClick={download}>Download the GrowZen SEO Bridge</Button>
         <Button size="sm" icon={Check} busy={checking} onClick={check} title="Asks the site now whether the file is uploaded and up to date. Nothing is changed on the site.">Check the bridge</Button>
-        <span>Upload it to <code>wp-content/mu-plugins/</code> on the site. It only sets the SEO title, description and focus keyword (Rank Math or Yoast) for a logged-in editor.</span>
+        <span>In WordPress: Plugins, Add New, Upload Plugin, choose the zip, Activate. It lets the automation set SEO titles and descriptions, page text, answers and questions, image descriptions, robots.txt, llms.txt and redirects for a logged-in editor, and every change can be undone.</span>
       </div>}
       {chk && <div className={`mt-2 rounded-lg px-3 py-2 text-13 ring-1 ${chk.ok ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}><b>{chk.ok ? 'Confirmed. ' : 'Not confirmed. '}</b>{chk.message}</div>}
       <ErrorNote>{err}</ErrorNote>

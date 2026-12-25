@@ -614,7 +614,7 @@ def run(db: Any, b: Any, discover: bool = False, force: bool = False, trigger: s
     logs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in db.scalars(select(KeywordRankLog).where(KeywordRankLog.business_id == b.id, KeywordRankLog.day >= since).order_by(KeywordRankLog.day.desc())):
         logs[r.keyword].append({"url": r.url, "own_urls": r.own_urls or ([r.url] if r.url else []), "day": r.day.isoformat()})
-    sig = signature([weights, crawl.get("_found"), len(pages), *(sorted((k.keyword, k.volume, k.cpc, k.rank, str(k.rank_checked_at), k.tracked, k.mapping_status, k.target_url) for k in tracked)),
+    sig = signature(["kp1", weights, crawl.get("_found"), len(pages), *(sorted((k.keyword, k.volume, k.cpc, k.rank, str(k.rank_checked_at), k.tracked, k.mapping_status, k.target_url) for k in tracked)),
                      *(sorted((c.norm, c.kd, c.volume, str((c.fit or {}).get("fit")), c.own_rank, c.impressions, c.clicks) for c in cands)), *(sorted((k, len(v), v[0]["url"]) for k, v in logs.items())), sorted(serps)])
     if not force and not discover and state.get("sig") == sig:
         return {**{**state.get("summary", {}), "mapping_changes": 0}, "skipped": "Nothing changed since the last run: no data was processed again.", "at": state.get("at")}
@@ -643,6 +643,8 @@ def run(db: Any, b: Any, discover: bool = False, force: bool = False, trigger: s
         full = words_of(r["keyword"])
         r["words"] = (full - gen) or full
         r["head"] = not (full - gen)
+    from . import keyword_plan
+    plan = keyword_plan.build(b, [{**r, "url": r["row"].target_url} for r in recs])  # the keyword lists, reach and positions, for the plan and the autopilot's note
     clusters = cluster(recs)
     page_types = {url_key(p["url"]): page_type(p) for p in pages}
     rank_url = {kw_: rows[0]["url"] for kw_, rows in logs.items() if rows and rows[0].get("url")}
@@ -671,6 +673,7 @@ def run(db: Any, b: Any, discover: bool = False, force: bool = False, trigger: s
         _remember(ev, "intent", ev.get("intent"), r["intent"], r["intent_info"]["basis"], now)
         _remember(ev, "decision", (ev.get("mapping") or {}).get("decision"), d["decision"], "; ".join(d["evidence"])[:240], now)
         _remember(ev, "url", (ev.get("mapping") or {}).get("url"), d["url"], "; ".join(d["evidence"])[:240], now)
+        ev["segments"] = plan["tags"].get(r["keyword"], [])
         ev.update({"score": r.get("score"), "priority": r.get("priority"), "coverage": r.get("coverage"), "components": r.get("components"), "why": r.get("why"), "weights": weights,
                    "intent": r["intent"], "intent_basis": r["intent_info"]["basis"], "intent_source": r["intent_info"]["source"], "intent_confidence": r["intent_info"]["confidence"], "at": now,
                    "cluster": {"id": cl["id"], "label": cl["label"], "role": role, "primary": cl["primary"], "confidence": cl["confidence"], "evidence": cl["evidence"], "dominant_intent": cl["dominant_intent"]},
@@ -709,7 +712,7 @@ def run(db: Any, b: Any, discover: bool = False, force: bool = False, trigger: s
            "clusters": [{"id": c["id"], "label": c["label"], "primary": c["primary"], "secondary": c["secondary"][:8], "long_tail": c["long_tail"][:8], "questions": c["questions"][:6], "intent": c["dominant_intent"],
                          "confidence": c["confidence"], "evidence": c["evidence"], "decision": decisions[c["id"]]["decision"], "url": decisions[c["id"]]["url"], "why": decisions[c["id"]]["evidence"],
                          "merge_with": decisions[c["id"]].get("merge_with"), "size": len(c["members"])} for c in clusters][:80],
-           "cannibalization": cann[:40], "signals": signals[:80], "new_pages": new_page_proposals(clusters, decisions, gen)}
+           "cannibalization": cann[:40], "signals": signals[:80], "new_pages": new_page_proposals(clusters, decisions, gen), "plan": {k: v for k, v in plan.items() if k != "tags"}}
     b.seo_autopilot = {**(b.seo_autopilot or {}), "keyword_intel": out}
     db.commit()
     return {**summary, "at": now, "log": log[-12:]}
@@ -760,12 +763,21 @@ def _discover(db: Any, b: Any) -> list[str]:
         serps = serp_pages(db, b)
         ev = {r.id: evaluate_candidate(r, pools, weights, serps, places) for r in rows}
     cap = int(((b.seo_autopilot or {}).get("keyword_pick_cap")) or PICK_CAP)
-    good = [r for r in rows if not r.picked and not r.dismissed and ev[r.id]["priority"] in ("high", "medium") and (r.fit or {}).get("fit") == "yes" and ev[r.id]["intent"] != "navigational"]
-    good.sort(key=lambda r: -ev[r.id]["score"])
-    ids = [r.id for r in good[:cap]]
+    # not simply the highest scores: each list (brand, city, local areas, audience, enquiry, services, rising) is filled to its share, far-out phrases are skipped (keyword_plan)
+    from ..models import Keyword as _Kw
+    from . import keyword_plan
+    kctx = keyword_plan.context(b)
+    cands = [{"id": r.id, "keyword": r.keyword, "volume": r.volume, "kd": r.kd, "trend": keyword_plan.trend_value(r.trend), "intent": ev[r.id]["intent"], "score": ev[r.id]["score"],
+              "priority": ev[r.id]["priority"], "fit": r.fit, "rank": r.own_rank} for r in rows if not r.picked and not r.dismissed and ev[r.id]["priority"] != "excluded"]
+    held = [{"keyword": k.keyword, "intent": k.intent, "trend": None} for k in db.scalars(select(_Kw).where(_Kw.business_id == b.id, _Kw.tracked.is_(True)))]
+    chosen = keyword_plan.choose(cands, kctx, cap, held)
+    ids = [c["id"] for c in chosen]
     if ids:
         res = step("Track", lambda: ws.pick(db, b, ids))
-        log.append(f"Started tracking {len(ids)} keywords the evaluation rates high or medium and relevant" + (f" ({res})" if res else ""))
+        by = {}
+        for c in chosen:
+            by[c["main"]] = by.get(c["main"], 0) + 1
+        log.append(f"Started tracking {len(ids)} keywords, chosen per list: " + ", ".join(f"{keyword_plan.LABEL.get(k, k).lower()} {n}" for k, n in by.items()) + (f" ({res})" if res else ""))
     else:
         log.append("No new keyword is both relevant and rated high or medium yet.")
     return log

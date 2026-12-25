@@ -769,7 +769,7 @@ def domain(range: str = "3m", country: str | None = None, device: str | None = N
     else:
         conn = next(c for c in conns if gsc.has_scope(c))
         try:
-            sc = gsc.SearchConsole(conn)
+            sc = gsc.SearchConsole(conn, host)
             site = gsc.match_property(sc.sites(), host)
             if not site:
                 sites = sc.sites()

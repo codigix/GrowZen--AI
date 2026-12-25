@@ -8,6 +8,7 @@ import { useCountries } from './countries';
 import { decodeProjectId } from './projectUrl';
 import ProgressSection, { Attention } from './ProjectProgress';
 import { useAuditOverview } from './projectData';
+import { SideContext } from './side';
 import { useProjectData, AreaGrid, ConnectionStrip, KeyFigures, AreaDetail } from './ProjectAreas';
 
 const AREA_LABEL = { technical: 'Technical SEO', onpage: 'On-page SEO', gbp: 'Google Business Profile', content: 'Content', speed: 'Site speed', geo: 'AI search (GEO)', aeo: 'Answer engines (AEO)', local: 'Local SEO', backlinks: 'Backlinks', reviews: 'Reviews' };
@@ -38,7 +39,6 @@ function Stat({ icon: Icon, label: l, value, children }) {
 
 const LINKS = [
   ['Website audit', '/website-audit', ScanSearch, 'Site health, errors and warnings'],
-  ['Google Business Profile', '/gmb-profile', MapPin, 'Profile, reviews, photos and posts'],
   ['Position tracking', '/rank-tracking/landscape', TrendingUp, 'Where you rank on Google'],
   ['Blogs', '/ai-content-generation/blog', FileText, 'Write and publish articles'],
   ['Backlinks', '/backlinks/links', Link2, 'Links pointing to the site'],
@@ -53,7 +53,7 @@ function Connections({ b }) {
     <Card title="Connections" subtitle={d ? `${d.connected} of ${d.total} connected for this project` : 'Checking…'}>
       {!d ? <p className="text-13 text-slate-400">Checking…</p> : (
         <ul className="divide-y divide-slate-100">
-          {d.connections.map(x => (
+          {d.connections.filter(x => x.key !== 'gbp').map(x => (
             <li key={x.key} className="py-2.5 flex items-start gap-3">
               {x.connected ? <CheckCircle2 size={17} className="text-emerald-600 mt-0.5 shrink-0" /> : x.level === 'warn' ? <AlertTriangle size={17} className="text-amber-500 mt-0.5 shrink-0" /> : <XCircle size={17} className="text-slate-300 mt-0.5 shrink-0" />}
               <div className="flex-1 min-w-0"><div className="text-13 font-semibold text-slate-900 flex flex-wrap items-center gap-2">{x.label}<Badge tone={x.connected ? 'green' : x.level === 'warn' ? 'amber' : 'gray'}>{x.connected ? 'Connected' : 'Not connected'}</Badge></div><div className="text-12 text-slate-500">{x.detail}</div></div>
@@ -83,8 +83,8 @@ function TargetMarket({ b }) {
   );
 }
 
-const TABS = [['overview', 'Overview'], ['seo', 'SEO'], ['gmb', 'Google profile'], ['backlinks', 'Backlinks'], ['ai', 'AI search'], ['sxo', 'SXO'], ['traffic', 'Search & traffic'], ['progress', 'Progress'], ['audit', 'Site audit'], ['setup', 'Setup']];
-const AREA_TABS = ['seo', 'gmb', 'backlinks', 'ai', 'sxo', 'traffic'];
+const TABS = [['overview', 'Overview'], ['seo', 'SEO'], ['backlinks', 'Backlinks'], ['ai', 'AI search'], ['sxo', 'SXO'], ['traffic', 'Search & traffic'], ['progress', 'Progress'], ['audit', 'Site audit'], ['setup', 'Setup']];
+const AREA_TABS = ['seo', 'backlinks', 'ai', 'sxo', 'traffic'];
 
 /** One screen at a time instead of one long page. */
 function TabBar({ tab, setTab }) {
@@ -102,30 +102,25 @@ function ProjectDashboard({ b, tab, setTab }) {
 
   const cur = d.insights?.last_30 || {};
   const prev = d.insights?.previous_30 || {};
-  const areas = Object.entries(d.areas || {}).filter(([, a]) => a.score != null);
+  const areas = Object.entries(d.areas || {}).filter(([k, a]) => a.score != null && k !== 'gbp' && k !== 'local');
   const failed = Object.entries(d.failed || {});
   const fixes = d.profile?.top_fixes || [];
   const tasks = d.pending_tasks || [];
-  const noData = !areas.length && !cur.calls && !cur.directions && !cur.website_clicks;
+  const noData = !areas.length;
 
   return (
     <div className="space-y-5">
       <div className="ai-glass-card rounded p-5 flex flex-wrap items-center gap-5">
-        <ScoreRing score={d.overall ?? 0} size={104} label={d.overall == null ? 'No score' : scoreWord(d.overall)} />
+        <ScoreRing score={d.seo_score?.score ?? 0} size={104} label={d.seo_score?.score == null ? 'No SEO score' : scoreWord(d.seo_score.score)} />
         <div className="flex-1 min-w-[240px] space-y-1.5">
           <h2 className="text-20 font-semibold text-slate-900">{b.name}</h2>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-slate-600">
             {b.website && <a href={b.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-indigo-600 hover:underline"><Globe size={14} />{b.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>}
             {(b.area || b.city) && <span className="inline-flex items-center gap-1.5"><MapPin size={14} />{[b.area, b.city].filter(Boolean).join(', ')}</span>}
-            {b.phone && <span className="inline-flex items-center gap-1.5"><Phone size={14} />{b.phone}</span>}
           </div>
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {b.primary_category && <Badge tone="blue">{b.primary_category}</Badge>}
-            {(b.gbp_location && b.connection_id) ? <Badge tone="green">Google profile connected</Badge> : <Badge tone="gray">Google profile not connected</Badge>}
-            {d.profile?.score != null && <Badge tone={tone(d.profile.score)}>Profile score {d.profile.score}/100</Badge>}
-            {b.verification === 'verified' && <Badge tone="green">Verified on Google</Badge>}
-            {b.verification && b.verification !== 'verified' && b.verification !== 'unknown' && <Badge tone="amber">Google profile: {String(b.verification).replace(/_/g, ' ')}</Badge>}
-            {b.google_watch && <Badge tone="blue">Edit under review by Google</Badge>}
+            {d.seo_score?.score != null && <Badge tone={tone(d.seo_score.score)}>SEO score {d.seo_score.score}/100</Badge>}
+            <Badge tone="blue">{(b.target_scope || 'local') === 'local' ? 'Local' : b.target_scope === 'national' ? 'National' : 'International'} target</Badge>
           </div>
         </div>
       </div>
@@ -141,11 +136,11 @@ function ProjectDashboard({ b, tab, setTab }) {
         <div className="space-y-5">
       {noData && (
         <div className="rounded bg-sky-50 ring-1 ring-inset ring-sky-100 px-4 py-3 text-13 text-sky-900">
-          Nothing has been measured for this project yet. Run a <Link to="/website-audit" className="font-semibold underline">website audit</Link> and connect the Google profile in <Link to="/gmb-profile" className="font-semibold underline">Google Business Profile</Link>: the numbers appear here.
+          Nothing has been measured for this project yet. Run a <Link to="/website-audit" className="font-semibold underline">website audit</Link>: the numbers appear here.
         </div>
       )}
 
-      <div id="scores" className="scroll-mt-24 grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+      <div id="scores" className="scroll-mt-24 grid grid-cols-1 gap-4 items-start">
         <Card title="Scores by area" subtitle="Latest result of each check for this project">
           {areas.length === 0 ? <p className="text-13 text-slate-500 py-2">No checks have run yet.</p> : (
             <ul className="space-y-3">
@@ -165,16 +160,6 @@ function ProjectDashboard({ b, tab, setTab }) {
           )}
         </Card>
 
-        <Card title="Fix next" subtitle="The biggest gaps on this project's Google profile">
-          {fixes.length === 0 ? <p className="text-13 text-slate-500 py-2 inline-flex items-center gap-2"><CheckCircle2 size={16} className="text-emerald-600" />Nothing urgent on the profile.</p> : (
-            <ul className="divide-y divide-slate-100">
-              {fixes.slice(0, 6).map((f, i) => (
-                <li key={i} className="py-2.5 flex items-start gap-3"><Star size={15} className="text-amber-500 mt-0.5 shrink-0" /><div className="min-w-0"><div className="text-13 font-medium text-slate-800">{typeof f === 'string' ? f : (f.label || f.title || 'Profile check')}</div>{f.fix && <div className="text-12 text-slate-500">{f.fix}</div>}</div></li>
-              ))}
-            </ul>
-          )}
-          <Link to="/gmb-profile" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1 text-13 font-semibold text-indigo-600 hover:underline">Open the Google profile <ArrowRight size={14} /></Link>
-        </Card>
       </div>
 
       <div id="setup" className="scroll-mt-24 grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
@@ -229,7 +214,7 @@ function AuditSection({ b }) {
       </Card>
     );
   }
-  return <SiteAuditOverview key={b.id} projectId={b.id} onBack={() => navigate('/projects')} />;
+  return <SiteAuditOverview key={b.id} projectId={b.id} onBack={() => navigate('/seo-projects')} />;
 }
 
 export default function ProjectDashboardPage() {
@@ -239,19 +224,21 @@ export default function ProjectDashboardPage() {
   const want = decodeProjectId(projectId) || 0;
   const have = Number(selected?.id ?? selected) || null;
   const asked = React.useRef(false);
-  const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([id]) => id === params.get('tab')) ? params.get('tab') : 'overview';
-  const setTab = (id) => setParams(p => { const n = new URLSearchParams(p); if (id === 'overview') n.delete('tab'); else n.set('tab', id); return n; }, { replace: true });
+  const { section } = useParams(); // /projects/CODE/backlinks: the section is part of the address, not a ?tab=
+  const [params] = useSearchParams();
+  const asked_ = section || params.get('tab'); // an old ?tab= address still opens the right section
+  const tab = TABS.some(([id]) => id === asked_) ? asked_ : 'overview';
+  const setTab = (id) => navigate(`/projects/${projectId}${id === 'overview' ? '' : `/${id}`}`, { replace: true });
   React.useEffect(() => { // the address names the project: make it the selected one (two-step check included); if that is declined, go back to the list
-    if (!want) { navigate('/projects', { replace: true }); return; } // not a project code
+    if (!want) { navigate('/seo-projects', { replace: true }); return; } // not a project code
     if (have === want || asked.current) return;
     asked.current = true;
-    choose(want).then(ok => { if (!ok) navigate('/projects', { replace: true }); });
+    choose(want).then(ok => { if (!ok) navigate('/seo-projects', { replace: true }); });
   }, [want, have, choose, navigate]);
   return (
-    <SeoShell title="Project dashboard" subtitle="Everything about this project: SEO, Google profile, backlinks, AI search, SXO, traffic and what to do next" hideSwitcher>
+    <SeoShell title="SEO project dashboard" subtitle="The SEO of this project: website health, rankings, backlinks, AI search, SXO, traffic and what to do next" hideSwitcher>
       {(b) => (b && b.id === want ? (
-        <ProjectDashboard key={b.id} b={b} tab={tab} setTab={setTab} />
+        <SideContext.Provider value={{ side: 'seo', setSide: () => {} }}><ProjectDashboard key={b.id} b={b} tab={tab} setTab={setTab} /></SideContext.Provider>
       ) : null)}
     </SeoShell>
   );

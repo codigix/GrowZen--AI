@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Square, SkipForward } from 'lucide-react';
+import { Square, SkipForward, Play, RotateCcw } from 'lucide-react';
 import { ModeSwitch } from './AutopilotLive';
 import { CheckCircle2, AlertTriangle, MinusCircle, Loader2, Circle, Bot, ShieldCheck, Search, Pencil, Link2, FileText, TrendingUp, ChevronRight } from 'lucide-react';
 
@@ -43,7 +43,7 @@ function Clamp({ text, lines = 3, cls = '' }) {
   );
 }
 
-export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, save }) {
+export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, onRun, save }) {
   const steps = {};
   (live?.steps?.length ? live.steps : (last?.steps || [])).forEach(x => { steps[x.action] = x; });
   const running = !!live?.running;
@@ -115,7 +115,7 @@ export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, 
             </span>
           </div>
           <table className="w-full table-fixed text-13">
-            <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="w-[24%] px-5 py-2 font-medium">Step</th><th className="w-[200px] py-2 font-medium">Rule</th><th className="w-[120px] py-2 font-medium">Status</th><th className="px-5 py-2 font-medium">Last result</th><th className="hidden w-[24%] py-2 pr-5 font-medium xl:table-cell">Plans next</th><th className="w-14" /></tr></thead>
+            <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="w-[24%] px-5 py-2 font-medium">Step</th><th className="w-[200px] py-2 font-medium">Rule</th><th className="w-[120px] py-2 font-medium">Status</th><th className="px-5 py-2 font-medium">Last result</th><th className="hidden w-[22%] py-2 pr-5 font-medium 2xl:table-cell">Plans next</th><th className="w-[120px] py-2 pr-4 text-right font-medium">Action</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {P.sts.map(({ st, x }) => {
                 const [lbl, tone, Icon, spin] = STATE[x.status] || STATE.waiting;
@@ -129,8 +129,12 @@ export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, 
                     <td className="py-3 pr-3 align-top">{save ? <ModeSwitch value={st.mode} modes={st.modes} labels={{ auto: 'Auto', ask: 'Ask me', never: 'Off' }} disabled={busy === st.key} onChange={m => save({ policy: { [st.key]: m } }, st.key)} /> : <span className={`rounded-md px-2 py-0.5 text-11.5 font-medium ring-1 ${mc}`}>{ml}</span>}</td>
                     <td className="py-3 align-top"><span className={`inline-flex items-center gap-1.5 ${tone}`}><Icon size={14} className={spin} />{lbl}</span></td>
                     <td className="px-5 py-3 align-top leading-snug text-slate-700">{note ? <Clamp text={note} /> : <span className="text-slate-400">Not run yet</span>}{link && <a href={link} target="_blank" rel="noreferrer" className="mt-1 inline-flex font-semibold text-indigo-700 hover:underline">{/\/pull\//.test(link) ? 'Open the pull request to approve' : 'Open on GitHub to approve'}</a>}</td>
-                    <td className="hidden py-3 pr-5 align-top text-12.5 leading-snug text-slate-500 xl:table-cell">{st.will ? <Clamp text={st.will} lines={2} /> : <span className="text-slate-300">–</span>}</td>
-                    <td className="pr-4 text-right align-top">{running && onSkip && ['waiting', 'running'].includes(x.status) && <button type="button" onClick={() => onSkip(st.key)} className="inline-flex cursor-pointer items-center gap-1 py-2.5 text-12 font-semibold text-slate-400 hover:text-red-600"><SkipForward size={12} />Skip</button>}</td>
+                    <td className="hidden py-3 pr-5 align-top text-12.5 leading-snug text-slate-500 2xl:table-cell">{st.will ? <Clamp text={st.will} lines={2} /> : <span className="text-slate-300">–</span>}</td>
+                    <td className="whitespace-nowrap pr-4 text-right align-top">{onRun && (() => {
+                      const off = st.mode === 'never' || running;
+                      const again = x.status === 'done' || x.status === 'skipped' || (x.status === 'waiting' && st.last_status === 'done');
+                      return <button type="button" disabled={off} onClick={() => onRun(st.key)} title={running ? 'A run is going now. Stop it or wait for it to finish, then run this step on its own.' : off ? 'This step is switched off: set its rule to Auto or Ask me first' : again ? 'Run only this step again, now' : 'Run only this step now'} className={`mt-2 inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-12 font-semibold ${off ? 'cursor-not-allowed bg-slate-100 text-slate-400' : again ? 'cursor-pointer bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50' : 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-700'}`}>{again ? <RotateCcw size={12} /> : <Play size={12} />}{again ? 'Run again' : x.status === 'failed' ? 'Retry' : 'Run step'}</button>;
+                    })()}{running && onSkip && ['waiting', 'running'].includes(x.status) && <button type="button" onClick={() => onSkip(st.key)} className="ml-2 inline-flex cursor-pointer items-center gap-1 py-2.5 text-12 font-semibold text-slate-400 hover:text-red-600"><SkipForward size={12} />Skip</button>}</td>
                   </tr>);
               })}
             </tbody>

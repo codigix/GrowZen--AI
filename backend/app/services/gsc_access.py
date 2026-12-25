@@ -47,9 +47,12 @@ def search_console(db: Session, b: Business, host: str):
             return "not_connected", f"The Google account linked to this project ({linked.email}) is disconnected. Reconnect it in Integrations.", None, None
         return "not_connected", "No Google account is linked to this project. Connect the account that owns this site in Search Console (Integrations) and link it to the project.", None, None
     notes: list[str] = []
-    for conn in conns:
+    # the account linked to the project may be the Google profile's account, while the site's Search Console property sits in another account of the same owner: that one is used for Search Console data only (the link is not changed)
+    others = [c for c in db.scalars(select(GoogleConnection).where(GoogleConnection.status == "active", GoogleConnection.refresh_token_enc.is_not(None), GoogleConnection.connected_by == f"user {b.owner_id}").order_by(GoogleConnection.id))
+              if gsc.has_scope(c) and c.id not in {x.id for x in conns}]
+    for conn in [*conns, *others]:
         try:
-            sc = gsc.SearchConsole(conn)
+            sc = gsc.SearchConsole(conn, host)
             sites = sc.sites()
             site = gsc.match_property(sites, host)
         except GbpError as exc:

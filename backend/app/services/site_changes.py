@@ -30,7 +30,19 @@ from . import crypto
 from .net import site_client
 
 logger = logging.getLogger("seo.site_changes")
-BRIDGE_FILE = Path(__file__).resolve().parent.parent / "assets" / "growzen-seo-bridge.php"
+BRIDGE_DIR = Path(__file__).resolve().parent.parent / "assets" / "growzen-seo-bridge"
+BRIDGE_FILE = BRIDGE_DIR / "growzen-seo-bridge.php"  # the plugin's main file: its header holds the version
+
+
+def bridge_zip() -> bytes:
+    """The plugin folder as growzen-seo-bridge.zip (upload it in Plugins > Add New > Upload Plugin)."""
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(BRIDGE_DIR.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                z.write(p, "growzen-seo-bridge/" + p.relative_to(BRIDGE_DIR).as_posix())
+    return buf.getvalue()
 FIELDS = ("title", "description", "focus_keyword")
 
 
@@ -205,7 +217,7 @@ def bridge_check(db: Session, b: Business) -> dict[str, Any]:
     st = bridge_state(row)
     want = bridge_version()
     if not st.get("installed"):
-        return {"ok": False, "state": "missing", "want": want, "message": (st.get("note") or "The bridge file is not on the site.") + " Upload it to wp-content/mu-plugins/ (directly in that folder), then check again."}
+        return {"ok": False, "state": "missing", "want": want, "message": (st.get("note") or "The bridge file is not on the site.") + " Install the new plugin (download growzen-seo-bridge.zip in Website changes, then Plugins > Add New > Upload Plugin > Activate). Older single-file copy: remove it from wp-content/mu-plugins/ (directly in that folder), then check again."}
     have = str(st.get("version") or "")
     def key(v: str) -> tuple[int, ...]:
         return tuple(int(x) for x in re.findall(r"\d+", v)) or (0,)
@@ -494,6 +506,36 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     return True
 
 
+def _apply_next(dep, ch: SiteChange, b: Business) -> bool:
+    """A Next.js (App Router) site: the title and description are set in the route's own metadata (its page.tsx, or the layout.tsx beside a client page), then committed; the host rebuilds."""
+    paths = dep.list_paths()
+    if not any(re.fullmatch(r"next\.config\.(m?js|ts|cjs)", p) for p in paths):
+        return False
+    from . import head_spec, next_meta
+    files, why = next_meta.candidates(paths, urlsplit(ch.url).path or "/")
+    if not files:
+        raise RuntimeError(why)
+    f = ch.fields or {}
+    title, desc = (f.get("title") or "").strip(), (f.get("description") or "").strip()
+    last = ""
+    for path in files:
+        src = dep.read(path).decode("utf-8", "replace")
+        try:
+            new, done = next_meta.edit(src, title, desc)
+        except ValueError as exc:
+            last = str(exc)
+            continue
+        if new == src:
+            raise RuntimeError("The page already has these values.")
+        ch.before = {**(ch.before or {}), "_file": path, "_source": src, "_after_sha": _sha(new)}
+        dep.write({path: new.encode("utf-8")}, f"SEO: update title and description of {urlsplit(ch.url).path or '/'}")
+        left = [head_spec.LABELS[k] for k in head_spec.HEAD_FIELDS if f.get(k)]
+        ch.note = f"Edited the metadata in {path} ({' and '.join(done)})." + (" The site's own page settings already add the canonical address and share tags from the title and description." if left else "") + \
+                  (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
+        return True
+    raise RuntimeError(f"{last or 'No metadata was found.'} (looked in: {', '.join(files)}).")
+
+
 def _apply_git(db: Session, b: Business, ch: SiteChange) -> None:
     dep = _deployer(db, b)
     for path in _html_path_candidates(ch.url):
@@ -515,9 +557,9 @@ def _apply_git(db: Session, b: Business, ch: SiteChange) -> None:
             dep.write({path: new.encode("utf-8")}, f"SEO: update title and description of {urlsplit(ch.url).path or '/'}")
             ch.note = f"Edited {path}." + (f" Not written, because this file is served for every page of the site: {', '.join(head_spec.LABELS[k] for k in skipped)}." if skipped else "") + (" The host rebuilds the site, so the page changes in a few minutes." if dep.rebuilds else "")
             return
-    if _apply_source(dep, ch, b):
+    if _apply_source(dep, ch, b) or _apply_next(dep, ch, b):
         return
-    raise RuntimeError("No HTML file and no editable React page was found for this address in the site's files.")
+    raise RuntimeError("No HTML file and no editable React or Next.js page was found for this address in the site's files.")
 
 
 APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git}
@@ -629,6 +671,24 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
         return ch
     try:
         APPLIERS[ch.method](db, b, ch)
+        if ch.method == "git":  # the record of this change goes into the site's own repository, in the same commit as the change when the run is batched
+            from . import site_ledger
+            was = (ch.status, ch.applied_at)
+            ch.status, ch.applied_at = "applied", ch.applied_at or _now()  # the record says what the commit does; the row's own state is set below, as before
+            try:
+                site_ledger.record(_deployer(db, b), ch, b.website)
+            finally:
+                ch.status, ch.applied_at = was
+        if ch.method == "wordpress":  # the record goes onto the WordPress site itself (bridge 1.3+); older bridges keep the database's record
+            from . import site_ledger
+            wp = site_ledger.wp_ledger(db, b)
+            if wp is not None:
+                was = (ch.status, ch.applied_at)
+                ch.status, ch.applied_at = "applied", ch.applied_at or _now()
+                try:
+                    site_ledger.record(wp, ch, b.website)
+                finally:
+                    ch.status, ch.applied_at = was
         if ch.method == "git" and b.id in _BATCH:  # written later, with the rest of the run, in one commit
             _BATCH[b.id].ids.append(ch.id)
             ch.note = (ch.note or "") + " Queued for this run's single commit."
@@ -669,6 +729,15 @@ def _plan_status(db: Session, b: Business, ch: SiteChange) -> None:
 
 def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     """Put back what the page had before the change."""
+    if ch.method == "git" and ch.status in ("applied", "verified", "failed") and not (ch.before or {}).get("_source"):  # (WordPress undo keeps using the old values saved on the row)
+        res = revert_from_site(db, b, ch.url)  # the old file copy is no longer kept in our database: the site's own record is used
+        if res.startswith("Put back"):
+            ch.status, ch.note = "reverted", res
+        else:
+            ch.note = res
+        db.commit()
+        _plan_status(db, b, ch)
+        return ch
     if ch.status not in ("applied", "verified", "failed") or not ch.before:
         ch.note = "Nothing to undo."
         return ch
@@ -697,6 +766,9 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
         else:
             raise RuntimeError("This change was not applied by the software, so there is nothing to undo here.")
         ch.status, ch.note = "reverted", "Put back what the page had before."
+        if ch.method == "git":
+            from . import site_ledger
+            site_ledger.record(_deployer(db, b), ch, b.website)
     except Exception as exc:  # noqa: BLE001
         ch.note = f"Could not undo: {str(exc)[:200]}"
     db.commit()
@@ -704,10 +776,60 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     return ch
 
 
+def revert_from_site(db: Session, b: Business, url: str) -> str:
+    """Undo a change using only the site's own record (.growzen/seo-changes.json): the title and description the page had before are written back by the same editors that wrote the change.
+    Returns a short result line; raises nothing. The record gets the status "reverted"."""
+    from . import site_ledger
+    try:
+        wp = site_ledger.wp_ledger(db, b) if (capabilities(db, b).get("method") == "wordpress") else None
+        dep = wp if wp is not None else _deployer(db, b)
+        data = site_ledger.load(dep)
+        e = next((r for r in data.get("changes", []) if r.get("url") == url), None)
+        if not e or e.get("status") not in ("applied", "verified", "failed"):
+            return "The site's record has nothing to undo for this page."
+        old = {k: v for k, v in (e.get("before") or {}).items() if k in ("title", "description") and v}
+        if not old:
+            return "The site's record has no earlier title or description for this page, so it cannot be put back."
+        ghost = SiteChange(business_id=b.id, url=url, fields=old, before={}, method="wordpress" if wp is not None else "git", status="pending")
+        if wp is not None:
+            base, auth = _wp(_integration(db, b))
+            with site_client(30) as c:
+                c.post(f"{base}/wp-json/growzen/v1/seo", json={"url": url, **{k: (e.get("before") or {}).get(k, "") for k in ("title", "description")}}, auth=auth).raise_for_status()
+        else:
+            try:
+                _apply_git(db, b, ghost)
+            except RuntimeError as exc:
+                if "already has these values" not in str(exc) and "already have these values" not in str(exc):
+                    return f"Could not undo: {str(exc)[:200]}"
+        ghost.status = "reverted"
+        ghost.before = {k: v for k, v in (e.get("before") or {}).items()}
+        ghost.fields, ghost.note, ghost.applied_at, ghost.verified_at = e.get("fields") or {}, "Put back what the page had before.", None, None
+        site_ledger.record(dep, ghost, b.website)
+        return "Put back what the page had before (read from the site's own record)."
+    except Exception as exc:  # noqa: BLE001
+        return f"Could not undo: {str(exc)[:200]}"
+
+
 def watchdog(db: Session, b: Business) -> int:
     """Look again at what the software changed in the last 3 days. A page that now answers with an error (or, on a normal page, has no title at all) is put back at once. Returns how many were undone."""
     n = 0
     since = _now() - timedelta(days=3)
+    from . import site_ledger
+    led = site_ledger.snapshot(db, b)
+    if led is not None:  # a Git site: its own record says what changed lately, and undo reads the same record
+        for url, e in led.items():
+            at = e.get("applied_at")
+            if e.get("status") not in ("applied", "verified") or not at or datetime.fromisoformat(at) < since:
+                continue
+            try:
+                live = read_live(url)
+            except Exception:  # noqa: BLE001
+                continue
+            if live["status"] >= 400 or (live["status"] == 200 and not live["title"] and (e.get("before") or {}).get("title")):
+                res = revert_from_site(db, b, url)
+                logger.info("watchdog %s: %s", url, res)
+                n += 1
+        return n
     for ch in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status.in_(("applied", "verified")), SiteChange.applied_at >= since)):
         try:
             live = read_live(ch.url)

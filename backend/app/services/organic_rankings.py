@@ -41,7 +41,7 @@ def plain_search_console(sc):
     conn = getattr(getattr(sc, "client", None), "conn", None)
     if not isinstance(sc, gsc.SearchConsole) or conn is None:
         return sc
-    return gsc.SearchConsole(SimpleNamespace(id=conn.id, email=conn.email, refresh_token_enc=conn.refresh_token_enc))
+    return gsc.SearchConsole(SimpleNamespace(id=conn.id, email=conn.email, refresh_token_enc=conn.refresh_token_enc), getattr(sc, "host", None))
 
 
 def own_site_context(db, b, url: str) -> dict[str, Any]:

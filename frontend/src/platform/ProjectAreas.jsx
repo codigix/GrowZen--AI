@@ -125,7 +125,7 @@ export function summarize(P) {
 
   // ---- Content and leads
   out.content = { state: (counts.articles || counts.posts_published) ? 'ok' : 'empty', value: fmt(counts.articles ?? 0), tone: 'text-slate-900', label: 'Blog articles', reason: 'No articles or posts have been written for this project yet.', to: '/ai-content-generation/blog', cta: 'Write one',
-    facts: [['Published on the site', counts.articles_live ?? 0], ['Google posts published', counts.posts_published ?? 0], ['Posts waiting', counts.posts_waiting ?? 0]] };
+    facts: [['Published on the site', counts.articles_live ?? 0]] };
   out.leads = { state: counts.leads ? 'ok' : 'empty', value: fmt(counts.leads ?? 0), tone: 'text-slate-900', label: 'Leads', reason: 'No leads have been recorded for this project yet.', to: '/leads', cta: 'Open leads',
     facts: [['Backlink checks', counts.backlink_checks ?? 0], ['Approvals waiting', counts.approvals_waiting ?? 0], ['Fixes done', `${counts.fixes_done ?? 0} of ${counts.fixes_total ?? 0}`]] };
   return out;
@@ -133,7 +133,6 @@ export function summarize(P) {
 
 const AREAS = [
   { id: 'seo', title: 'SEO', sub: 'Website health and rankings', icon: Globe, tab: 'seo' },
-  { id: 'gmb', title: 'Google profile (GMB)', sub: 'Profile, reviews and customer actions', icon: MapPin, tab: 'gmb' },
   { id: 'backlinks', title: 'Backlinks', sub: 'Who links to the site', icon: Link2, tab: 'backlinks' },
   { id: 'geo', title: 'GEO · AI search', sub: 'Named in ChatGPT, Gemini and others', icon: Sparkles, tab: 'ai' },
   { id: 'aeo', title: 'AEO · answer engines', sub: 'Pages ready to be quoted as answers', icon: MessagesSquare, tab: 'ai' },
@@ -141,7 +140,7 @@ const AREAS = [
   { id: 'sxo', title: 'SXO · experience', sub: 'Speed, vitals and usability', icon: Gauge, tab: 'sxo' },
   { id: 'search', title: 'Google Search', sub: 'Search Console, last 28 days', icon: Search, tab: 'traffic' },
   { id: 'traffic', title: 'Website traffic', sub: 'Analytics 4, last 28 days', icon: BarChart3, tab: 'traffic' },
-  { id: 'content', title: 'Content', sub: 'Blogs and Google posts', icon: FileText, tab: null },
+  { id: 'content', title: 'Content', sub: 'Blogs and articles', icon: FileText, tab: null },
   { id: 'leads', title: 'Leads & work', sub: 'Leads, approvals and fixes', icon: Target, tab: null }
 ];
 
@@ -203,7 +202,7 @@ export function AreaGrid({ P, onTab }) {
 
 /** What this project is connected to, as chips with the reason on hover and a link for each one that is not. */
 export function ConnectionStrip({ P }) {
-  const c = P.conn.data?.connections || [];
+  const c = (P.conn.data?.connections || []).filter(x => x.key !== 'gbp'); // the Google profile is a GMB connection
   const eng = P.geo.data?.engines || [];
   const on = eng.filter(e => e.connected).length;
   const chip = (ok, warn) => (ok ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : warn ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-100 text-slate-600 ring-slate-200');
@@ -239,14 +238,12 @@ export function KeyFigures({ P }) {
   const actions = (cur.calls || 0) + (cur.directions || 0) + (cur.website_clicks || 0);
   const gmbOn = Boolean(P.b.gbp_location && P.b.connection_id);
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <Tile icon={Activity} label="Overall score" value={P.ov.data?.overall != null ? `${P.ov.data.overall}/100` : '—'} tone={toneOf(P.ov.data?.overall)} hint="All checks together" />
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+      <Tile icon={Activity} label="SEO score" value={P.ov.data?.seo_score?.score != null ? `${P.ov.data.seo_score.score}/100` : '—'} tone={toneOf(P.ov.data?.seo_score?.score)} hint="Website audits only" />
       <Tile icon={Globe} label="Site health" value={S.seo.state === 'ok' ? S.seo.value : '—'} tone={S.seo.state === 'ok' ? S.seo.tone : undefined} hint={S.seo.state === 'ok' ? `${S.seo.facts[1][1]} errors · ${S.seo.facts[2][1]} warnings` : 'Not audited'} />
       <Tile icon={Search} label="Keywords tracked" value={fmt(c.keywords_tracked ?? 0)} hint={`${c.ranking_top3 ?? 0} in top 3 · ${c.ranking_top10 ?? 0} in top 10`} />
       <Tile icon={Link2} label="Backlinks" value={S.backlinks.state === 'ok' ? S.backlinks.value : '—'} hint={S.backlinks.state === 'ok' ? `${S.backlinks.facts[0][1]} referring domains` : 'Not read yet'} />
-      <Tile icon={Star} label="Rating" value={c.rating ?? '—'} hint={`${fmt(c.reviews ?? 0)} reviews · ${c.reviews_unreplied ?? 0} unreplied`} />
       <Tile icon={Sparkles} label="AI answers" value={S.geo.state === 'ok' ? S.geo.value : '—'} tone={S.geo.state === 'ok' ? S.geo.tone : undefined} hint={S.geo.state === 'ok' ? 'Share of AI answers' : S.geo.state === 'off' ? 'Not connected' : 'Not checked yet'} />
-      <Tile icon={MapPin} label="Customer actions" value={gmbOn ? fmt(actions) : '—'} hint={gmbOn ? 'Calls, directions, clicks · 30 days' : 'Google profile not connected'} />
       <Tile icon={Target} label="Leads" value={fmt(c.leads ?? 0)} hint="All time" />
     </div>
   );
@@ -257,14 +254,13 @@ export function AreaDetail({ P, area }) {
   const S = summarize(P);
   const map = {
     seo: { ids: ['seo'], report: ['seo', '#6366f1', 'SEO'] },
-    gmb: { ids: ['gmb', 'content'], report: ['gmb', '#10b981', 'Google profile'] },
     backlinks: { ids: ['backlinks'] },
     ai: { ids: ['geo', 'aeo', 'aio'], report: ['ai', '#8b5cf6', 'AI search'] },
     sxo: { ids: ['sxo'], report: ['sxo', '#f59e0b', 'SXO'] },
     traffic: { ids: ['search', 'traffic'] }
   }[area];
   const cards = AREAS.filter(a => map.ids.includes(a.id));
-  const profileFixes = area === 'gmb' ? (P.ov.data?.profile?.top_fixes || []) : [];
+  const profileFixes = [];
   const engines = area === 'ai' ? (P.geo.data?.engines || []) : [];
   return (
     <div className="space-y-4">

@@ -19,7 +19,7 @@ log = logging.getLogger("seo.keyword_fit")
 
 BATCH = 40
 MAX_PER_RUN = 240
-OWN_KINDS = {"search_console", "profile"}  # facts about the business; phrases cut from page text ("website") are judged like any other
+OWN_KINDS = {"search_console", "profile", "brand"}  # facts about the business; phrases cut from page text ("website") are judged like any other
 
 
 def _protected(r: KeywordCandidate) -> bool:

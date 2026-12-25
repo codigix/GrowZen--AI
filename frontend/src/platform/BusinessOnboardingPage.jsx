@@ -1599,7 +1599,8 @@ function LaunchStep({ form, source, existing, plans, followUps = [], onBack, onD
               <>
                 <button onClick={onDone} className="h-10 px-4 rounded text-13 font-semibold bg-white ring-1 ring-inset ring-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer">Onboard another</button>
                 <button onClick={() => open('dashboard')} className="h-10 px-4 rounded text-13 font-semibold bg-white ring-1 ring-inset ring-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer">Command Center</button>
-                <button onClick={() => open('gmb-profile')} className="h-10 px-4 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5 cursor-pointer">Open project <ArrowRight size={14} /></button>
+                <button onClick={() => open('plan/seo')} className="h-10 px-4 rounded text-13 font-semibold bg-white ring-1 ring-inset ring-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer">Growth Plan</button>
+                <button onClick={() => open('areas/seo')} className="h-10 px-4 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5 cursor-pointer">Open SEO project <ArrowRight size={14} /></button>
               </>
             )}
           </div>
@@ -1914,10 +1915,10 @@ export default function BusinessOnboardingPage() {
     <SeoShell portfolio title="Business Onboarding" subtitle="Add a business in two quick steps. We find it on Google, you check the details, and the AI starts the audits and the plan." hideSwitcher needsBusiness={false}>
       <Stepper step={step} />
       {step === 'find' && !advanced && <QuickFind query={query} setQuery={setQuery} sources={sources} setSources={setSources} busy={finding} onContinue={() => continueQuick(false)} onManual={() => continueQuick(true)}
-        onAdvanced={() => setAdvanced(true)} onOpenExisting={(id) => { choose(id).then(ok => ok && navigate(path('gmb-profile'))); }} />}
+        onAdvanced={() => setAdvanced(true)} onOpenExisting={(id) => { choose(id).then(ok => ok && navigate(path('areas/seo'))); }} />}
       {step === 'find' && advanced && <>
         <div className="mb-3"><button type="button" onClick={() => setAdvanced(false)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer inline-flex items-center gap-1"><ArrowLeft size={13} />Back to the short form</button></div>
-        <SourcesStep query={query} setQuery={setQuery} sources={sources} setSources={setSources} onContinue={continueFromSources} list={list} onOpenExisting={(id) => { choose(id).then(ok => ok && navigate(path('gmb-profile'))); }} /></>}
+        <SourcesStep query={query} setQuery={setQuery} sources={sources} setSources={setSources} onContinue={continueFromSources} list={list} onOpenExisting={(id) => { choose(id).then(ok => ok && navigate(path('areas/seo'))); }} /></>}
       {step === 'confirm' && <QuickConfirm form={form} setForm={setForm} source={source} plans={plans} existing={existing} onBack={() => setStep('find')} onNext={() => setStep('launch')} onDetailed={() => setStep('review')} />}
       {step === 'review' && <ReviewStep form={form} setForm={setForm} source={source} plans={plans} existing={existing} onFollowUps={setFollowUps} onBack={() => setStep('confirm')} onNext={() => setStep('launch')} />}
       {step === 'launch' && (

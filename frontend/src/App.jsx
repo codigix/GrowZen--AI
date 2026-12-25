@@ -70,6 +70,8 @@ function FixPlanArea() {
   const { area } = useParams();
   return <Navigate to={`/growth?area=${area}#fixes`} replace />;
 }
+/** The old /projects address (with or without ?tab=): the projects list is at /seo-projects. */
+const ProjectsRedirect = () => <Navigate to="/seo-projects" replace />;
 const SectorPlanPage = lazy(() => import('./platform/SectorPlanPage'));
 const BacklinkHubPage = lazy(() => import('./platform/BacklinkHubPage'));
 const BacklinkAuditPage = lazy(() => import('./platform/BacklinkAuditPage'));
@@ -189,9 +191,11 @@ export default function App() {
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<SeoOverviewPage />} />
         <Route path="onboarding" element={<BusinessOnboardingPage />} />
-        <Route path="projects" element={<ProjectsPage />} />
+        <Route path="projects" element={<ProjectsRedirect />} />
+        <Route path="seo-projects" element={<ProjectsPage />} />
         <Route path="quick-audit" element={<QuickAuditPage />} />
         <Route path="projects/:projectId" element={<ProjectDashboardPage />} />
+        <Route path="projects/:projectId/:section" element={<ProjectDashboardPage />} />
         <Route path="project-dashboard" element={<Navigate to="/projects" replace />} />
         <Route path="work-plan" element={<Navigate to="/dashboard" replace />} />
         <Route path="seo-automation" element={<AutomationPipelinePage />} />

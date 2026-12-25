@@ -42,8 +42,41 @@ def _shell(paths: list[str], read) -> str:
     raise Skip("No page shell (index.html with an app root) was found in the site's files.")
 
 
+def _schema_next(ctx: dict[str, Any], nroot: str) -> dict[str, str]:
+    """LocalBusiness structured data for a Next.js site: one more JSON-LD script in the root layout, built only from the project's saved profile."""
+    b: Business = ctx["b"]
+    lay = next((p for p in ctx["paths"] if re.fullmatch(re.escape(nroot) + r"(src/)?app/layout\.(tsx|jsx)", p)), None)
+    if not lay:
+        raise Skip("No root layout (app/layout.tsx) was found.")
+    src = ctx["read"](lay).decode("utf-8", "replace")
+    if re.search(r"LocalBusiness|ProfessionalService|\"Store\"", src):
+        raise Skip("The root layout already has business structured data.")
+    if "</body>" not in src:
+        raise Skip("The root layout has no </body>.")
+    if not (b.name and b.website):
+        raise Skip("The project needs a name and a website address first.")
+    data: dict[str, Any] = {"@context": "https://schema.org", "@type": "LocalBusiness", "name": b.name, "url": b.website}
+    if b.phone:
+        data["telephone"] = b.phone
+    if b.address:
+        addr: dict[str, Any] = {"@type": "PostalAddress", "streetAddress": b.address}
+        if getattr(b, "city", None):
+            addr["addressLocality"] = b.city
+        data["address"] = addr
+    if b.description:
+        data["description"] = " ".join(b.description.split())[:300]
+    lit = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    tag = '        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(' + lit + ') }} />\n'
+    i = src.rindex("</body>")
+    pre = src[:i].rstrip(" ")
+    return {lay: pre + ("" if pre.endswith("\n") else "\n") + tag + "      " + src[i:]}
+
+
 def _schema(ctx: dict[str, Any]) -> dict[str, str]:
     b: Business = ctx["b"]
+    nr = _next_root(ctx["paths"])
+    if nr is not None:
+        return _schema_next(ctx, nr)
     p = _shell(ctx["paths"], ctx["read"])
     html = ctx["read"](p).decode("utf-8", "replace")
     if re.search(r'"@type"\s*:\s*"(LocalBusiness|Store|ClothingStore|[A-Za-z]*Business)"', html):
@@ -173,7 +206,19 @@ def _details(db: Session, b: Business) -> dict[str, list[str]]:
 GROWTH_FILES = ("fix.xray.llms_txt", "fix.site.sitemap.incomplete")  # Growth Plan tasks whose answer is a file that can be committed to the site
 
 
+def _next_root(paths: list[str]) -> str | None:
+    """'' when the site is a Next.js app at the repository root (next.config.* beside src/app or app), else None."""
+    for p in paths:
+        m = re.match(r"^(?:(.+)/)?next\.config\.(js|mjs|ts|cjs)$", p)
+        if m and "node_modules" not in p:
+            return (m.group(1) + "/") if m.group(1) else ""
+    return None
+
+
 def _public_dir(ctx: dict[str, Any]) -> str:
+    nr = _next_root(ctx["paths"])
+    if nr is not None:  # Next.js serves files from public/ at the site root
+        return nr + "public/"
     shell = _shell(ctx["paths"], ctx["read"])
     return (shell.rsplit("/", 1)[0] + "/public/") if "/" in shell else "public/"
 
@@ -195,6 +240,8 @@ def _growth_files(db: Session, b: Business, ctx: dict[str, Any]) -> tuple[dict[s
     except Skip as exc:
         return files, done, [str(exc)]
     have = (b.seo_autopilot or {}).get("fixes") or {}
+    nroot = _next_root(ctx["paths"])
+    generated = {n for n in ("sitemap", "robots") if nroot is not None and any(re.search(r"(^|/)app/" + n + r"\.(ts|js|tsx)$", p) for p in ctx["paths"])}
     for a in growth_open(db, b):
         if not a.key.startswith(GROWTH_FILES) or f"growth:{a.key}" in have:
             continue
@@ -204,7 +251,11 @@ def _growth_files(db: Session, b: Business, ctx: dict[str, Any]) -> tuple[dict[s
         got = False
         for bl in sol.get("blocks") or []:
             lab, text = (bl.get("label") or "").strip(), bl.get("text") or ""
-            if lab == "sitemap.xml":
+            if lab == "sitemap.xml" and "sitemap" in generated:
+                notes.append("sitemap.xml: this Next.js site builds its sitemap from src/app/sitemap.ts, so no static file is added.")
+            elif lab == "Add to robots.txt" and "robots" in generated:
+                notes.append("robots.txt: this Next.js site builds it from src/app/robots.ts, so no static file is added.")
+            elif lab == "sitemap.xml":
                 files[pub + "sitemap.xml"] = text if text.endswith("\n") else text + "\n"
                 got = True
             elif lab == "llms.txt":
@@ -1772,6 +1823,9 @@ def run_copy(db: Session, b: Business, mode: str) -> dict[str, Any]:
     Its own permission in the autopilot: ask = a branch and pull request to review; auto = straight to the main branch (undoable)."""
     from . import seo_autopilot as sa, content_audit
     say = lambda t: sa.progress(db, b, t)  # noqa: E731
+    wp = _wordpress(db, b, mode, "copy")
+    if wp is not None:
+        return wp
     say("Connecting to the site's code repository")
     dep = _site(db, b)
     dep.check()
@@ -1803,6 +1857,75 @@ def run_copy(db: Session, b: Business, mode: str) -> dict[str, Any]:
     db.commit()
     where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else f"on {dep.branch}"
     return {"done": len(files) - 1, "note": f"{done[0]['label']}, committed {where}." + (f" Skipped: {'; '.join(notes)[:200]}" if notes else "")}
+
+
+def _wordpress(db: Session, b: Business, mode: str, what: str) -> dict[str, Any] | None:
+    """The page steps for a WordPress site, through the GrowZen SEO Bridge 2.0. None when the project is not a connected WordPress site."""
+    from . import seo_autopilot as sa, wp_bridge, wp_pages
+    br = wp_bridge.WpBridge.for_business(db, b)
+    if br is None:
+        return None
+    if mode != "auto":
+        raise Skip("WordPress has no branch to review: a change goes straight onto the page (each one can be undone). Set this step to Auto to let it write to the pages.")
+    need = "answers" if what == "answers" else "content"
+    if not br.has(need):
+        raise Skip("The GrowZen SEO Bridge on the site is older than 2.0 (or not installed). Download growzen-seo-bridge.zip in Website changes and install it as a plugin.")
+    say = lambda t: sa.progress(db, b, t)  # noqa: E731
+    say("Reading the WordPress pages")
+    try:
+        done, notes = (wp_pages.answers if what == "answers" else wp_pages.copy)(db, b, br, say)
+    except wp_bridge.BridgeError as exc:
+        raise Skip(f"WordPress: {str(exc)[:200]}") from exc
+    if not done:
+        return {"skipped": "; ".join(notes)[:300] or "Nothing to change."}
+    return {"done": len(done), "note": done[0]["label"] + "." + (f" Skipped: {'; '.join(notes)[:200]}" if notes else "")}
+
+
+def run_ai_pages(db: Session, b: Business, mode: str) -> dict[str, Any]:
+    """AEO, GEO and SXO on the pages of a Next.js site: a direct answer, the questions customers ask (FAQPage markup), a dated line, written from the live page text (services/next_answers.py).
+    Its own permission: ask = a branch and pull request to review; auto = straight to the main branch (undoable)."""
+    from . import seo_autopilot as sa, next_answers
+    say = lambda t: sa.progress(db, b, t)  # noqa: E731
+    wp = _wordpress(db, b, mode, "answers")
+    if wp is not None:
+        return wp
+    say("Connecting to the site's code repository")
+    dep = _site(db, b)
+    dep.check()
+    paths = dep.list_paths()
+    nroot = _next_root(paths)
+    vite = False
+    if nroot is None:  # a Vite/React app: its root is the folder that holds src/App.tsx
+        app = next((p for p in sorted(paths, key=lambda x: x.count("/")) if re.search(r"(^|/)src/App\.(tsx|jsx)$", p) and "node_modules" not in p and "admin" not in p.lower()), None)
+        if not app:
+            raise Skip("No Next.js app and no Vite/React src/App file was found.")
+        nroot, vite = app[: -len("src/App.tsx")], True
+    ctx = {"b": b, "db": db, "paths": paths, "read": dep.read}
+    files, done, notes = next_answers.review(db, b, ctx, say, nroot, vite=vite)
+    if not done:
+        return {"skipped": "; ".join(notes)[:300] or "Every page already has its answers."}
+    before = {p: (dep.read(p) or b"").decode("utf-8", "replace") for p in files}
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    branch = None if mode == "auto" else f"growzen/ai-answers-{day}"
+    msg = "SEO: " + done[0]["label"][:190]
+    say(f"Committing {len(files)} file{'s' if len(files) != 1 else ''} to " + (branch or dep.branch))
+    dep.write({k: v.encode("utf-8") for k, v in files.items()}, msg, branch=branch)
+    link = f"https://github.com/{dep.repo}/compare/{dep.branch}...{branch}?expand=1" if branch else None
+    pr = None
+    if branch:
+        try:
+            pr = dep.open_pr(branch, msg[:120], "Prepared by the SEO autopilot: a direct answer and customer questions for AI search, written from each page's own text.\n\nNothing is live until this is merged.")
+        except Exception:  # noqa: BLE001
+            pr = None
+    fixes = dict((b.seo_autopilot or {}).get("fixes") or {})
+    fixes["ai:answers"] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
+    if not branch:
+        fixes["_undo"] = {"at": _now(), "message": msg, "before": before}
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "fixes": fixes}
+    db.add(b)
+    db.commit()
+    where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else f"on {dep.branch}"
+    return {"done": len(done), "note": f"{done[0]['label']}, committed {where}." + (f" Skipped: {'; '.join(notes)[:200]}" if notes else "")}
 
 
 def undo(db: Session, b: Business) -> str:

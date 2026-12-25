@@ -33,6 +33,7 @@ SOURCES = {
     "area": "Searches in your areas (Google)",
     "brief": "Business summary",
     "ai": "AI suggestions",
+    "brand": "Your business name (Google)",
 }
 GROUPS = {"competitor_keywords": "Competitor Keywords", "competitor_gap": "Competitor Gap", "keyword_research": "Keyword Research", "manual": "Manual Entry"}
 
@@ -73,7 +74,7 @@ def merge_sources(k: Keyword, sources: list[dict[str, Any]], competitors: list[s
     return changed
 
 
-FACTS = {"search_console", "profile"}  # what the owner's own Google searches and services say: facts about the business, never judged by wording
+FACTS = {"search_console", "profile", "brand"}  # what the owner's own Google searches and services say: facts about the business, never judged by wording
 OWN = {"website", "search_console", "profile"}  # places that show what you already say or rank for
 _SMALL = frozenset({"in", "for", "of", "the", "a", "an", "to", "and", "best", "top"})
 MAX_COMPETITORS = 5
@@ -284,6 +285,33 @@ def from_area(db: Session, b: Business) -> tuple[list[dict[str, Any]], str | Non
     return found, (None if found else "Google has no suggestion that names one of your areas for these search words.")
 
 
+_LEGAL_WORDS = {"pvt", "ltd", "private", "limited", "llp", "inc", "llc", "corp", "opc"}
+
+
+def from_brand(db: Session, b: Business) -> tuple[list[dict[str, Any]], str | None]:
+    """The business's own name and what Google itself suggests when someone types it (reviews, address, services...). Nothing is made up: only the name and Google's own suggestions are kept."""
+    from . import countries, keywords
+    words = [w for w in re.split(r"\s+", (b.name or "").replace(".", " ").strip()) if w and w.lower() not in _LEGAL_WORDS]
+    phrase = " ".join(words[:3]).lower()
+    if len(phrase) < 4:
+        return [], "The project has no business name to search for."
+    token = words[0].lower()
+    gl = countries.gl(countries.of(b))
+    out = [{"keyword": phrase, "kind": "brand", "detail": "Your business name: what people type to find you"}]
+    seen = {phrase}
+    for q in (phrase, f"{phrase} {b.city}" if b.city else phrase):
+        try:
+            sug = keywords.autocomplete(q, gl)
+        except Exception:  # noqa: BLE001
+            sug = []
+        for s, _rank in sug[:10]:
+            s = " ".join(str(s).lower().split())
+            if token in s and s not in seen:
+                seen.add(s)
+                out.append({"keyword": s, "kind": "brand", "detail": f"Google suggests it when people type \"{q}\""})
+    return out[:12], None
+
+
 def from_brief(db: Session, b: Business) -> tuple[list[dict[str, Any]], str | None]:
     """What the business summary says: the services and solutions it sells, the keyword themes written for its customers and the words they search with."""
     brief = getattr(b, "business_brief", None) or {}
@@ -355,7 +383,7 @@ def from_planner(db: Session, b: Business) -> tuple[list[dict[str, Any]], str | 
     return out, (failed or None) if not out else None
 
 
-COLLECTORS = {"website": from_website, "search_console": from_search_console, "profile": from_profile, "competitors": from_competitors, "google_ideas": from_google_ideas, "planner": from_planner, "area": from_area, "brief": from_brief, "ai": from_ai}
+COLLECTORS = {"website": from_website, "search_console": from_search_console, "profile": from_profile, "competitors": from_competitors, "google_ideas": from_google_ideas, "planner": from_planner, "area": from_area, "brand": from_brand, "brief": from_brief, "ai": from_ai}
 
 
 def collect(db: Session, b: Business, kinds: list[str] | None = None) -> dict[str, Any]:
