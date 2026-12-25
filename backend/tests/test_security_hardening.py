@@ -73,7 +73,7 @@ def test_the_page_gets_the_app_policy_and_api_html_only_the_framing_rules():
     c = TestClient(_mini(_settings()))
     page = c.get("/").headers["content-security-policy"]
     assert "script-src 'self'" in page and "'unsafe-eval'" not in page and "frame-ancestors 'none'" in page and "img-src 'self' data: blob: https:" in page
-    assert "fonts.googleapis.com" in page and "fonts.gstatic.com" in page and "object-src 'none'" in page
+    assert "style-src 'self' 'unsafe-inline' https:;" in page and "font-src 'self' data: https:;" in page and "object-src 'none'" in page
     assert c.get("/api/v1/report.html").headers["content-security-policy"] == sh.API_HTML_CSP  # a generated report keeps its own scripts
     assert c.get("/docs").status_code == 200  # development keeps the interactive docs
 

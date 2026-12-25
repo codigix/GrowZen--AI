@@ -21,8 +21,8 @@ MIN_SECRET_LENGTH = 32
 SPA_CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self' 'unsafe-hashes' 'sha256-MhtPZXr7+LpJUY5qtMutB+qWfQtMaPccfe7QXtCcEYc='",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https:",  # https: the blog preview and final review load the stylesheets and fonts of the connected website (scripts stay blocked)
+    "font-src 'self' data: https:",
     "img-src 'self' data: blob: https:",
     "connect-src 'self'",
     "worker-src 'self' blob:",

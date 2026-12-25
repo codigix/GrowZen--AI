@@ -254,12 +254,12 @@ def publish(row: SiteIntegration, a: Article, mode: str, when: datetime | None, 
 
 def _publish_wordpress(row: SiteIntegration, a: Article, mode: str, when: datetime | None, steps: list[dict],
                        exclude_layout_ids: set[str] | None = None) -> dict:
-    from . import articles as article_svc, elementor_layout as el
+    from . import articles as article_svc, blog_tables, elementor_layout as el
 
     wp_status = {"draft": "draft", "publish": "publish", "schedule": "future"}[mode]
-    body = el.clean_body(a.body or "")  # no duplicate H1, no inline styles or empty tags
+    body = el.clean_body(blog_tables.site_body(a))  # no duplicate H1, no inline styles or empty tags
     plain = re.sub(r"\s*<script\b[^>]*application/ld\+json[^>]*>[\s\S]*?</script>\s*$", "", body, flags=re.I)  # the schema goes to the page head: see el.in_head
-    payload = {"title": a.title or a.keyword, "content": (plain + "\n\n" + el.in_head(body)).strip(), "excerpt": a.meta_description or "", "status": wp_status}
+    payload = {"title": article_svc.blog_title_of(a), "content": (plain + "\n\n" + el.in_head(body)).strip(), "excerpt": a.meta_description or "", "status": wp_status}
     slug = article_svc.explicit_slug(a)  # the address ends with the primary keyword (or the slug set on the article); a live post is left where it is
     if slug:
         payload["slug"] = slug
@@ -309,6 +309,7 @@ def _publish_wordpress(row: SiteIntegration, a: Article, mode: str, when: dateti
                 steps.append({"step": "Confirm the post status", "ok": False, "detail": f"WordPress saved it as '{d.get('status')}'. The user may not have permission to publish."})
             else:
                 steps.append({"step": "Confirm the post status", "ok": True, "detail": {"draft": "Saved as a draft", "publish": "Published", "future": "Scheduled by WordPress"}[wp_status]})
+            _keep_seo_title(c, base, _wp_auth(row), a, d, bool(existing), steps)
             if ref and existing:
                 # Elementor keeps rendered output and a CSS file per post that are only refreshed by its own editor;
                 # after a REST update they must be cleared, or the site keeps showing the old version
@@ -329,6 +330,28 @@ def _publish_wordpress(row: SiteIntegration, a: Article, mode: str, when: dateti
     except (httpx.HTTPError, SSRFValidationError) as exc:
         steps.append({"step": "Send to WordPress", "ok": False, "detail": str(exc)[:140]})
         raise PublishError(f"Could not reach WordPress: {str(exc)[:160]}") from exc
+
+
+def _keep_seo_title(c, base: str, auth, a: Article, post: dict, existing: bool, steps: list[dict]) -> None:
+    """The post's title is the Blog title readers see, so the SEO title goes to the site's SEO plugin (Rank Math, or Yoast through the bridge file); Google would show the Blog title otherwise."""
+    from .articles import blog_title_of
+    seo_title = a.title or a.keyword
+    differs = seo_title != blog_title_of(a)
+    if not differs and not existing:
+        return
+    ok = False
+    for path, data in (("rankmath/v1/updateMeta", {"objectType": "post", "objectID": post.get("id"), "meta": {"rank_math_title": seo_title}}),
+                       ("growzen/v1/seo", {"url": post.get("link") or "", "title": seo_title})):
+        try:
+            if c.post(f"{base}/wp-json/{path}", json=data, auth=auth).status_code < 300:
+                ok = True
+                break
+        except Exception:  # noqa: BLE001 - the post is on the site already: a missing SEO title is reported, never a failed publish
+            continue
+    if ok:
+        steps.append({"step": "Set the SEO title", "ok": True, "detail": f"Google title: {seo_title}"})
+    elif differs:
+        steps.append({"step": "Set the SEO title", "ok": False, "detail": f"The post is on the website, but its SEO title could not be set. Set it in your SEO plugin: {seo_title}"})
 
 
 def upload_wordpress_media(row: SiteIntegration, data: bytes, filename: str, mime: str = "image/jpeg") -> str:
@@ -480,11 +503,12 @@ def _slug_of(a: Article) -> str:
 
 
 def _publish_webhook(row: SiteIntegration, a: Article, mode: str, when: datetime | None, steps: list[dict]) -> dict:
+    from . import articles as svc, blog_tables
     secret = crypto.unseal(row.secret_enc) if row.secret_enc else ""
     payload = {
         "event": "article.publish", "mode": mode, "publish_at": when.astimezone(timezone.utc).isoformat() if when else None,
-        "article": {"id": a.id, "title": a.title or a.keyword, "slug": _slug_of(a),
-                    "keyword": a.keyword, "secondary_keywords": a.secondary_keywords or [], "meta_description": a.meta_description or "", "html": a.body or "",
+        "article": {"id": a.id, "title": svc.blog_title_of(a), "seo_title": a.title or a.keyword, "slug": _slug_of(a),
+                    "keyword": a.keyword, "secondary_keywords": a.secondary_keywords or [], "meta_description": a.meta_description or "", "html": blog_tables.site_body(a),
                     "schema_jsonld": "\n".join(re.findall(r"<script\b[^>]*application/ld\+json[^>]*>([\s\S]*?)</script>", a.body or "")).strip()},  # for the page's <head>
     }
     try:

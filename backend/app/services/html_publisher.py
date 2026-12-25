@@ -405,7 +405,8 @@ def file_for(url_path: str, known: set[str] | None) -> str:
 # ── the article's values ────────────────────────────────────────────────────────
 
 def article_info(a: Article, b: Business, url: str, image_url: str | None) -> dict:
-    body = svc._SCHEMA_RE.sub("\n", a.body or "")
+    from . import blog_tables
+    body = svc._SCHEMA_RE.sub("\n", blog_tables.site_body(a))
     body = re.sub(r"^\s*<h1\b[^>]*>[\s\S]*?</h1>", "", body.strip(), count=1, flags=re.I)  # the site shows the title itself
     words = len(svc._text(body).split())
     now = datetime.now(timezone.utc)
@@ -873,6 +874,9 @@ def publish_sync(business_id: int, article_id: int, record: bool = True) -> dict
         dep = deployer(s)
         if dep.name == "manual" or not deploy_ready(s):
             raise PublishError("Publishing is not connected: run a successful test deployment first (or use Download files).")
+        from . import blog_tables
+        blog_tables.remember_design(db, b, a, "html")
+        db.commit()
         release_connection(db)  # the article, the site and its settings are read: no connection is held while the files are uploaded and the live site is checked (up to five minutes)
         _set_post(business_id, article_id, status="publishing", detail="Preparing the article", error=None, steps=[])
         prep = prepare(s, dep, a, b, steps)

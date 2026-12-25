@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, Loader2, RefreshCw, ExternalLink, Globe, KeyRound, Unplug, Send, Copy, Clock, Trash2, AlertTriangle, Lock } from 'lucide-react';
 import { Badge, Button, Field, Modal, inputCls, useDoubleConfirm } from './SeoUi';
+import FinalReview from './FinalReview';
 import { api, fmtDateTime } from './seoApi';
 import { featuredSrc } from './FeaturedImageField';
 import Select from '../components/Select';
@@ -203,7 +204,7 @@ function ConnectFields({ method, form, setForm, website, toast }) {
 const canConnect = (method, f) => Boolean(f.secret && (method === 'github' ? f.repo : f.url) && (method !== 'wordpress' || f.username));
 
 /** lockMethod: pin the panel to one connection method (e.g. 'webhook' for the Next.js destination): no technology detection, no method picker. */
-export default function SitePublishPanel({ b, article, featured, toast, onPublished, onChanged, defaultWhen, lockMethod }) {
+export default function SitePublishPanel({ b, article, featured, toast, onPublished, onChanged, defaultWhen, lockMethod, prepare, onEdit }) {
   const [integ, setInteg] = useState(null);
   // The article's post on the website (id, url, status), updated from publish/delete answers without a page reload
   const [post, setPost] = useState(article);
@@ -288,18 +289,21 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
       .catch(e => toast(e.message))
   });
 
-  const publish = () => {
-    if (!article) { toast('Generate or open an article first.'); return; }
+  const [reviewing, setReviewing] = useState(false);
+  // a draft goes straight to the website; publishing and scheduling go through the final review, which sends the version it showed
+  const start = () => { if (!article) toast('Generate or open an article first.'); else if (mode === 'draft') publish().catch(() => { }); else setReviewing(true); };
+  const publish = (version) => {
     setPublishing(true); setPubSteps([]); setResult(null);
-    const body = { mode, scheduled_at: mode === 'schedule' ? new Date(when).toISOString() : null };
-    api(`/businesses/${b.id}/articles/${article.id}/publish`, { method: 'POST', body })
+    const body = { mode, scheduled_at: mode === 'schedule' ? new Date(when).toISOString() : null, reviewed_version: version || null };
+    return api(`/businesses/${b.id}/articles/${article.id}/publish`, { method: 'POST', body })
       .then(r => {
         setPubSteps(r.steps); setResult(r); loadScheduled();
         if (r.article) setPost(r.article);
         toast(mode === 'draft' ? 'Saved as a draft on your website.' : mode === 'publish' ? 'Published on your website.' : 'Scheduled.');
         if (onPublished) onPublished(r, mode, when);
+        return mode === 'schedule' ? { message: 'Your blog is scheduled', steps: r.steps } : { url: r.url, steps: r.steps };
       })
-      .catch(e => setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }]))
+      .catch(e => { setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }]); throw e; })
       .finally(() => setPublishing(false));
   };
 
@@ -325,6 +329,8 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
     <div className="max-w-2xl space-y-5 text-[12px]">
       {confirmNode}
       {deleteNode}
+      {reviewing && <FinalReview b={b} article={article} destination={integ.method} confirmLabel={mode === 'schedule' ? 'Confirm & Schedule' : undefined}
+        prepare={prepare} publish={publish} onBack={() => { setReviewing(false); onEdit?.(); }} onClose={() => setReviewing(false)} />}
       {/* 1 Detect */}
       {!lockMethod && <section className="space-y-2">
         <Num n={1} done={Boolean(det?.reachable)}>Your website&apos;s technology</Num>
@@ -431,7 +437,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
           <p className="text-slate-600">This article is already on your website as post #{post.wp_post_id}. Publishing again updates that post instead of creating a duplicate.</p>
         )}
         <div className="flex items-center gap-2">
-          <Button variant="primary" icon={Send} busy={publishing} disabled={!article || (mode === 'schedule' && !when)} onClick={publish}>
+          <Button variant="primary" icon={Send} busy={publishing} disabled={!article || (mode === 'schedule' && !when)} onClick={start}>
             {onSite && integ?.method === 'wordpress'
               ? (mode === 'draft' ? 'Update post as draft' : mode === 'publish' ? 'Update and publish' : 'Update and schedule')
               : (mode === 'draft' ? 'Save draft to website' : mode === 'publish' ? 'Publish to website' : 'Schedule')}

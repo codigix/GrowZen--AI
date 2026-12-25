@@ -12,6 +12,7 @@ import SeoChecklist from './SeoChecklist';
 import { ResearchBriefStep, WorkflowPanel, runResearch } from './SeoWorkflow';
 import ReactSitePanel from './ReactSitePanel';
 import HtmlSitePanel from './HtmlSitePanel';
+import { DEVICES, ScaledSiteFrame, widthOf } from './FinalReview';
 import NextSitePanel from './NextSitePanel';
 import RegenerateContent, { SeoField, AiFieldButton } from './RegenerateContent';
 import { PUB_STATUS, PublishingCalendar, ScheduleModal, cancelSchedule, retrySchedule, scheduleText } from './ArticleScheduling';
@@ -542,7 +543,7 @@ function ArticlesList({ b, articles, reload, openId, onOpen, toast = () => { } }
     <Card title="Generated articles" subtitle={`${done} of ${articles.length} written by Claude AI. Each article covers all the keywords you selected and is saved separately.`}>
       {confirmNode}
       {deletePostNode}
-      {scheduling && <ScheduleModal b={b} article={scheduling.article} mode={scheduling.mode} toast={toast} onClose={() => setScheduling(null)} onDone={() => reload(true)} />}
+      {scheduling && <ScheduleModal b={b} article={scheduling.article} mode={scheduling.mode} toast={toast} onClose={() => setScheduling(null)} onDone={() => reload(true)} onEdit={handleOpen} />}
       {deletedNote && <div className="mb-3 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[12px] text-emerald-800 flex items-center gap-2"><CheckCircle2 size={13} /> {deletedNote}<button type="button" className="ml-auto text-emerald-700 hover:underline cursor-pointer" onClick={() => setDeletedNote('')}>Dismiss</button></div>}
 
       {/* status filters (with counts) + search */}
@@ -1039,31 +1040,6 @@ function CsvLink({ rows, name }) {
   return <button type="button" onClick={go} className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-12 font-semibold text-slate-700 hover:bg-slate-50">Export</button>;
 }
 
-/* The site preview at a normal size: desktop is laid out 1280 px wide (as a laptop shows it) and scaled down to fit the card; mobile is 390 px.
-   The box is about 640 px tall and the page scrolls inside it. */
-const DESKTOP_W = 1280, FRAME_H = 640;
-function ScaledSiteFrame({ html, device }) {
-  const box = useRef(null);
-  const [w, setW] = useState(0);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return undefined;
-    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const mobile = device === 'mobile';
-  const scale = mobile || !w ? 1 : Math.min(1, w / DESKTOP_W);
-  return (
-    <div ref={box} className="w-full flex justify-center" data-testid="site-frame">
-      <div className="overflow-hidden rounded-lg border border-slate-300 shadow-sm bg-white" style={{ width: mobile ? 390 : '100%', height: FRAME_H }}>
-        <iframe title="Preview in your website's design" sandbox="" referrerPolicy="no-referrer" srcDoc={html}
-          style={{ width: mobile ? 390 : DESKTOP_W, height: FRAME_H / scale, transform: `scale(${scale})`, transformOrigin: '0 0', border: 0, background: '#fff', display: 'block' }} />
-      </div>
-    </div>
-  );
-}
-
 /* The editor step in numbered cards (Google search result, Keywords, Featured image, Article): layout only, the fields inside are unchanged. */
 const SECTION_CLS = 'rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs';
 function SectionHead({ n, title, subtitle }) {
@@ -1495,7 +1471,16 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
   }, [b.id, slugArticleId, slugNow]);
   const keywordWords = slugify(meta.keyword).split('-').filter(Boolean);
   const slugHasKeyword = keywordWords.length > 0 && keywordWords.every(w => slugNow.split('-').includes(w));
-  const previewHtml = React.useMemo(() => (mark ? highlightHtml(draft, meta.keyword, secondaryNow, { flag: true, brand }) : draft), [draft, mark, meta.keyword, meta.secondary, brand]); // eslint-disable-line react-hooks/exhaustive-deps
+  // tables typed as Markdown are turned into tables by the server, the same way saving does
+  const [rendered, setRendered] = useState({ from: '', body: '' });
+  const wantsRender = bodyTab === 'preview' && draft.includes('|');
+  useEffect(() => {
+    if (!wantsRender || rendered.from === draft) return undefined;
+    const t = setTimeout(() => api(`/businesses/${b.id}/articles/render-body`, { method: 'POST', body: { body: draft } }).then(r => setRendered({ from: draft, body: r.body })).catch(() => { }), 400);
+    return () => clearTimeout(t);
+  }, [wantsRender, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownDraft = wantsRender && rendered.from === draft ? rendered.body : draft;
+  const previewHtml = React.useMemo(() => (mark ? highlightHtml(shownDraft, meta.keyword, secondaryNow, { flag: true, brand }) : shownDraft), [shownDraft, mark, meta.keyword, meta.secondary, brand]); // eslint-disable-line react-hooks/exhaustive-deps
   const Marked = ({ text }) => (mark ? splitKeywords(text, meta.keyword, secondaryNow, brand).map((x, i) => (x.kind ? <mark key={i} data-kw={x.kind} style={Object.fromEntries(MARK_STYLE[x.kind].split(';').map(d => d.split(':')).map(([k, v]) => [k.replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v]))}>{x.text}</mark> : <React.Fragment key={i}>{x.text}</React.Fragment>)) : text);
   const bodyText = draft.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
   const renderPreviewHeader = () => (
@@ -1550,8 +1535,10 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       .catch(e => { if (mine === siteSeq.current) setSite(x => ({ ...x, busy: false, html: '', error: e.message || 'The preview could not be built.' })); });
   };
   useEffect(() => {
-    if (selectedArticle && bodyTab === 'preview' && previewView !== 'standard') loadSitePreview(previewView);
-  }, [previewView, bodyTab, mark, refUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!selectedArticle || bodyTab !== 'preview' || previewView === 'standard') return undefined;
+    const t = setTimeout(() => loadSitePreview(previewView), site.html ? 700 : 0); // edits: once typing pauses
+    return () => clearTimeout(t);
+  }, [previewView, bodyTab, mark, refUrl, draft, meta.title, meta.meta_description, meta.slug, meta.keyword, meta.secondary, featured]); // eslint-disable-line react-hooks/exhaustive-deps
   // Preview: one bar (which page on the left; device and refresh on the right), then one folded "About this preview" line with the site,
   // the post whose design is copied (and "Use another post") and the notes. The same controls as before, placed in order.
   const renderViewSwitch = () => (
@@ -1564,7 +1551,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
         {previewView !== 'standard' && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-              {[['desktop', 'Desktop'], ['mobile', 'Mobile']].map(([id, label]) => <button key={id} type="button" onClick={() => setDevice(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${device === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>)}
+              {DEVICES.map(([id, label]) => <button key={id} type="button" onClick={() => setDevice(id)} className={`px-3 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ${device === id ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>{label}</button>)}
             </div>
             <Button size="sm" icon={RefreshCw} busy={site.busy} onClick={() => loadSitePreview(previewView)}>Refresh with my edits</Button>
           </div>
@@ -1592,7 +1579,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                 <div className="mt-1 text-[11.5px] text-slate-500">The preview copies this post's design: header, title and date, the picture, the sidebar, the FAQ and the blocks below it. Pick the post you like best.</div>
               </div>
             )}
-            {site.html && <div className="text-[11.5px] text-slate-500">{site.notes.join(' ')}{site.source === 'brand' ? '' : ' Scripts on your site are switched off, so menus and sliders will not move.'}</div>}
+            {site.html && <div className="text-[11.5px] text-slate-500">{site.notes.join(' ')}{site.source === 'brand' ? '' : ' Scripts on your site are switched off, so sliders and pop-ups do not run.'}</div>}
           </div>
         </details>
       )}
@@ -1603,9 +1590,9 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       {site.error && <div className="flex gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900"><AlertTriangle size={14} className="mt-0.5 shrink-0" /><div>{site.error} <button type="button" className="underline font-semibold cursor-pointer" onClick={() => setPreviewView('standard')}>Show the standard preview</button></div></div>}
       {site.busy && !site.html && <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-[13px] text-slate-500"><RefreshCw size={20} className="animate-spin text-indigo-500 mx-auto mb-2" />Reading your website's {previewView === 'list' ? 'blog page' : 'post design'}…</div>}
       {site.html && (
-        <div className="rounded-xl border border-slate-200 bg-slate-100 p-3 flex justify-center overflow-x-auto relative">
+        <div className="rounded-xl border border-slate-200 bg-slate-100 overflow-hidden relative">
           {site.busy && <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-indigo-500" /></div>}
-          <ScaledSiteFrame html={site.html} device={device} />
+          <ScaledSiteFrame html={site.html} width={widthOf(device)} />
         </div>
       )}
     </div>
@@ -1617,6 +1604,13 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
       .catch(e => toast(e.message))
       .finally(() => setSaveBusy(false));
   };
+  // the final review shows the saved article: what is typed and not saved yet is saved first (an error stops the review)
+  const beforeReview = async () => {
+    const f = articleFields(), s = selectedArticle;
+    const same = f.body === (s.body || '') && f.title === (s.title || '') && f.meta_description === (s.meta_description || '') && f.keyword === (s.keyword || '') && f.secondary_keywords.join() === (s.secondary_keywords || []).join();
+    if (!same) await saveWithBody(draft);
+  };
+  const reviewProps = { prepare: beforeReview, onEdit: () => setStep(1) };
   // article images placed on the Images & Analysis step: the article is saved with them at once (publishing sends the saved article)
   const saveWithBody = (body) => api(`/businesses/${b.id}/articles/${selectedArticle.id}`, { method: 'PATCH', body: { ...articleFields(), body } })
     .then(() => { try { localStorage.removeItem(bk); } catch { /* nothing */ } if (onSaved) onSaved(); });
@@ -2125,7 +2119,7 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
                             [&_em]:italic [&_em]:text-slate-700
                             [&_blockquote]:border-l-4 [&_blockquote]:border-indigo-500 [&_blockquote]:bg-slate-50/60 [&_blockquote]:p-3.5 [&_blockquote]:my-3.5 [&_blockquote]:italic [&_blockquote]:text-slate-700 [&_blockquote]:rounded-r-lg
                             [&_a]:text-indigo-600 [&_a]:underline [&_a]:hover:text-indigo-800
-                            [&_table]:w-full [&_table]:border-collapse [&_table]:my-4 [&_table]:text-[12.5px]
+                            [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:border-collapse [&_table]:my-4 [&_table]:text-[12.5px]
                             [&_th]:border [&_th]:border-slate-200 [&_th]:bg-slate-50 [&_th]:p-2.5 [&_th]:text-left [&_th]:font-semibold
                             [&_td]:border [&_td]:border-slate-200 [&_td]:p-2.5
                             [&_figure]:my-4 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg
@@ -2279,23 +2273,24 @@ function BlogWriterTab({ b, selectedTopic, selectedArticle, pendingArticle, pend
         {step === PUBLISH_STEP && selectedArticle && draft !== (selectedArticle.body || '') && (
           <div className="mb-3 flex flex-wrap items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900">
             <AlertTriangle size={14} className="shrink-0" />
-            <span className="flex-1 min-w-[220px]"><b>The article has changes that are not saved</b> (for example images you placed). Publishing sends the saved article, so save first.</span>
+            <span className="flex-1 min-w-[220px]"><b>The article has changes that are not saved</b> (for example images you placed). They are saved when you open the final review; a website draft sends the saved article, so save first.</span>
             <Button size="sm" busy={saveBusy} onClick={saveArticle}>Save changes</Button>
           </div>
         )}
         {step === PUBLISH_STEP && (
           <PublishDestinations key={b.id} b={b}>
             {(dest, setReactConn, setHtmlConn, nx) => dest === 'html' ? (
-              <HtmlSitePanel b={b} article={selectedArticle} toast={toast} defaultWhen={scheduledDate}
+              <HtmlSitePanel {...reviewProps} b={b} article={selectedArticle} toast={toast} defaultWhen={scheduledDate}
                 onChanged={() => { if (onSaved) onSaved(); }} onConnection={setHtmlConn} />
             ) : dest === 'next' ? (
-              <NextSitePanel b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate} {...nx}
+              <NextSitePanel {...reviewProps} b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate} {...nx}
                 onChanged={() => { if (onSaved) onSaved(); }} onConnection={setReactConn} />
             ) : dest === 'react' ? (
-              <ReactSitePanel b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate}
+              <ReactSitePanel {...reviewProps} b={b} article={selectedArticle} featured={featured} toast={toast} defaultWhen={scheduledDate}
                 onChanged={() => { if (onSaved) onSaved(); }} onConnection={setReactConn} />
             ) : (
               <SitePublishPanel
+                {...reviewProps}
                 b={b}
                 article={selectedArticle}
                 featured={featured}
@@ -2458,7 +2453,7 @@ export default function ContentStudioPage() {
           {tab === 'blog' && <BlogStudioTab b={b} activeTopic={activeTopic} openId={openArticleId} setOpenId={setOpenArticleId} onPickTopic={handleSelectTopic} onShowArticles={() => setTab('articles')} toast={toast} />}
           {tab === 'articles' && <GeneratedArticlesTab b={b} openId={openArticleId} onOpen={openInWriter} toast={toast}
             onWrite={() => { setOpenArticleId(null); setActiveTopic(null); setTab('blog'); }} onShowPosted={() => setTab('posted')} />}
-          {tab === 'posted' && <PostedBlogs b={b} toast={toast} onWrite={() => { setOpenArticleId(null); setActiveTopic(null); setTab('blog'); }} />}
+          {tab === 'posted' && <PostedBlogs b={b} toast={toast} onOpenArticle={openInWriter} onWrite={() => { setOpenArticleId(null); setActiveTopic(null); setTab('blog'); }} />}
           {tab === 'promote' && <PromoteBlogs b={b} onShowPosted={() => setTab('posted')} />}
           {tab === 'calendar' && <PublishingCalendar b={b} toast={toast} onOpenArticle={openInWriter} />}
           {tab === 'publishing' && <PublishingSetup b={b} toast={toast} />}

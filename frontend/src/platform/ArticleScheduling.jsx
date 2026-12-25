@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, Loader2, RefreshCw, Send, XCircle, Pencil, Ban } from 'lucide-react';
 import { Badge, Button, Card, Field, Modal, inputCls } from './SeoUi';
 import { api, usePoll } from './seoApi';
+import FinalReview, { publishReviewed } from './FinalReview';
 import Select from '../components/Select';
 import { TimeAmPm } from './ScheduleTime';
 
@@ -64,14 +65,14 @@ const validWhen = (date, time, tz) => (isFuture(date, time, tz) ? { date, time }
  * `article` may be left out (e.g. clicking an empty day on the calendar): the dialog then asks which draft to
  * schedule first, and `presetDate` ("YYYY-MM-DD") fills in the day that was clicked.
  */
-export function ScheduleModal({ b, article, presetDate, mode = 'schedule', onClose, onDone, toast }) {
+export function ScheduleModal({ b, article, presetDate, mode = 'schedule', onClose, onDone, onEdit, toast }) {
   const [dest, setDest] = useState(null);  // { destinations, timezone }
   const [loadErr, setLoadErr] = useState('');
   const [picked, setPicked] = useState(null);  // the article chosen in the "which draft?" list, when `article` was not given
   const art = article || picked;
   const current = art?.schedule;
   const [form, setForm] = useState({ date: '', time: '10:00', destination: '' });
-  const [busy, setBusy] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     api(`/businesses/${b.id}/articles/destinations`).then(d => {
@@ -113,17 +114,18 @@ export function ScheduleModal({ b, article, presetDate, mode = 'schedule', onClo
     });
   };
 
-  const submit = async () => {
+  const submit = () => {
     if (!art) return;
     setError('');
-    let body = form;
     if (mode === 'schedule' && !isFuture(form.date, form.time, tz)) {
       setForm(f => ({ ...f, ...nextSlot(tz) }));  // the time passed while the dialog was open: suggest the next slot, save on the next click
       return;
     }
-    setBusy(true);
-    try {
-      let r;
+    setReviewing(true);
+  };
+  // called by the final review with the version it showed
+  const send = async (version) => {
+      let r, body = { ...form, reviewed_version: version };
       if (mode === 'schedule') {
         try {
           r = await api(`/businesses/${b.id}/articles/${art.id}/schedule`, { method: 'PUT', body });
@@ -134,27 +136,27 @@ export function ScheduleModal({ b, article, presetDate, mode = 'schedule', onClo
           r = await api(`/businesses/${b.id}/articles/${art.id}/schedule`, { method: 'PUT', body });
         }
         toast?.(`Scheduled for ${scheduleText(r.article.schedule)}.`);
-      } else if (form.destination === 'react') {
-        r = await api(`/businesses/${b.id}/articles/${art.id}/publish-react`, { method: 'POST', body: { mode: 'publish' } });
-        toast?.('Published on the React.js website.');
       } else {
-        r = await api(`/businesses/${b.id}/articles/${art.id}/publish`, { method: 'POST', body: { mode: 'publish' } });
+        r = await publishReviewed(b, art.id, form.destination, version);
         toast?.('Published on your website.');
       }
       onDone?.(r.article);
-      onClose();
-    } catch (e) { setError(e.message || String(e)); } finally { setBusy(false); }
+      return mode === 'schedule' ? { message: `Scheduled for ${scheduleText(r.article.schedule)}` } : { url: r.url || r.article?.wp_url || r.article?.react_url, steps: r.steps };
   };
 
   const title = mode === 'publish' ? 'Publish now' : current && ['scheduled', 'failed'].includes(art?.publishing_status) ? 'Reschedule article'
     : !article ? 'Schedule a blog post' : 'Schedule article';
+  if (reviewing) {
+    return <FinalReview b={b} article={art} destination={form.destination} confirmLabel={mode === 'schedule' ? 'Confirm & Schedule' : undefined} publish={send}
+      onBack={() => { onClose(); onEdit?.(art.id); }} onClose={onClose} />;
+  }
   return (
     <Modal open title={title} onClose={onClose} footer={
       <>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" icon={mode === 'publish' ? Send : CalendarDays} busy={busy}
+        <Button variant="primary" icon={mode === 'publish' ? Send : CalendarDays}
           disabled={!art || !dest || !form.destination || (mode === 'schedule' && (!form.date || !form.time))} onClick={submit}>
-          {mode === 'publish' ? 'Publish now' : 'Save schedule'}
+          Continue to final review
         </Button>
       </>
     }>
@@ -418,7 +420,7 @@ export function PublishingCalendar({ b, onOpenArticle, toast }) {
           </div>
         </Modal>
       )}
-      {editing && <ScheduleModal b={b} article={editing.article} presetDate={editing.presetDate} mode={editing.mode} toast={toast} onClose={() => setEditing(null)} onDone={() => load(true)} />}
+      {editing && <ScheduleModal b={b} article={editing.article} presetDate={editing.presetDate} mode={editing.mode} toast={toast} onClose={() => setEditing(null)} onDone={() => load(true)} onEdit={onOpenArticle} />}
     </div>
   );
 }

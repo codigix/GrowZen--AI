@@ -206,13 +206,18 @@ def article_status(article_id: int, b: Business = Depends(get_business), db: Ses
     return _post_public(hp.recheck_post(b.id, article_id, s))
 
 
+class PublishIn(BaseModel):
+    reviewed_version: str | None = Field(default=None, max_length=64)
+
+
 @router.post("/articles/{article_id}/publish")
-def publish(article_id: int, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+def publish(article_id: int, body: PublishIn | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Publish now (background): upload the article's files, then confirm the live website shows it."""
     a = _article(db, b, article_id)
     if not (a.body or "").strip():
         raise HTTPException(400, "The article has no content yet.")
-    from .articles import _ready_or_409
+    from .articles import _ready_or_409, _reviewed_or_409
+    _reviewed_or_409(a, "html", body.reviewed_version if body else None)
     _ready_or_409(db, a, b)  # the mandatory requirements must pass before a new post goes live (same check as the other publishers)
     s = hp.settings_of(_row(db, b))
     if not public(s)["ready"]:

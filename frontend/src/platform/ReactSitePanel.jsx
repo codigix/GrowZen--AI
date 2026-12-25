@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Loader2, Send, Save, Unplug, ExternalLink, Trash2, Settings2, KeyRound, AlertTriangle, Code2, Eye, EyeOff, Upload, Globe, Lock } from 'lucide-react';
 import { Badge, Button, Field, Modal, inputCls, useDoubleConfirm } from './SeoUi';
 import DateTimeAmPm, { nowLocal } from './ScheduleTime';
+import FinalReview from './FinalReview';
 import { api, fmtDateTime } from './seoApi';
 import Select from '../components/Select';
 
@@ -53,7 +54,7 @@ function Steps({ steps, busy }) {
  * Publishing destination: a custom React.js website with its own blog API.
  * 1) the connection (settings saved on the server; the API key is never sent back), 2) publish / update / delete the article.
  */
-export default function ReactSitePanel({ b, article, featured, toast, onChanged, onConnection, defaultWhen }) {
+export default function ReactSitePanel({ b, article, featured, toast, onChanged, onConnection, defaultWhen, prepare, onEdit }) {
   const [conn, setConnState] = useState(null);
   // every connection change (load, save, test, disconnect) is also reported up, so the destination cards stay current
   const setConn = (c) => { setConnState(c); if (onConnection) onConnection(c); };
@@ -127,12 +128,13 @@ export default function ReactSitePanel({ b, article, featured, toast, onChanged,
     onConfirm: () => api(`/businesses/${b.id}/react-site`, { method: 'DELETE' }).then(() => { setSteps([]); load(); toast('React.js website disconnected.'); }).catch(e => toast(e.message))
   });
 
-  const publish = () => {
-    if (!article) return;
+  const [reviewing, setReviewing] = useState(false);
+  const start = () => { if (!article) return; if (mode === 'draft') publish().catch(() => { }); else setReviewing(true); };  // publishing and scheduling go through the final review
+  const publish = (version) => {
     setBusy('publish'); setPubSteps([]); setError('');
-    api(`/businesses/${b.id}/articles/${article.id}/publish-react`, { method: 'POST', body: { mode, scheduled_at: mode === 'schedule' ? new Date(when).toISOString() : null } })
-      .then(r => { setPubSteps(r.steps); setPost(r.article); toast(mode === 'draft' ? 'Saved as a draft on the React.js website.' : mode === 'publish' ? 'Published on the React.js website.' : (r.held ? 'Scheduled: GrowZen will publish it at that time.' : 'Scheduled on the React.js website.')); if (onChanged) onChanged(r.article); })
-      .catch(e => setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }])).finally(() => setBusy(''));
+    return api(`/businesses/${b.id}/articles/${article.id}/publish-react`, { method: 'POST', body: { mode, scheduled_at: mode === 'schedule' ? new Date(when).toISOString() : null, reviewed_version: version || null } })
+      .then(r => { setPubSteps(r.steps); setPost(r.article); toast(mode === 'draft' ? 'Saved as a draft on the React.js website.' : mode === 'publish' ? 'Published on the React.js website.' : (r.held ? 'Scheduled: GrowZen will publish it at that time.' : 'Scheduled on the React.js website.')); if (onChanged) onChanged(r.article); return mode === 'schedule' ? { message: 'Your blog is scheduled', steps: r.steps } : { url: r.url || r.article?.react_url, steps: r.steps }; })
+      .catch(e => { setPubSteps([{ step: 'Publish', ok: false, detail: e.message || String(e) }]); throw e; }).finally(() => setBusy(''));
   };
   const removePost = () => {
     setBusy('delete'); setError('');
@@ -157,6 +159,8 @@ export default function ReactSitePanel({ b, article, featured, toast, onChanged,
   return (
     <div className="max-w-2xl space-y-5 text-[12px]">
       {confirmNode}
+      {reviewing && <FinalReview b={b} article={article} destination="react" confirmLabel={mode === 'schedule' ? 'Confirm & Schedule' : undefined}
+        prepare={prepare} publish={publish} onBack={() => { setReviewing(false); onEdit?.(); }} onClose={() => setReviewing(false)} />}
       {/* 1 Connection */}
       <section className="space-y-2">
         <Num n={1} done={connected}>React.js Website Connection</Num>
@@ -314,7 +318,7 @@ export default function ReactSitePanel({ b, article, featured, toast, onChanged,
         {article && !featured?.path && <p className="flex items-start gap-1.5 text-amber-800"><AlertTriangle size={13} className="shrink-0 mt-0.5" /><span>No featured image: the post is sent without one.</span></p>}
         {onSite && <p className="text-slate-600">Already on the website as post {post.react_post_id}. Publishing again updates that post instead of creating a duplicate.</p>}
         <div className="flex items-center gap-2">
-          <Button variant="primary" icon={Send} busy={busy === 'publish'} disabled={!article || (mode === 'schedule' && !when)} onClick={publish}>
+          <Button variant="primary" icon={Send} busy={busy === 'publish'} disabled={!article || (mode === 'schedule' && !when)} onClick={() => start()}>
             {onSite ? (mode === 'draft' ? 'Update as draft' : mode === 'publish' ? 'Update and publish' : 'Update and schedule') : (mode === 'draft' ? 'Save draft to website' : mode === 'publish' ? 'Publish to website' : 'Schedule')}
           </Button>
           {!article && <span className="text-slate-500">Generate an article in the earlier steps first.</span>}

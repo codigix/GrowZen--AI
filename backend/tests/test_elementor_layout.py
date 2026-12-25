@@ -65,3 +65,12 @@ def test_the_schema_is_moved_into_the_page_head_by_one_line_script():
     assert out.count('data-gz-schema="1"') == 1 and "document.head.appendChild" in out and out.index("ld+json") < out.index("appendChild")
     assert lay.in_head(out).count('data-gz-schema="1"') == 1  # again: not marked twice
     assert lay.in_head("<p>no schema</p>") == ""
+
+
+def test_a_faq_widget_of_another_add_on_gets_this_articles_questions_and_only_the_first_keeps_its_open_setting():
+    old = [{"acc_title": "Old one?", "acc_content": "x", "ekit_acc_is_active": "yes", "_id": "1"}, {"acc_title": "Old two?", "acc_content": "y", "_id": "2"}]
+    data = [box(w("jkit_post_title")), *layout()[1:-1], box(w("heading", title="FAQ"), w("elementskit-accordion", ekit_accordion_items=old))]
+    assert lay.is_layout(data)  # the title widget of an add-on counts, as in the preview
+    out, report = lay.build(copy.deepcopy(data), article_key="k", body=BODY)
+    items = next(n for n, _ in lay._walk(out) if n.get("widgetType") == "elementskit-accordion")["settings"]["ekit_accordion_items"]
+    assert len(items) == report["faqs"] == 2 and "Old" not in str(items) and [i.get("ekit_acc_is_active") for i in items] == ["yes", None]

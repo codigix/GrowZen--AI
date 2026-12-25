@@ -93,10 +93,14 @@ def _walk(nodes, parents=()):
         yield from _walk(n.get("elements"), parents + (n,))
 
 
+# the post title widget of Elementor and of its add-ons (theme-post-title, jkit_post_title, ...): the preview goes by the same rule
+POST_TITLE_KIND = re.compile(r"post[-_]?title", re.I)
+
+
 def is_layout(data: list) -> bool:
     """An Elementor post document usable as the blog layout: it has the post title widget and heading/text sections."""
     kinds = [n.get("widgetType") for n, _ in _walk(data)]
-    return "theme-post-title" in kinds and kinds.count("heading") >= 2 and "text-editor" in kinds
+    return any(POST_TITLE_KIND.search(k or "") for k in kinds) and kinds.count("heading") >= 2 and "text-editor" in kinds
 
 
 def _content_column(data: list) -> dict | None:
@@ -133,6 +137,30 @@ def _renew_ids(node: dict, new_id) -> dict:
     return node
 
 
+_FAQ_WIDGET = re.compile(r"accordion|faq|toggle", re.I)
+# FAQ widgets that keep their questions as a list: they get this article's questions. The preview fills the same ones (site_preview.FAQ_KITS).
+FAQ_LISTS = ("jkit_accordion", "elementskit-accordion", "eael-adv-accordion", "accordion", "toggle")
+
+
+def _question_list(widget: dict) -> tuple[str, str, str] | None:
+    """(setting, question key, answer key) of an accordion that keeps its questions as a list in its settings, else None."""
+    for name, items in (widget.get("settings") or {}).items():
+        if isinstance(items, list) and items and isinstance(items[0], dict):
+            q = next((k for k in items[0] if k.endswith("_title")), None)
+            a = next((k for k in items[0] if k.endswith("_content")), None)
+            if q and a:
+                return name, q, a
+    return None
+
+
+def _fill_question_list(widget: dict, faqs: list[tuple[str, str]], new_id) -> None:
+    name, q_key, a_key = _question_list(widget)
+    old = widget["settings"][name]  # the first question may be set to start open: the others are modelled on the second
+    widget["settings"] = {**widget["settings"], name: [{**copy.deepcopy(old[min(i, 1, len(old) - 1)]), q_key: q, a_key: a if a.lstrip().startswith("<") else f"<p>{html_lib.escape(a)}</p>", "_id": new_id()}
+                                                       for i, (q, a) in enumerate(faqs)]}
+
+
+
 def build(layout: list, *, article_key: str, body: str, faqs: list[tuple[str, str]] | None = None) -> tuple[list, dict]:
     """The Elementor data for one article from the layout reference's data. Returns (data, report)."""
     data = copy.deepcopy(layout)
@@ -160,6 +188,7 @@ def build(layout: list, *, article_key: str, body: str, faqs: list[tuple[str, st
 
     intro, sections, schema = split_sections(body)
     accordion = next((n for n, _ in _walk(data) if n.get("widgetType") == "nested-accordion"), None)
+    faq_list = next((n for n, _ in _walk(data) if n.get("widgetType") in FAQ_LISTS and _question_list(n)), None) if accordion is None else None
     faq_items = list(faqs) if faqs is not None else None  # None: read the FAQs from the article's FAQ section
     widgets, dropped = [], []
 
@@ -179,6 +208,10 @@ def build(layout: list, *, article_key: str, body: str, faqs: list[tuple[str, st
         if _FAQ_H2.match(title):
             if accordion is not None:  # shown in the site's FAQ accordion instead
                 faq_items = faq_items if faq_items is not None else faqs_from(sec)
+                dropped.append(title)
+                continue
+            if faq_list is not None and (faq_items or faqs_from(sec)):
+                faq_items = faq_items or faqs_from(sec)
                 dropped.append(title)
                 continue
         elif has_cta and _CTA_H2.match(title):  # the layout's own CTA box replaces the article's contact block
@@ -216,7 +249,20 @@ def build(layout: list, *, article_key: str, body: str, faqs: list[tuple[str, st
                 if any(n is accordion for n, _ in _walk([top])):
                     data.remove(top)
                     break
-    report = {"sections": sum(1 for w in widgets if w.get("widgetType") == "heading"), "faqs": len(faq_items) if accordion is not None else 0,
+    filled = faq_list is not None and any(_FAQ_H2.match(t) for t in dropped)
+    if filled:
+        _fill_question_list(faq_list, faq_items, new_id)
+    # any other FAQ widget still holds the reference post's questions: its block goes, and this article's FAQs stay as its own sections
+    for old in [n for n, _ in _walk(data) if _FAQ_WIDGET.search(n.get("widgetType") or "") and n is not accordion and not (filled and n is faq_list)]:
+        top = next((t for t in data if any(n is old for n, _ in _walk([t]))), None)
+        if top is None:
+            continue
+        parent, node = data, top
+        while node is not old and any(n is col for n, _ in _walk([node])):  # the block also holds the article: go down to the part with the widget
+            parent = node["elements"]
+            node = next(k for k in parent if any(n is old for n, _ in _walk([k])))
+        parent[:] = [k for k in parent if k is not node]
+    report = {"sections": sum(1 for w in widgets if w.get("widgetType") == "heading"), "faqs": len(faq_items) if accordion is not None or filled else 0,
               "moved_to_layout": dropped, "schema": bool(schema)}
     return data, report
 
