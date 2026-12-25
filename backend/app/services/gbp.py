@@ -227,6 +227,16 @@ class GbpClient:
             if not token or len(out) >= limit:
                 return out[:limit]
 
+    def customer_media(self, account: str, location: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Photos and videos customers added to the listing (the ones shown under \"Photos & videos\" on Google); the plain media list holds only what the owner uploaded."""
+        out, token = [], None
+        while True:
+            d = self._req("GET", f"{V4}/{account}/{location}/media/customers", params={"pageSize": 100, **({"pageToken": token} if token else {})})
+            out += d.get("mediaItems", [])
+            token = d.get("nextPageToken")
+            if not token or len(out) >= limit:
+                return out[:limit]
+
     def local_posts(self, account: str, location: str, limit: int = 50) -> list[dict[str, Any]]:
         out, token = [], None
         while True:
@@ -987,6 +997,12 @@ def _keyword_item(k: dict[str, Any]) -> dict[str, Any]:
     return {"keyword": k.get("searchKeyword"), "impressions": int(v["value"]) if v.get("value") is not None else None, "below": int(v["threshold"]) if v.get("threshold") is not None else None}
 
 
+def _customer_item(m: dict[str, Any]) -> dict[str, Any]:
+    a = m.get("attribution") or {}
+    return {"id": m.get("name"), "type": m.get("mediaFormat"), "url": m.get("googleUrl"), "thumb": m.get("thumbnailUrl"), "created": m.get("createTime"), "by": a.get("profileName"), "by_url": a.get("profileUrl"),
+            "views": int((m.get("insights") or {}).get("viewCount") or 0)}
+
+
 def _attribute_item(a: dict[str, Any]) -> dict[str, Any]:
     return {"id": a.get("name", "").split("/")[-1], "values": a.get("values") or [u.get("uri") for u in a.get("uriValues") or [] if u.get("uri")], "type": a.get("valueType")}
 
@@ -997,6 +1013,7 @@ def fetch_live(client: "GbpClient", b: Business, loc: dict[str, Any]) -> dict[st
     under `errors` and the rest still loads."""
     parts: dict[str, Any] = {
         "media": lambda: [_media_item(m) for m in client.media(b.gbp_account, b.gbp_location)],
+        "customer_media": lambda: [_customer_item(m) for m in client.customer_media(b.gbp_account, b.gbp_location)],
         "posts": lambda: [_post_item(p) for p in client.local_posts(b.gbp_account, b.gbp_location)],
         "attributes": lambda: [_attribute_item(a) for a in client.attributes(b.gbp_location)],
         "search_keywords": lambda: sorted((_keyword_item(k) for k in client.search_keywords(b.gbp_location)), key=lambda k: -(k["impressions"] or 0)),
@@ -1056,7 +1073,19 @@ def fill_pin_from_maps(b: Business) -> bool:
     return False
 
 
+_SYNC_LOCKS: dict[int, Any] = {}
+
+
 def sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
+    """One sync per project at a time: two at once (the page loading and the button) both saw a review as new and saved it twice."""
+    import threading
+    lock = _SYNC_LOCKS.setdefault(b.id, threading.Lock())
+    with lock:
+        db.expire_all()
+        return _sync_business(db, b, days)
+
+
+def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     """Refresh the listing's status, then pull reviews, photo count and daily insights for one connected business."""
     if not (b.connection and b.gbp_account and b.gbp_location):
         raise GbpError("This business is not linked to a connected Google account.")

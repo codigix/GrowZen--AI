@@ -161,6 +161,7 @@ export default function GbpLive({ b, toast, onConnect }) {
   const p = d.profile;
   const errors = Object.entries(live?.errors || {});
   const media = live?.media || [];
+  const cust = [...(live?.customer_media || [])].sort((x, y) => new Date(y.created || 0) - new Date(x.created || 0));
   const posts = live?.posts || [];
   const keywords = live?.search_keywords || [];
   const split = d.rating_split;
@@ -230,6 +231,18 @@ export default function GbpLive({ b, toast, onConnect }) {
             </div>
           ) : <p className="text-13 text-slate-500 py-6 text-center">{live?.errors?.media ? 'Google did not return the photos (see above).' : 'No photos on the profile yet.'}</p>}
         </Card>
+        {(cust.length > 0 || live?.errors?.customer_media) && (
+          <Card title={`Customer photos (${cust.length})`} subtitle="Added by people who visited, newest first. Only Google can remove them.">
+            {cust.length ? (
+              <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-2">
+                {cust.slice(0, 16).map(x => (
+                  <a key={x.id} href={x.url} target="_blank" rel="noreferrer" className="group relative block aspect-square rounded overflow-hidden bg-slate-100" title={`${x.by || 'A customer'}${x.created ? ` · ${new Date(x.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`}>
+                    <img src={x.thumb || x.url} alt="Customer photo" loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                    {x.by && <span className="absolute left-1 bottom-1 max-w-[90%] truncate px-1.5 py-0.5 rounded bg-slate-900/70 text-white text-10 font-semibold">{x.by}</span>}
+                  </a>))}
+              </div>
+            ) : <p className="text-13 text-slate-500 py-4 text-center">Google did not return customer photos: {String(live.errors.customer_media).slice(0, 160)}</p>}
+          </Card>)}
         <Card title="Searches that found the profile" subtitle="Last 3 full months, by monthly impressions" pad={false}>
           {keywords.length ? (
             <SearchKeywordsTable keywords={keywords} pad="px-5" />

@@ -249,7 +249,7 @@ function BriefDrawer({ brief, onClose }) {
   const [ok, setOk] = useState(false);
   const text = brief?.markdown || '';
   const copy = async () => { try { await navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1600); } catch { /* clipboard blocked */ } };
-  const download = () => { const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); const a = document.createElement('a'); a.href = url; a.download = 'website-fixes.md'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
+  const download = async () => { const m = await import('./reportPdf'); await m.downloadReportPdf({ title: 'Website fixes: developer brief', report: 'Developer Brief', subtitle: 'Every open website fix with its exact code, in order of importance.', facts: [['Fixes', brief.count], ['Work', `about ${brief.minutes} min`]], markdown: text, filename: 'website-fixes' }); };
   return (
     <Drawer open={!!brief} onClose={onClose} title="Developer brief" subtitle="Every open website fix with its exact code, in order of importance" width="max-w-3xl">
       {brief?.loading ? <div className="py-10 text-center text-13 text-slate-600"><Loader2 size={22} className="mx-auto animate-spin text-indigo-600 mb-2" />Building the brief from your live site. This can take a minute when AI is writing titles and answers.</div>
@@ -257,7 +257,7 @@ function BriefDrawer({ brief, onClose }) {
           : brief ? (
             <div className="space-y-3">
               <p className="text-13 text-slate-700">{brief.count} fix{brief.count === 1 ? '' : 'es'}, about {brief.minutes} minutes of work in total. Send this to whoever edits your website: every item says where the code goes and how it is checked.</p>
-              <div className="flex flex-wrap gap-2"><Button variant="primary" icon={ok ? Check : undefined} onClick={copy}>{ok ? 'Copied' : 'Copy brief'}</Button><Button icon={Download} onClick={download}>Download .md</Button></div>
+              <div className="flex flex-wrap gap-2"><Button variant="primary" icon={ok ? Check : undefined} onClick={copy}>{ok ? 'Copied' : 'Copy brief'}</Button><Button icon={Download} onClick={download}>Download PDF</Button></div>
               {arr(brief.skipped).length > 0 && <p className="text-12.5 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Not included: {brief.skipped.join(' · ')}</p>}
               <pre className="text-12.5 leading-relaxed text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3.5 whitespace-pre-wrap break-words font-mono max-h-[60vh] overflow-auto">{text}</pre>
             </div>

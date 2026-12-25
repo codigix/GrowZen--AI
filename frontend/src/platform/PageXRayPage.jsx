@@ -411,7 +411,7 @@ function Report({ d, onRerun, busy, extra, deep, history, siteScan }) {
           <Button size="sm" icon={copied ? Check : Copy} onClick={doCopy}>{copied ? 'Copied' : 'Copy report'}</Button>
           <Button size="sm" variant="primary" icon={RefreshCw} busy={busy} onClick={onRerun}>Re-run</Button>
           <Button size="sm" icon={Download} onClick={() => downloadFile(`page-xray-report-${slug(d.final_url || d.url)}-${today()}.json`, JSON.stringify(d, null, 2), 'application/json')}>Download JSON</Button>
-          <Button size="sm" icon={Download} onClick={() => downloadFile(`page-xray-report-${slug(d.final_url || d.url)}-${today()}.md`, reportText(d), 'text/markdown')}>Download report</Button>
+          <Button size="sm" icon={Download} onClick={async () => { const m = await import('./reportPdf'); await m.downloadReportPdf({ title: 'Page X-Ray report', report: 'Page X-Ray Report', subtitle: d.final_url || d.url, facts: [['Page', d.final_url || d.url]], markdown: reportText(d), filename: `page-xray-${slug(d.final_url || d.url)}` }); }}>Download PDF</Button>
           <Button size="sm" icon={Download} onClick={() => exportChecks(d)}>Checks CSV</Button>
         </div>
       </div>

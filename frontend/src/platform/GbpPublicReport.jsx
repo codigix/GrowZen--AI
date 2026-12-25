@@ -45,10 +45,7 @@ export default function GbpPublicReport({ b }) {
   const d = r.data?.state === 'ok' ? r.data : null;
   const copyMessage = async () => { try { await navigator.clipboard.writeText(clientMessage(b, d)); toast('Message copied: paste it into WhatsApp or email'); } catch { toast('Could not copy: select the text and copy it by hand'); } };
   const use = (fields) => run('use', async () => { const x = await api(`/businesses/${b.id}/maps-public/apply-profile`, { method: 'POST', body: { fields } }); await refreshBusinesses(); toast(`Saved from Google: ${x.applied.join(', ') || 'nothing to change'}`); });
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([markdown(b, d)], { type: 'text/markdown' }));
-    const a = document.createElement('a'); a.href = url; a.download = `gbp-report-${(b.name || 'profile').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`; a.click(); URL.revokeObjectURL(url);
-  };
+  const download = async () => { const m = await import('./reportPdf'); await m.downloadReportPdf({ title: `Google Business Profile report: ${b.name || 'profile'}`, report: 'Google Profile Report', facts: [['Business', b.name], ['Score', d.analysis?.score != null ? `${d.analysis.score} / 100` : '']], markdown: markdown(b, d), filename: `gbp-report-${b.name || 'profile'}` }); };
   const p = d?.profile, a = d?.analysis;
   const diffs = !p || b.gbp_location ? [] : [
     ['primary_category', 'Main category', p.category, b.primary_category],
@@ -141,7 +138,7 @@ export default function GbpPublicReport({ b }) {
         footer={<div className="flex items-center gap-2 w-full"><span className="text-12 text-slate-500">Read from Google on {d ? String(p.read_at).slice(0, 10) : ''}</span>
           <Button size="sm" className="ml-auto" icon={Copy} onClick={copyMessage}>Copy message for the client</Button>
           <Button size="sm" icon={Printer} onClick={() => window.print()}>Print or save as PDF</Button>
-          <Button size="sm" icon={Download} onClick={download}>Download (.md)</Button><Button size="sm" variant="primary" onClick={() => setOpen(false)}>Close</Button></div>}>
+          <Button size="sm" icon={Download} onClick={download}>Download PDF</Button><Button size="sm" variant="primary" onClick={() => setOpen(false)}>Close</Button></div>}>
         <ErrorNote>{error}</ErrorNote>
         {d && <ClientReport b={b} d={d} diffs={diffs} onUse={use} busyUse={busy === 'use'} />}
         {d && (

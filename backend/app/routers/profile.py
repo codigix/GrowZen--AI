@@ -416,7 +416,12 @@ def ai_faqs(b: Business = Depends(get_business), db: Session = Depends(get_db)):
 @router.get("/reviews")
 def list_reviews(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     access.require(db, user, b, "gmb")  # Google reviews: only once the project's Google access is complete
-    every = list(db.scalars(select(Review).where(Review.business_id == b.id).order_by(Review.review_date.desc().nullslast())))
+    every = list(db.scalars(select(Review).where(Review.business_id == b.id).order_by(Review.review_date.desc().nullslast(), Review.id)))
+    seen_ext: dict[str, Review] = {}
+    for r in every:  # the same Google review saved twice is shown and counted once (the one with the reply wins)
+        if r.external_id and (r.external_id not in seen_ext or (r.reply_status == "posted" and seen_ext[r.external_id].reply_status != "posted")):
+            seen_ext[r.external_id] = r
+    every = [r for r in every if not r.external_id or seen_ext.get(r.external_id) is r]
     found = [r for r in every if not r.gone_at]  # a review Google no longer lists is shown, but is not counted
     n = len(found)
     topics: dict[str, int] = {}

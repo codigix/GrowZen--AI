@@ -296,6 +296,17 @@ export function MediaManager({ b, toast, onQueued }) {
             ))}
           </div>
         )}
+        {(live.data?.live?.customer_media || []).length > 0 && (
+          <div className="border-t border-slate-100 px-5 pb-5 pt-3">
+            <div className="mb-2 flex items-baseline gap-2"><h4 className="text-13 font-semibold text-slate-900">Photos from customers ({live.data.live.customer_media.length})</h4><span className="text-12 text-slate-500">Added by people who visited, newest first. You cannot edit these; Google can remove them.</span></div>
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
+              {[...live.data.live.customer_media].sort((x, y) => new Date(y.created || 0) - new Date(x.created || 0)).map(m => (
+                <a key={m.id} href={m.url} target="_blank" rel="noreferrer" className="group relative block aspect-square overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200">
+                  <img src={m.thumb || m.url} alt="Customer photo" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                  <span className="absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-slate-900/70 px-1.5 py-0.5 text-10 font-semibold text-white">{m.by || 'customer'}</span>
+                </a>))}
+            </div>
+          </div>)}
       </Linked>
     </Card>
   );

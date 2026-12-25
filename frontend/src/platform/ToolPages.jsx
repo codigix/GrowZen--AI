@@ -5,7 +5,6 @@ import { SeoShell, Card, Badge, Button, ErrorNote, Field, inputCls, areaCls, use
 import { api, useApi } from './seoApi';
 import { FEATURES } from '../components/featureCatalog';
 import Select from '../components/Select';
-import { downloadFile } from './DataTable';
 import OwnTraffic, { TRAFFIC_VIEWS } from './OwnTraffic';
 
 const sel = 'h-10 px-3 text-13 rounded border border-slate-200 bg-white text-slate-700 cursor-pointer';
@@ -35,22 +34,12 @@ function Brief({ b }) {
     ranking: res.ranking_now || []
   });
   const briefName = (ext) => `seo-brief-${String(res.keyword || 'keyword').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50)}-${String(b?.website || b?.name || 'site').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '')}-${new Date().toISOString().slice(0, 10)}.${ext}`;
-  const saveBriefMd = () => {
+  const saveBriefPdf = async () => {
     const p = briefParts();
-    downloadFile(briefName('md'), [`# SEO brief: ${res.keyword}`, '', ...p.facts.map(([k, v]) => `- ${k}: ${v}`), '', '## Outline', '',
+    const m = await import('./reportPdf'); await m.downloadReportPdf({ title: `SEO brief: ${res.keyword}`, report: 'SEO Content Brief', subtitle: b?.website || b?.name || '', markdown: [`# SEO brief: ${res.keyword}`, '', ...p.facts.map(([k, v]) => `- ${k}: ${v}`), '', '## Outline', '',
       ...p.outline.flatMap(o => [`### ${o.h2}`, '', ...(o.points || []).map(t => `- ${t}`), ...(o.h3?.length ? ['', `Sub-headings (H3): ${o.h3.join(' · ')}`] : []), '']),
       ...p.lists.flatMap(([t, l]) => [`## ${t}`, '', ...(l.length ? (t === 'Terms to include' ? [l.join(', ')] : l.map(v => `- ${v}`)) : ['None.']), '']),
-      '## Ranking now', '', ...(p.ranking.length ? p.ranking.map(r => `${r.position}. [${r.title}](${r.url})`) : ['Not available.']), ''].join('\n'), 'text/markdown');
-  };
-  const saveBriefHtml = () => {
-    const p = briefParts();
-    const e = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const ul = (l) => (l.length ? `<ul>${l.map(v => `<li>${e(v)}</li>`).join('')}</ul>` : '<p>None.</p>');
-    const body = [`<h1>SEO brief: ${e(res.keyword)}</h1>`, `<table>${p.facts.map(([k, v]) => `<tr><th>${e(k)}</th><td>${e(v)}</td></tr>`).join('')}</table>`, '<h2>Outline</h2>',
-      ...p.outline.map(o => `<h3>${e(o.h2)}</h3>${ul(o.points || [])}${o.h3?.length ? `<p><em>Sub-headings (H3): ${e(o.h3.join(' · '))}</em></p>` : ''}`),
-      ...p.lists.map(([t, l]) => `<h2>${e(t)}</h2>${t === 'Terms to include' ? `<p>${e(l.join(', ') || 'None.')}</p>` : ul(l)}`),
-      '<h2>Ranking now</h2>', p.ranking.length ? `<ol>${p.ranking.map(r => `<li><a href="${e(r.url)}">${e(r.title)}</a></li>`).join('')}</ol>` : '<p>Not available.</p>'].join('\n');
-    downloadFile(briefName('html'), `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SEO brief: ${e(res.keyword)}</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#1e293b}h1,h2,h3{line-height:1.25}th{text-align:left;padding-right:1rem;vertical-align:top}td{padding:.15rem 0}</style></head>\n<body>\n${body}\n</body></html>\n`, 'text/html');
+      '## Ranking now', '', ...(p.ranking.length ? p.ranking.map(r => `${r.position}. [${r.title}](${r.url})`) : ['Not available.']), ''].join('\n'), filename: briefName('x').replace(/\.x$/, '') });
   };
   return (
     <div className="space-y-4">
@@ -64,8 +53,7 @@ function Brief({ b }) {
       {x && (
         <>
           <div className="flex flex-wrap justify-end gap-2"><CopyBtn text={asText} label="Copy brief" />
-            <Button size="sm" icon={Download} onClick={saveBriefMd} title="Download the whole brief as a Markdown (.md) file">Download .md</Button>
-            <Button size="sm" icon={Download} onClick={saveBriefHtml} title="Download the whole brief as a document (.html) you can open, send or print">Download document</Button></div>
+            <Button size="sm" icon={Download} onClick={saveBriefPdf} title="Download the whole brief as a PDF report">Download PDF</Button></div>
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
             <div className="xl:col-span-2 space-y-4">
               <Card title="Title and description" subtitle={res.live_results ? 'Based on live Google results' : 'Written by the AI model from your business details and the questions Google Keyword Planner shows'}>
