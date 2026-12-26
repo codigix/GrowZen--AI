@@ -678,6 +678,8 @@ def critical_report(db: Session, b: Business, level: str = "critical") -> dict[s
         from . import html_deploy as hd
         dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
         github = bool(dep is not None and dep.name == "github")
+        if dep is not None and dep.name != "manual":
+            connected = True  # files connected through GitHub, GitLab, Netlify, FTP or SFTP: the row's own "status" is only set by the WordPress and webhook connections
     except Exception:  # noqa: BLE001
         github = False
     wp = bool(row and (row.platform == "wordpress" or row.method == "wordpress"))
@@ -1327,6 +1329,8 @@ def work_board(db: Session, b: Business) -> dict[str, Any]:
         from . import html_deploy as hd
         dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
         github = bool(dep is not None and dep.name == "github")
+        if dep is not None and dep.name != "manual":
+            connected = True  # files connected through GitHub, GitLab, Netlify, FTP or SFTP: the row's own "status" is only set by the WordPress and webhook connections
     except Exception:  # noqa: BLE001
         github = False
     wp = bool(row and (row.platform == "wordpress" or row.method == "wordpress"))
@@ -1429,6 +1433,16 @@ def start_in_background(business_id: int, only: str | None = None, resume: bool 
 
 
 def run(db: Session, b: Business, force: bool = False, only: str | None = None, resume: bool = False) -> dict[str, Any]:
+    """One run, one push: every change the steps write to a Git site is collected and committed once when the run ends (see run_commit.py), so the host builds once."""
+    from . import run_commit
+    host = run_commit.begin(b.website)
+    try:
+        return _run_steps(db, b, force, only, resume)
+    finally:
+        run_commit.finish(db, b, host)
+
+
+def _run_steps(db: Session, b: Business, force: bool = False, only: str | None = None, resume: bool = False) -> dict[str, Any]:
     """Do what is due for this project, in journey order. A step that fails or cannot run is reported and the next still runs. `only` runs one step.
     `resume` goes on from where a person stopped the agent (or the server stopped): the steps already done are not run again."""
     st = settings(b)

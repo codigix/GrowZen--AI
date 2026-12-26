@@ -112,7 +112,8 @@ def for_site(website_url: str, stored: dict | None = None) -> "Deployer":
     cls = {"github": GitHub, "gitlab": GitLab, "netlify": Netlify, "ftp": FTP, "sftp": SFTP, "manual": Manual}.get(entry.get("adapter"))
     if not cls:
         raise DeployError(f"Unknown deployment adapter '{entry.get('adapter')}' for {_host(website_url)}. Use one of: {', '.join(ADAPTERS)}.")
-    return cls(entry, website_url)
+    from . import run_commit
+    return run_commit.wrap(cls(entry, website_url), website_url)  # while a SEO run is open, a Git site's writes wait and go out as one commit
 
 
 def bad_root(root: str | None) -> str | None:

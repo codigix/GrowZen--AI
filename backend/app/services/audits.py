@@ -1,4 +1,4 @@
-"""Run audits and store them: GBP, rankings, technical (PageSpeed), on-page (crawler),
+"""Run audits (kept in memory only, never in the database; the business overview in site_overview.py is what is stored): GBP, rankings, technical (PageSpeed), on-page (crawler),
 backlinks, citations. Each audit saves a score, issues and whether the data was live or sample."""
 import json
 import time
@@ -147,6 +147,8 @@ def run_all(db: Session, b: Business, kinds: list[str] | None = None, onpage_pag
         done.append(run(db, b, k, **({"max_pages": onpage_pages} if k == "onpage" and onpage_pages else {})))
     b.last_audit_score = overall(db, b)
     db.commit()
+    from . import site_overview
+    site_overview.record(db, b)  # the audits themselves stay in memory; this is what is kept
     return done
 
 
@@ -264,6 +266,8 @@ def record_for_business(db: Session, b: Business, web: Audit) -> list[Audit]:
     db.flush()
     b.last_audit_score = overall(db, b)
     db.commit()
+    from . import site_overview
+    site_overview.record(db, b)
     return saved
 
 

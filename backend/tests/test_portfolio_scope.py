@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from sqlalchemy import event
 
-from app.db import SessionLocal, engine
+from app.db import SessionLocal, audit_engine, engine
 from app.models import AgentTask, Audit, Business, InsightDay
 from app.services import copilot, portfolio
 
@@ -90,12 +90,14 @@ def test_the_portfolio_never_reads_the_large_audit_result_column(two_projects):
         seen.append(statement)
 
     event.listen(engine, "before_cursor_execute", grab)
+    event.listen(audit_engine, "before_cursor_execute", grab)  # audits are kept in memory, on their own engine
     try:
         db = SessionLocal()
         portfolio.summary(db, [mine])
         db.close()
     finally:
         event.remove(engine, "before_cursor_execute", grab)
+        event.remove(audit_engine, "before_cursor_execute", grab)
     audit_reads = [s for s in seen if "FROM audits" in s]
     assert audit_reads and not any("audits.result" in s for s in audit_reads)
     assert len([s for s in audit_reads if "row_number" in s.lower()]) == 1  # the newest-per-area read is one windowed query

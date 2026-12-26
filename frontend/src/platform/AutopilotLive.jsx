@@ -79,7 +79,7 @@ const STEP_ICON = { waiting: [CircleDashed, 'text-slate-500'], running: [Loader2
 const DID = ['code_fixes', 'website_changes', 'page_copy', 'blog_publish'];
 
 /** The agent: avatar with rings, what it works on right now (typed), a moving progress line and four live counters. */
-export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun, onStop, onResume, paused, short, extra = [] }) {
+export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun, onStop, onResume, paused, short, extra = [], onKpi }) {
   const steps = live?.steps || [];
   const active = steps.filter(x => x.status !== 'off');
   const finished = active.filter(x => ['done', 'skipped', 'failed'].includes(x.status)).length;
@@ -98,7 +98,7 @@ export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun,
   const pill = mood === 'run' ? (live?.stopping ? 'Stopping' : 'Working now') : paused ? 'Stopped' : mood === 'idle' ? 'Standing by' : 'Switched off';
   const pillCls = mood === 'run' ? 'bg-emerald-400/15 text-emerald-300 ring-emerald-400/40' : mood === 'idle' ? 'bg-cyan-400/15 text-cyan-300 ring-cyan-400/40' : 'bg-white/10 text-slate-300 ring-white/20';
   const btn = 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3 text-12.5 font-semibold text-white ring-1 ring-white/20 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50';
-  const kpis = [['Steps done', doneSteps, running ? 'in this run' : 'in the last run'], ['Changes shipped', shipped, 'to the live site'], ['Problems fixed', fixed, 'in 14 days, verified live'], ['Pages in Google', typeof indexed === 'number' ? indexed : '–', 'indexed now'], ...extra];
+  const kpis = [['Steps done', doneSteps, running ? 'in this run' : 'in the last run', 'routine'], ['Changes shipped', shipped, 'to the live site', 'changes'], ['Problems fixed', fixed, 'in 14 days, verified live', 'fixed'], ['Pages in Google', typeof indexed === 'number' ? indexed : '–', 'indexed now', 'indexed'], ...extra];
   return (
     <div className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
       <div className="relative flex flex-wrap items-center gap-x-6 gap-y-3 bg-slate-900 px-6 py-5">
@@ -147,8 +147,8 @@ export function AgentHero({ b, d, ov, live, last, busy, onFull, onToggle, onRun,
           <p className="mt-0.5 text-12.5 text-amber-900/85">{paused.why} {paused.done.length} step{paused.done.length === 1 ? '' : 's'} done before it, {paused.left.length} not finished. Restart goes on from “{paused.label}”; “Start over” runs everything again. Nothing already changed is undone.</p>
         </div>)}
       <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 md:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
-        {kpis.map(([k, v, sub]) => (
-          <div key={k} className="px-4 py-2.5">
+        {kpis.map(([k, v, sub, target]) => (
+          <div key={k} role={onKpi && target ? 'button' : undefined} tabIndex={onKpi && target ? 0 : undefined} title={onKpi && target ? `Open: ${k}` : undefined} onClick={() => onKpi && target && onKpi(target)} onKeyDown={(e) => { if (onKpi && target && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onKpi(target); } }} className={`px-4 py-2.5 ${onKpi && target ? 'cursor-pointer transition hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none' : ''}`}>
             <div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{k}</div>
             <div className="text-20 font-bold leading-tight tabular-nums text-slate-900"><CountUp value={v} /></div>
             <div className="truncate text-12 text-slate-500">{sub}</div>

@@ -506,6 +506,10 @@ def _apply_source(dep, ch: SiteChange, b: Business) -> bool:
     return True
 
 
+class NotEditable(RuntimeError):
+    """The page's head is set somewhere the software does not edit (the site's own admin, or code that builds it): not a failure, a person changes it there."""
+
+
 def _apply_next(dep, ch: SiteChange, b: Business) -> bool:
     """A Next.js (App Router) site: the title and description are set in the route's own metadata (its page.tsx, or the layout.tsx beside a client page), then committed; the host rebuilds."""
     paths = dep.list_paths()
@@ -514,7 +518,7 @@ def _apply_next(dep, ch: SiteChange, b: Business) -> bool:
     from . import head_spec, next_meta
     files, why = next_meta.candidates(paths, urlsplit(ch.url).path or "/")
     if not files:
-        raise RuntimeError(why)
+        raise NotEditable(why + " The text of such pages (for example blog articles) is set in the site's own admin, not in its code.")
     f = ch.fields or {}
     title, desc = (f.get("title") or "").strip(), (f.get("description") or "").strip()
     last = ""
@@ -533,7 +537,9 @@ def _apply_next(dep, ch: SiteChange, b: Business) -> bool:
         ch.note = f"Edited the metadata in {path} ({' and '.join(done)})." + (" The site's own page settings already add the canonical address and share tags from the title and description." if left else "") + \
                   (" The host rebuilds the site: the page changes after the deploy (a few minutes)." if dep.rebuilds else "")
         return True
-    raise RuntimeError(f"{last or 'No metadata was found.'} (looked in: {', '.join(files)}).")
+    if "no metadata of its own" in last or not last:
+        raise NotEditable("This page's title and description are built by the site's code from its own settings (for example the Blog title in the site admin), so they are not edited from here. Change them in the site's admin settings.")
+    raise RuntimeError(f"{last} (looked in: {', '.join(files)}).")
 
 
 def _apply_git(db: Session, b: Business, ch: SiteChange) -> None:
@@ -597,8 +603,13 @@ def _checks_of(url: str, live: dict[str, Any]) -> dict | None:
 
 def propose(db: Session, b: Business, url: str, plan: dict[str, Any]) -> SiteChange | None:
     """A change for one page from its SEO plan, with what the live page has now. None when the page already says this."""
+    if urlsplit(url).query:
+        return None  # ?page=2, ?tag=… are views of one page, not pages of their own
     if plan.get("new_page"):
         return None  # a plan for a page that is not on the website: there is nothing to change (new pages are never made by the automation)
+    from . import site_guard
+    if not site_guard.same_host(url, b.website):
+        return None  # a plan collected from an earlier address of the site
     live = read_live(url)
     if live["status"] != 200:
         return None  # the page does not answer: there is nothing on it to change
@@ -704,7 +715,10 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         ch = db.get(SiteChange, ch.id)
-        if "already has these values" in str(exc):  # nothing to write: the site files already say it, so this is done, not failed
+        if isinstance(exc, NotEditable):
+            ch.status, ch.note = "manual", str(exc)[:300]
+            db.commit()
+        elif "already has these values" in str(exc):  # nothing to write: the site files already say it, so this is done, not failed
             ch.status, ch.note, ch.applied_at = "applied", "The site files already have these values: nothing to change.", ch.applied_at or _now()
             db.commit()
             verify(db, ch)

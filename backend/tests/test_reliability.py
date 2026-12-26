@@ -37,7 +37,7 @@ def make_audit(kind="website", status="running", age_minutes=0, **kw):
     a = Audit(kind=kind, target=f"https://t{datetime.now().timestamp()}.in", status=status, **kw)
     db.add(a)
     db.commit()
-    db.execute(text("update audits set updated_at = :t where id = :i"), {"t": datetime.now(timezone.utc) - timedelta(minutes=age_minutes), "i": a.id})
+    a.updated_at = datetime.now(timezone.utc) - timedelta(minutes=age_minutes)  # audits live in memory, not in the database: no raw SQL on them
     db.commit()
     aid = a.id
     db.close()
@@ -194,7 +194,7 @@ def test_old_audits_are_pruned_but_the_newest_stay():
         a = Audit(business_id=biz.id, kind="gbp", status="done", score=50)
         db.add(a)
         db.commit()
-        db.execute(text("update audits set created_at = :t where id = :i"), {"t": datetime.now(timezone.utc) - timedelta(days=400 - i), "i": a.id})
+        a.created_at = datetime.now(timezone.utc) - timedelta(days=400 - i)
         ids.append(a.id)
     db.commit()
     assert jobs.prune(db, force=True) == 3  # 8 old audits, the newest 5 are kept

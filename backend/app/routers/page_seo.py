@@ -4,6 +4,7 @@ searches a month. A plan is stored only when the user saves it."""
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 from typing import Any
 
 import httpx
@@ -107,7 +108,11 @@ def _live_page(url: str) -> dict | None:
 def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Each crawled page with its current SEO data and its saved plan. Run a site audit first to crawl the pages."""
     crawled, at = _latest_pages(db, b)
-    plans = {_norm(p.url): p for p in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id))}
+    from ..services import site_guard
+    total = len(crawled)
+    crawled = [p for p in crawled if site_guard.same_host(p["url"], b.website) and not urlsplit(p["url"]).query]  # a crawl of an earlier address, and ?page= / ?tag= variants of a page, are not pages of this site
+    stale_audit = bool(total) and not crawled
+    plans = {_norm(p.url): p for p in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)) if site_guard.same_host(p.url, b.website)}
     kws = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id)))
     release_connection(db)
     nav = _primary(b)
@@ -127,7 +132,7 @@ def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)):
         out.append(row)
     out.sort(key=lambda r: (r["menu_order"], r["path"]))
     from .seo import _crawl_running  # noqa: PLC0415
-    return {"pages": out, "crawled_at": at.isoformat() if at else None, "ai": ai.is_configured(), "crawling": _crawl_running(db, b), "menu_read": menu_read}
+    return {"pages": out, "crawled_at": at.isoformat() if at else None, "ai": ai.is_configured(), "crawling": _crawl_running(db, b), "menu_read": menu_read, "stale_audit": stale_audit}
 
 
 @router.get("/check")

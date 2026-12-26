@@ -455,6 +455,7 @@ function Body({ b }) {
           <Button size="sm" icon={Download} onClick={exportAll}>Export CSV</Button>
         </span>
       </div>
+      {d.data.stale_audit && <p className="text-12.5 text-amber-700">The last site audit was of an earlier address of this website, so none of its pages are listed. Run a new site audit to list the pages of the current address (articles and ?page= / ?tag= views of the blog are not listed as pages of their own).</p>}
       {!d.data.menu_read && <p className="text-12.5 text-amber-700">The site draws its header menu with JavaScript, so it could not be read. The top-level pages (not blog posts or legal pages) are treated as the primary ones.</p>}
       <p className="text-12.5 text-slate-500">From the last site crawl{d.data.crawled_at ? ` (${new Date(d.data.crawled_at).toLocaleDateString()})` : ''}. Green: all checks pass · amber: recommended fixes · red: must fix.</p>
 

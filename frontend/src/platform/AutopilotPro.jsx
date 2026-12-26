@@ -68,7 +68,7 @@ export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, 
   lines.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
   const curStep = phases.flatMap(p => p.sts).find(({ x }) => x.status === 'running');
   return (
-    <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+    <section id="ap-routine" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white shadow-sm">
       <style>{FLOW_CSS}</style>
       <div className="flex flex-wrap items-center gap-3 rounded-t-xl bg-slate-900 px-5 py-3.5 border-b border-white/10">
         <span className={`relative grid h-9 w-9 place-items-center rounded-xl ${running ? 'bg-cyan-400 text-slate-900' : 'bg-slate-700 text-slate-200'}`}><Bot size={18} />{running && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400 ring-2 ring-slate-900" />}</span>
@@ -114,8 +114,8 @@ export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, 
               <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">{P.sts.filter(({ st }) => st.mode === 'ask').length} ask first</span>
             </span>
           </div>
-          <table className="w-full table-fixed text-13">
-            <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="w-[24%] px-5 py-2 font-medium">Step</th><th className="w-[200px] py-2 font-medium">Rule</th><th className="w-[120px] py-2 font-medium">Status</th><th className="px-5 py-2 font-medium">Last result</th><th className="hidden w-[22%] py-2 pr-5 font-medium 2xl:table-cell">Plans next</th><th className="w-[120px] py-2 pr-4 text-right font-medium">Action</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full min-w-[920px] table-fixed text-13">
+            <thead><tr className="text-left text-11.5 uppercase tracking-wide text-slate-400"><th className="w-[22%] px-5 py-2 font-medium">Step</th><th className="w-[196px] py-2 font-medium">Rule</th><th className="w-[104px] py-2 font-medium">Status</th><th className="px-5 py-2 font-medium">Last result</th><th className="hidden w-[22%] py-2 pr-5 font-medium 2xl:table-cell">Plans next</th><th className="w-[128px] py-2 pr-5 text-right font-medium">Action</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {P.sts.map(({ st, x }) => {
                 const [lbl, tone, Icon, spin] = STATE[x.status] || STATE.waiting;
@@ -125,20 +125,20 @@ export function RoutinePanel({ ov, live, last, short, PH, busy, onStop, onSkip, 
                 const link = (String(note || '').match(/https?:\/\/github\.com\/[^\s)]+/) || [])[0];
                 return (
                   <tr key={st.key} className={x.status === 'running' ? 'bg-indigo-50/40' : ''}>
-                    <td className="px-5 py-3 align-top"><div className="font-medium text-slate-900">{short[st.key] || st.label}</div>{st.why && <div className="mt-0.5 line-clamp-2 text-12 font-normal leading-snug text-slate-500" title={st.why}>{st.why}</div>}</td>
+                    <td className="px-5 py-3.5 align-top"><div className="font-medium text-slate-900">{short[st.key] || st.label}</div>{st.why && <div className="mt-0.5 line-clamp-2 text-12 font-normal leading-snug text-slate-500" title={st.why}>{st.why}</div>}</td>
                     <td className="py-3 pr-3 align-top">{save ? <ModeSwitch value={st.mode} modes={st.modes} labels={{ auto: 'Auto', ask: 'Ask me', never: 'Off' }} disabled={busy === st.key} onChange={m => save({ policy: { [st.key]: m } }, st.key)} /> : <span className={`rounded-md px-2 py-0.5 text-11.5 font-medium ring-1 ${mc}`}>{ml}</span>}</td>
                     <td className="py-3 align-top"><span className={`inline-flex items-center gap-1.5 ${tone}`}><Icon size={14} className={spin} />{lbl}</span></td>
                     <td className="px-5 py-3 align-top leading-snug text-slate-700">{note ? <Clamp text={note} /> : <span className="text-slate-400">Not run yet</span>}{link && <a href={link} target="_blank" rel="noreferrer" className="mt-1 inline-flex font-semibold text-indigo-700 hover:underline">{/\/pull\//.test(link) ? 'Open the pull request to approve' : 'Open on GitHub to approve'}</a>}</td>
                     <td className="hidden py-3 pr-5 align-top text-12.5 leading-snug text-slate-500 2xl:table-cell">{st.will ? <Clamp text={st.will} lines={2} /> : <span className="text-slate-300">–</span>}</td>
-                    <td className="whitespace-nowrap pr-4 text-right align-top">{onRun && (() => {
+                    <td className="pr-5 text-right align-top"><div className="flex flex-col items-end">{onRun && (() => {
                       const off = st.mode === 'never' || running;
                       const again = x.status === 'done' || x.status === 'skipped' || (x.status === 'waiting' && st.last_status === 'done');
-                      return <button type="button" disabled={off} onClick={() => onRun(st.key)} title={running ? 'A run is going now. Stop it or wait for it to finish, then run this step on its own.' : off ? 'This step is switched off: set its rule to Auto or Ask me first' : again ? 'Run only this step again, now' : 'Run only this step now'} className={`mt-2 inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-12 font-semibold ${off ? 'cursor-not-allowed bg-slate-100 text-slate-400' : again ? 'cursor-pointer bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50' : 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-700'}`}>{again ? <RotateCcw size={12} /> : <Play size={12} />}{again ? 'Run again' : x.status === 'failed' ? 'Retry' : 'Run step'}</button>;
-                    })()}{running && onSkip && ['waiting', 'running'].includes(x.status) && <button type="button" onClick={() => onSkip(st.key)} className="ml-2 inline-flex cursor-pointer items-center gap-1 py-2.5 text-12 font-semibold text-slate-400 hover:text-red-600"><SkipForward size={12} />Skip</button>}</td>
+                      return <button type="button" disabled={off} onClick={() => onRun(st.key)} title={running ? 'A run is going now. Stop it or wait for it to finish, then run this step on its own.' : off ? 'This step is switched off: set its rule to Auto or Ask me first' : again ? 'Run only this step again, now' : 'Run only this step now'} className={`mt-2.5 inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-12 font-semibold ${off ? 'cursor-not-allowed bg-slate-100 text-slate-400' : again ? 'cursor-pointer bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50' : 'cursor-pointer bg-emerald-600 text-white hover:bg-emerald-700'}`}>{again ? <RotateCcw size={12} /> : <Play size={12} />}{again ? 'Run again' : x.status === 'failed' ? 'Retry' : 'Run step'}</button>;
+                    })()}{running && onSkip && ['waiting', 'running'].includes(x.status) && <button type="button" onClick={() => onSkip(st.key)} className="mt-1 inline-flex cursor-pointer items-center gap-1 py-1 text-12 font-semibold text-slate-400 hover:text-red-600"><SkipForward size={12} />Skip this step</button>}</div></td>
                   </tr>);
               })}
             </tbody>
-          </table>
+          </table></div>
         </div>
         {running && lines.length > 0 && (
           <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">

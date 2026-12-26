@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.types import TypeDecorator
 
 from .config import get_settings
 
@@ -40,6 +42,19 @@ _connect_args = connect_args(_settings.database_url, _settings.db_statement_time
 _pool = {} if _settings.database_url.startswith("sqlite") else {"pool_recycle": 300, "pool_size": 10, "max_overflow": 20}
 engine = create_engine(_settings.database_url, pool_pre_ping=False, connect_args=_connect_args, **_pool)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+# Website audits are never written to the database: the `audits` table is bound (in models.py) to this private in-memory SQLite, so every existing query keeps working
+# but a result lives only inside this running server and is gone on restart. What is kept for other operations is the small business overview (services/site_overview.py).
+audit_engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+
+class UTCDateTime(TypeDecorator):
+    """A timezone-aware DateTime that also comes back aware from SQLite, which drops the zone."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
 
 
 def get_db() -> Iterator[Session]:

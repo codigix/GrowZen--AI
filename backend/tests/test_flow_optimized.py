@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from app.competitors import hygiene
-from app.db import SessionLocal, engine
+from app.db import SessionLocal, audit_engine, engine
 from app.main import app
 from app.models import (AgentTask, AppUser, Article, Audit, BacklinkCheck, Business, Competitor, GrowthAction, GrowthReport, Keyword, Post, Review)
 from app.routers import auth as auth_router
@@ -122,10 +122,12 @@ def statements(fn):
         seen.append(statement)
 
     event.listen(engine, "before_cursor_execute", grab)
+    event.listen(audit_engine, "before_cursor_execute", grab)  # audits are kept in memory, on their own engine
     try:
         out = fn()
     finally:
         event.remove(engine, "before_cursor_execute", grab)
+        event.remove(audit_engine, "before_cursor_execute", grab)
     return out, seen
 
 

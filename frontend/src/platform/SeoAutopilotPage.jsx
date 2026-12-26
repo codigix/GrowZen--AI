@@ -527,6 +527,13 @@ function Body({ b }) {
   const navigate = useNavigate();
   const go = (tab, s, to) => { if (to) { navigate(`${to}?project=${b.id}`); return; } if (s) setSubs(x => ({ ...x, [tab]: s })); setView(tab); };
   const setSv = (tab) => (v) => setSubs(s => ({ ...s, [tab]: v }));
+  // a tile in the header opens the place that explains its number, and scrolls there
+  const openKpi = (t) => {
+    const at = { routine: ['live', null, 'ap-routine'], changes: ['fixes', 'changes', 'ap-view'], fixed: ['fixes', 'fixed', 'ap-view'], todo: ['fixes', 'todo', 'ap-view'], indexed: ['results', 'growth', 'ap-view'] }[t];
+    if (!at) return;
+    go(at[0], at[1]);
+    setTimeout(() => document.getElementById(at[2])?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+  };
   const [toast, toastNode] = useToast();
   const d = o.data; const ov = ovr.data;
   const [live, setLive] = useState(null);
@@ -595,10 +602,11 @@ function Body({ b }) {
   return (
     <div className="space-y-4">
       <AutopilotStyles />
-      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} extra={[['Run on their own', auto, 'steps need no approval'], ['Waiting for you', waiting, waiting === 1 ? 'item needs a person' : 'items need a person']]} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} onStop={stopRun} onResume={() => startRun(undefined, true)} paused={pz} />
+      <AgentHero b={b} d={d} ov={ov} live={live?.steps ? live : null} last={last} busy={busy} short={SHORT} extra={[['Run on their own', auto, 'steps need no approval', 'routine'], ['Waiting for you', waiting, waiting === 1 ? 'item needs a person' : 'items need a person', 'todo']]} onKpi={openKpi} onFull={fullAuto} onToggle={() => save({ enabled: !d.enabled }, 'enabled')} onRun={runNow} onStop={stopRun} onResume={() => startRun(undefined, true)} paused={pz} />
       <ErrorNote>{error}</ErrorNote>
       {view !== 'live' && <Workbench ov={ov} live={live?.steps ? live : null} short={SHORT} />}
 
+      <div id="ap-view" className="scroll-mt-4" />
       <TabPills value={view} onChange={setView} tabs={[{ id: 'live', label: 'Live', icon: Zap, live: !!live?.running }, { id: 'plan', label: 'Daily plan', icon: ListChecks }, { id: 'results', label: 'Results', icon: BarChart3 }, { id: 'fixes', label: 'Fixes & website', icon: Wrench, count: (ov.growth_web || []).filter(x => x.who !== 'agent').length + (ov.code_issues || []).filter(i => !i.can_fix && i.code !== 'javascript_only').length + (ov.waiting.website_changes || 0) || undefined }, { id: 'content', label: 'Content & social', icon: FileText }, { id: 'agent', label: 'Agent & history', icon: Bot }]} />
 
       {view === 'live' && (
@@ -608,11 +616,11 @@ function Body({ b }) {
           <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">
               {false && <LiveControl live={live?.steps ? live : null} last={last} short={SHORT} busy={busy} onStop={stopRun} onSkip={skipStep} enabled={d.enabled} nextRun={ov.next_run_at} paused={pz} />}
+              <ChangeFeed ov={ov} short={SHORT} bid={b.id} limit={4} onSeeFixed={() => setView('fixes')} />
               <IssueBoard b={b} running={!!live?.running} />
             </div>
             <div className="min-w-0 space-y-4">
               <Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
-              <ChangeFeed ov={ov} short={SHORT} bid={b.id} limit={4} onSeeFixed={() => setView('fixes')} />
             </div>
           </div>
         </div>)}

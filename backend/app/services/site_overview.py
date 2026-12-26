@@ -1,0 +1,52 @@
+"""The business overview: the only thing kept from a website audit.
+
+An audit itself (pages, issues, Lighthouse) is never stored, it lives in memory while the server runs. After each audit this keeps a few measured facts inside
+`Business.seo_autopilot["site_overview"]` for the screens and agents that need to know where the site stood: when it was last checked, for which address, the scores,
+how many problems by level, and which basics are in place. Nothing here lists pages or issue text.
+"""
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit
+
+from sqlalchemy.orm import Session
+
+from ..models import Business
+
+KINDS = ("onpage", "technical", "backlinks")
+LEVELS = ("critical", "serious", "warning")
+
+
+def _host(url: str | None) -> str | None:
+    host = urlsplit(url if "//" in (url or "") else f"//{url or ''}").netloc.lower().removeprefix("www.")
+    return host or None
+
+
+def build(db: Session, b: Business) -> dict[str, Any]:
+    from . import audits
+    found = audits.latest(db, b, with_result=True)
+    out: dict[str, Any] = {"at": datetime.now(timezone.utc).isoformat(), "host": _host(b.website), "score": audits.overall(db, b), "areas": {}}
+    for kind in KINDS:
+        a = found.get(kind)
+        if a is None:
+            continue
+        issues = [i for i in (a.issues or []) if isinstance(i, dict)]
+        out["areas"][kind] = {"score": a.score, "at": a.finished_at.isoformat() if a.finished_at else None, "target_host": _host(a.target),
+                              **{lv: sum(1 for i in issues if i.get("level") == lv) for lv in LEVELS}}
+    crawl = getattr(found.get("onpage"), "result", None) or {}
+    if crawl:
+        out["setup"] = {k: bool(crawl[k]) for k in ("https", "robots_txt", "sitemap", "llms_txt") if k in crawl}
+        out["pages_read"] = len(crawl.get("pages") or [])
+    return out
+
+
+def record(db: Session, b: Business) -> None:
+    """Keep the overview after an audit finished. Never raises: it must not turn a good audit into a failed one."""
+    try:
+        b.seo_autopilot = {**(b.seo_autopilot or {}), "site_overview": build(db, b)}
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+
+
+def get(b: Business) -> dict[str, Any] | None:
+    return (b.seo_autopilot or {}).get("site_overview")

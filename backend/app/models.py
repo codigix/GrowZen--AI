@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .db import Base, TimestampMixin, utcnow
+from .db import Base, SessionLocal, TimestampMixin, UTCDateTime, audit_engine, utcnow
 
 
 class AppUser(TimestampMixin, Base):
@@ -166,7 +166,7 @@ class DurableJob(TimestampMixin, Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)  # the owner touches this every few seconds while it is alive
 
 
-class Audit(TimestampMixin, Base):
+class Audit(Base):  # kept in memory only, never in the database (see db.audit_engine)
     __tablename__ = "audits"
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int | None] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -180,8 +180,10 @@ class Audit(TimestampMixin, Base):
     result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     issues: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # [{area, level, title, fix, count}]
     error: Mapped[str | None] = mapped_column(Text)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
 class Competitor(TimestampMixin, Base):
@@ -1150,3 +1152,8 @@ class SocialPost(TimestampMixin, Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[str | None] = mapped_column(String(120))
+
+
+# Website audits are not stored: the audits table lives in a private in-memory database, so a result exists only while this server runs and every audit starts fresh.
+SessionLocal.configure(binds={Audit: audit_engine})
+Audit.__table__.create(audit_engine, checkfirst=True)
