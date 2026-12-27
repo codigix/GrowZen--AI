@@ -136,7 +136,7 @@ def test_site_scan_lifecycle_own_host_only_and_cap(client, monkeypatch):
     assert good["seo"] == 70 and good["top_fix"] == "Fix the title" and client.get(f"/api/v1/businesses/{bid}/page-xray/history/{good['run_id']}").json()["source"] == "site"
     assert client.get(f"{base}/{job['id']}").json()["id"] == job["id"] and client.get(f"{base}/99999").status_code == 404
     # bounds
-    assert client.post(base, json={"max_pages": 3}).status_code == 422 and client.post(base, json={"max_pages": 101}).status_code == 422
+    assert client.post(base, json={"max_pages": 3}).status_code == 422 and client.post(base, json={"max_pages": 1001}).status_code == 422
 
 
 def test_one_scan_at_a_time_hourly_cap_missing_website_and_restart(client, monkeypatch):

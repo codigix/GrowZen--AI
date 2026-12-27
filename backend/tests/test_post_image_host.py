@@ -19,10 +19,10 @@ def test_the_token_is_signed_and_cannot_be_guessed_for_another_post():
 
 def test_the_source_is_the_owners_public_picture_else_this_server_else_the_wordpress_library(monkeypatch):
     from app.services import article_publishing as ap, site_publish as sp
-    b = SimpleNamespace(id=1, name="Co", area=None, city="Pune")
+    b = SimpleNamespace(id=1, name="Co", area=None, city="Pune", connection=None, gbp_account=None, gbp_location=None)  # not linked to Google: the profile gallery is no way out
     own = SimpleNamespace(id=5, image_url="https://own.example/pic.jpg")
     assert ph.source_url(None, b, own) == "https://own.example/pic.jpg"
-    p = SimpleNamespace(id=5, image_url="https://lh3.googleusercontent.com/x", title="T", body="B", post_type="Update", coupon_code=None, starts_on=None, ends_on=None, start_time=None)
+    p = SimpleNamespace(id=5, image_url="https://lh3.googleusercontent.com/gpu-csl/x", title="T", body="B", post_type="Update", coupon_code=None, starts_on=None, ends_on=None, start_time=None)
     s = get_settings()
     monkeypatch.setattr(s, "public_base_url", "https://api.example")
     monkeypatch.setattr(ph, "_fetchable", lambda u: True)

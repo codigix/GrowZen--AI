@@ -82,7 +82,7 @@ def test_crawler_page_checks():
     # Facts and codes the on-page screen uses to group problems and suggest fixes.
     assert p["h1"] == "Physiotherapy" and p["meta_description"].startswith("Back pain") and p["images_without_alt"] == ["https://shreephysio.in/a.jpg"]
     assert {i["code"] for i in p["issues"]} >= {"thin_content", "missing_alt"} and broken["issues"][0]["code"] == "http_error"
-    _, site_issues = crawler.summarise({"https": False, "sitemap": False, "pages": [p, dict(p, url="https://shreephysio.in/b")]})
+    _, site_issues = crawler.summarise({"https": False, "sitemap": False, "pages": [p, dict(p, url="https://shreephysio.in/b", canonical="https://shreephysio.in/b")]})
     codes = {i["code"] for i in site_issues}
     assert {"no_https", "no_sitemap", "duplicate_titles"} <= codes and all(i.get("code") for i in site_issues)
     assert p["issues"] and all(i in issues for i in p["issues"] + broken["issues"])

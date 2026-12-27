@@ -140,7 +140,9 @@ def test_rank_scan_and_keywords(client, monkeypatch):
     assert client.get(f"/api/v1/businesses/{bid}/keywords").json()["keywords"][0]["keyword"] == "hair salon baner"
 
 
-def test_portfolio(client):
+def test_portfolio(client, monkeypatch):
+    from app.services import ai as _ai
+    monkeypatch.setattr(_ai, "is_configured", lambda: False)  # the keys of the developer's own setup must not change what these tests expect
     from app.db import SessionLocal
     from app.models import Schedule
 
@@ -187,7 +189,9 @@ def test_portfolio(client):
     assert all(v["pending"] >= 0 and v["proposed_30"] >= v["applied_30"] for v in a["agents"].values())
 
 
-def test_playbook_and_status(client):
+def test_playbook_and_status(client, monkeypatch):
+    from app.services import ai as _ai
+    monkeypatch.setattr(_ai, "is_configured", lambda: False)  # the keys of the developer's own setup must not change what these tests expect
     pb = client.get("/api/v1/playbook").json()
     assert pb["approval_rules"]["profile_edit"] is True
     assert client.put("/api/v1/playbook", json={"tone": "Warm"}).json()["tone"] == "Warm"

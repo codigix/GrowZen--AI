@@ -89,6 +89,8 @@ def _fresh(monkeypatch, tokens):
     st = SimpleNamespace(apify_key=tokens[0] if tokens else "", apify_cache_hours=24, **{f"apify_key_{n}": (tokens[n] if n < len(tokens) else "") for n in range(1, 11)})
     monkeypatch.setattr(am, "get_settings", lambda: st)
     am._cool.clear()
+    from app.services import paid
+    monkeypatch.setattr(paid, "key_rows", lambda force=False: {})  # the credit page of Apify is not asked (it needs the network and real keys); a key with no reading is simply tried
 
 
 def test_keys_are_read_in_order_and_empty_ones_skipped(monkeypatch):

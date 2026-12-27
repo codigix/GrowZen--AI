@@ -133,7 +133,7 @@ function avg(p) { const v = [p.seo, p.aeo, p.geo].filter(x => x != null); return
 
 /** Scan the project's whole website: every page X-Rayed in the background, shown worst-first, each saved to history. */
 export function SiteScan({ b, onOpen, onDone }) {
-  const [max, setMax] = useState(60);
+  const [max, setMax] = useState(1000);
   const [job, setJob] = useState(undefined); // undefined = loading, null = never scanned
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -184,8 +184,8 @@ export function SiteScan({ b, onOpen, onDone }) {
       <p className="text-12.5 text-slate-500 mb-3">X-Rays every page of {b.website || 'the project website'} (only this website, never other sites), three at a time, and shows the weakest pages first. Each page is saved to its history.</p>
       {error && <p className="text-12.5 text-red-600 mb-2" role="alert">{error}</p>}
       <div className="flex flex-wrap items-end gap-4 mb-3">
-        <label className="text-12 font-medium text-slate-500 flex-1 min-w-[220px] max-w-sm">Pages to scan: <b className="text-slate-800 tabular-nums">{max}</b>
-          <input type="range" min={5} max={100} step={5} value={max} onChange={e => setMax(Number(e.target.value))} disabled={running} className="w-full mt-1.5 accent-indigo-600" aria-label="Number of pages to scan" />
+        <label className="text-12 font-medium text-slate-500 flex-1 min-w-[220px] max-w-sm">Pages to scan: <b className="text-slate-800 tabular-nums">{max >= 1000 ? "all (up to 1000)" : max}</b>
+          <input type="range" min={5} max={1000} step={5} value={max} onChange={e => setMax(Number(e.target.value))} disabled={running} className="w-full mt-1.5 accent-indigo-600" aria-label="Number of pages to scan" />
         </label>
         <Button variant="primary" icon={ScanSearch} busy={starting || running} disabled={!b.website || running} onClick={start}>{running ? 'Scanning…' : job ? 'Scan again' : 'Scan my whole website'}</Button>
         {job && job.status === 'done' && job.pages?.length > 0 && <Button icon={Download} onClick={csv}>Download CSV</Button>}

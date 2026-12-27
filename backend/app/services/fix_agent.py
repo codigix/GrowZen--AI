@@ -562,6 +562,8 @@ def _structure(ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str,
     if _llms_file(ctx, files, say):
         done.append({"code": "geo:llms_txt", "label": "Write llms.txt for AI assistants"})
     done.extend(_site_extras(ctx, files, say))
+    if _html_lang(ctx, files, say):
+        done.append({"code": "markup:html_lang", "label": "Set the page language on the <html> tag"})
     done.extend(_filter_canonical(ctx, files, say))
     if _category_links(ctx, files, say):
         done.append({"code": "links:categories", "label": "Link the category pages from every page"})
@@ -744,6 +746,34 @@ export function middleware(req: NextRequest) {
 
 export const config = { matcher: ["/((?!_next|api|.*\\\\..*).*)"] };
 """
+
+
+_LANG = {"english": "en", "hindi": "hi", "marathi": "mr", "gujarati": "gu", "tamil": "ta", "telugu": "te", "kannada": "kn", "bengali": "bn", "punjabi": "pa", "urdu": "ur", "malayalam": "ml", "spanish": "es", "french": "fr", "german": "de", "arabic": "ar", "portuguese": "pt"}
+
+
+def _html_lang(ctx: dict[str, Any], files: dict[str, str], say) -> int:
+    """lang on the <html> tag, from the language the project profile names (the first one). Nothing is written when the profile names none or the tag already has it."""
+    b = ctx.get("b")
+    first = re.split(r"[,/;&]| and ", (getattr(b, "languages", None) or "").lower())[0].strip() if b else ""
+    code = _LANG.get(first)
+    if not code:
+        return 0
+    n = 0
+    for p in ctx["paths"]:
+        if not re.search(r"(^|/)(index\.html|src/app/layout\.(tsx|jsx)|app/layout\.(tsx|jsx))$", p) or "node_modules" in p:
+            continue
+        t = files.get(p)
+        if t is None:
+            r = ctx["read"](p)
+            t = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
+        m = re.search(r"<html\b([^>]*)>", t)
+        if not m or re.search(r"\blang\s*=", m.group(1)) or "{...props}" in m.group(1):
+            continue
+        files[p] = t[:m.start()] + f'<html lang="{code}"{m.group(1)}>' + t[m.end():]
+        n += 1
+    if n:
+        say(f"Page language ({code}) set on {n} file{'s' if n != 1 else ''}")
+    return n
 
 
 def _filter_canonical(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[str, str]]:
@@ -971,9 +1001,9 @@ location /assets/ {
 
 _WF_MARK = "growzen-server-settings"
 _WF_SSH_SCRIPT = r"""            set +e
-            DIR=/var/www/vastrabhushan/deploy
+            DIR=__DIR__/deploy
             SN=/etc/nginx/snippets
-            CONF=$(grep -rl "vastrbhushan.com" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | head -1)
+            CONF=$(grep -rl "__DOMAIN__" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | head -1)
             if [ -z "$CONF" ]; then echo "growzen: no nginx site file mentions the domain, server settings not applied"; exit 0; fi
             sudo mkdir -p $SN
             apply() {
@@ -1016,13 +1046,19 @@ def _server_settings(ctx: dict[str, Any], files: dict[str, str], say) -> list[di
         host, user, key = pick("host"), pick("username"), pick("key")
         if not (host and user and key):
             return done
+        site_dir = re.search(r"/var/www/[\w.-]+", t)  # the folder this site is deployed to, read from its own workflow; and its own domain from the project
+        from urllib.parse import urlparse
+        site = (ctx["b"].website if ctx.get("b") is not None else "") or ""
+        domain = re.sub(r"^www\.", "", urlparse(site if "://" in site else "https://" + site).netloc.lower()) if site else ""
+        if not site_dir or not domain:
+            return done  # nothing is written about a server folder or domain that the project and its workflow do not name
         ind = re.match(r"[ \t]*", with_block).group(0)
         ln = lambda x: ind + x.group(0).strip() + "\n"  # noqa: E731
         step = (f"\n      - name: 📄 Upload server settings ({_WF_MARK})\n        continue-on-error: true\n        uses: appleboy/scp-action@v0.1.7\n        with:\n"
                 + ln(host) + ln(user) + ln(key)
-                + f'{ind}source: "deploy/nginx-headers.conf,deploy/nginx-cache.conf"\n{ind}target: "/var/www/vastrabhushan"\n{ind}rm: false\n'
+                + f'{ind}source: "deploy/nginx-headers.conf,deploy/nginx-cache.conf"\n{ind}target: "{site_dir.group(0)}"\n{ind}rm: false\n'
                 + f"\n      - name: 🛡️ Apply server settings ({_WF_MARK})\n        continue-on-error: true\n        uses: appleboy/ssh-action@v1.0.3\n        with:\n"
-                + ln(host) + ln(user) + ln(key) + f"{ind}script: |\n" + _WF_SSH_SCRIPT)
+                + ln(host) + ln(user) + ln(key) + f"{ind}script: |\n" + _WF_SSH_SCRIPT.replace("__DIR__", site_dir.group(0)).replace("__DOMAIN__", domain))
         files[wf] = t[:m.start()] + step + t[m.start():]
         done.append({"code": "server:workflow", "label": "Add the server-settings step to the deploy workflow"})
     if done:
@@ -1141,6 +1177,7 @@ def _heading_order(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     except Exception:  # noqa: BLE001
         pass
     found: dict[str, int] = {}  # heading text -> level it should have
+    extra_h1: set[str] = set()  # a second H1 on a page: the page keeps its first one, the others become H2
     for u in urls:
         try:
             html = httpx.get(u, timeout=12, follow_redirects=True).text
@@ -1148,14 +1185,19 @@ def _heading_order(ctx: dict[str, Any], files: dict[str, str], say) -> int:
             continue
         html = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
         prev = 1  # a heading before the page's H1 (a drawer, a menu) is brought to level 2
+        seen_h1 = False
         for m in re.finditer(r"<h([1-6])\b[^>]*>(.*?)</h\1>", html, re.S):
             lvl = int(m.group(1))
             text = " ".join(re.sub(r"<[^>]+>", "", m.group(2)).split())
+            if lvl == 1:
+                if seen_h1 and text and "{" not in text:
+                    extra_h1.add(text[:60])
+                seen_h1 = True
             if lvl > prev + 1 and text and "{" not in text:
                 found.setdefault(text[:60], prev + 1)
                 lvl = prev + 1
             prev = lvl
-    if not found:
+    if not found and not extra_h1:
         return 0
     n = 0
     for p in ctx["paths"]:
@@ -1166,6 +1208,10 @@ def _heading_order(ctx: dict[str, Any], files: dict[str, str], say) -> int:
             r = ctx["read"](p)
             t = r.decode("utf-8", "replace") if isinstance(r, bytes) else (r or "")
         new = t
+        for text in extra_h1:  # the heading's own tags only: its opening <h1 and the next </h1>
+            m1 = re.search(r"<h1\b([^>]*)>(\s*" + re.escape(text.split(" (")[0]) + r"[\s\S]*?)</h1>", new)
+            if m1 and "<h1" not in m1.group(2):
+                new = new[:m1.start()] + f"<h2{m1.group(1)}>{m1.group(2)}</h2>" + new[m1.end():]
         for text, want in found.items():
             m = re.search(r"<h([2-6])\b[^>]*>\s*" + re.escape(text.split(" (")[0]), new)
             if not m:
@@ -1341,7 +1387,7 @@ def _image_attrs(ctx: dict[str, Any], files: dict[str, str], say) -> int:
 
 def _alt_fill(db: Session, b: Business, ctx: dict[str, Any], files: dict[str, str], say) -> int:
     """Public images with an empty or missing alt attribute whose picture is content (the audit counts an empty alt as missing).
-    The edit is one attribute; the AI writes only the text, from the code around the picture. Cap of 12 a run."""
+    The edit is one attribute; the AI writes only the text, from the code around the picture. Cap of 24 a run (the rest follow on the next runs)."""
     todo: list[tuple[str, re.Match]] = []
     texts: dict[str, str] = {}
     for p in ctx["paths"]:
@@ -1363,7 +1409,7 @@ def _alt_fill(db: Session, b: Business, ctx: dict[str, Any], files: dict[str, st
             if re.search(r"""\saria-hidden=""", tag) or re.search(r"\brole=[\"']presentation", tag):
                 continue
             todo.append((p, m))
-    todo = todo[:12]
+    todo = todo[:24]
     if not todo:
         return 0
     say(f"Writing alt text for {len(todo)} picture{'s' if len(todo) != 1 else ''} with AI")
@@ -1372,7 +1418,7 @@ def _alt_fill(db: Session, b: Business, ctx: dict[str, Any], files: dict[str, st
              for i, (p, m) in enumerate(todo)]
     try:
         out = ai.complete_json("You write alt text for website images. Describe what the picture shows from the code around it (the step or card it belongs to). 4 to 14 words, plain, no quotes, never start with 'image of' or 'picture of'. Reply with JSON only: {\"alts\":[{\"i\":0,\"alt\":\"...\"}]}",
-                               json.dumps({"business": b.name, "about": (b.description or "")[:300], "images": items}, ensure_ascii=False), max_tokens=1800)
+                               json.dumps({"business": b.name, "about": (b.description or "")[:300], "images": items}, ensure_ascii=False), max_tokens=3200)
         alts = {int(x["i"]): " ".join(str(x.get("alt", "")).replace('"', "").replace("{", "").replace("}", "").split())[:120] for x in out.get("alts", []) if "i" in x}
     except Exception as exc:  # noqa: BLE001
         say(f"Alt text: the AI did not answer ({str(exc)[:80]})")

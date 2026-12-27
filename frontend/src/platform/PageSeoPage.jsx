@@ -433,7 +433,7 @@ function Body({ b }) {
   const done = all.filter(r => r.plan_status === 'done').length;
   const noMeta = all.filter(r => r.checked !== false && (!r.title || !r.description)).length;
   const jsOnly = all.filter(r => r.js_only).length;
-  const headBad = all.filter(r => r.checked !== false && r.status === 200 && !r.noindex && (!inRange(r.title_length, T) || !inRange(r.description_length, D) || !r.canonical || !r.og_title)).length;
+  const headBad = all.filter(r => r.checked !== false && r.status === 200 && !r.noindex && (!inRange(r.title_length, T) || !inRange(r.description_length, D) || !r.canonical || !r.og_title || !r.og_image || !(r.schema || []).length)).length;
   const exportAll = () => downloadCsv('page-seo-plan', ['URL', 'Primary page', 'Current title', 'Current meta description', 'Current H1', 'Main keyword', 'Other keywords', 'New title', 'New meta description', 'New H1', 'Status'],
     all.map(r => [r.url, r.primary ? 'Yes' : 'No', r.title, r.description, r.h1, r.plan?.primary?.keyword || '', (r.plan?.secondary || []).map(k => k.keyword).join(', '), r.plan?.title || '', r.plan?.description || '', r.plan?.h1 || '', r.plan_status || '']));
   const tile = (label, value, tone = 'text-slate-900', hint) => <div className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200" title={hint}><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className={`text-20 font-bold tabular-nums ${tone}`}>{value}</div></div>;

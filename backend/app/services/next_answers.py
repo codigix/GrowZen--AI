@@ -23,7 +23,7 @@ COMP = "src/components/growzen/PageAnswers.tsx"
 SKIP_ROUTE = re.compile(r"(privacy|terms|cookie|disclaimer|refund|policy|admin|login|thank|404|sitemap|search)", re.I)
 DATA_TS = "src/content/growzenAnswers.ts"
 COMP_VITE = "src/components/growzen/PageAnswers.tsx"
-_ENTRY_T = "type Entry = { answer?: string; faq?: { q: string; a: string }[]; updated?: string; skipped?: string; at?: string; page_sha?: string; related?: { href: string; label: string }[]; site?: string; pushes?: number; push_at?: string; push_keyword?: string };"
+_ENTRY_T = "type Entry = { contact?: { phone?: string; email?: string }; cta?: { href: string; label: string }; answer?: string; faq?: { q: string; a: string }[]; updated?: string; skipped?: string; at?: string; page_sha?: string; related?: { href: string; label: string }[]; site?: string; pushes?: number; push_at?: string; push_keyword?: string };"
 
 _SYSTEM = (
     "You write the short answer section of one web page so AI assistants and search engines can quote it. You get the page's real text and headings and the business facts. "
@@ -36,7 +36,7 @@ _SYSTEM = (
 
 _TEMPLATE = """__IMPORT__
 
-type Entry = { answer?: string; faq?: { q: string; a: string }[]; updated?: string; related?: { href: string; label: string }[]; site?: string };
+type Entry = { contact?: { phone?: string; email?: string }; cta?: { href: string; label: string }; answer?: string; faq?: { q: string; a: string }[]; updated?: string; related?: { href: string; label: string }[]; site?: string };
 
 /* Written by the SEO autopilot from what the page says. The text lives in __DATAFILE__. */
 export default function PageAnswers({ path }: { path: string }) {
@@ -50,7 +50,7 @@ export default function PageAnswers({ path }: { path: string }) {
   const crumbs = base && segs.length
     ? [{ name: "Home", url: base + "/" }, ...segs.map((s, i) => ({ name: s.replace(/-/g, " ").replace(/\\b\\w/g, (c) => c.toUpperCase()), url: base + "/" + segs.slice(0, i + 1).join("/") }))]
     : [];
-  const hasText = !!(e && (e.answer || faq.length || related.length));
+  const hasText = !!(e && (e.answer || faq.length || related.length || e.cta || e.contact));
   if (!hasText && !crumbs.length) return null;
   const esc = (o: unknown) => JSON.stringify(o).replace(/</g, "\\\\u003c");
   const ld = faq.length
@@ -85,6 +85,8 @@ export default function PageAnswers({ path }: { path: string }) {
               </ul>
             </nav>
           ) : null}
+          {e && e.contact ? <p className="mt-6">Contact us:{e.contact.phone ? <> <a href={"tel:" + e.contact.phone.replace(/[^+\\d]/g, "")} className="underline">{e.contact.phone}</a></> : null}{e.contact.email ? <> <a href={"mailto:" + e.contact.email} className="underline">{e.contact.email}</a></> : null}</p> : null}
+          {e && e.cta ? <p className="mt-6"><a href={e.cta.href} className="font-semibold underline __HEAD__">{e.cta.label} &rarr;</a></p> : null}
           {e && e.updated ? <p className="mt-6 text-xs __MUTED__">Last updated <time dateTime={e.updated}>{e.updated}</time></p> : null}
         </section>
       ) : null}
@@ -145,6 +147,16 @@ def vite_routes(paths: list[str], read, root: str) -> list[tuple[str, str]]:
             seen.add(route)
             out.append((f, "/" + route.strip("/") if route.strip("/") else "/"))
     return out
+
+
+def _brief(b) -> str:
+    """The site's own pattern (call-to-action wording, paragraph length), so the added text sounds like the page."""
+    try:
+        from . import site_layout
+        t = site_layout.style_brief(b)
+        return (" Match the site's own style: " + t) if t else ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def route_of(path: str) -> str | None:
@@ -304,8 +316,22 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, nroot: str, limit_pages: i
         if r is None or SKIP_ROUTE.search(r) or r in data or (vite and r == "/"):  # (the home page has its own block from the code step)
             continue
         todo.append((p, r))
+    try:  # the pages the gap report found thin or without sub-headings come first
+        from . import site_gaps
+        pri = site_gaps.priority(b)
+        from . import site_layout
+        lay_miss = site_layout.missing(b)
+        todo.sort(key=lambda t: -(pri.get(t[1].rstrip("/") or "/", 0) + (1 if "faq" in lay_miss.get(t[1].rstrip("/") or "/", []) else 0)))
+    except Exception:  # noqa: BLE001 -- the order only; the step still runs
+        pass
     if not todo:
-        return {}, [], ["every page already has its answers"]
+        try:  # nothing left to answer: the run goes on only when a page still lacks the site's call to action
+            from . import site_layout
+            more = bool(site_layout.cta_target(b)) and any("cta" in v for v in site_layout.missing(b).values())
+        except Exception:  # noqa: BLE001
+            more = False
+        if not more:
+            return {}, [], ["every page already has its answers"]
     kws = [k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id).order_by(Keyword.volume.desc().nullslast()).limit(15))]
     facts = content_audit._facts(b)
     files: dict[str, str] = {}
@@ -331,7 +357,7 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, nroot: str, limit_pages: i
                 continue
             payload = {"facts": facts, "page": route, "headings": live["headings"], "text": live["text"], "keywords": kws}
             try:
-                out = ai.complete_json(_SYSTEM, json.dumps(payload, ensure_ascii=False), max_tokens=1500)
+                out = ai.complete_json(_SYSTEM + _brief(b), json.dumps(payload, ensure_ascii=False), max_tokens=1500)
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"{route}: {str(exc)[:80]}")
                 continue
@@ -378,24 +404,65 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, nroot: str, limit_pages: i
         data[route] = {**e, "answer": ans or e.get("answer", ""), "faq": faq or e.get("faq", []), "related": rel, "updated": now, "pushes": e.get("pushes", 0) + 1,
                        "push_at": datetime.now(timezone.utc).isoformat(), "push_keyword": kw}
         refreshed.append(route)
+    ctas: list[str] = []  # a call to action on the pages that lack one although most pages have one: the site's own wording, linking to its own contact page
+    try:
+        from . import site_layout
+        tgt, miss = site_layout.cta_target(b), site_layout.missing(b)
+        if tgt:
+            for route, e in sorted(data.items()):
+                if len(ctas) >= 10:
+                    break
+                if route.startswith("_") or not isinstance(e, dict) or e.get("cta") or not (e.get("answer") or e.get("faq")):
+                    continue  # only pages that carry the component
+                if "cta" in miss.get(route.rstrip("/") or "/", []) and route.rstrip("/") != tgt["path"].rstrip("/"):
+                    e["cta"] = {"href": tgt["path"], "label": tgt["label"]}
+                    ctas.append(route)
+    except Exception:  # noqa: BLE001 -- the extra block never stops the answers
+        ctas = []
+    links: list[str] = []  # pages with hardly any links to other pages get related pages; pages with no phone or e-mail get the profile's (only what the profile has)
+    contacts: list[str] = []
+    try:
+        from . import site_gaps
+        codes = site_gaps.codes_for(b)
+        for route, e in sorted(data.items()):
+            if route.startswith("_") or not isinstance(e, dict) or not (e.get("answer") or e.get("faq")):
+                continue
+            c = codes.get(route.rstrip("/") or "/", set())
+            if "no_internal_links" in c and not e.get("related") and len(links) < 10:
+                rel = related_for(db, b, route, route.strip("/").replace("-", " ").replace("/", " "))
+                if rel:
+                    e["related"] = rel
+                    links.append(route)
+            if "no_contact" in c and not e.get("contact") and len(contacts) < 10 and (facts.get("phone") or facts.get("email")):
+                e["contact"] = {k: facts[k] for k in ("phone", "email") if facts.get(k)}
+                contacts.append(route)
+    except Exception:  # noqa: BLE001 -- the extra blocks never stop the answers
+        links, contacts = [], []
+    ctas_all = ctas + links + contacts
     if site and "_meta" not in data:
         data["_meta"] = {"site": site}
-    if not added and not refreshed and not any(v.get("skipped") for v in data.values()):
+    if not added and not refreshed and not ctas_all and not any(v.get("skipped") for v in data.values()):
         return {}, [], notes
     if vite:
-        if (added or refreshed) and rd(nroot + COMP_VITE) != COMPONENT_VITE:
+        if (added or refreshed or ctas_all) and rd(nroot + COMP_VITE) != COMPONENT_VITE:
             files[nroot + COMP_VITE] = COMPONENT_VITE
         files[nroot + DATA_TS] = ts_data(data)
     else:
-        if (added or refreshed) and rd(nroot + COMP) != COMPONENT:
+        if (added or refreshed or ctas_all) and rd(nroot + COMP) != COMPONENT:
             files[nroot + COMP] = COMPONENT
         files[nroot + DATA] = json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-    if not added and not refreshed:
+    if not added and not refreshed and not ctas_all:
         return files, [], notes  # only the memory of skipped pages changed
     done = []
     if added:
         done.append({"code": "ai:answers", "label": f"Add a direct answer and questions (with FAQPage markup) to {len(added)} page{'s' if len(added) != 1 else ''}: " + ", ".join(added)})
     if refreshed:
         done.append({"code": "ai:push", "label": f"Rewrite the answers and add related links on {len(refreshed)} page-2 page{'s' if len(refreshed) != 1 else ''}: " + ", ".join(refreshed)})
+    if ctas:
+        done.append({"code": "ai:cta", "label": f"Add the site's own call to action (\"{tgt['label']}\" to {tgt['path']}) to {len(ctas)} page{'s' if len(ctas) != 1 else ''} that lack the block most pages have: " + ", ".join(ctas)})
+    if links:
+        done.append({"code": "ai:related", "label": f"Add links to related pages (from the page plans) to {len(links)} page{'s' if len(links) != 1 else ''} with hardly any: " + ", ".join(links)})
+    if contacts:
+        done.append({"code": "ai:contact", "label": f"Add the phone and e-mail from the profile to {len(contacts)} page{'s' if len(contacts) != 1 else ''} that show none: " + ", ".join(contacts)})
     _ = (urlparse, site_guard)
     return files, done, notes

@@ -25,7 +25,7 @@ from . import crawler, durable, page_xray
 
 MAX_RUNS = 200  # saved X-Rays kept per project (the oldest are dropped)
 MAX_REPORT_BYTES = 300_000
-MAX_PAGES = 100
+MAX_PAGES = 1000  # every page that can rank; pick_urls leaves out admin, filter, removed and duplicate-canonical pages
 SCANS_PER_HOUR = 5  # whole-site scans per project per hour
 WORKERS = 3
 _ACTIVE: set[int] = set()  # job ids that a thread of THIS process is running (a restart empties it: those jobs are dead)

@@ -206,6 +206,8 @@ def test_diagnostics_are_for_admins_and_say_what_is_wrong(client, monkeypatch):
     from app.config import get_settings
     for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):  # "No AI model" is only reported with no AI key: the developer's own keys must not change that
         monkeypatch.setattr(get_settings(), key, "")
+    from app.services import ai as _ai
+    monkeypatch.setattr(_ai, "is_configured", lambda: False)  # the keys of the developer's own setup must not change what these tests expect
     db = SessionLocal()
     for email, role in (("diag-admin@x.in", "admin"), ("diag-viewer@x.in", "viewer")):
         db.query(AppUser).filter_by(email=email).delete()

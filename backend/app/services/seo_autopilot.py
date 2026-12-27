@@ -47,6 +47,10 @@ ACTIONS: dict[str, dict[str, Any]] = {
 ACTIONS.update({
     "audit": {"label": "Audit the website (on-page, technical, off-page)", "step": "audit", "modes": ("auto", "never"), "default": "auto", "live": True,
               "why": "First step of every run: crawls the site and checks links, citations and backlinks, then lists what is broken, by how serious it is. Repeats when the last audit is over a day old."},
+    "site_gaps": {"label": "Find what is missing on every page and on the site", "step": "fix", "modes": ("auto", "never"), "default": "auto", "live": True,
+                  "why": "Reads every crawled page and lists, for each, what it lacks and where it belongs (one H1, sub-headings, enough text, structured data, contact details, image descriptions, share image), and which standard pages (About, Contact, Services, Privacy, Terms, FAQ, Blog) the site has none of. Changes nothing: missing pages are proposals for a person."},
+    "site_layout": {"label": "Learn the site's look and layout", "step": "fix", "modes": ("auto", "never"), "default": "auto", "live": True,
+                    "why": "Reads the live pages and their style sheets: the colours and fonts really used, the order of sections on each page (hero, cards, text, FAQ, call to action), the call-to-action wording, and which section most pages have that one page lacks. Changes nothing; the steps that write content use it so what they add matches the page. Repeats every 14 days."},
     "fix_critical": {"label": "Turn critical problems into fixes", "step": "fix", "modes": ("auto", "never"), "default": "auto", "live": True,
                      "why": "The most serious audit findings become fix tasks with the change already drafted. Nothing is changed on the website without the policy below."},
     "services": {"label": "Find the services to be found for", "step": "keywords", "modes": ("auto", "never"), "default": "auto", "live": True,
@@ -82,7 +86,7 @@ ACTIONS.update({
     "page_copy": {"label": "Improve the page text (headings and content) for search", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                   "why": "Edits the words visitors read, in the site's own files: the business name spelled one way, address and contact as on the profile, claims nobody can check taken out, and headings and introductions that say what is offered and where, using the tracked keywords naturally. Ask: the edits go to a branch and pull request for you to review. Automatic: committed straight to the main branch (undoable). Product text kept in an admin database is not touched."},
 })
-ORDER = ["audit", "fix_critical", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "post_check", "rank_tracking", "weekly_plan"]
+ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "post_check", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -392,6 +396,10 @@ def meta_problems(p: dict[str, Any], dup_titles: set[str], dup_desc: set[str]) -
         out.append("no canonical address")
     if not p.get("og_title"):
         out.append("no share (Open Graph) tags")
+    elif not p.get("og_image"):
+        out.append("no share image")
+    if not p.get("schema"):
+        out.append("no structured data")
     return out
 
 
@@ -760,7 +768,7 @@ def critical_report(db: Session, b: Business, level: str = "critical") -> dict[s
             "connected": connected, "items": items}
 
 
-AUDIT_PAGES = 60  # pages the daily on-page audit and the whole-site X-Ray read
+AUDIT_PAGES = 1000  # pages the daily on-page audit and the whole-site X-Ray read: every page of the site (up to this many), not the first few
 
 
 def _site_xray(db: Session, b: Business, max_pages: int = AUDIT_PAGES) -> str:
@@ -859,6 +867,33 @@ def _step_fix_critical(db: Session, b: Business) -> dict[str, Any]:
     tasks = agent.plan_from_audits(db, b, iss)
     crit = sum(1 for i in iss if i.get("level") == "critical")
     return {"done": len(tasks), "note": f"{len(tasks)} fix tasks are ready for approval, starting with {crit} critical problem{'s' if crit != 1 else ''}: " + "; ".join(t.title for t in tasks[:3])}
+
+
+def _step_site_gaps(db: Session, b: Business) -> dict[str, Any]:
+    from . import audits, site_gaps
+    au = _latest_audits(db, b, with_result=True).get("onpage")
+    pages = ((au.result or {}).get("pages") if au is not None and au.status == "done" else None) or []
+    if not pages:
+        return {"skipped": "No crawled pages yet: the audit runs first."}
+    rep = site_gaps.record(db, b, pages)
+    note = f"{rep['pages_with_gaps']} of {rep['pages']} pages lack something" + (f"; the site has no {', '.join(x['label'] for x in rep['site_gaps'])} page (proposals)" if rep["site_gaps"] else "") + "."
+    return {"done": rep["pages_with_gaps"] + len(rep["site_gaps"]), "note": note}
+
+
+def _step_site_layout(db: Session, b: Business) -> dict[str, Any]:
+    from . import site_layout
+    if not b.website:
+        return {"skipped": "The project has no website address."}
+    at = _dt(((b.seo_autopilot or {}).get("site_layout") or {}).get("at"))
+    if at is not None and (_age_days(at) or 0) < 14:
+        return {"skipped": f"Read {int(_age_days(at) or 0)} days ago; it is read again every 14 days."}
+    au = _latest_audits(db, b, with_result=True).get("onpage")
+    urls = [p["url"] for p in (((au.result or {}).get("pages") if au is not None and au.status == "done" else None) or []) if p.get("status") == 200 and not p.get("noindex")]
+    rep = site_layout.record(db, b, urls)
+    if not rep:
+        return {"skipped": "The site's pages could not be read."}
+    t = rep["theme"]
+    return {"done": rep["pages_read"], "note": f"Read {rep['pages_read']} pages: {len(t.get('colours') or [])} brand colours, fonts {', '.join(t.get('fonts') or []) or 'not found'}, {len(rep['section_gaps'])} pages lack a section most pages have."}
 
 
 def _step_code_fixes(db: Session, b: Business) -> dict[str, Any]:
@@ -1089,7 +1124,7 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
     return {"done": 1, "note": "This week's plan is ready: " + ", ".join(f"{k} {v}" for k, v in (st or {}).items() if isinstance(v, int))[:160]}
 
 
-_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping, "page_push": _step_page_push,
+_R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "site_gaps": _step_site_gaps, "site_layout": _step_site_layout, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping, "page_push": _step_page_push,
       "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
@@ -1610,7 +1645,7 @@ def _run_steps(db: Session, b: Business, force: bool = False, only: str | None =
 
 # ------------------------------------------------------------------------------------------------------------ the overview page
 PHASES = [
-    ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "code_fixes", "indexing", "services"]),
+    ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
     ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
@@ -1692,7 +1727,7 @@ def _week_text(db: Session, b: Business, key: str) -> str:
 
 
 # How often each step really does work when the daily run reaches it (the same limits as the step code above).
-CADENCE = {"audit": 1, "fix_critical": 1, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
+CADENCE = {"audit": 1, "fix_critical": 1, "site_gaps": 1, "site_layout": 14, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
            "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "rank_tracking": 1, "weekly_plan": 7}
 
 
@@ -1963,6 +1998,8 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
     return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),
+            "site_gaps": (b.seo_autopilot or {}).get("site_gaps"),
+            "site_layout": (b.seo_autopilot or {}).get("site_layout"),
             "removed_pages": __import__("app.services.removed_pages", fromlist=["x"]).summary(b),
             "week": _week_plan(db, b, sched.next_run_at.isoformat() if sched and sched.next_run_at else None),
             "growth": {"now": proj["now"], "moved": proj["moved"], "compared_with": proj["compared_with"], "snapshots": [{"at": s["at"], "v": s["v"]} for s in reversed((b.seo_autopilot or {}).get("snapshots") or [])],
