@@ -369,6 +369,32 @@ def focus_ranks(db: Session, b: Business) -> dict[str, int]:
     return out
 
 
+HEALTH_GAP_DAYS, HEALTH_TRIES = 14, 2
+
+
+def meta_problems(p: dict[str, Any], dup_titles: set[str], dup_desc: set[str]) -> list[str]:
+    """What is wrong with a page's own head, read from the crawl of the live page (nothing guessed). A page with no problem is left alone."""
+    out = []
+    t, d = (p.get("title") or "").strip(), (p.get("description") or "").strip()
+    if not t:
+        out.append("no title")
+    elif not 30 <= len(t) <= 62:
+        out.append(f"title is {len(t)} characters (30 to 62 reads well in Google)")
+    elif t.lower() in dup_titles:
+        out.append("title is the same as another page's")
+    if not d:
+        out.append("no meta description")
+    elif not 70 <= len(d) <= 160:
+        out.append(f"description is {len(d)} characters (70 to 160)")
+    elif d.lower() in dup_desc:
+        out.append("description is the same as another page's")
+    if not p.get("canonical"):
+        out.append("no canonical address")
+    if not p.get("og_title"):
+        out.append("no share (Open Graph) tags")
+    return out
+
+
 def _step_page_plans(db: Session, b: Business) -> dict[str, Any]:
     from ..models import PagePlan
     from ..routers import page_seo as ps
@@ -380,7 +406,17 @@ def _step_page_plans(db: Session, b: Business) -> dict[str, Any]:
         return {"skipped": wait}
     shop = _catalogue_plan(db, b)
     listing = ps.pages(b=b, db=db)
-    todo = [p for p in listing["pages"] if p.get("primary") and not p.get("plan") and p.get("checked", True) is not False and p.get("status") == 200]  # pages that exist and answer
+    from collections import Counter
+    pg = [p for p in listing["pages"] if p.get("status") == 200 and p.get("checked", True) is not False and not p.get("noindex")]
+    ct, cd = Counter((p.get("title") or "").strip().lower() for p in pg if p.get("title")), Counter((p.get("description") or "").strip().lower() for p in pg if p.get("description"))
+    dup_t, dup_d = {k for k, n in ct.items() if n > 1}, {k for k, n in cd.items() if n > 1}
+    sick = {p["url"]: meta_problems(p, dup_t, dup_d) for p in pg}
+    def due(p: dict[str, Any]) -> bool:  # a plan that was written but whose live head is still poor is written again: at most twice, two weeks apart
+        h = (p.get("plan") or {}).get("health") or {}
+        last = _dt(h.get("at"))
+        return int(h.get("tries") or 0) < HEALTH_TRIES and (last is None or (_age_days(last) or 0) >= HEALTH_GAP_DAYS) and (p.get("plan_status") != "applied")
+    todo = [p for p in listing["pages"] if p.get("status") == 200 and p.get("checked", True) is not False and not p.get("noindex") and (
+        (p.get("primary") and not p.get("plan")) or (not p.get("plan") and sick.get(p["url"])) or (p.get("plan") and sick.get(p["url"]) and due(p)))]  # every page: the menu pages always, any other page when its head is poor
     if not todo:
         if shop:
             return {"done": 1, "note": shop + "Every header-menu page has a plan."}
@@ -396,9 +432,16 @@ def _step_page_plans(db: Session, b: Business) -> dict[str, Any]:
             db.rollback()
             failed += 1
             continue
-        if db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == page["url"])) is None:
-            from . import meta_engine
+        from . import meta_engine
+        row_ = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == page["url"]))
+        why_ = sick.get(page["url"]) or []
+        if row_ is None:
+            plan["health"] = {"at": datetime.now(timezone.utc).isoformat(), "tries": 1, "found": why_}
             db.add(PagePlan(business_id=b.id, url=page["url"], plan=meta_engine.remember(None, plan, plan.get("previous"), "autopilot"), status="draft"))
+        else:  # the page had a plan and its live head is still poor: a new plan, kept with what was wrong
+            tries = int(((row_.plan or {}).get("health") or {}).get("tries") or 0) + 1
+            plan["health"] = {"at": datetime.now(timezone.utc).isoformat(), "tries": tries, "found": why_}
+            row_.plan = meta_engine.remember(row_.plan, plan, plan.get("previous"), "head check")
         db.commit()
         wrote.append(page.get("path") or page["url"])
     if not wrote:

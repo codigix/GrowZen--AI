@@ -298,6 +298,8 @@ def website_audit(db: Session | None, url: str, strategy: str = "mobile", crawl_
         step = (event or {}).get("step")
         if step in ("robots", "sitemap"):
             progress[step] = event["found"]
+        elif step == "files":
+            progress["files"] = {"found": event["found"], "of": event["of"]}
         elif step == "fetching":
             progress.update(current=event["url"], queued=event["queued"])
         elif step == "page":

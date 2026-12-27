@@ -5,7 +5,7 @@ import { SeoShell, Card, Button, ErrorNote, useToast, inputCls } from './SeoUi';
 import { api, useApi } from './seoApi';
 import { downloadCsv } from './DataTable';
 
-const T = [20, 65], D = [70, 170];  // the same limits the automatic safety check allows
+const T = [30, 62], D = [70, 160];  // the limits the autopilot uses: a page outside them is rewritten by it
 const vol = (v) => (v == null ? 'not measured' : Number(v).toLocaleString('en-US'));
 const inRange = (n, [lo, hi]) => n >= lo && n <= hi;
 const cut = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
@@ -34,8 +34,8 @@ function checks(p) {
     { ok: p.status === 200, label: 'Page loads', value: `HTTP ${p.status || '?'}`, fix: 'Fix the page or redirect it (301) to the closest live page.' },
     { ok: !p.noindex, label: 'Can be indexed', value: p.noindex ? 'noindex is set' : 'Allowed', fix: 'Remove the noindex tag if this page should rank.' },
     { ok: !p.js_only, label: 'Text is in the HTML', value: p.js_only ? 'Empty without JavaScript' : 'Yes', fix: 'Server-render or pre-render the page so Google sees the title, headings and text without running JavaScript.' },
-    { ok: inRange(p.title_length, T), label: 'Title length', value: p.title_length ? `${p.title_length} characters` : 'Missing', fix: 'Write a unique title of 20–65 characters with the main keyword near the start.' },
-    { ok: inRange(p.description_length, D), label: 'Meta description', value: p.description_length ? `${p.description_length} characters` : 'Missing', fix: 'Write 70–170 characters with the keyword and a reason to click.' },
+    { ok: inRange(p.title_length, T), label: 'Title length', value: p.title_length ? `${p.title_length} characters` : 'Missing', fix: 'Write a unique title of 30–62 characters with the main keyword near the start.' },
+    { ok: inRange(p.description_length, D), label: 'Meta description', value: p.description_length ? `${p.description_length} characters` : 'Missing', fix: 'Write 70–160 characters with the keyword and a reason to click.' },
     { ok: !dupOf(DUP.t, p.title), label: 'Unique title', value: dupOf(DUP.t, p.title) ? `Same title on ${dupOf(DUP.t, p.title)} pages` : 'Unique', fix: 'Give every page its own title: two pages with one title compete with each other.' },
     { ok: !dupOf(DUP.d, p.description), label: 'Unique description', value: dupOf(DUP.d, p.description) ? `Same description on ${dupOf(DUP.d, p.description)} pages` : 'Unique', fix: 'Write a different description for each page.', soft: true },
     { ok: p.h1_count === 1, label: 'One H1', value: `${p.h1_count ?? 0} H1`, fix: 'Use exactly one H1 that says what the page is about.' },
@@ -43,6 +43,7 @@ function checks(p) {
     { ok: Boolean(p.lang), label: 'Language set', value: p.lang || 'Missing', fix: 'Add lang="en" (or your language) to the <html> tag.', soft: true },
     ...(kw ? [{ ok: norm(p.title).includes(kw), label: 'Main keyword in title', value: norm(p.title).includes(kw) ? `“${pkw}” is in the title` : `“${pkw}” is not in the title`, fix: 'Put the main keyword of the plan near the start of the title.', soft: true }] : []),
     { ok: Boolean(p.canonical), label: 'Canonical URL', value: p.canonical ? 'Set' : 'Not set', fix: 'Add <link rel="canonical"> pointing to this page.', soft: true },
+    { ok: Boolean(p.og_title), label: 'Share tags (Open Graph title)', value: p.og_title ? 'Set' : 'Missing', fix: 'Add og:title, og:description and the Twitter card so links look right when shared.', soft: true },
     { ok: p.schema.length > 0, label: 'Structured data', value: p.schema.join(', ') || 'None', fix: 'Add schema (LocalBusiness, Product, Article…) that matches the page.', soft: true },
     { ok: p.og_image, label: 'Share image (Open Graph)', value: p.og_image ? 'Set' : 'Missing', fix: 'Add og:image so links look right on WhatsApp, Facebook and LinkedIn.', soft: true },
     { ok: !p.images_missing_alt, label: 'Image alt text', value: p.images_missing_alt ? `${p.images_missing_alt} images without` : 'All have alt text', fix: 'Describe each image in its alt attribute.', soft: true },
@@ -396,11 +397,11 @@ function Row({ p, on, onClick }) {
 function Body({ b }) {
   const d = useApi(`/businesses/${b.id}/page-seo`);
   const [sp, setSp] = useSearchParams();
-  const view = ['primary', 'other', 'all'].includes(sp.get('show')) ? sp.get('show') : 'primary';
+  const view = ['primary', 'other', 'all'].includes(sp.get('show')) ? sp.get('show') : 'all';
   const sel = sp.get('page');
   const tab = DETAIL_TABS.some(t => t[0] === sp.get('tab')) ? sp.get('tab') : 'overview';
   const put = (o) => setSp(p => { const n = new URLSearchParams(p); Object.entries(o).forEach(([k, v]) => (v ? n.set(k, v) : n.delete(k))); return n; }, { replace: true });
-  const setView = (v) => put({ show: v === 'primary' ? '' : v, page: '' });
+  const setView = (v) => put({ show: v === 'all' ? '' : v, page: '' });
   const setSel = (u) => put({ page: u });
   const setTab = (t) => put({ tab: t === 'overview' ? '' : t });
   const [q, setQ] = useState('');
@@ -432,6 +433,7 @@ function Body({ b }) {
   const done = all.filter(r => r.plan_status === 'done').length;
   const noMeta = all.filter(r => r.checked !== false && (!r.title || !r.description)).length;
   const jsOnly = all.filter(r => r.js_only).length;
+  const headBad = all.filter(r => r.checked !== false && r.status === 200 && !r.noindex && (!inRange(r.title_length, T) || !inRange(r.description_length, D) || !r.canonical || !r.og_title)).length;
   const exportAll = () => downloadCsv('page-seo-plan', ['URL', 'Primary page', 'Current title', 'Current meta description', 'Current H1', 'Main keyword', 'Other keywords', 'New title', 'New meta description', 'New H1', 'Status'],
     all.map(r => [r.url, r.primary ? 'Yes' : 'No', r.title, r.description, r.h1, r.plan?.primary?.keyword || '', (r.plan?.secondary || []).map(k => k.keyword).join(', '), r.plan?.title || '', r.plan?.description || '', r.plan?.h1 || '', r.plan_status || '']));
   const tile = (label, value, tone = 'text-slate-900', hint) => <div className="rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200" title={hint}><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className={`text-20 font-bold tabular-nums ${tone}`}>{value}</div></div>;
@@ -440,8 +442,9 @@ function Body({ b }) {
     <div className="space-y-3">
       {!d.data.ai && <ErrorNote>AI is not set up, so plans cannot be written. The data of each page is still shown.</ErrorNote>}
       {jsOnly > 0 && <p className="rounded-lg bg-red-50 px-3 py-2 text-13 text-red-800 ring-1 ring-red-200"><b>{jsOnly} of {all.length} pages are empty without JavaScript.</b> Google may not see their real titles and descriptions. Plan them anyway, then make the site put the meta tags in its HTML.</p>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {tile('Primary pages', nPrimary, 'text-indigo-700', 'Pages in your header menu')}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+        {tile('Pages the autopilot checks', `${all.length}/${all.length}`, 'text-indigo-700', 'Every crawled page, not only the header menu. A page whose title, description, canonical or share tags are poor gets a new plan, which the autopilot puts on the site.')}
+        {tile('Heads that need work', headBad, headBad ? 'text-amber-600' : 'text-emerald-700', 'Pages with a missing or badly sized title or description, or no canonical or share tags. The autopilot rewrites these.')}
         {tile('Missing title or description', noMeta, noMeta ? 'text-red-600' : 'text-emerald-700')}
         {tile('Plans saved', `${planned}/${all.length}`)}
         {tile('Marked done', done, 'text-emerald-700')}

@@ -561,6 +561,8 @@ def _structure(ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str,
     done.extend(_ai_signals(ctx, files, say))
     if _llms_file(ctx, files, say):
         done.append({"code": "geo:llms_txt", "label": "Write llms.txt for AI assistants"})
+    done.extend(_site_extras(ctx, files, say))
+    done.extend(_filter_canonical(ctx, files, say))
     if _category_links(ctx, files, say):
         done.append({"code": "links:categories", "label": "Link the category pages from every page"})
     k = _blog_sitemap(ctx, files, say)
@@ -722,6 +724,86 @@ def _sitemap_clean(ctx: dict[str, Any], files: dict[str, str], say) -> int:
     if m:
         say(f"Took {m} removed page{'s' if m != 1 else ''} out of the sitemap")
     return n + m
+
+
+_FILTER_MW = """import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+
+// A list page with a filter on it (/blog?tag=Seo, ?page=2, ?q=...) repeats the list. Its canonical address is the list page without the filter.
+const FILTERS = %s;
+const SITE = %s;
+
+export function middleware(req: NextRequest) {
+  const res = NextResponse.next();
+  const url = req.nextUrl;
+  if ([...url.searchParams.keys()].some((k) => FILTERS.includes(k.toLowerCase()))) {
+    res.headers.set("Link", `<${SITE}${url.pathname}>; rel="canonical"`);
+  }
+  return res;
+}
+
+export const config = { matcher: ["/((?!_next|api|.*\\\\..*).*)"] };
+"""
+
+
+def _filter_canonical(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[str, str]]:
+    """Next.js: filtered list views (/blog?tag=x) answer with a canonical pointing at the list page, so Google keeps one page instead of one per filter. A middleware file, so no page code is edited; an existing middleware is never touched."""
+    import json as _json
+    from . import crawler
+    b = ctx.get("b")
+    root = _next_root(ctx["paths"])
+    if b is None or not b.website or root is None:
+        return []
+    if any(re.fullmatch(re.escape(root) + r"(src/)?middleware\.(ts|js)", p) for p in ctx["paths"]):
+        return []
+    target = root + ("src/" if any(p.startswith(root + "src/app/") or p.startswith(root + "src/pages/") for p in ctx["paths"]) else "") + "middleware.ts"
+    if target in files:
+        return []
+    from urllib.parse import urlparse
+    u = urlparse(b.website if "://" in b.website else "https://" + b.website)
+    files[target] = _FILTER_MW % (_json.dumps(sorted(crawler.FILTER_PARAMS)), _json.dumps(f"{u.scheme}://{u.netloc}"))
+    say("Added the canonical for filtered list views")
+    return [{"code": "indexing:filter_canonical", "label": "Point filtered list views (?tag=, ?page=) at the list page with a canonical"}]
+
+
+def _site_extras(ctx: dict[str, Any], files: dict[str, str], say) -> list[dict[str, str]]:
+    """security.txt (the project's saved contact e-mail) and a web app manifest (its name and the site's own start page). Only what the profile says: with no contact e-mail there is no security.txt, and no icons are listed that the site does not have."""
+    import json as _json
+    from datetime import datetime, timedelta, timezone
+    b = ctx.get("b")
+    done: list[dict[str, str]] = []
+    if b is None or not b.website:
+        return done
+    pub = next((p.rsplit("/", 1)[0] + "/" for p in ctx["paths"] if re.search(r"(^|/)public/robots\.txt$", p)), None)
+    if not pub:
+        return done
+    site = b.website.rstrip("/")
+
+    def have(path: str) -> bool:
+        return path in files or any(p == path for p in ctx["paths"])
+    mail = (getattr(b, "contact_email", None) or "").strip()
+    if mail and "@" in mail and not have(pub + ".well-known/security.txt"):
+        exp = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        files[pub + ".well-known/security.txt"] = f"Contact: mailto:{mail}\nExpires: {exp}\nCanonical: {site}/.well-known/security.txt\nPreferred-Languages: en\n"
+        say("Wrote security.txt")
+        done.append({"code": "site:security_txt", "label": "Add security.txt with the project's contact e-mail"})
+    if not any(have(pub + n) for n in ("manifest.webmanifest", "manifest.json", "site.webmanifest")):
+        icons = [{"src": "/" + n, "sizes": z, "type": "image/png"} for n, z in (("android-chrome-192x192.png", "192x192"), ("android-chrome-512x512.png", "512x512")) if have(pub + n)]
+        man = {"name": b.name, "short_name": b.name[:12], "start_url": "/", "display": "browser", **({"icons": icons} if icons else {})}
+        files[pub + "manifest.webmanifest"] = _json.dumps(man, indent=2) + "\n"
+        try:  # the page shell points to it (a single-page app); other kinds of site are told in the note
+            shell = _shell(ctx["paths"], ctx["read"])
+            raw = files.get(shell)
+            if raw is None:
+                r0 = ctx["read"](shell)
+                raw = r0.decode("utf-8", "replace") if isinstance(r0, bytes) else (r0 or "")
+            if 'rel="manifest"' not in raw and "</head>" in raw:
+                files[shell] = raw.replace("</head>", '  <link rel="manifest" href="/manifest.webmanifest" />\n  </head>', 1)
+        except Skip:
+            pass
+        say("Wrote the web app manifest")
+        done.append({"code": "site:manifest", "label": "Add a web app manifest"})
+    return done
 
 
 def _llms_file(ctx: dict[str, Any], files: dict[str, str], say) -> int:

@@ -241,6 +241,16 @@ class GitHub(Deployer):
         raise last  # type: ignore[misc]
 
     def write(self, files, message, branch=None):
+        """The branch can move between reading its head and moving it (a push by a person, another run): the commit is then built again on the new head."""
+        for attempt in range(5):
+            try:
+                return self._write_once(files, message, branch)
+            except Exception as exc:
+                if "fast forward" not in str(exc).lower() or attempt == 4:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+
+    def _write_once(self, files, message, branch=None):
         """One commit with all files. With `branch`, the commit goes to that branch (created from the default branch when new): nothing reaches the live site until it is merged."""
         with site_client(90) as c:
             main = self._br(c)

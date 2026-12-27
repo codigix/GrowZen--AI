@@ -149,6 +149,7 @@ export function LiveScan({ audit, startedAt }) {
           <div className="space-y-1.5 mb-3">
             <Step state={prog.robots ?? (pages.length ? null : 'running')} label="robots.txt" detail={prog.robots === false ? 'not found' : null} />
             <Step state={prog.sitemap ?? (prog.robots !== undefined ? 'running' : null)} label="XML sitemap" detail={prog.sitemap === false ? 'not found' : null} />
+            <Step state={prog.files ? 'done' : prog.robots !== undefined ? 'running' : null} label="Site files" detail={prog.files ? `${prog.files.found} of ${prog.files.of} in place (llms.txt, feed, icons ...)` : 'llms.txt, feed, icons, 404 page'} />
             <Step state={done ? 'done' : prog.robots !== undefined ? 'running' : null} label="Crawling pages" detail={`${pages.length} checked${prog.queued ? `, ${prog.queued} queued` : ''}`} />
             <Step state={prog.lighthouse || 'running'} label="Google Lighthouse" detail={prog.lighthouse === 'done' ? 'scores ready' : prog.lighthouse === 'failed' ? 'unavailable' : 'measuring speed & SEO'} />
           </div>
@@ -362,7 +363,9 @@ function Foundations({ crawl }) {
     ['Mobile viewport on every page', live.every(p => p.has_viewport), `${live.filter(p => !p.has_viewport).length} page(s) missing it.`],
     ['No broken pages', !(crawl.broken || []).length, `${(crawl.broken || []).length} broken URL(s) found.`],
     ['All pages indexable', !live.some(p => p.noindex), `${live.filter(p => p.noindex).length} page(s) set to noindex.`],
-    ['Unique page titles', dupes.length === 0, dupeText]
+    ['Unique page titles', dupes.length === 0, dupeText],
+    ['AI crawlers allowed', !(crawl.ai_bots_blocked || []).length, `robots.txt blocks: ${(crawl.ai_bots_blocked || []).join(', ')}.`],
+    ...(crawl.files || []).map(f => [`${f.label} (${f.area})`, f.found, `${f.why} ${f.fix}`])
   ];
   const ok = rows.filter(r => r[1]).length;
   return (

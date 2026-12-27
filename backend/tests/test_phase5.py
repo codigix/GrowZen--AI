@@ -220,8 +220,7 @@ def lh_audit(status="queued", age_seconds=0):
         db.commit()
         aid = a.id
         if age_seconds:
-            from sqlalchemy import text
-            db.execute(text("update lighthouse_audits set updated_at = :t where id = :i"), {"t": _now() - timedelta(seconds=age_seconds), "i": aid})
+            a.updated_at = _now() - timedelta(seconds=age_seconds)
             db.commit()
         return aid
 

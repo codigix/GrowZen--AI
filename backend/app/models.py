@@ -295,10 +295,12 @@ class ApiUsageLog(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
-class LighthouseSiteAudit(TimestampMixin, Base):
+class LighthouseSiteAudit(Base):  # kept in memory only (see db.audit_engine)
     """A batch of Lighthouse audits, one per page found in a site's sitemap."""
     __tablename__ = "lighthouse_site_audits"
     id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     base_url: Mapped[str] = mapped_column(String(2048))
     strategy: Mapped[str] = mapped_column(String(16))  # mobile | desktop
     engine: Mapped[str] = mapped_column(String(16))  # pagespeed | lighthouse
@@ -307,10 +309,12 @@ class LighthouseSiteAudit(TimestampMixin, Base):
     discovery_error: Mapped[str | None] = mapped_column(Text)
 
 
-class LighthouseAudit(TimestampMixin, Base):
+class LighthouseAudit(Base):  # kept in memory only (see db.audit_engine)
     """A full Lighthouse run of one URL (PageSpeed Insights or the local Lighthouse CLI)."""
     __tablename__ = "lighthouse_audits"
     id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     site_audit_id: Mapped[int | None] = mapped_column(ForeignKey("lighthouse_site_audits.id", ondelete="CASCADE"), index=True)
     submitted_url: Mapped[str] = mapped_column(String(2048))
     final_url: Mapped[str | None] = mapped_column(String(2048))
@@ -319,7 +323,7 @@ class LighthouseAudit(TimestampMixin, Base):
     engine_used: Mapped[str | None] = mapped_column(String(16))  # differs when PageSpeed failed and local Lighthouse ran
     fallback_reason: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default="queued")  # queued | running | completed | failed
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     performance_score: Mapped[int | None] = mapped_column(Integer)
     accessibility_score: Mapped[int | None] = mapped_column(Integer)
     best_practices_score: Mapped[int | None] = mapped_column(Integer)
@@ -1155,5 +1159,6 @@ class SocialPost(TimestampMixin, Base):
 
 
 # Website audits are not stored: the audits table lives in a private in-memory database, so a result exists only while this server runs and every audit starts fresh.
-SessionLocal.configure(binds={Audit: audit_engine})
-Audit.__table__.create(audit_engine, checkfirst=True)
+SessionLocal.configure(binds={Audit: audit_engine, LighthouseSiteAudit: audit_engine, LighthouseAudit: audit_engine})  # Lighthouse runs are memory-only too
+for _t in (Audit, LighthouseSiteAudit, LighthouseAudit):
+    _t.__table__.create(audit_engine, checkfirst=True)

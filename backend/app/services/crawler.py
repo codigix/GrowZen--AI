@@ -219,9 +219,30 @@ def is_archive(url: str) -> bool:
     return bool(_ARCHIVE.search(urlparse(url).path or "/"))
 
 
+FILTER_PARAMS = {"tag", "tags", "category", "cat", "q", "s", "search", "query", "page", "paged", "sort", "order", "orderby", "filter", "author", "year", "month", "view", "per_page", "limit"}
+
+
+def is_filter_view(url: str) -> bool:
+    """/blog?tag=Social%20Media: the list page with a filter on it, not a page of its own."""
+    from urllib.parse import parse_qsl
+    return any(k.lower() in FILTER_PARAMS for k, _ in parse_qsl(urlparse(url).query, keep_blank_values=True))
+
+
+def _same_page(a: str, b: str) -> bool:
+    return (a or "").split("#")[0].rstrip("/").lower() == (b or "").split("#")[0].rstrip("/").lower()
+
+
 def _page_issues(p: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     path = urlparse(p["url"]).path or "/"
+    if p["status"] < 400 and is_filter_view(p["url"]):  # a filtered list is judged by one question only: is it kept out of the index, or pointed at the list page?
+        q = urlparse(p["url"]).query
+        base = p["url"].split("?")[0]
+        shown = f"{path}?{q}"
+        if p.get("noindex") or (p.get("canonical") and not _same_page(p["canonical"], p["url"])):
+            return [{"code": "filter_view_kept_out", "area": "Indexing", "level": "info", "title": f"{shown} is a filtered view of the list, kept out of the index", "fix": "Nothing to do."}]
+        return [{"code": "filter_view_indexable", "area": "Indexing", "level": "warning", "title": f"{shown} is a filtered view of {path} that Google can index as a separate page",
+                 "fix": f"Give every filtered view the canonical {base} (or noindex), so only the list page is indexed. Filter views repeat the list's posts and compete with it. Do not block them in robots.txt if Google has already indexed them: it could not then see the canonical."}]
     if p.get("noindex") and p["status"] < 400 and is_archive(p["url"]):  # kept out of search on purpose: nothing to fix, and no title or description is needed
         return [{"code": "archive_noindex", "area": "Indexing", "level": "info", "title": f"{path} is an automatic list page kept out of search (noindex)", "fix": "Nothing to do: tag, author and paged lists are normally not shown in search. Leave the noindex as it is."}]
     if p["status"] >= 400:
@@ -344,6 +365,61 @@ def _soft(client: httpx.Client, url: str):
         return _Blank()
 
 
+def _real(r, kind: str) -> bool:
+    """A file counts as present only when the answer is that kind of file: a site that returns its home page for every address must not tick llms.txt or security.txt."""
+    if r.status_code != 200:
+        return False
+    body = (r.text or "").lstrip()[:600]
+    if re.match(r"(?is)<!doctype html|<html|<head|<body", body):
+        return False
+    if kind == "json":
+        try:
+            return isinstance(json.loads(r.text), dict)
+        except ValueError:
+            return False
+    if kind == "xml":
+        return "<urlset" in body or "<sitemapindex" in body or "<rss" in body or "<feed" in body or "<?xml" in body
+    if kind == "security":
+        return bool(re.search(r"(?im)^contact:", r.text))
+    if kind == "image":
+        return "image" in (r.headers.get("content-type") or "").lower() or "icon" in (r.headers.get("content-type") or "").lower()
+    return len(body) >= 10
+
+
+# (key, label, area, paths, kind, what it is for, how to fix)
+SITE_FILES = [
+    ("llms_txt", "llms.txt", "GEO / AIO", ["/llms.txt"], "text", "A plain-text guide to the site for AI assistants.", "Publish /llms.txt: who the business is, what it offers, links to the key pages."),
+    ("llms_full", "llms-full.txt", "GEO / AIO", ["/llms-full.txt"], "text", "The longer version of llms.txt with the pages' own text.", "Publish /llms-full.txt (optional, helps AI assistants quote the site)."),
+    ("feed", "RSS or Atom feed", "AEO / AIO", ["/feed", "/feed.xml", "/rss.xml", "/atom.xml", "/blog/feed", "/index.xml"], "xml", "Tells search and AI tools when the site publishes something new.", "Publish a feed of the blog or news pages."),
+    ("security_txt", "security.txt", "SXO", ["/.well-known/security.txt", "/security.txt"], "security", "A contact for security reports: a trust signal.", "Add /.well-known/security.txt with a Contact line."),
+    ("manifest", "Web app manifest", "SXO", ["/manifest.webmanifest", "/manifest.json", "/site.webmanifest"], "json", "Name, icons and colours when the site is added to a phone's home screen.", "Add a manifest.webmanifest and link it from the head."),
+    ("favicon", "Favicon", "SEO / SXO", ["/favicon.ico", "/favicon.png", "/favicon.svg"], "image", "The small icon in browser tabs and in Google's results.", "Add a favicon (a square image, at least 48 by 48 pixels)."),
+    ("apple_icon", "Home-screen icon", "SXO", ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"], "image", "The icon iPhones use when the site is saved to the home screen.", "Add /apple-touch-icon.png (180 by 180 pixels)."),
+]
+
+
+def _site_files(client: httpx.Client, start: str, robots_text: str, sitemap_ok: bool) -> list[dict[str, Any]]:
+    """Every standard file a site needs, each read from the live site: present, or not. Nothing here is guessed."""
+    out: list[dict[str, Any]] = []
+    for key, label, area, paths, kind, why, fix in SITE_FILES:
+        hit = None
+        for path in paths:
+            r = _soft(client, urljoin(start, path))
+            if _real(r, kind):
+                hit = urljoin(start, path)
+                break
+        out.append({"key": key, "label": label, "area": area, "found": hit is not None, "url": hit, "why": why, "fix": fix})
+    out.append({"key": "sitemap_in_robots", "label": "Sitemap line in robots.txt", "area": "SEO", "found": bool(re.search(r"(?im)^sitemap:\s*\S+", robots_text or "")), "url": None,
+                "why": "Lets every crawler find the sitemap without guessing.", "fix": "Add a line: Sitemap: https://your-site/sitemap.xml to robots.txt."})
+    try:  # a missing page must answer 404; a site that answers 200 for any address ("soft 404") confuses Google
+        r = _soft(client, urljoin(start, "/growzen-no-such-page-4f9a2c"))
+        out.append({"key": "real_404", "label": "Missing pages answer 404", "area": "SEO / SXO", "found": r.status_code in (404, 410), "url": None,
+                    "why": "Google drops removed pages only when they say so, and visitors get a clear dead-end page.", "fix": "Make the site return the 404 status (with a helpful page) for addresses that do not exist."})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress: Callable[[dict[str, Any]], None] | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
     """`on_progress` (optional) gets an event per step so a caller can show the scan live:
     {"step": "robots" | "sitemap" | "fetching" | "page", ...}.
@@ -395,10 +471,12 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
                 sm_first, site["sitemap"] = cand, True
                 break
         site["https"] = start.startswith("https")
-        try:  # AI / GEO: a /llms.txt for AI assistants, and whether robots.txt shuts the AI crawlers out
-            site["llms_txt"] = client.get(urljoin(start, "/llms.txt")).status_code == 200
+        try:  # every standard file of a good site (llms.txt, feed, manifest, icons, security.txt, a real 404 page ...), each checked on the live site
+            site["files"] = _site_files(client, start, robots.text if robots.status_code == 200 else "", site["sitemap"])
         except httpx.HTTPError:
-            site["llms_txt"] = False
+            site["files"] = []
+        site["llms_txt"] = any(f["key"] == "llms_txt" and f["found"] for f in site["files"])  # not a page that answers 200 for any address
+        report({"step": "files", "found": sum(1 for f in site["files"] if f["found"]), "of": len(site["files"])})
         rb = robots.text if robots.status_code == 200 else ""
         blocked = []
         for bot in ("GPTBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "CCBot"):
@@ -514,11 +592,16 @@ def summarise(site: dict[str, Any]) -> tuple[int, list[dict[str, Any]]]:
         issues.append({"code": "robots_blocks_all", "area": "Crawlability", "level": "critical", "title": "robots.txt blocks all crawlers", "fix": "Remove 'Disallow: /' for User-agent: *."})
     if not site.get("sitemap"):
         issues.append({"code": "no_sitemap", "area": "Crawlability", "level": "warning", "title": "No XML sitemap found", "fix": "Publish /sitemap.xml and submit it in Search Console."})
+    LEVEL = {"llms_txt": "warning", "real_404": "warning", "sitemap_in_robots": "warning", "favicon": "warning"}  # the rest are worth having, not a fault
+    AREA = {"llms_txt": "AI search", "llms_full": "AI search", "feed": "AI search", "security_txt": "Security", "manifest": "Experience", "favicon": "Experience", "apple_icon": "Experience", "sitemap_in_robots": "Crawlability", "real_404": "Crawlability"}
+    for f in site.get("files") or []:
+        if not f["found"]:
+            issues.append({"code": f"missing_{f['key']}", "area": AREA.get(f["key"], "Crawlability"), "level": LEVEL.get(f["key"], "info"), "title": f"{f['label']} not found", "fix": f["fix"]})
     pages = site.get("pages", [])
     if pages and not any("LocalBusiness" in t or t in ("Dentist", "MedicalClinic", "Restaurant", "Store") for p in pages for t in p["schema_types"]):
         issues.append({"code": "no_localbusiness_schema", "area": "Structured data", "level": "serious", "title": "No LocalBusiness schema on the site", "fix": "Add LocalBusiness JSON-LD to the home and contact pages."})
     def _own(p: dict) -> bool:  # a page that is noindex, or whose canonical names another address, is not competing with it: Google shows the canonical one
-        if p.get("noindex"):
+        if p.get("noindex") or is_filter_view(p["url"]):
             return False
         c = (p.get("canonical") or "").split("#")[0].rstrip("/").lower()
         return not c or c == p["url"].split("#")[0].rstrip("/").lower()  # with its query string: /products/?category=x is not /products/
