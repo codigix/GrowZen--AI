@@ -12,7 +12,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..auth import current_user
 
-from ..services import google_trends_client as gt
+
+
+class _LazyTrends:
+    """The Google Trends service (it brings in pandas, which takes most of a second to load) is loaded by the first request that needs it, not at start-up."""
+
+    def __getattr__(self, name: str):
+        from ..services import google_trends_client as mod
+        return getattr(mod, name)
+
+
+gt = _LazyTrends()
 
 router = APIRouter(prefix="/keyword-trends", tags=["keyword-trends"], dependencies=[Depends(current_user)])
 

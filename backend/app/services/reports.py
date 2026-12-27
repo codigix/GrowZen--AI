@@ -6,10 +6,6 @@ import time
 from datetime import date, timedelta
 from typing import Any
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -142,6 +138,10 @@ def csv_bytes(summary: dict[str, Any]) -> bytes:
 
 
 def pdf(summary: dict[str, Any], agency: str = "Codigix Infotech") -> bytes:
+    from reportlab.lib import colors  # loaded when a PDF is made, not at start-up: it takes a quarter of a second and memory the other pages never use
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, title=f"{summary['business']} report {summary['month']}")
     st = getSampleStyleSheet()

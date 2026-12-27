@@ -127,6 +127,8 @@ def test_bulk_reports_and_status(client, monkeypatch):
     from app.config import get_settings
     for key in ("openai_api_key", "groq_api_key", "nvidia_api_key", "gemini_api_key", "anthropic_api_key"):  # the developer's own AI keys must not change what the test sees
         monkeypatch.setattr(get_settings(), key, "")
+    from app.services import ai as _ai
+    monkeypatch.setattr(_ai, "is_configured", lambda: False)  # numbered and saved keys count too
     # The report lists the first 50 active businesses by name; "000 " keeps this one in that list however many
     # businesses earlier test files left in the shared test database.
     seed_business("000 Report Dental")

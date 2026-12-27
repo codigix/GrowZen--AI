@@ -558,7 +558,7 @@ function Body({ b }) {
   }, [live?.running, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!live?.running) return undefined;
-    const t = setInterval(() => ovr.reload(true), 6000);
+    const t = setInterval(() => { if (!document.hidden) ovr.reload(true); }, 6000);
     return () => clearInterval(t);
   }, [live?.running]); // eslint-disable-line react-hooks/exhaustive-deps
   if (o.error || ovr.error) return <Card><ErrorNote>{(o.error || ovr.error).message}</ErrorNote></Card>;

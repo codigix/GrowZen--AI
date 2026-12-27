@@ -345,7 +345,7 @@ export function IssueBoard({ b, running }) {
   const r = useApi(`/businesses/${b.id}/seo-autopilot/work`);
   const [all, setAll] = useState(false);
   const [f, setF] = useState('all');
-  useEffect(() => { const t = setInterval(() => r.reload(true), running ? 6000 : 20000); return () => clearInterval(t); }, [running, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) r.reload(true); }, running ? 6000 : 20000); return () => clearInterval(t); }, [running, b.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const d = r.data;
   if (r.error) return null;
   if (!d) return <div className="h-24 animate-pulse rounded-2xl bg-slate-100" />;
