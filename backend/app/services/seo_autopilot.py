@@ -855,8 +855,28 @@ def _step_audit(db: Session, b: Business) -> dict[str, Any]:
     score = audits.overall(db, b)
     note = (f"Audited {', '.join(due)}. " if due else "Audit is recent (under a day old). ") + f"Score {score if score is not None else 'not measured'}; {lv['critical']} critical, {lv['serious']} serious, {lv['warning']} warnings."
     b.seo_autopilot = {**(b.seo_autopilot or {}), "audit_summary": {"at": datetime.now(timezone.utc).isoformat(), "score": score, **lv, "areas": sorted({i.get("area") or i["audit"] for i in iss if i.get("level") == "critical"})}}
+    try:  # one small line per day (the score, the twenty category scores, the check counts) so the Growth Plan report can show how the site moved; the audit itself stays in memory
+        b.seo_autopilot = {**b.seo_autopilot, "audit_trend": _trend(db, b, score)}
+    except Exception:  # noqa: BLE001
+        logger.exception("Audit trend not saved")
     db.commit()
     return {"done": len(due), "note": note + xray_note + removed_note}
+
+
+def _trend(db: Session, b: Business, score: int | None) -> list[dict[str, Any]]:
+    """The audit trend with today's line added or replaced (90 days kept). Only numbers: no pages, no search data."""
+    from . import audits
+    cats = totals = None
+    for a in audits.latest(db, b, with_result=True).values():
+        res = getattr(a, "result", None) or {}
+        if res.get("categories"):
+            cats = {c["key"]: c["score"] for c in res["categories"]}
+            totals = {k: sum(c["counts"][k] for c in res["categories"] if c.get("counts")) for k in ("fail", "warn", "ok", "na")}
+            break
+    day = datetime.now(timezone.utc).date().isoformat()
+    line = {"day": day, "score": score, "cats": cats, "totals": totals}
+    old = [x for x in ((b.seo_autopilot or {}).get("audit_trend") or []) if x.get("day") != day]
+    return [*old, line][-90:]
 
 
 def _step_fix_critical(db: Session, b: Business) -> dict[str, Any]:
@@ -1639,6 +1659,15 @@ def _run_steps(db: Session, b: Business, force: bool = False, only: str | None =
     db.add(b)
     log(db, "seo_autopilot", "run", b.id, done=[r["action"] for r in results if r["status"] == "done"], failed=[r["action"] for r in results if r["status"] == "failed"])
     db.commit()
+    if only is None:  # the Growth Plan's report of this week and month is rebuilt now, so it shows what this run changed and fixed
+        try:
+            from . import growth_report, localtime
+            for period in ("week", "month"):
+                growth_report.generate(db, b, period, growth_report.current_window(period, localtime.today(b))[0])
+            db.commit()
+        except Exception:  # noqa: BLE001 - the run is done; a report that could not be refreshed is rebuilt when it is opened
+            db.rollback()
+            logger.exception("Growth report refresh after the run failed")
     invalidate(b.id)
     return run_row
 

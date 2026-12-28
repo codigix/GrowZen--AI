@@ -409,6 +409,26 @@ function ReportBody({ r }) {
         <div><h4 className="text-14 font-semibold text-slate-900 mb-2">Targets</h4>
           <ul className="space-y-1.5">{t.items.map((x, n) => <li key={n} className="flex gap-2 text-13.5 text-slate-700">{x.status === 'met' ? <CheckCircle2 size={15} className="text-emerald-600 mt-0.5 shrink-0" /> : x.status === 'missed' ? <XCircle size={15} className="text-red-500 mt-0.5 shrink-0" /> : <Circle size={15} className="text-slate-300 mt-0.5 shrink-0" />}<span className="min-w-0">{x.label}: {num(x.baseline)} → {num(x.final)} <span className="text-slate-400">(target {num(x.target)} {x.unit})</span></span></li>)}</ul></div>
       )}
+      {d.autopilot && (d.autopilot.runs > 0 || d.autopilot.changes_applied > 0 || d.autopilot.audit) && (
+        <div><h4 className="text-14 font-semibold text-slate-900 mb-2">What the SEO autopilot did</h4>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[['Runs', d.autopilot.runs], ['Website changes applied', d.autopilot.changes_applied], ['Issues fixed by the software', d.autopilot.fixed_by_software], ['Steps that failed', d.autopilot.steps_failed]].map(([l, v]) => (
+              <div key={l} className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2"><div className="text-11 text-slate-500">{l}</div><div className="text-18 font-semibold tabular-nums text-slate-900">{v ?? 0}</div></div>
+            ))}
+          </div>
+          {d.autopilot.audit && d.autopilot.audit.end != null && (
+            <div className="mt-2 text-13 text-slate-700">Website audit score {d.autopilot.audit.start ?? '–'} → <b>{d.autopilot.audit.end}</b>
+              {d.autopilot.audit.checks_end && <span className="text-slate-500"> · checks: {d.autopilot.audit.checks_end.fail} fail, {d.autopilot.audit.checks_end.warn} warn, {d.autopilot.audit.checks_end.ok} pass, {d.autopilot.audit.checks_end.na} not measured</span>}
+            </div>
+          )}
+          {arr(d.autopilot.audit?.categories).length > 0 && (
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">{d.autopilot.audit.categories.map(c => <li key={c.key} className={`text-12 px-2 py-0.5 rounded-full ring-1 ring-inset ${c.delta > 0 ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-red-50 text-red-700 ring-red-200'}`}>{c.label} {c.start} → {c.end} ({c.delta > 0 ? '+' : ''}{c.delta})</li>)}</ul>
+          )}
+          {arr(d.autopilot.changes).length > 0 && (
+            <ul className="mt-2 space-y-1">{d.autopilot.changes.map((c, n) => <li key={n} className="text-13 text-slate-700 flex flex-wrap gap-x-2"><span className="font-medium break-all">{c.url.replace(/^https?:\/\/[^/]+/, '') || '/'}</span><span className="text-slate-500">{arr(c.fields).join(', ')} · {c.status} · {fmtDay(c.at)}</span></li>)}</ul>
+          )}
+        </div>
+      )}
       {arr(i.top_open).length > 0 && (
         <div><h4 className="text-14 font-semibold text-slate-900 mb-2">Fix next</h4>
           <ul className="space-y-1.5">{i.top_open.map((x, n) => <li key={n} className="flex flex-wrap items-center gap-2 text-13.5 text-slate-700"><Chip cls={(SEV[x.severity] || SEV.warning)[1]}>{(SEV[x.severity] || SEV.warning)[0]}</Chip><span className="min-w-0">{x.title}</span><span className="text-12 text-slate-400">due {fmtDay(x.due_on)}</span></li>)}</ul></div>

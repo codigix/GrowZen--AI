@@ -156,6 +156,11 @@ def build(db: Session, b: Business, period: str, start: date, end: date, today: 
     data = {"competitors": comp, "period": period, "keywords": kw, "start": start.isoformat(), "end": end.isoformat(), "in_progress": not closed, "generated_at": datetime.now(timezone.utc).isoformat(), "business": {"id": b.id, "name": b.name},
             "presence": {"start": p0, "end": p1, "delta": _delta(p0, p1)}, "areas": areas, "metrics": metrics, "targets": tgt, "tasks": tasks, "issues": issues, "next": nxt,
             "measured_days": db.query(GrowthSnapshot).filter(GrowthSnapshot.business_id == b.id, GrowthSnapshot.day >= start, GrowthSnapshot.day <= end).count()}
+    try:
+        data["autopilot"] = _autopilot(db, b, start, end)
+    except Exception:  # noqa: BLE001 - the report is still true without this block
+        db.rollback()
+        data["autopilot"] = None
     data["headline"], data["narrative"] = narrate(data)
     return data
 
@@ -195,6 +200,36 @@ def _pts(v: float | None) -> str:
     return "n/a" if v is None else f"{v:+g}"
 
 
+def _autopilot(db: Session, b: Business, start: date, end: date) -> dict[str, Any]:
+    """What the SEO autopilot did in the window, read from its own records: website changes applied, fix tasks it closed, its runs, and how the audit moved. Nothing here is estimated."""
+    from ..models import SiteChange
+    sdt, edt = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc), datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    ap = b.seo_autopilot or {}
+    def _in(t: datetime | None) -> bool:
+        return bool(t) and sdt <= (t if t.tzinfo else t.replace(tzinfo=timezone.utc)) < edt
+    changes = [c for c in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.applied_at.is_not(None))) if _in(c.applied_at)]
+    done = [c for c in changes if c.status in ("applied", "verified")]
+    fixes = [a for a in db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.status == "verified")) if _in(a.verified_at)]
+    from . import growth_issues
+    software = [a for a in fixes if growth_issues.fix_mode(a.key or "") != "manual"]
+    runs = [r for r in (ap.get("runs") or []) if r.get("at") and sdt <= datetime.fromisoformat(str(r["at"]).replace("Z", "+00:00")) < edt]
+    trend = [t for t in (ap.get("audit_trend") or []) if t.get("day") and start.isoformat() <= t["day"] <= end.isoformat()]
+    before = next((t for t in reversed(ap.get("audit_trend") or []) if t.get("day") and t["day"] < start.isoformat()), None) or (trend[0] if trend else None)
+    after = trend[-1] if trend else None
+    cats = []
+    if before and after and before is not after and before.get("cats") and after.get("cats"):
+        from .seo_categories import LABEL
+        cats = sorted(({"key": k, "label": LABEL.get(k, k), "start": before["cats"].get(k), "end": v, "delta": (v - before["cats"][k]) if v is not None and before["cats"].get(k) is not None else None}
+                       for k, v in after["cats"].items()), key=lambda c: -abs(c["delta"] or 0))
+    steps = [s for r in runs for s in (r.get("steps") or [])]
+    return {"runs": len(runs), "steps_done": sum(1 for s in steps if s.get("status") == "done"), "steps_failed": sum(1 for s in steps if s.get("status") == "failed"),
+            "changes_applied": len(done), "changes_failed": sum(1 for c in changes if c.status == "failed"), "changes_reverted": sum(1 for c in changes if c.status == "reverted"),
+            "changes": [{"url": c.url, "fields": sorted((c.fields or {}).keys()), "status": c.status, "at": c.applied_at.isoformat()} for c in sorted(done, key=lambda c: c.applied_at, reverse=True)[:12]],
+            "fixed_by_software": len(software), "fixed_other": len(fixes) - len(software),
+            "audit": {"start": (before or {}).get("score"), "end": (after or {}).get("score"), "checks_start": (before or {}).get("totals"), "checks_end": (after or {}).get("totals"), "categories": [c for c in cats if c["delta"]][:6]} if after else None,
+            "last_push": ap.get("last_push"), "live": bool((ap.get("live") or {}).get("running")), "enabled": bool(ap.get("enabled"))}
+
+
 def narrate(d: dict[str, Any]) -> tuple[str, list[str]]:
     """Plain sentences from the numbers, nothing else."""
     pr, t, k, i = d["presence"], d["targets"], d["tasks"], d["issues"]
@@ -228,6 +263,14 @@ def narrate(d: dict[str, Any]) -> tuple[str, list[str]]:
         lines.append(f"Issues still open: {i['open_total']} ({o['critical']} critical, {o['serious']} serious, {o['warning']} warning, {o['info']} info)" + (f"; {i['overdue']} past their due date." if i["overdue"] else "."))
     else:
         lines.append("No open issues in the latest sweep.")
+    ap = d.get("autopilot")
+    if ap and (ap["runs"] or ap["changes_applied"] or ap["fixed_by_software"]):
+        bits = [f"{ap['runs']} run{'s' if ap['runs'] != 1 else ''}" if ap["runs"] else "", f"{ap['changes_applied']} website change{'s' if ap['changes_applied'] != 1 else ''} applied" if ap["changes_applied"] else "",
+                f"{ap['fixed_by_software']} issue{'s' if ap['fixed_by_software'] != 1 else ''} fixed by the software" if ap["fixed_by_software"] else ""]
+        lines.append("SEO autopilot: " + ", ".join(x for x in bits if x) + ".")
+    au = (ap or {}).get("audit")
+    if au and au.get("start") is not None and au.get("end") is not None and au["end"] != au["start"]:
+        lines.append(f"Website audit score {au['start']} to {au['end']} ({au['end'] - au['start']:+d}).")
     c = d.get("competitors")
     if c and c.get("headline"):
         lines.append(f"Competitors: {c['headline']}" + ("" if str(c["headline"]).endswith(".") else "."))

@@ -205,7 +205,12 @@ export function downloadFile(name, content, mime = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** Every table download in the app comes through here. It asks which kind of file (Excel, CSV, PDF, Word, text) in the window mounted once in main.jsx; the file is made from the same head and rows. */
 export function downloadCsv(name, head, body) {
+  if (typeof window !== 'undefined' && window.__growzenExportReady) {
+    window.dispatchEvent(new CustomEvent('growzen-export', { detail: { name, head, body } }));
+    return;
+  }
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const url = URL.createObjectURL(new Blob([`﻿${[head, ...body].map(r => r.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');

@@ -569,6 +569,16 @@ export function ReportStep({ sa, business, onNext }) {
       toast('Audit report downloaded');
     } catch (e) { toast(e.message || 'The report could not be created'); } finally { setPdfBusy(''); }
   };
+  const downloadChecklist = async () => {
+    setPdfBusy('Preparing the checklist report…');
+    try {
+      const { jsPDF } = await import('jspdf');
+      const { buildChecklistPdf } = await import('./auditChecklistPdf');
+      const doc = buildChecklistPdf({ jsPDF, target: a.target, date: fmtDateTime(a.finished_at).slice(0, 10), onpage: crawl?.score, lighthouse: ps ? CATEGORIES.map(([k, l]) => [`${l} (Lighthouse)`, ps.scores[k]]) : [], categories: a.result?.categories || [], home: pages[0] || null, pageCount: pages.length });
+      doc.save(`seo-checklist-${hostOf(a.target)}-${(a.finished_at || '').slice(0, 10)}.pdf`);
+      toast('Checklist report downloaded');
+    } catch (e) { toast(e.message || 'The report could not be created'); } finally { setPdfBusy(''); }
+  };
   const rerun = () => sa.launch(normalise(a.target));
   const showTab = (t) => { setTab(t); document.getElementById('report-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
@@ -595,6 +605,7 @@ export function ReportStep({ sa, business, onNext }) {
             )}
             {business?.id && <DevLinkButton business={business} toast={toast} />}
             <Button size="sm" icon={Download} busy={Boolean(pdfBusy)} disabled={Boolean(pdfBusy)} onClick={downloadPdf} title="A report with each issue explained, where to change it, the target, and screenshots of your own pages">{pdfBusy || "PDF report"}</Button>
+            <Button size="sm" icon={Download} disabled={Boolean(pdfBusy) || !a.result?.categories?.length} onClick={downloadChecklist} title="Every check in twenty categories: failed, warnings, passed and not measured, with the points each fix is worth">Checklist report</Button>
             <Button size="sm" icon={Download} onClick={() => downloadCsv(`seo-audit-issues-${hostOf(a.target)}`, ['Severity', 'Issue'], issues.map(i => [i.level, i.title]))} disabled={!issues.length}>Issues CSV</Button>
             <Button size="sm" variant="primary" icon={RotateCw} busy={sa.busy === 'start' || sa.running} onClick={rerun}>Re-check</Button>
           </div>

@@ -8,9 +8,12 @@ import re
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from . import audit_more
+
 CATEGORIES = [
-    ("core", "Core SEO"), ("content", "Content"), ("performance", "Performance"), ("links", "Links"), ("images", "Images"), ("security", "Security"),
-    ("accessibility", "Accessibility"), ("structured", "Structured Data"), ("social", "Social"), ("eeat", "E-E-A-T"), ("url", "URL Structure"), ("geo", "AI/GEO Readiness"),
+    ("core", "Core SEO"), ("technical", "Technical SEO"), ("performance", "Performance"), ("links", "Links"), ("images", "Images"), ("security", "Security"), ("crawl", "Crawlability"),
+    ("structured", "Structured Data"), ("accessibility", "Accessibility"), ("content", "Content"), ("social", "Social"), ("eeat", "E-E-A-T"), ("url", "URL Structure"), ("mobile", "Mobile"),
+    ("i18n", "Internationalization"), ("legal", "Legal Compliance"), ("js", "JavaScript Rendering"), ("redirects", "Redirects"), ("html", "HTML Validation"), ("geo", "AI/GEO Readiness"),
 ]
 LABEL = dict(CATEGORIES)
 ABOUT, CONTACT, PRIVACY, TERMS = (re.compile(x, re.I) for x in (r"/(about|who-we-are|our-story|about-us)", r"/(contact|get-in-touch|reach-us|enquir)", r"/(privacy|privacy-policy)", r"/(terms|terms-of-service|terms-and-conditions|tos)"))
@@ -19,7 +22,8 @@ COVERED = {("core", "title"), ("core", "title_len"), ("core", "meta"), ("core", 
            ("core", "sitemap"), ("core", "robots"), ("security", "https"), ("structured", "org"), ("content", "thin"), ("images", "alt")}
 # Hardening headers: good practice, not a fault. Security scanners that grade a site "fine" (valid HTTPS, no mixed content) still note them, so here they count for a small part
 # of the score and are shown as a suggestion (amber / info), never as a red failure.
-ADVISORY = {("security", "hsts"), ("security", "nosniff"), ("security", "csp"), ("security", "referrer"), ("security", "frame")}
+ADVISORY = {("security", "hsts"), ("security", "nosniff"), ("security", "csp"), ("security", "referrer"), ("security", "frame"), ("security", "coop"), ("security", "permissions"),
+            ("security", "disclosure"), ("security", "sri"), ("security", "proto_rel"), ("security", "blank"), ("performance", "brotli"), ("geo", "agents_md"), ("geo", "mcp"), ("geo", "markdown"), ("geo", "ai_optout")}
 ORG = {"Organization", "LocalBusiness", "Corporation", "Store", "Dentist", "MedicalClinic", "Restaurant", "ProfessionalService", "HealthAndBeautyBusiness", "Physician", "BeautySalon"}
 
 
@@ -120,6 +124,57 @@ S: list[tuple] = [
 ]
 
 
+
+# Display names of the checks (shown in the report and the audit view). The extra checks carry their own names in audit_more.
+NAME: dict[tuple[str, str], str] = {
+    ("core", "title"): "Title Tag Present", ("core", "title_len"): "Title Tag Length", ("core", "meta"): "Meta Description Present", ("core", "meta_len"): "Meta Description Length",
+    ("core", "h1"): "Single H1 Tag", ("core", "canonical"): "Canonical URL Present", ("core", "indexable"): "Robots Meta (indexable)", ("core", "viewport"): "Viewport Meta Tag Present",
+    ("core", "lang"): "Lang Attribute", ("core", "status"): "Page Status", ("core", "dup_title"): "Unique Title Tags", ("core", "sitemap"): "Sitemap Exists", ("core", "robots"): "Robots.txt Allows Crawling",
+    ("content", "thin"): "Word Count", ("content", "h2"): "H2 Sub-headings", ("content", "heading_skip"): "Heading Hierarchy", ("content", "text_ratio"): "Text to HTML Ratio",
+    ("content", "generic_text"): "Descriptive Link Text", ("content", "dup_meta"): "Unique Meta Descriptions",
+    ("performance", "speed"): "Response Time", ("performance", "compress"): "Text Compression", ("performance", "cache"): "Cache Policy", ("performance", "weight"): "HTML Weight", ("performance", "scripts"): "Script File Count",
+    ("links", "orphan"): "No Orphan Pages", ("links", "depth"): "Crawl Depth", ("links", "few_links"): "Internal Links Present", ("links", "empty_links"): "Link Text", ("links", "broken"): "No Broken Links",
+    ("images", "alt"): "Image Alt Attribute Present", ("images", "size"): "Image Dimensions", ("images", "lazy"): "Lazy Loading", ("images", "modern"): "Modern Image Formats",
+    ("security", "hsts"): "HSTS Header", ("security", "nosniff"): "X-Content-Type-Options", ("security", "csp"): "Content-Security-Policy", ("security", "referrer"): "Referrer-Policy", ("security", "frame"): "X-Frame-Options",
+    ("security", "mixed"): "Mixed Content", ("security", "https"): "HTTPS",
+    ("accessibility", "labels"): "Form Labels", ("accessibility", "buttons"): "Button Accessible Name", ("accessibility", "landmarks"): "Landmark Regions", ("accessibility", "iframes"): "Frame Titles", ("accessibility", "alt_a11y"): "Image Alt Text (screen readers)",
+    ("structured", "schema"): "Structured Data Present", ("structured", "breadcrumb"): "Breadcrumb Schema", ("structured", "org"): "Organization / LocalBusiness Schema", ("structured", "website"): "WebSite Schema",
+    ("social", "og_title"): "Open Graph Title", ("social", "og_desc"): "Open Graph Description", ("social", "og_image"): "Open Graph Image", ("social", "twitter"): "Twitter Card", ("social", "favicon"): "Favicon Present",
+    ("eeat", "author"): "Author Bylines", ("eeat", "dated"): "Content Dates", ("eeat", "sources"): "External Sources", ("eeat", "about"): "About Page", ("eeat", "contact"): "Contact Page", ("eeat", "privacy"): "Privacy Policy",
+    ("eeat", "terms"): "Terms of Service", ("eeat", "contact_info"): "Contact Details Shown",
+    ("url", "len"): "URL Length", ("url", "case"): "Uppercase Letters in URL", ("url", "underscore"): "Underscores in URL", ("url", "params"): "URL Parameters", ("url", "depth"): "URL Folder Depth",
+    ("geo", "faq"): "Question Headings", ("geo", "lists"): "Lists and Tables", ("geo", "answer_first"): "Answer-First Paragraph", ("geo", "llms"): "llms.txt", ("geo", "ai_bots"): "AI Bot Access", ("geo", "faq_schema"): "FAQ / Article Schema",
+}
+# Checks no audit of this kind can make from the site alone; always listed so the report says what it did NOT measure (never a guessed pass).
+NOT_MEASURED = [
+    ("security", "CSP Strength Against XSS", "needs a policy analyser"), ("security", "Trusted Types", "needs a browser test"), ("eeat", "Author Expertise", "cannot be judged from the page"),
+    ("technical", "AMP Pairing", "needs the AMP page and its pair"), ("crawl", "Sitemap Hreflang Alternates", "not read from the sitemap yet"), ("accessibility", "Touch Targets", "needs a rendered layout"),
+    ("accessibility", "Focus Visible", "needs a rendered layout"), ("geo", "Schema Content Drift", "needs the rendered text compared with the markup"),
+]
+
+
+def _safe(fn: Callable | None) -> Callable | None:
+    """A check that cannot be evaluated on a page (a fact missing) counts as passing, never as a crash."""
+    if fn is None:
+        return None
+
+    def run(*a):
+        try:
+            return fn(*a)
+        except Exception:  # noqa: BLE001
+            return False
+    return run
+
+
+for _c in audit_more.PAGE_CHECKS:
+    NAME[(_c[0], _c[1])] = _c[2]
+    P.append((_c[0], _c[1], _c[3], _c[4], _safe(_c[5]), _safe(_c[6]), *_c[7:]))
+for _c in audit_more.SITE_CHECKS:
+    NAME[(_c[0], _c[1])] = _c[2]
+    S.append((_c[0], _c[1], _c[3], _c[4], _safe(_c[5]), *_c[6:]))
+LABEL.update(dict(CATEGORIES))
+
+
 def _urls(site: dict, pages: list) -> list[str]:
     return [*(p["url"] for p in pages), *(site.get("sitemap_urls") or [])]
 
@@ -149,7 +204,8 @@ def categorise(site: dict[str, Any], lighthouse: dict[str, int] | None = None) -
         why, where, target, fix = meta
         share = (len(failing) / total) if total else 0
         status = "ok" if not failing else ("warn" if (cat, cid) in ADVISORY else "fail" if share >= 0.3 or site_level else "warn")
-        cats[cat].append({"id": cid, "label": label, "weight": weight, "failing": len(failing), "total": total, "share": round(share, 3), "status": status, "pages": failing[:25]})
+        cats[cat].append({"id": cid, "name": NAME.get((cat, cid)) or label, "label": label, "weight": weight, "failing": len(failing), "total": total, "share": round(share, 3), "status": status, "pages": failing[:25],
+                          **({"fix": fix, "why": why, "where": where, "target": target} if failing else {})})
         if failing and (cat, cid) not in COVERED and not (cat == "accessibility" and cid == "alt_a11y"):
             title = label if site_level else f"{len(failing)} of {total} pages {label}"
             issues.append({"code": f"cat:{cat}:{cid}", "area": LABEL[cat], "category": cat, "level": "info" if (cat, cid) in ADVISORY else _level(weight, 1.0 if site_level else share), "title": title, "fix": fix, "why": why, "where": where, "target": target,
@@ -164,7 +220,11 @@ def categorise(site: dict[str, Any], lighthouse: dict[str, int] | None = None) -
     for cat, cid, label, weight, ok, why, where, target, fix in S:
         if not pages:
             continue
-        bad = not ok(site, pages)
+        res = ok(site, pages)
+        if res is None:  # the check could not be made (an address would not load, no browser): shown as not measured, never as a pass
+            cats[cat].append({"id": cid, "name": NAME.get((cat, cid)) or label, "label": label, "weight": weight, "failing": 0, "total": 0, "share": 0, "status": "na", "pages": []})
+            continue
+        bad = not res
         add(cat, cid, label, weight, ([site.get("start_url") or ""] if bad else []), 1, (why, where, target, fix), site_level=True)
         if bad and cid == "broken":
             issues[-1]["pages"] = [b["url"] for b in (site.get("broken") or [])][:50]
@@ -178,5 +238,12 @@ def categorise(site: dict[str, Any], lighthouse: dict[str, int] | None = None) -
         crawl_score = round(100 * (1 - sum(c["weight"] * c["share"] for c in checks if c["total"]) / total_w)) if total_w else None
         lh = (lighthouse or {}).get({"performance": "performance", "accessibility": "accessibility"}.get(key, ""))
         score = crawl_score if lh is None or crawl_score is None else round((crawl_score + lh) / 2)
-        out.append({"key": key, "label": label, "score": score, "crawl_score": crawl_score, "lighthouse": lh, "checks": checks})
-    return {"categories": out, "issues": issues, "pages": n}
+        for c in checks:  # how many points of the category score fixing this check would give
+            c["gain"] = round(100 * c["weight"] * c["share"] / total_w, 1) if total_w and c["total"] and c["failing"] else 0
+        measured = [c for c in checks if c["status"] != "na"]
+        counts = {"fail": sum(1 for c in measured if c["status"] == "fail"), "warn": sum(1 for c in measured if c["status"] == "warn"), "ok": sum(1 for c in measured if c["status"] == "ok"),
+                  "na": sum(1 for c in checks if c["status"] == "na") + sum(1 for k, _n, _r in NOT_MEASURED if k == key)}
+        out.append({"key": key, "label": label, "score": score, "crawl_score": crawl_score, "lighthouse": lh, "checks": checks, "counts": counts,
+                    "not_measured": [{"name": nm, "reason": rs} for k, nm, rs in NOT_MEASURED if k == key] + [{"name": c["name"], "reason": "the address or browser needed did not answer"} for c in checks if c["status"] == "na"]})
+    totals = {k: sum(c["counts"][k] for c in out) for k in ("fail", "warn", "ok", "na")}
+    return {"categories": out, "issues": issues, "pages": n, "totals": totals, "checks": sum(totals.values())}

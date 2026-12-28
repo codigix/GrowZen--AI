@@ -13,6 +13,7 @@ from urllib.parse import urldefrag, urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from . import audit_more
 from .net import MOBILE_UA, site_client
 
 UA = "CodigixSEOAuditBot/1.0 (+https://codigixinfotech.com)"
@@ -135,7 +136,7 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
     heading_skips = sum(1 for a, b in zip(levels, levels[1:]) if b - a > 1)
     body_text = text.lower()
     mixed = len(re.findall(r"""(?:src|href)=["']http://""", html or "")) if url.startswith("https") else 0
-    return {
+    out = {
         "images_lazy": sum(1 for i in images if (i.get("loading") or "").lower() == "lazy"),
         "images_sized": sum(1 for i in images if i.get("width") and i.get("height")),
         "images_modern": sum(1 for u in srcs if re.search(r"\.(webp|avif|svg)(\?|$)", u, re.I) or re.search(r"/upload/[^\"']*\bf_(auto|webp|avif)\b|[?&](fm=(webp|avif)|auto=[^&]*format)", u, re.I)),  # Cloudinary f_auto and Unsplash/imgix auto=format send WebP or AVIF to browsers that take it
@@ -178,6 +179,12 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
         "javascript_only": renders_with_javascript(html, len(text.split())),
         "top_keywords": extract_keywords(html),
     }
+    try:  # the extra checks' facts (canonical details, headers-free page facts, schema fields, accessibility, HTML validity ...); a failure here never stops the audit
+        out.update(audit_more.facts(url, html or "", soup, text))
+        out["headings"] = {f"h{n}": [h.get_text(" ", strip=True)[:160] for h in soup.find_all(f"h{n}")][:120] for n in range(1, 7)}
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 # For each page problem: why it matters, where in the page it is changed, and what to aim for (the audit report shows these under the issue)
@@ -194,6 +201,24 @@ GUIDE: dict[str, dict[str, str]] = {
     "no_viewport": {"why": "Without it the page is not mobile-friendly, and Google ranks on the mobile version.", "where": "In <head> of the page template.", "target": "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> present."},
 }
 CURRENT = {"missing_title": "no title", "missing_meta_description": "no meta description"}
+
+
+def _rendered(url: str, raw: dict[str, Any]) -> dict[str, Any] | None:
+    """What JavaScript changes on the home page: the page read again in a real browser, compared with the HTML the server sent. None when no browser is installed."""
+    from ..backlinks import renderer
+    if not renderer.available():
+        return None
+    try:
+        html = renderer.render(url)
+    except Exception:  # noqa: BLE001
+        return None
+    q = analyse_html(url, 200, html)
+    n = lambda u: (u or "").split("#")[0].rstrip("/").lower()  # noqa: E731
+    w0, w1, l0, l1 = raw.get("word_count", 0), q["word_count"], len(raw.get("links") or []), len(q["links"])
+    return {"title_changed": (raw.get("title") or "").strip() != (q["title"] or "").strip(), "desc_changed": (raw.get("meta_description") or "").strip() != (q["meta_description"] or "").strip(),
+            "h1_changed": (raw.get("h1") or "").strip() != (q["h1"] or "").strip(), "canonical_changed": n(raw.get("canonical")) != n(q["canonical"]),
+            "robots_changed": bool(raw.get("noindex")) != bool(q["noindex"]), "content_dependent": w1 >= 100 and w0 < w1 * 0.5, "links_dependent": l1 >= 5 and l0 < l1 * 0.5,
+            "raw_words": w0, "rendered_words": w1, "raw_links": l0, "rendered_links": l1}
 
 
 def with_guide(issues: list[dict[str, Any]], p: dict[str, Any]) -> list[dict[str, Any]]:
@@ -393,6 +418,8 @@ SITE_FILES = [
     ("feed", "RSS or Atom feed", "AEO / AIO", ["/feed", "/feed.xml", "/rss.xml", "/atom.xml", "/blog/feed", "/index.xml"], "xml", "Tells search and AI tools when the site publishes something new.", "Publish a feed of the blog or news pages."),
     ("security_txt", "security.txt", "SXO", ["/.well-known/security.txt", "/security.txt"], "security", "A contact for security reports: a trust signal.", "Add /.well-known/security.txt with a Contact line."),
     ("manifest", "Web app manifest", "SXO", ["/manifest.webmanifest", "/manifest.json", "/site.webmanifest"], "json", "Name, icons and colours when the site is added to a phone's home screen.", "Add a manifest.webmanifest and link it from the head."),
+    ("agents_md", "AGENTS.md", "GEO / AIO", ["/AGENTS.md", "/.well-known/AGENTS.md", "/docs/AGENTS.md"], "text", "A short guide telling AI agents how to use the site.", "Publish /AGENTS.md (optional): what the site offers and how an agent should use it."),
+    ("agent_manifest", "Agent manifest (.well-known)", "GEO / AIO", ["/.well-known/mcp.json", "/.well-known/agent-card.json"], "json", "Lets AI agents call the tools a site offers.", "Publish /.well-known/mcp.json or agent-card.json only if the site offers tools to agents."),
     ("favicon", "Favicon", "SEO / SXO", ["/favicon.ico", "/favicon.png", "/favicon.svg"], "image", "The small icon in browser tabs and in Google's results.", "Add a favicon (a square image, at least 48 by 48 pixels)."),
     ("apple_icon", "Home-screen icon", "SXO", ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"], "image", "The icon iPhones use when the site is saved to the home screen.", "Add /apple-touch-icon.png (180 by 180 pixels)."),
 ]
@@ -411,6 +438,15 @@ def _site_files(client: httpx.Client, start: str, robots_text: str, sitemap_ok: 
         out.append({"key": key, "label": label, "area": area, "found": hit is not None, "url": hit, "why": why, "fix": fix})
     out.append({"key": "sitemap_in_robots", "label": "Sitemap line in robots.txt", "area": "SEO", "found": bool(re.search(r"(?im)^sitemap:\s*\S+", robots_text or "")), "url": None,
                 "why": "Lets every crawler find the sitemap without guessing.", "fix": "Add a line: Sitemap: https://your-site/sitemap.xml to robots.txt."})
+    try:  # does the home page have a Markdown version, by content negotiation or at /index.md?
+        r = client.get(start, headers={"Accept": "text/markdown"})
+        md = "markdown" in (r.headers.get("content-type") or "").lower()
+        if not md:
+            md = _real(_soft(client, urljoin(start, "/index.md")), "text")
+        out.append({"key": "markdown", "label": "Markdown version of the page", "area": "GEO / AIO", "found": md, "url": None,
+                    "why": "An AI agent can read the page without the HTML around it.", "fix": "Answer Accept: text/markdown for the home page, or publish /index.md (optional)."})
+    except Exception:  # noqa: BLE001
+        pass
     try:  # a missing page must answer 404; a site that answers 200 for any address ("soft 404") confuses Google
         r = _soft(client, urljoin(start, "/growzen-no-such-page-4f9a2c"))
         out.append({"key": "real_404", "label": "Missing pages answer 404", "area": "SEO / SXO", "found": r.status_code in (404, 410), "url": None,
@@ -533,6 +569,10 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
                 if not pages:  # the start URL may redirect to a different host (e.g. www -> bare domain)
                     host = _norm_host(urlparse(str(r.url)).netloc) or host
                 p = analyse_html(str(r.url), r.status_code, r.text)
+                try:
+                    p.update(audit_more.header_facts(r))
+                except Exception:  # noqa: BLE001
+                    pass
                 p["frameable"] = frameable(r.headers)
                 h = r.headers
                 p["sec"] = {"hsts": bool(h.get("strict-transport-security")), "csp": bool(h.get("content-security-policy")), "nosniff": (h.get("x-content-type-options") or "").lower() == "nosniff",
@@ -575,9 +615,21 @@ def crawl(start_url: str, max_pages: int = 25, timeout: float = 15, on_progress:
         for p in pages:
             p["inbound"] = len(inbound.get(_norm_url(p["url"]), ()))
             p["depth"] = depth.get(_norm_url(p["url"]))
+        if pages:
+            try:  # does JavaScript change what the home page says? (only when a browser is installed)
+                site["rendered"] = _rendered(pages[0]["url"], pages[0])
+            except Exception:  # noqa: BLE001
+                site["rendered"] = None
+        for p in pages[1:]:  # the heading outline and share tags are kept for the home page only (the report prints them)
+            p.pop("headings", None)
+            p.pop("social_tags", None)
         for p in pages:
             p.pop("links", None)
         site.update(pages=pages, broken=broken, crawled=len(pages))
+        try:  # a few site-wide requests: www / http redirects, 404 page, sitemap quality, share image size
+            site.update(audit_more.probes(client, start, site, pages, rb, sm_first))
+        except Exception:  # noqa: BLE001
+            pass
         return site
     finally:
         client.close()

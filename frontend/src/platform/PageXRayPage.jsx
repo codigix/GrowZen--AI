@@ -621,7 +621,7 @@ const COMPARE = [
   ['Response time (ms)', d => d.response_ms, 'low']
 ];
 
-function Compare({ items, onOpen, active }) {
+function Compare({ items, onOpen, active, title = 'Comparison', subtitle = 'The best value in each row is green, the weakest is red. Choose a page to open its full report below.', file = 'page-xray-comparison' }) {
   const cols = items.filter(i => i.data);
   const cell = (d, def) => { const [, get, , kind] = def; const v = get(d); if (v == null || v === '') return '—'; if (kind === 'age') return age(v); if (kind === 'ai') return `${v} of ${aiTotal(d)}`; if (typeof v === 'number' && def[0].includes('Security')) return `${v}/6`; return String(v); };
   const rank = (def) => {
@@ -631,12 +631,31 @@ function Compare({ items, onOpen, active }) {
     const best = dir === 'high' ? Math.max(...nums) : Math.min(...nums), worst = dir === 'high' ? Math.min(...nums) : Math.max(...nums);
     return { best, worst };
   };
-  const exportCsv = () => downloadCsv('page-xray-comparison', ['Metric', ...cols.map(c => c.data.final_url || c.url)], COMPARE.map(def => [def[0], ...cols.map(c => cell(c.data, def))]));
+  const hist = cols.length > 1 && cols.every(c => c.date);  // saved scans of one page, newest first: each value is also compared with the scan before it
+  const change = (def, i) => {
+    if (!hist || i >= cols.length - 1) return null;
+    const a = def[1](cols[i].data), o = def[1](cols[i + 1].data);
+    if (typeof a !== 'number' || typeof o !== 'number') return null;
+    const diff = a - o;
+    if (diff === 0) return { text: 'no change', tone: 'text-slate-400' };
+    const pct = o !== 0 ? ` (${diff > 0 ? '+' : ''}${(diff / Math.abs(o) * 100).toFixed(1)}%)` : '';
+    const good = def[2] === 'high' ? diff > 0 : def[2] === 'low' ? diff < 0 : null;
+    return { text: `${diff > 0 ? '+' : ''}${Number.isInteger(diff) ? diff : diff.toFixed(1)}${pct}`, tone: good == null ? 'text-slate-500' : good ? 'text-emerald-700' : 'text-red-600' };
+  };
+  const overall = (i) => {  // the mean of SEO, AEO and GEO of this scan against the one before it
+    if (!hist || i >= cols.length - 1) return null;
+    const m = (d) => { const v = SCORE_AREAS.map(([k]) => d.scores?.[k]?.score).filter(x => typeof x === 'number'); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+    const a = m(cols[i].data), o = m(cols[i + 1].data);
+    if (a == null || o == null || o === 0) return null;
+    const pct = (a - o) / o * 100;
+    return { text: `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`, tone: pct > 0 ? 'text-emerald-700' : pct < 0 ? 'text-red-600' : 'text-slate-400' };
+  };
+  const exportCsv = () => downloadCsv(file, ['Metric', ...cols.map(c => (c.date ? `${c.data.final_url || c.url} (${new Date(c.date).toLocaleString()})` : c.data.final_url || c.url))], COMPARE.map(def => [def[0], ...cols.map(c => cell(c.data, def))]));
   return (
     <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 min-w-0">
       <header className="flex flex-wrap items-center gap-3 mb-4">
         <span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><Columns3 size={16} aria-hidden="true" /></span>
-        <div className="min-w-0 flex-1"><h3 className="text-16 font-semibold text-slate-900 leading-tight">Comparison</h3><p className="text-12 text-slate-500 mt-0.5">The best value in each row is green, the weakest is red. Choose a page to open its full report below.</p></div>
+        <div className="min-w-0 flex-1"><h3 className="text-16 font-semibold text-slate-900 leading-tight">{title}</h3><p className="text-12 text-slate-500 mt-0.5">{subtitle}</p></div>
         <Button size="sm" icon={Download} onClick={exportCsv}>Download comparison CSV</Button>
       </header>
       <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -645,22 +664,28 @@ function Compare({ items, onOpen, active }) {
             <tr>
               <th scope="col" className="px-4 py-3 text-left text-12 font-medium text-slate-500 w-52 sticky left-0 z-[1] bg-slate-50 border-b border-slate-200">Metric</th>
               {cols.map(c => (
-                <th scope="col" key={c.url} className="px-4 py-3 text-left min-w-[170px] bg-slate-50 border-b border-slate-200 font-normal">
+                <th scope="col" key={c.id || c.url} className="px-4 py-3 text-left min-w-[170px] bg-slate-50 border-b border-slate-200 font-normal">
                   <button type="button" onClick={() => onOpen(c.url)} aria-current={active === c.url ? 'true' : undefined} className="text-left cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded">
                     <span className={`block text-14 font-semibold break-all group-hover:text-indigo-600 ${active === c.url ? 'text-indigo-700' : 'text-slate-900'}`}>{hostOf(c.data.final_url || c.url)}</span>
                     <span className="flex items-center gap-2 mt-1.5">{SCORE_AREAS.map(([k, label]) => <span key={k} className="flex flex-col items-center"><MiniRing score={c.data.scores?.[k]?.score} /><span className="text-10.5 text-slate-500 mt-0.5">{label}</span></span>)}</span>
-                    <span className="block text-11.5 text-slate-400 mt-1">{active === c.url ? 'shown below' : 'open report'}</span>
+                    <span className="block text-11.5 text-slate-400 mt-1">{c.date ? new Date(c.date).toLocaleString() : active === c.url ? 'shown below' : 'open report'}</span>
                   </button>
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
+            {hist && (
+              <tr className="h-11 bg-indigo-50/60">
+                <td className="px-4 text-slate-700 font-medium sticky left-0 z-[1] bg-inherit border-b border-slate-100">Overall improvement (mean of SEO, AEO, GEO) against the scan before</td>
+                {cols.map((c, i) => { const o = overall(i); return <td key={c.id || c.url} className={`px-4 tabular-nums font-semibold border-b border-slate-100 ${o ? o.tone : 'text-slate-400'}`}>{o ? o.text : i === cols.length - 1 ? 'first scan shown' : '—'}</td>; })}
+              </tr>
+            )}
             {COMPARE.map(def => {
               const r = rank(def); return (
                 <tr key={def[0]} className="h-11 odd:bg-white even:bg-slate-50/70">
                   <td className="px-4 text-slate-600 sticky left-0 z-[1] bg-inherit border-b border-slate-100">{def[0]}</td>
-                  {cols.map(c => { const raw = def[1](c.data); const num = typeof raw === 'number' ? raw : null; const cls = num != null && r.best != null ? (num === r.best ? 'bg-emerald-50 text-emerald-800 font-semibold' : num === r.worst ? 'bg-red-50 text-red-700' : '') : ''; return <td key={c.url} className={`px-4 tabular-nums text-slate-800 border-b border-slate-100 ${cls}`}>{cell(c.data, def)}</td>; })}
+                  {cols.map(c => { const raw = def[1](c.data); const num = typeof raw === 'number' ? raw : null; const cls = num != null && r.best != null ? (num === r.best ? 'bg-emerald-50 text-emerald-800 font-semibold' : num === r.worst ? 'bg-red-50 text-red-700' : '') : ''; return <td key={c.id || c.url} className={`px-4 tabular-nums text-slate-800 border-b border-slate-100 ${cls}`}>{cell(c.data, def)}{(() => { const ch = change(def, cols.indexOf(c)); return ch ? <span className={`ml-2 text-12 font-normal ${ch.tone}`}>{ch.text}</span> : null; })()}</td>; })}
                 </tr>
               );
             })}
@@ -668,6 +693,44 @@ function Compare({ items, onOpen, active }) {
         </table>
       </div>
     </section>
+  );
+}
+
+/** The same page's last three saved X-Rays side by side, newest first, each column headed by the day it was scanned. Read from the saved history only: nothing is scanned here. */
+function LastScans({ b, url }) {
+  const [cols, setCols] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setCols(null);
+    if (!url) return undefined;
+    (async () => {
+      try {
+        const list = await api(`/businesses/${b.id}/page-xray/history?url=${encodeURIComponent(url)}&limit=3`);
+        const rows = (Array.isArray(list) ? list : []).slice(0, 3);
+        const full = await Promise.all(rows.map(r => api(`/businesses/${b.id}/page-xray/history/${r.id}`).then(f => ({ id: r.id, url, date: f.created_at || r.created_at, data: f.report, state: 'done' })).catch(() => null)));
+        if (live) setCols(full.filter(Boolean));
+      } catch { if (live) setCols([]); }
+    })();
+    return () => { live = false; };
+  }, [b.id, url]);
+  if (!cols || cols.length < 2) return null;
+  const mean = (d) => { const v = SCORE_AREAS.map(([k]) => d.scores?.[k]?.score).filter(x => typeof x === 'number'); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const a = mean(cols[0].data), o = mean(cols[1].data), pct = a != null && o ? (a - o) / o * 100 : null;
+  return (
+    <>
+      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-wrap items-center gap-3 min-w-0">
+        <span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><Columns3 size={16} aria-hidden="true" /></span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-15 font-semibold text-slate-900 leading-tight">Last {cols.length} scans of this page</h3>
+          <p className="text-12 text-slate-500 mt-0.5">Latest scan: {new Date(cols[0].date).toLocaleString()}{pct != null && <> · overall <b className={pct > 0 ? 'text-emerald-700' : pct < 0 ? 'text-red-600' : 'text-slate-500'}>{pct > 0 ? '+' : ''}{pct.toFixed(1)}%</b> against the scan before</>}</p>
+        </div>
+        <Button size="sm" variant="primary" icon={Columns3} onClick={() => setOpen(true)}>Compare the last {cols.length} scans</Button>
+      </section>
+      <Modal open={open} onClose={() => setOpen(false)} width="max-w-6xl" title={`Last ${cols.length} scans of this page`}>
+        <Compare items={cols} onOpen={() => {}} title="Comparison with the scan dates" subtitle={`Newest first. The latest scan is from ${new Date(cols[0].date).toLocaleString()}; each column shows the day its scan was made. Green is the best value of the row, red the weakest. The small figure beside a value is its change, and the percentage, against the scan before it (green better, red worse).`} file="page-xray-last-scans" />
+      </Modal>
+    </>
   );
 }
 
@@ -843,6 +906,7 @@ export function XRay({ b, embedded = false, trigger = null, onBusy = null, onSav
         )}
 
         {done.length >= 2 && <Compare items={items} onOpen={setActive} active={shown?.url} />}
+        {(() => { const u = (shown?.data || saved?.data || done[0]?.data)?.url || (shown?.data || saved?.data || done[0]?.data)?.final_url; return u ? <LastScans b={b} url={u} /> : null; })()}
         {done.length >= 2 && !shown && <p className="text-13 text-slate-500 text-center">Click a page name in the table to open its full report.</p>}
         {notice && <p className="text-13 text-amber-700 bg-amber-50 rounded-lg px-3 py-2" role="alert">{notice}</p>}
         {saved && (
