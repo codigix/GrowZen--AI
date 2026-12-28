@@ -50,6 +50,12 @@ def get_plan(b: Business = Depends(get_business), db: Session = Depends(get_db))
     return plan.payload(db, b)
 
 
+@router.get("/progress")
+def progress(days: int = 90, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import growth_progress
+    return growth_progress.build(db, b, days)
+
+
 @router.post("/refresh")
 def refresh(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     if not _refresh_limit.hit(user.id):

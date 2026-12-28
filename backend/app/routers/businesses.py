@@ -418,12 +418,13 @@ def project_dashboard(range: str = "all", start: date | None = None, end: date |
 @router.get("/{business_id}/connections")
 def project_connections(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """What this project is connected to, each as connected / not connected with the reason (shown on the project dashboard)."""
-    from ..models import SiteIntegration
+    from ..models import ReactSiteConnection, SiteIntegration
     c = b.connection
     scopes = (c.scopes or "") if c else ""
     acct_ok = bool(c and c.status == "active")
     status = b.gbp_status or {}
     site = db.scalar(select(SiteIntegration).where(SiteIntegration.business_id == b.id))
+    react = db.scalar(select(ReactSiteConnection).where(ReactSiteConnection.business_id == b.id))  # the React.js destination is its own record, next to WordPress / Next.js / HTML
     out = []
 
     def add(key, label, ok, detail, to=None, level=None):
@@ -444,10 +445,12 @@ def project_connections(b: Business = Depends(get_business), db: Session = Depen
         add("gbp", "Google Business Profile", False, "No Google profile is linked to this project.", "/gmb-profile")
     add("search_console", "Google Search Console", acct_ok and "webmasters" in scopes, "Permission granted: search data is read from your account." if acct_ok and "webmasters" in scopes else "Not connected: connect the Google account and allow Search Console.", "/gmb-profile")
     add("analytics", "Google Analytics", acct_ok and "analytics" in scopes, "Permission granted: website traffic is read from your account." if acct_ok and "analytics" in scopes else "Not connected: connect the Google account and allow Analytics.", "/traffic")
-    if site and site.status == "connected":
-        add("website", "Website publishing", True, f"Blog posts are published through {site.method or site.platform}.")
-    elif site and site.status == "error":
-        add("website", "Website publishing", False, f"Connection error: {(site.last_error or 'unknown')[:120]}", "/ai-content-generation/blog", "warn")
+    ways = ([str(site.method or site.platform)] if site and site.status == "connected" else []) + ([f"the React.js website{f' ({react.blog_url})' if react.blog_url else ''}"] if react and react.status == "connected" else [])
+    if ways:
+        add("website", "Website publishing", True, f"Blog posts are published through {' and '.join(ways)}.")
+    elif (site and site.status == "error") or (react and react.status == "failed"):
+        why = (site.last_error if site and site.status == "error" else react.last_error) or "unknown"
+        add("website", "Website publishing", False, f"Connection error: {why[:120]}", "/ai-content-generation/blog", "warn")
     else:
         add("website", "Website publishing", False, "Not connected: blog posts cannot be published to the website yet.", "/ai-content-generation/blog")
     return {"connections": out, "connected": sum(1 for x in out if x["connected"]), "total": len(out)}

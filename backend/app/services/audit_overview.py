@@ -101,7 +101,7 @@ def _views(crawl: dict, issues: list[dict]) -> tuple[list[dict], list[dict]]:
         code = i.get("code") or i.get("title", "")[:40]
         label, fix = ISSUES.get(code, (i.get("title"), i.get("fix")))
         g = groups.setdefault(code, {"code": code, "title": label, "fix": fix or i.get("fix"), "kind": kind_of(i.get("level")), "area": i.get("area"), "count": 0})
-        g["count"] += len(i.get("pages") or []) or 1
+        g["count"] += int(i.get("count") or 0) or len(i.get("pages") or []) or 1  # the issue's own count: its page list is capped at 50
     order = {"error": 0, "warning": 1, "notice": 2}
     top = sorted(groups.values(), key=lambda g: (order[g["kind"]], -g["count"], g["title"] or ""))
     dup = {u for i in issues if i.get("code") == "duplicate_titles" for u in (i.get("pages") or [])}

@@ -193,7 +193,22 @@ def build(db: Any, a: Any, authority: bool = False) -> dict[str, Any]:
         {"key": "ai", "label": "AI Search Readiness", "score": ai_score},
         {"key": "markup", "label": "Structured Data", "score": base["markups"] if base["markups"] is not None else (0 if facts["pages"] else None)},
     ]
+    checklist, home = None, None
+    try:  # every check of the twenty categories, with what failed, what passed and what could not be measured (the SEOmator-style checklist)
+        from . import seo_categories
+        cat = seo_categories.categorise(crawl, {k: v for k, v in ps.items() if k in ("performance", "accessibility")} or None)
+        slim = lambda c: {k: c.get(k) for k in ("id", "name", "status", "label", "failing", "total", "gain", "fix", "why", "target")} | {"pages": (c.get("pages") or [])[:4]}  # noqa: E731
+        checklist = {"checks": cat["checks"], "totals": cat["totals"], "pages": cat["pages"],
+                     "categories": [{"key": c["key"], "label": c["label"], "score": c["score"], "counts": c["counts"], "not_measured": c["not_measured"],
+                                     "problems": [slim(k) for k in sorted((k for k in c["checks"] if k["status"] in ("fail", "warn")), key=lambda k: (k["status"] != "fail", -(k.get("gain") or 0)))],
+                                     "passed": [k["name"] for k in c["checks"] if k["status"] == "ok"]} for c in cat["categories"]]}
+        first = live[0] if live else None
+        if first and first.get("headings"):
+            home = {"url": first["url"], "headings": first["headings"], "social_tags": first.get("social_tags") or {}}
+    except Exception:  # noqa: BLE001 - the report is still true without the checklist
+        checklist = home = None
     return {
+        "checklist": checklist, "home": home,
         "id": a.id, "target": a.target, "host": host, "finished_at": base["finished_at"], "crawled": facts["pages"], "missing_pages": missing, "health": base["health"],
         "errors": base["errors"], "warnings": base["warnings"], "previous": base.get("previous"), "trend": base.get("trend") or [],
         "categories": categories,

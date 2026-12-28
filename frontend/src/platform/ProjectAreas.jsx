@@ -107,20 +107,26 @@ export function summarize(P) {
           facts: [['Core Web Vitals passing', v != null ? `${v}%` : '—'], ['Internal linking', m.internal_linking?.value != null ? `${m.internal_linking.value}%` : '—'], ['HTTPS', m.https?.value != null ? `${m.https.value}%` : '—'], ['Structured data', m.markups?.value != null ? `${m.markups.value}%` : '—']] };
   }
 
-  // ---- Search Console and Analytics (read through the Google account)
+  // ---- Search Console and Analytics (read through the Google account). The answer is {data: {search_console, analytics}, fetched_at, refreshing, error}.
   {
-    const sc = ins.data?.search_console, ga = ins.data?.analytics;
-    const gate = (part, name, to) => (ins.error ? { state: 'off', reason: ins.error.message, to, cta: 'Open' }
+    const pay = ins.data?.data;
+    const sc = pay?.search_console, ga = pay?.analytics;
+    const waiting = (to) => (ins.error ? { state: 'off', reason: ins.error.message, to, cta: 'Open' }
       : !ins.data ? { state: 'loading' }
-      : part?.state && part.state !== 'ok' ? { state: 'off', reason: part.message || `${name} is not connected for this project.`, to, cta: 'Connect' } : null);
+      : !pay ? (ins.data.refreshing ? { state: 'empty', reason: 'Being read from Google now: this fills in within a minute.', to, cta: 'Open' } : { state: 'empty', reason: ins.data.error || 'Not read from Google yet.', to, cta: 'Open' })
+      : null);
+    const gate = (part, name, to) => waiting(to) || (!part || (part.state && part.state !== 'ok') ? { state: 'off', reason: part?.message || `${name} is not connected for this project.`, to, cta: 'Connect' } : null);
     const g1 = gate(sc, 'Search Console', '/search-insights');
-    const tot = sc?.overview?.totals, prev = sc?.overview?.previous;
-    out.search = g1 || { state: 'ok', value: fmt(tot?.clicks ?? 0), tone: 'text-slate-900', label: 'Google clicks · 28 days', change: pctDelta(tot?.clicks, prev?.clicks), changePct: true,
-      facts: [['Impressions', fmt(tot?.impressions ?? 0)], ['Average position', tot?.position != null ? Number(tot.position).toFixed(1) : '—'], ['Click rate', tot?.ctr != null ? `${(tot.ctr * (tot.ctr <= 1 ? 100 : 1)).toFixed(1)}%` : '—']] };
+    const ov = sc?.overview, tot = ov?.totals, prev = ov?.previous;
+    const scDays = sc?.period?.days;
+    out.search = g1 || (ov?.state && ov.state !== 'ok' ? { state: 'empty', reason: ov.message || 'Search Console has no data for this site yet.', to: '/search-insights', cta: 'Open' }
+      : { state: 'ok', value: fmt(tot?.clicks ?? 0), tone: 'text-slate-900', label: `Google clicks · ${scDays || 28} days`, sub: `Search Console, last ${scDays || 28} days`, change: ov?.change?.clicks ?? pctDelta(tot?.clicks, prev?.clicks), changePct: true,
+        facts: [['Impressions', fmt(tot?.impressions ?? 0)], ['Average position', tot?.position != null ? Number(tot.position).toFixed(1) : '—'], ['Click rate', tot?.ctr != null ? `${(tot.ctr * (tot.ctr <= 1 ? 100 : 1)).toFixed(1)}%` : '—']] });
     const g2 = gate(ga, 'Google Analytics', '/traffic');
     const t = ga?.totals;
-    out.traffic = g2 || { state: 'ok', value: fmt(t?.sessions ?? 0), tone: 'text-slate-900', label: 'Sessions · 28 days', change: pctDelta(t?.sessions, t?.previous?.sessions), changePct: true,
-      facts: [['Users', fmt(t?.users ?? 0)], ['Engagement rate', t?.engagement_rate != null ? `${t.engagement_rate}%` : '—'], ['Key events', fmt(t?.key_events ?? 0)]] };
+    const gaDays = ga?.period?.days;
+    out.traffic = g2 || { state: 'ok', value: fmt(t?.sessions ?? 0), tone: 'text-slate-900', label: `Sessions · ${gaDays || 28} days`, sub: `Analytics 4, last ${gaDays || 28} days`, change: pctDelta(t?.sessions, t?.previous?.sessions), changePct: true,
+      facts: [['Users', fmt(t?.users ?? 0)], ['Engagement rate', t?.engagement_rate != null ? `${t.engagement_rate}%` : '—'], ['Page views', fmt(t?.page_views ?? 0)], ['Key events', fmt(t?.key_events ?? 0)]] };
   }
 
   // ---- Content and leads
@@ -140,8 +146,7 @@ const AREAS = [
   { id: 'sxo', title: 'SXO · experience', sub: 'Speed, vitals and usability', icon: Gauge, tab: 'sxo' },
   { id: 'search', title: 'Google Search', sub: 'Search Console, last 28 days', icon: Search, tab: 'traffic' },
   { id: 'traffic', title: 'Website traffic', sub: 'Analytics 4, last 28 days', icon: BarChart3, tab: 'traffic' },
-  { id: 'content', title: 'Content', sub: 'Blogs and articles', icon: FileText, tab: null },
-  { id: 'leads', title: 'Leads & work', sub: 'Leads, approvals and fixes', icon: Target, tab: null }
+  { id: 'content', title: 'Content', sub: 'Blogs and articles', icon: FileText, tab: null }
 ];
 
 /** The state of an area in words, so a missing figure is never just a dash. */
@@ -165,7 +170,7 @@ export function AreaCard({ a, s, onTab }) {
     <div className="ai-glass-card flex min-w-0 flex-col rounded p-4">
       <div className="flex items-start gap-2.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600"><Icon size={17} /></span>
-        <div className="min-w-0 flex-1"><div className="truncate text-14 font-semibold text-slate-900">{a.title}</div><div className="truncate text-12 text-slate-500">{a.sub}</div></div>
+        <div className="min-w-0 flex-1"><div className="truncate text-14 font-semibold text-slate-900">{a.title}</div><div className="truncate text-12 text-slate-500">{s.sub || a.sub}</div></div>
         <StateChip s={s} />
       </div>
       <div className="mt-3 flex-1">

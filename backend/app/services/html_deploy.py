@@ -241,14 +241,18 @@ class GitHub(Deployer):
         raise last  # type: ignore[misc]
 
     def write(self, files, message, branch=None):
-        """The branch can move between reading its head and moving it (a push by a person, another run): the commit is then built again on the new head."""
-        for attempt in range(5):
-            try:
-                return self._write_once(files, message, branch)
-            except Exception as exc:
-                if "fast forward" not in str(exc).lower() or attempt == 4:
-                    raise
-                time.sleep(1.5 * (attempt + 1))
+        """The branch can move between reading its head and moving it (a push by a person, another run): the commit is then built again on the new head.
+        Writes to one repository take turns inside this server (several page changes applied together used to race each other for the same branch); a push from outside is met by the retry."""
+        import random
+        import threading
+        with _REPO_LOCKS.setdefault(self.repo.lower(), threading.Lock()):
+            for attempt in range(7):
+                try:
+                    return self._write_once(files, message, branch)
+                except Exception as exc:
+                    if "fast forward" not in str(exc).lower() or attempt == 6:
+                        raise
+                    time.sleep(1.5 * (attempt + 1) + random.random())
 
     def _write_once(self, files, message, branch=None):
         """One commit with all files. With `branch`, the commit goes to that branch (created from the default branch when new): nothing reaches the live site until it is merged."""
@@ -281,6 +285,9 @@ class GitHub(Deployer):
             if have:
                 return have[0]["html_url"]
             return _ok(c.post(f"{self.API}/repos/{self.repo}/pulls", headers=self._h(), json={"title": title, "head": branch, "base": main, "body": body}), "Open the pull request").json()["html_url"]
+
+
+_REPO_LOCKS: dict = {}  # one lock per GitHub repository: this server writes to a repository one commit at a time
 
 
 class GitLab(Deployer):

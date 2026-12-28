@@ -283,7 +283,7 @@ export async function buildPdf(r, opts = {}) {
       topics.slice().sort((a, b) => ({ fail: 0, warn: 1, ok: 2 }[a.status] ?? 3) - ({ fail: 0, warn: 1, ok: 2 }[b.status] ?? 3)).map(t => {
         const site = (t.site || []).map(x => `${x.title}${x.count > 1 ? ` (${x.count})` : ''}`);
         const pg = (t.page || []).filter(x => !x.passed).map(x => x.label);
-        const found = [site.length ? `Whole site: ${site.join('; ')}` : '', pg.length ? `Homepage: ${pg.join('; ')}` : ''].filter(Boolean).join('. ') || 'No problem found by either tool.';
+        const found = [site.length ? `Whole site found: ${site.join('; ')}` : '', pg.length ? `Homepage checks failed: ${pg.join('; ')}` : ''].filter(Boolean).join('. ') || 'No problem found by either tool.';
         const [lab, colr] = ST[t.status] || ST.ok;
         return [{ t: t.label, bold: true }, { pill: lab, color: colr }, clip(found, 260)];
       }));
@@ -465,6 +465,45 @@ export async function buildPdf(r, opts = {}) {
   if ((r.not_measured || []).length) {
     h2('Not Part of This Audit');
     bullets(r.not_measured.map(s => [null, `${s}: not measured by a quick audit.`]));
+  }
+
+  // ── 8. The full checklist: every check of the twenty categories, then the home page's headings and share tags
+  const cl = r.checklist;
+  if (cl && (cl.categories || []).length) {
+    const GR = (s) => (s == null ? ['—', C.faint] : s >= 90 ? ['Good', C.green] : s >= 50 ? ['Needs work', C.amber] : ['Poor', C.red]);
+    section('Audit Checklist', `${cl.checks} checks in ${cl.categories.length} categories, run on ${cl.pages} page${cl.pages === 1 ? '' : 's'}. A check that could not be made is shown as not measured, never as a pass.`, 90);
+    tiles([['Failed', cl.totals.fail, null, cl.totals.fail ? C.red : C.green], ['Warnings', cl.totals.warn, null, cl.totals.warn ? C.amber : C.green], ['Passed', cl.totals.ok, null, C.green], ['Not measured', cl.totals.na, null, C.faint]]);
+    h2('Audit Category Summary');
+    table([{ label: 'Category', w: 62 }, { label: 'Score', w: 26, align: 'center' }, { label: 'Grade', w: 36, align: 'center' }, { label: 'Fail', w: 18, align: 'center' }, { label: 'Warn', w: 18, align: 'center' }, { label: 'Pass', w: 22, align: 'center' }],
+      cl.categories.map(c => { const [g, col] = GR(c.score); return [{ t: c.label, bold: true }, c.score == null ? '—' : `${c.score}/100`, { pill: g, color: col }, num(c.counts.fail), num(c.counts.warn), num(c.counts.ok)]; }));
+    newPage('Detailed Audit Results', 'Every failed or warning check with what to do, then the names of the checks that passed and those that could not be measured.');
+    cl.categories.forEach(c => {
+      ensure(30);
+      h2(`${c.label}: ${c.score == null ? 'not scored' : `${c.score}/100`} (${c.counts.fail + c.counts.warn + c.counts.ok + c.counts.na} checks)`);
+      if (c.problems.length) {
+        table([{ label: 'Status', w: 22, align: 'center' }, { label: 'Check', w: 54 }, { label: 'What was found and how to fix it', w: 106 }],
+          c.problems.map(k => [{ pill: k.status === 'fail' ? 'FAIL' : 'WARN', color: k.status === 'fail' ? C.red : C.amber },
+            { t: `${k.name}${k.gain > 0 ? `\n+${k.gain} points if fixed` : '\nNot in the score'}`, bold: true },
+            clip([k.total === 1 ? k.label : `${k.failing} of ${k.total} pages ${k.label}`, k.fix ? `Fix: ${k.fix}` : '', k.target ? `Target: ${k.target}` : '', k.total > 1 && (k.pages || []).length ? `Pages: ${k.pages.map(pathOf).join(', ')}${k.failing > k.pages.length ? ` and ${k.failing - k.pages.length} more` : ''}` : ''].filter(Boolean).join('  '), 420)]));
+      }
+      if (c.passed.length) para(`Passed (${c.passed.length}): ${c.passed.join(', ')}`, M, CW, { size: 9, color: C.mute });
+      if (c.not_measured.length) { y += 1.5; para(`Not measured (${c.not_measured.length}): ${c.not_measured.map(n => n.name).join(', ')}`, M, CW, { size: 9, color: C.faint }); }
+      y += 4;
+    });
+  }
+  if (r.home?.headings) {
+    section('Heading Structure', `The headings of ${pathOf(r.home.url)}, level by level.`, 60);
+    for (let lv = 1; lv <= 6; lv++) {
+      const hs = r.home.headings[`h${lv}`] || [];
+      if (!hs.length) continue;
+      h2(`H${lv} (${hs.length})`);
+      bullets(hs.map(t => [null, t]));
+    }
+  }
+  const tags = Object.entries(r.home?.social_tags || {});
+  if (tags.length) {
+    section('Social Media Tags', 'The Open Graph and X / Twitter tags of the home page, as read from its HTML.', 60);
+    table([{ label: 'Property', w: 52 }, { label: 'Value', w: 130 }], tags.map(([k, v]) => [{ t: k, bold: true }, clip(v || '—', 300)]));
   }
 
   // (no action plan in the quick audit: it reports findings only)

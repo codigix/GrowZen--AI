@@ -188,38 +188,14 @@ export default function ProgressSection({ b, view = 'progress' }) {
 
   return (
     <section id="progress" className="space-y-5 scroll-mt-24" aria-label={only ? 'Overview' : 'Progress'}>
-      <SideSwitch />
+      {view !== 'overview' && <SideSwitch />}
       {view === 'overview' ? (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            {side === 'gmb' && <Kpi icon={Navigation} label="Directions" m={m.directions} days={days} />}
-            {side === 'gmb' && <Kpi icon={MousePointerClick} label="Website clicks" m={m.website_clicks} days={days} />}
-            {side === 'gmb' && <Kpi icon={Star} label="Reviews" m={m.reviews} days={days} />}
-            {side === 'seo' && <Kpi icon={Wrench} label="Issues fixed" m={m.fixes} days={days} />}
-            {side === 'seo' && <Kpi icon={Link2} label="Backlinks found" m={m.backlinks} days={days} />}
-          </div>
-
-          <div>
-            <h3 className="text-15 font-semibold text-slate-900 mb-2">Where the project stands</h3>
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
-              {side === 'seo' && <Stand icon={ClipboardCheck} label="Growth Plan issues fixed" value={`${c.fixes_done} / ${c.fixes_total}`} bar={fixPct} sub={`${c.fixes_open} still to do · ${fixPct}% done`} to="/growth" />}
-              {side === 'seo' && <Stand icon={Search} label="Keywords tracked" value={`${fmt(c.keywords_tracked)}${c.keywords_saved > c.keywords_tracked ? ` / ${fmt(c.keywords_saved)}` : ''}`} sub={`${fmt(c.keywords_suggested)} suggestions found${c.ranking_any ? ` · ${c.ranking_top3} top 3 · ${c.ranking_top10} top 10` : ' · positions not read yet'}`} to="/keyword-management/tracked" />}
-              {side === 'seo' && <Stand icon={Link2} label="Backlinks found" value={c.backlinks_tracked ? fmt(c.backlinks) : '—'} sub={c.backlinks_tracked ? `${fmt(c.referring_domains)} referring domains · ${fmt(c.backlinks_verified)} verified` : 'The site is not tracked yet'} to="/backlinks/links" />}
-              {side === 'seo' && <Stand icon={Send} label="Link opportunities" value={fmt(c.link_opportunities)} sub={c.link_opportunities ? `${c.link_opportunities_contacted} contacted · ${c.link_opportunities_live} live` : 'None planned yet'} to="/backlinks/opportunities" />}
-              {side === 'seo' && <Stand icon={Globe} label="Pages indexed on Google" value={`${c.pages_indexed} / ${c.pages_known}`} bar={c.pages_known ? idxPct : null} sub={c.pages_known ? `${idxPct}% of the pages found` : 'Run the page scan'} to="/page-indexing" />}
-              {side === 'seo' && <Stand icon={BookOpen} label="Articles" value={fmt(c.articles)} sub={`${c.articles_live} live on the website`} to="/ai-content-generation/articles" />}
-              {side === 'gmb' && <Stand icon={Send} label="Google posts" value={fmt(c.posts_published)} sub={c.posts_waiting ? `${c.posts_waiting} waiting or scheduled` : 'None waiting'} to="/google-posts" />}
-              {side === 'gmb' && <Stand icon={MessageSquare} label="Reviews" value={c.rating ? `${c.rating}★ · ${fmt(c.reviews)}` : fmt(c.reviews)} sub={!c.reviews ? 'No reviews yet' : c.reviews_unreplied ? `${c.reviews_unreplied} without a reply` : 'All answered'} to="/reviews" />}
-              {side === 'gmb' && <Stand icon={ListChecks} label="Waiting for your approval" value={fmt(c.approvals_waiting)} sub={c.approvals_waiting ? 'Open to approve or reject' : 'Nothing waiting'} to="/gmb-automation" />}
-            </div>
-          </div>
-
-
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-            <Card title="Actions taken" subtitle={`${m.actions.total} action${m.actions.total === 1 ? '' : 's'} logged ${d.range.key === 'all' ? 'so far' : 'in this range'}${m.actions.compare ? `, ${m.actions.before} in the ${days} days before` : ''}`}>
+            <Card title="Latest actions" subtitle={`Last 6 of ${m.actions.total} action${m.actions.total === 1 ? '' : 's'} logged ${d.range.key === 'all' ? 'so far' : 'in this range'}${m.actions.compare ? `, ${m.actions.before} in the ${days} days before` : ''}`}>
               {timeline.length === 0 ? <p className="text-13 text-slate-500 py-2">No actions logged yet.</p> : (
                 <ul className="divide-y divide-slate-100">
-                  {timeline.map((a, i) => (
+                  {timeline.slice(0, 6).map((a, i) => (
                     <li key={i} className="py-2.5 flex items-start gap-3">
                       <CheckCircle2 size={16} className="text-emerald-600 mt-0.5 shrink-0" />
                       <div className="flex-1 min-w-0"><div className="text-13 text-slate-900">{a.what}</div><div className="text-11.5 text-slate-500">{a.who} · {ago(a.at)}</div></div>
@@ -232,7 +208,7 @@ export default function ProgressSection({ b, view = 'progress' }) {
             <Card title="Recently approved and published" subtitle="What the assistant prepared and you approved">
               {recentTasks.length === 0 ? <p className="text-13 text-slate-500 py-2">Nothing approved yet.</p> : (
                 <ul className="divide-y divide-slate-100">
-                  {recentTasks.map((t, i) => (
+                  {recentTasks.slice(0, 6).map((t, i) => (
                     <li key={i} className="py-2.5 flex items-center gap-3 text-13">
                       <Clock size={15} className="text-indigo-500 shrink-0" /><span className="flex-1 min-w-0 truncate text-slate-800">{t.title}</span>
                       <Badge tone={t.status === 'applied' ? 'green' : 'blue'}>{t.status === 'applied' ? 'Done' : t.status === 'scheduled' ? 'Scheduled' : 'Approved'}</Badge><span className="text-11.5 text-slate-400 shrink-0">{ago(t.at)}</span>

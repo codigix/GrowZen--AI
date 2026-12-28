@@ -3,13 +3,15 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { PlugZap, XCircle, Globe, MapPin, Phone, ListChecks, ArrowRight, ArrowUpRight, ArrowDownRight, Star, ScanSearch, FileText, TrendingUp, Link2, BarChart3, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { SeoShell, useSeoBusiness, Card, Badge, ScoreRing, scoreWord, SkStats, SkCard, Tabs } from './SeoUi';
 import { useApi, api, fmt } from './seoApi';
-import SiteAuditOverview from './SiteAuditOverview';
 import { useCountries } from './countries';
 import { decodeProjectId } from './projectUrl';
 import ProgressSection, { Attention } from './ProjectProgress';
-import { useAuditOverview } from './projectData';
+import GrowthProgress from './GrowthProgress';
+import { FixStats } from './FixInsights';
 import { SideContext } from './side';
-import { useProjectData, AreaGrid, ConnectionStrip, KeyFigures, AreaDetail } from './ProjectAreas';
+import { useProjectData, AreaGrid, ConnectionStrip } from './ProjectAreas';
+import TabStats from './ProjectTabs';
+import { Journey, Scoreboard } from './ProjectOverview';
 
 const AREA_LABEL = { technical: 'Technical SEO', onpage: 'On-page SEO', gbp: 'Google Business Profile', content: 'Content', speed: 'Site speed', geo: 'AI search (GEO)', aeo: 'Answer engines (AEO)', local: 'Local SEO', backlinks: 'Backlinks', reviews: 'Reviews' };
 const label = (k) => AREA_LABEL[k] || String(k).replace(/[_-]+/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -83,7 +85,7 @@ function TargetMarket({ b }) {
   );
 }
 
-const TABS = [['overview', 'Overview'], ['seo', 'SEO'], ['backlinks', 'Backlinks'], ['ai', 'AI search'], ['sxo', 'SXO'], ['traffic', 'Search & traffic'], ['progress', 'Progress'], ['audit', 'Site audit'], ['setup', 'Setup']];
+const TABS = [['overview', 'Overview'], ['seo', 'SEO'], ['backlinks', 'Backlinks'], ['ai', 'AI search'], ['sxo', 'SXO'], ['traffic', 'Search & traffic'], ['progress', 'Progress'], ['setup', 'Setup']];
 const AREA_TABS = ['seo', 'backlinks', 'ai', 'sxo', 'traffic'];
 
 /** One screen at a time instead of one long page. */
@@ -121,16 +123,16 @@ function ProjectDashboard({ b, tab, setTab }) {
           <div className="flex flex-wrap gap-1.5 pt-1">
             {d.seo_score?.score != null && <Badge tone={tone(d.seo_score.score)}>SEO score {d.seo_score.score}/100</Badge>}
             <Badge tone="blue">{(b.target_scope || 'local') === 'local' ? 'Local' : b.target_scope === 'national' ? 'National' : 'International'} target</Badge>
+            {b.created_at && <Badge tone="gray">Started {new Date(b.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</Badge>}
           </div>
         </div>
       </div>
 
       <TabBar tab={tab} setTab={setTab} />
 
-      {tab === 'overview' && <div className="space-y-6"><ConnectionStrip P={P} /><KeyFigures P={P} /><AreaGrid P={P} onTab={setTab} /><Attention b={b} /><ProgressSection b={b} view="overview" /></div>}
-      {AREA_TABS.includes(tab) && <AreaDetail P={P} area={tab} />}
-      {tab === 'progress' && <ProgressSection b={b} view="progress" />}
-      {tab === 'audit' && <AuditSection b={b} />}
+      {tab === 'overview' && <div className="space-y-5"><Journey P={P} onTab={setTab} /><div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 items-start"><GrowthProgress bid={b.id} compact /><Attention b={b} /></div><Scoreboard P={P} onTab={setTab} /><ProgressSection b={b} view="overview" /></div>}
+      {AREA_TABS.includes(tab) && <TabStats P={P} tab={tab} />}
+      {tab === 'progress' && <div className="space-y-6"><GrowthProgress bid={b.id} panesOnly title="How the scores moved" /><FixStats b={b} /><ProgressSection b={b} view="progress" /></div>}
 
       {tab === 'setup' && (
         <div className="space-y-5">
@@ -140,40 +142,10 @@ function ProjectDashboard({ b, tab, setTab }) {
         </div>
       )}
 
-      <div id="scores" className="scroll-mt-24 grid grid-cols-1 gap-4 items-start">
-        <Card title="Scores by area" subtitle="Latest result of each check for this project">
-          {areas.length === 0 ? <p className="text-13 text-slate-500 py-2">No checks have run yet.</p> : (
-            <ul className="space-y-3">
-              {areas.map(([k, a]) => (
-                <li key={k}>
-                  <div className="flex items-center justify-between text-13 mb-1"><span className="font-medium text-slate-800">{label(k)}</span><span className="tabular-nums font-semibold text-slate-700">{a.score}<span className="text-slate-400">/100</span></span></div>
-                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className={`h-full rounded-full ${a.score >= 80 ? 'bg-emerald-500' : a.score >= 60 ? 'bg-amber-400' : 'bg-red-500'}`} style={{ width: `${Math.max(3, Math.min(100, a.score))}%` }} /></div>
-                  {a.data_source === 'sample' && <div className="text-11 text-amber-700 mt-0.5">Sample data: no live source was connected</div>}
-                </li>
-              ))}
-            </ul>
-          )}
-          {failed.length > 0 && (
-            <div className="mt-4 rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-3 py-2 text-12.5 text-amber-900 space-y-1">
-              {failed.map(([k, why]) => <div key={k} className="flex items-start gap-2"><AlertTriangle size={14} className="shrink-0 mt-0.5" /><span><b>{label(k)}</b> failed on its last run: {String(why || 'unknown error').slice(0, 140)}</span></div>)}
-            </div>
-          )}
-        </Card>
-
-      </div>
-
       <div id="setup" className="scroll-mt-24 grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
         <TargetMarket b={b} />
         <Connections b={b} />
       </div>
-
-      {tasks.length > 0 && (
-        <Card title="Waiting for your approval" subtitle={`${tasks.length} item${tasks.length === 1 ? '' : 's'} the assistant prepared for this project`}>
-          <ul className="divide-y divide-slate-100">
-            {tasks.slice(0, 6).map(t => <li key={t.id} className="py-2.5 flex items-center gap-3 text-13"><ListChecks size={15} className="text-indigo-500 shrink-0" /><span className="flex-1 min-w-0 truncate text-slate-800">{t.title}</span><Badge tone="gray">{t.kind}</Badge></li>)}
-          </ul>
-        </Card>
-      )}
 
       <div>
         <h3 className="text-15 font-semibold text-slate-900 mb-2">Work on this project</h3>
@@ -193,30 +165,6 @@ function ProjectDashboard({ b, tab, setTab }) {
   );
 }
 
-/** The project's own site audit, in the same layout as the Website Audit page (Overview, Issues, Crawled Pages, Statistics, Compare Crawls, Progress, JS Impact). */
-function AuditSection({ b }) {
-  const navigate = useNavigate();
-  const probe = useAuditOverview(b);
-  const [starting, setStarting] = React.useState(false);
-  const [note, setNote] = React.useState('');
-  if (!probe.data && !probe.error) return <div className="ai-glass-card rounded p-6 text-13 text-slate-500">Loading the site audit…</div>;
-  if (probe.error) {
-    const run = async () => {
-      setStarting(true); setNote('');
-      try { await api(`/businesses/${b.id}/audits`, { method: 'POST', body: { kinds: ['technical', 'onpage'] } }); setNote('Audit started: this page fills in when it finishes (a few minutes).'); }
-      catch (e) { setNote(e.message); } finally { setStarting(false); }
-    };
-    return (
-      <Card title={`Site Audit: ${(b.website || b.name).replace(/^https?:\/\//, '').replace(/\/$/, '')}`} subtitle="Site health, errors, warnings and crawled pages">
-        <p className="text-13 text-slate-600">{b.website ? 'No website audit has run for this project yet.' : 'This project has no website, so there is nothing to audit.'}</p>
-        {b.website && <button type="button" onClick={run} disabled={starting} className="mt-3 h-9 px-4 rounded text-13 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer">{starting ? 'Starting…' : 'Run the first audit'}</button>}
-        {note && <p className="mt-2 text-12.5 text-slate-600">{note}</p>}
-      </Card>
-    );
-  }
-  return <SiteAuditOverview key={b.id} projectId={b.id} onBack={() => navigate('/seo-projects')} />;
-}
-
 export default function ProjectDashboardPage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
@@ -226,7 +174,8 @@ export default function ProjectDashboardPage() {
   const asked = React.useRef(false);
   const { section } = useParams(); // /projects/CODE/backlinks: the section is part of the address, not a ?tab=
   const [params] = useSearchParams();
-  const asked_ = section || params.get('tab'); // an old ?tab= address still opens the right section
+  const asked0 = section || params.get('tab'); // an old ?tab= address still opens the right section
+  const asked_ = asked0 === 'audit' ? 'seo' : asked0; // the site audit is part of the SEO tab now
   const tab = TABS.some(([id]) => id === asked_) ? asked_ : 'overview';
   const setTab = (id) => navigate(`/projects/${projectId}${id === 'overview' ? '' : `/${id}`}`, { replace: true });
   React.useEffect(() => { // the address names the project: make it the selected one (two-step check included); if that is declined, go back to the list
