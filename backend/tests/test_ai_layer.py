@@ -10,6 +10,7 @@ from app.services import ai
 def _settings(**kw):
     base = dict(ai_provider="claude", anthropic_api_key="ak", openai_api_key="", deepseek_api_key="", gemini_api_key="", claude_model="claude-sonnet-5-5")
     base.update(kw)
+    base.setdefault("gemini_keys", [base["gemini_api_key"]] if base.get("gemini_api_key") else [])  # the real Settings lists every configured Gemini key
     return SimpleNamespace(**base)
 
 

@@ -88,7 +88,9 @@ ACTIONS.update({
 })
 ACTIONS["chatgpt_feed"] = {"label": "Build the ChatGPT feed from the services", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                          "why": "Lists the services found on the site in the project's ChatGPT feed (name, description, price, link). A service with no price or no link is never listed and is named instead: nothing is invented. Items already in the feed are never changed. Ask: it only says what it would add."}
-ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "chatgpt_feed", "post_check", "rank_tracking", "weekly_plan"]
+ACTIONS["keyword_growth"] = {"label": "Improve keywords close to page one", "step": "pages", "modes": ("auto", "never"), "default": "auto", "live": False,
+                           "why": "Takes up to 3 tracked keywords at a time that sit at positions 8-20 (or on page one but rarely clicked) from Search Console, and tries one thing every 14 days only while the keyword has not moved up 2 places: the page-text step works on its page, a list of strong pages that should link to it is made, then a planned blog topic that covers it moves to the front of the calendar. Edits nothing on the website by itself; every action is logged and shown in the keyword scorecard."}
+ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "keyword_growth", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "chatgpt_feed", "post_check", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -962,6 +964,20 @@ def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | No
         return {"skipped": f"WordPress fixes did not finish: {str(exc)[:140]}"}
 
 
+def _keyword_scorecard(db: Session, b: Business) -> list[dict[str, Any]]:
+    from . import keyword_growth
+    try:
+        return keyword_growth.scorecard(db, b)
+    except Exception:  # noqa: BLE001  (the overview must open even when the rank data cannot be read)
+        logger.exception("Keyword scorecard failed")
+        return []
+
+
+def _step_keyword_growth(db: Session, b: Business) -> dict[str, Any]:
+    from . import keyword_growth
+    return keyword_growth.run(db, b)
+
+
 def _step_page_copy(db: Session, b: Business) -> dict[str, Any]:
     from . import fix_agent, copy_outcomes
     mode = settings(b)["policy"]["page_copy"]
@@ -1193,7 +1209,7 @@ def _step_chatgpt_feed(db: Session, b: Business) -> dict[str, Any]:
 
 
 _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "site_gaps": _step_site_gaps, "site_layout": _step_site_layout, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping, "page_push": _step_page_push,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "chatgpt_feed": _step_chatgpt_feed, "weekly_plan": _step_weekly_plan}
+      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "keyword_growth": _step_keyword_growth, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "chatgpt_feed": _step_chatgpt_feed, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -1724,7 +1740,7 @@ def _run_steps(db: Session, b: Business, force: bool = False, only: str | None =
 PHASES = [
     ("foundation", "1. Foundation", "Audit the site and fix what is critical", ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services"]),
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
-    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility"]),
+    ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_push", "page_plans", "website_changes", "keyword_growth", "page_copy", "ai_pages", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
     ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish", "chatgpt_feed"]),
     ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["post_check", "rank_tracking", "weekly_plan"]),
@@ -1804,7 +1820,7 @@ def _week_text(db: Session, b: Business, key: str) -> str:
 
 
 # How often each step really does work when the daily run reaches it (the same limits as the step code above).
-CADENCE = {"audit": 1, "fix_critical": 1, "site_gaps": 1, "site_layout": 14, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
+CADENCE = {"audit": 1, "fix_critical": 1, "site_gaps": 1, "site_layout": 14, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "keyword_growth": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
            "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "chatgpt_feed": 7, "rank_tracking": 1, "weekly_plan": 7}
 
 
@@ -2074,6 +2090,7 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
         focus, kprog = [], None
     return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
+            "keyword_scorecard": _keyword_scorecard(db, b),
             "copy_results": [r for r in __import__("app.services.copy_outcomes", fromlist=["x"]).measure(db, b)][-5:],
             "blockers": __import__("app.services.autopilot_blockers", fromlist=["x"]).collect(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),

@@ -83,4 +83,4 @@ def test_the_check_is_stored_and_counted_through_the_api(client, monkeypatch):
     by = {p["path"]: p for p in o["pages"]}
     assert by["/gone"]["tech"]["verdict"] == "blocked" and by["/rent"]["tech"]["verdict"] == "indexable"
     assert [p["path"] for p in client.get(f"/api/v1/businesses/{bid}/indexing", params={"status": "tech_problem"}).json()["pages"]] == ["/gone"]
-    assert client.post(f"/api/v1/businesses/{bid}/indexing/check", json={}).json()["checked"] == 0  # checked just now: nothing to redo
+    assert client.post(f"/api/v1/businesses/{bid}/indexing/check", json={}).json()["checked"] == 1  # checked just now: the healthy page is not redone, the blocked one is looked at again until it is fixed

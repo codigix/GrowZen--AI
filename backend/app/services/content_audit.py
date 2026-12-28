@@ -197,6 +197,8 @@ def page_score(rows: list[Any]) -> tuple[float, str, str]:
 
 
 def rank_by_search_data(db: Any, b: Any, todo: list[tuple[str, str]], notes: list[str], days: int = 28, focus: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    from .keyword_growth import focus_routes
+    kwf = focus_routes(b)  # pages of keywords the keyword-improvement step is working on: they go first, with the keyword to use
     """Order the files by what Search Console says about their page, and drop pages that are already in the top 3.
     A page file with no data keeps its turn after the pages that have data; section files (no address of their own) go last."""
     from datetime import date, timedelta
@@ -207,7 +209,7 @@ def rank_by_search_data(db: Any, b: Any, todo: list[tuple[str, str]], notes: lis
     by: dict[str, list[Any]] = {}
     for r in rows:
         by.setdefault(("/" + r.url.split("://", 1)[-1].split("/", 1)[-1]).rstrip("/") or "/", []).append(r)
-    if not by:
+    if not by and not kwf:
         return todo
     scored = []
     for p, t in todo:
@@ -216,8 +218,11 @@ def rank_by_search_data(db: Any, b: Any, todo: list[tuple[str, str]], notes: lis
             scored.append((-1.0, p, t))
             continue
         s, why, hint = page_score(by.get(route.rstrip("/") or "/", []))
-        if why.startswith("already in the top 3"):
+        if why.startswith("already in the top 3") and (route.rstrip("/") or "/") not in kwf:
             continue
+        kh = kwf.get(route.rstrip("/") or "/")
+        if kh:
+            s, hint = s + 1e6, (hint + " " + kh).strip()
         if focus is not None and hint:
             focus[p] = hint
         scored.append((s, p, t))

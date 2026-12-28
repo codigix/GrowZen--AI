@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
-from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, GoogleConnection, GrowthAction, GrowthReport, GeoResult, IndexPage, Keyword, PagePlan, Post, Review
+from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, Competitor, GoogleConnection, GrowthAction, GrowthReport, GeoResult, IndexPage, Keyword, PagePlan, Post, Review
 
 STEPS: list[dict[str, Any]] = [
     # The order of a project's SEO: details, Search Console, website audit and fixes, competitors, keywords, mapping, the main pages one by one, then content, links and the weekly report.
@@ -70,7 +70,8 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
     state["connect"] = {"done": sc_ok, "detail": "Search Console is connected." if sc_ok else "Not connected: positions and clicks cannot be read from Google.", "metric": "connected" if sc_ok else "not connected"}
 
     # Only the score of the last site audit is needed here: not its crawl `result` (large). The crawl is read below, once, and only when there are keywords to map.
-    onpage = db.execute(select(Audit.score).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done", Audit.data_source != "sample").order_by(Audit.id.desc()).limit(1)).first()
+    audits_done = list(db.execute(select(Audit.id, Audit.score, Audit.data_source, Audit.finished_at).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done").order_by(Audit.id.desc())))  # small columns only
+    onpage = next((r for r in audits_done if r.data_source != "sample"), None)
     state["website"] = {"done": onpage is not None, "detail": f"Last site audit scored {onpage.score}/100." if onpage is not None and onpage.score is not None else ("A site audit was run." if onpage is not None else "No site audit yet."), "metric": f"{onpage.score}/100" if onpage is not None and onpage.score is not None else "not run"}
 
     from . import keywords as kwsvc
@@ -112,8 +113,26 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
         select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.role == "primary").scalar_subquery(),
         select(func.count(Article.id)).where(Article.business_id == b.id).scalar_subquery(),
         select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.status == "pending", AgentTask.requires_approval.is_(True), AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add"))).scalar_subquery(),
+        # the same round trip also carries what the later steps need: finished page plans, the indexing totals, fresh position checks, AI answers, whether a report exists and was emailed,
+        # and the newest change of each thing the rhythm list looks at
+        select(func.count(PagePlan.id)).where(PagePlan.business_id == b.id, PagePlan.status == "done").scalar_subquery(),
+        select(func.count(IndexPage.id)).where(IndexPage.business_id == b.id).scalar_subquery(),
+        select(func.count(IndexPage.submitted_at)).where(IndexPage.business_id == b.id).scalar_subquery(),
+        select(func.sum(func.cast(IndexPage.g_state == "indexed", Integer))).where(IndexPage.business_id == b.id).scalar_subquery(),
+        select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.rank_checked_at >= _now() - timedelta(days=14)).scalar_subquery(),
+        select(func.count(GeoResult.id)).where(GeoResult.business_id == b.id).scalar_subquery(),
+        select(func.count(GrowthReport.id)).where(GrowthReport.business_id == b.id).scalar_subquery(),
+        select(GrowthReport.emailed_at).where(GrowthReport.business_id == b.id).order_by(GrowthReport.period_start.desc()).limit(1).scalar_subquery(),
+        select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id).scalar_subquery(),
+        select(func.max(Competitor.updated_at)).where(Competitor.business_id == b.id).scalar_subquery(),
+        select(func.max(PagePlan.updated_at)).where(PagePlan.business_id == b.id).scalar_subquery(),
+        select(func.max(Article.updated_at)).where(Article.business_id == b.id).scalar_subquery(),
+        select(func.max(BacklinkCheck.updated_at)).where(BacklinkCheck.business_id == b.id).scalar_subquery(),
     )).one()
-    verified, posts, unanswered, all_reviews, checked, working, primaries, arts, pending = (int(v or 0) for v in counts)
+    verified, posts, unanswered, all_reviews, checked, working, primaries, arts, pending, plans_done, n_idx, n_sent, n_ok, fresh, geo, n_reports = (int(v or 0) for v in counts[:16])
+    emailed_at = counts[16]
+    newest = dict(zip(("ranks", "competitors", "pages", "content", "links"), counts[17:22]))
+    newest["audit"] = max((r.finished_at for r in audits_done if r.finished_at), default=None)  # audits are kept on their own engine: read with the score above, not in the combined statement
 
     scanned = bool(open_fix) or verified > 0
     state["fix"] = {"done": scanned and not hard, "detail": (f"{len(hard)} critical or serious problems open ({len(open_fix)} in all)." if hard else ("No critical or serious problems open." if scanned else "The problem scan has not run yet: press Start plan.")),
@@ -127,8 +146,8 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
 
     state["links"] = {"done": working >= 5, "detail": f"{working} working backlinks confirmed out of {checked} checked." + ("" if working >= 5 else " Aim for 5+ confirmed."), "metric": f"{working} working"}
 
-    rep = db.execute(select(GrowthReport.emailed_at).where(GrowthReport.business_id == b.id).order_by(GrowthReport.period_start.desc()).limit(1)).first()  # only whether it was emailed, not the report data
-    emailed = rep.emailed_at if rep is not None else None
+    rep = True if n_reports else None  # whether a report exists, and whether the latest was emailed (read with the counts above, not the report data)
+    emailed = emailed_at
     state["report"] = {"done": bool(emailed), "detail": ("The latest report was emailed " + emailed.date().isoformat() + ".") if emailed else ("A report exists but was not emailed." if rep is not None else "No report yet: it is made every Monday."), "metric": "emailed" if emailed else "none"}
 
     from . import keyword_mapping
@@ -151,18 +170,12 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
     import re as _re
     legal = _re.compile(r"privacy|terms|refund|return|cookie|disclaimer|policy|legal|sitemap", _re.I)
     top = [p.get("url", "") for p in (crawl.get("pages") or []) if p.get("url", "").rstrip("/").count("/") <= 3 and not legal.search(p.get("url", ""))]
-    plans_done = _n(db, select(func.count(PagePlan.id)).where(PagePlan.business_id == b.id, PagePlan.status == "done"))
     need = len(top)
     state["pages"] = {"done": need > 0 and plans_done >= need, "detail": (f"{plans_done} of {need} main pages have a finished SEO plan." if need else "Scan the website first, so the main pages are known."), "metric": f"{plans_done}/{need} pages" if need else "not scanned"}
     state["content"] = {"done": arts >= 1, "detail": f"{arts} article{'s' if arts != 1 else ''} written." if arts else "No article yet: write one from your keywords.", "metric": f"{arts} articles"}
 
-    idx = db.execute(select(func.count(IndexPage.id), func.count(IndexPage.submitted_at), func.sum(func.cast(IndexPage.g_state == "indexed", Integer)))
-                     .where(IndexPage.business_id == b.id)).one()
-    n_idx, n_sent, n_ok = int(idx[0] or 0), int(idx[1] or 0), int(idx[2] or 0)
     state["indexing"] = {"done": n_idx > 0 and (n_ok > 0 or n_sent > 0), "detail": (f"{n_idx} pages known, {n_ok} indexed in Google, {n_sent} sent to other engines." if n_idx else "Read the sitemap on the Page Indexing page."), "metric": f"{n_ok} indexed" if n_idx else "not read"}
-    fresh = _n(db, select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.rank_checked_at >= _now() - timedelta(days=14)))
     state["track"] = {"done": fresh > 0, "detail": f"{fresh} keywords checked in the last 14 days." if fresh else "No position check in the last 14 days.", "metric": f"{fresh} checked"}
-    geo = _n(db, select(func.count(GeoResult.id)).where(GeoResult.business_id == b.id))
     state["ai"] = {"done": geo > 0, "detail": f"{geo} AI answers checked." if geo else "No AI search check run yet.", "metric": f"{geo} answers" if geo else "not run"}
 
     active = [x for x in STEPS if x.get("module") is None or x["module"] in mods]
@@ -174,19 +187,18 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
         status = "done" if st["done"] else ("blocked" if waiting else "todo")
         steps.append({"key": spec["key"], "order": i, "title": spec["title"], "why": spec["why"], "link": spec["link"], "status": status, "detail": st["detail"], "metric": st["metric"],
                       "requires": [{"key": r, "title": by_key[r]["title"], "done": r in done_keys} for r in spec["requires"] if r in by_key and any(a["key"] == r for a in active)], "waiting_for": [{"key": r, "title": by_key[r]["title"], "link": by_key[r]["link"]} for r in waiting]})
-    last = lambda q: (db.scalar(q) if q is not None else None)  # noqa: E731
-    RHYTHM = [("audit", "Run the website audit again", 30, select(func.max(Audit.finished_at)).where(Audit.business_id == b.id, Audit.kind == "onpage", Audit.status == "done"), "/website-audit", "website"),
-              ("ranks", "Check keyword positions", 7, select(func.max(Keyword.rank_checked_at)).where(Keyword.business_id == b.id), "/rank-tracking/landscape", "keywords"),
-              ("competitors", "Refresh competitors", 30, select(func.max(Competitor.updated_at)).where(Competitor.business_id == b.id), "/competitor-finder", "competitors"),
-              ("pages", "Review the page SEO plans", 60, select(func.max(PagePlan.updated_at)).where(PagePlan.business_id == b.id), "/page-seo", "pages"),
-              ("content", "Publish a new blog post", 14, select(func.max(Article.updated_at)).where(Article.business_id == b.id), "/ai-content-generation/blog", "content"),
-              ("links", "Check backlinks", 30, select(func.max(BacklinkCheck.updated_at)).where(BacklinkCheck.business_id == b.id), "/backlink-checker", "links")]
+    RHYTHM = [("audit", "Run the website audit again", 30, newest["audit"], "/website-audit", "website"),
+              ("ranks", "Check keyword positions", 7, newest["ranks"], "/rank-tracking/landscape", "keywords"),
+              ("competitors", "Refresh competitors", 30, newest["competitors"], "/competitor-finder", "competitors"),
+              ("pages", "Review the page SEO plans", 60, newest["pages"], "/page-seo", "pages"),
+              ("content", "Publish a new blog post", 14, newest["content"], "/ai-content-generation/blog", "content"),
+              ("links", "Check backlinks", 30, newest["links"], "/backlink-checker", "links")]
     now_ = _now()
     rhythm = []
     for key, title, days, q, link, after in RHYTHM:
         if not any(a_["key"] == after for a_ in active):
             continue
-        at = last(q)
+        at = q
         if at is not None and not isinstance(at, datetime):  # a plain date
             at = datetime(at.year, at.month, at.day, tzinfo=timezone.utc)
         age = (now_ - (at if at.tzinfo else at.replace(tzinfo=timezone.utc))).days if at else None

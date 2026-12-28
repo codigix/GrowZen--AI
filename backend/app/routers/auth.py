@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..auth import User, clear_session, current_user, issue_project_claim, issue_session, pw_fingerprint, require_admin
+from ..auth import User, clear_session, current_user, forget_cached_users, issue_project_claim, issue_session, pw_fingerprint, require_admin
 from ..config import Settings, get_settings
 from ..db import get_db
 from ..models import AppUser, BusinessManager
@@ -298,6 +298,7 @@ def two_factor_enable(body: CodeIn, response: Response, db: Session = Depends(ge
     _check_code(db, u, body.code, settings)
     u.totp_enabled = True
     db.commit()
+    forget_cached_users()
     if body.business_id is not None:
         from ..deps import can_access
         from ..models import Business
@@ -316,6 +317,7 @@ def two_factor_disable(body: DisableIn, response: Response, db: Session = Depend
     _check_code(db, u, body.code, settings)
     u.totp_enabled, u.totp_secret, u.totp_last_step = False, None, None
     db.commit()
+    forget_cached_users()
     return {"ok": True, "totp_enabled": False}
 
 

@@ -59,13 +59,13 @@ def test_geogrid_names_the_weak_side():
     assert sec["readable"] and any("east" in f["what"] for f in sec["fixes"])
 
 
-def test_the_audit_endpoint_returns_nine_parameters_and_leaves_unread_ones_out_of_the_score(client):
+def test_the_audit_endpoint_returns_every_parameter_and_leaves_unread_ones_out_of_the_score(client):
     r = client.post("/api/v1/businesses", json={"name": "Audit Dental", "primary_category": "Dentist", "city": "Pune", "website": ""})
     bid = r.json()["id"]
     out = client.get(f"/api/v1/businesses/{bid}/gbp-audit")
     assert out.status_code == 200
     d = out.json()
-    assert [x["key"] for x in d["parameters"]] == ["categories", "name", "nap", "description", "services", "reviews", "photos", "visibility", "geogrid"]
+    assert [x["key"] for x in d["parameters"]] == ["categories", "name", "nap", "description", "services", "reviews", "photos", "visibility", "geogrid", "hours", "listing", "profile", "posts"]
     unread = {x["key"] for x in d["parameters"] if not x["readable"]}
     assert {"description", "services", "geogrid"} <= unread
     assert {x["label"] for x in d["not_read"]} >= {"Business description", "Products & services"}

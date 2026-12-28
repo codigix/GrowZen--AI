@@ -210,6 +210,30 @@ function Step({ n, s, busy, save, test, running }) {
   );
 }
 
+const KG_TONE = { open: 'amber', improving: 'green', reached: 'green', stalled: 'gray', dropped: 'gray' };
+function KeywordScorecard({ ov }) {
+  const rows = (ov.keyword_scorecard || []).filter(r => ['open', 'improving', 'reached', 'stalled', 'dropped'].includes(r.status));
+  if (!rows.length) return null;
+  return (
+    <Card title="Keyword improvement" subtitle="Keywords close to page one: what was done for each and whether it moved. A step is tried only while the keyword has not moved up 2 places in 14 days.">
+      <ul className="divide-y divide-slate-100">{rows.map(r => {
+        const last = r.actions?.[r.actions.length - 1];
+        return (
+          <li key={r.keyword} className="py-2.5 text-13">
+            <div className="flex flex-wrap items-center gap-2">
+              <b className="text-slate-900">{r.keyword}</b>
+              <Badge tone={KG_TONE[r.status] || 'gray'}>{r.status}</Badge>
+              <span className="text-slate-500">position {r.position != null ? Math.round(r.position) : 'not measured'}</span>
+              {r.since_last_action != null && <span className={r.since_last_action > 0 ? 'text-green-700' : r.since_last_action < 0 ? 'text-red-600' : 'text-slate-500'}>{r.since_last_action > 0 ? `up ${r.since_last_action}` : r.since_last_action < 0 ? `down ${Math.abs(r.since_last_action)}` : 'no change'} since the last step</span>}
+            </div>
+            {last && <div className="mt-0.5 text-slate-600">{new Date(last.at).toLocaleDateString()}: {last.detail}</div>}
+            {r.links?.length > 0 && <div className="mt-0.5 break-all text-12 text-slate-500">Add a link from {r.links.map(l => l.from.replace(/^https?:\/\/[^/]+/, '') || '/').join(', ')} using the words &ldquo;{r.links[0].anchor}&rdquo;</div>}
+          </li>);
+      })}</ul>
+    </Card>
+  );
+}
+
 function Attention({ ov }) {
   const w = ov.waiting; const items = [
     ['keywords', 'keyword suggestions', '/keyword-management'], ['website_changes', 'website changes to apply', null], ['social_posts', 'social posts to approve', null], ['backlink_toxic', 'toxic linking sites to review (Backlink Audit)', '/backlink-audit'], ['backlink_rising', 'alert: toxic links are rising, open the Backlink Audit', '/backlink-audit']].filter(([k]) => w[k] > 0);
@@ -628,7 +652,7 @@ function Body({ b }) {
               <IssueBoard b={b} running={!!live?.running} />
             </div>
             <div className="min-w-0 space-y-4">
-              <Attention ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
+              <Attention ov={ov} /><KeywordScorecard ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
             </div>
           </div>
         </div>)}

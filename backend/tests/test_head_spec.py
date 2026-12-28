@@ -483,13 +483,15 @@ def test_xray_reuses_the_pages_the_audit_crawled():
 def test_bridge_check_confirms_only_a_current_bridge(monkeypatch):
     from types import SimpleNamespace
     from app.services import site_changes as sc
-    assert sc.bridge_version() == "1.2"
+    want = sc.bridge_version()  # the version this server hands out (the header of the bridge file)
+    assert want[0].isdigit()
     row = SimpleNamespace(platform="wordpress", method="wordpress", status="connected")
     monkeypatch.setattr(sc, "_integration", lambda db, b: row)
     for answer, ok, state in [({"installed": False, "note": "The bridge file is not on the site yet."}, False, "missing"),
                               ({"installed": True, "version": "1.0", "rank_math": True}, False, "old"),
                               ({"installed": True, "version": "1.1", "rank_math": True}, False, "old"),
-                              ({"installed": True, "version": "1.2", "rank_math": True}, True, "ok")]:
+                              ({"installed": True, "version": "1.9", "rank_math": True}, False, "old"),
+                              ({"installed": True, "version": want, "rank_math": True}, True, "ok")]:
         monkeypatch.setattr(sc, "bridge_state", lambda r, a=answer: a)
         out = sc.bridge_check(None, SimpleNamespace(id=1))
         assert (out["ok"], out["state"]) == (ok, state)

@@ -83,21 +83,29 @@ def _project_claim(request: Request, user_id: int, settings: Settings) -> int | 
 
 
 _seo_cache: dict[str, tuple[float, User]] = {}
+
+
+def forget_cached_users() -> None:
+    """Drop the short-lived user lookups: two-step verification turned on or off must apply to the very next request, not 20 seconds later."""
+    _seo_cache.clear()
 SEO_USER_TTL = 20.0  # seconds: the database is reached over the network, and every request used to spend one round trip just to find the user. A deactivated user or changed password takes effect within this time.
 
 
 def _seo_user(token: str, db: Session, settings: Settings) -> User | None:
     import time
     from dataclasses import replace
+    def with_switch(x: User) -> User:  # the server-wide two-step switch is read on every request, never kept in the cache
+        return x if settings.two_factor_enabled else replace(x, needs_project_code=False, totp_enabled=False)
+
     hit = _seo_cache.get(token)
     if hit and hit[0] > time.monotonic():
-        return replace(hit[1])
+        return with_switch(replace(hit[1]))
     u = _seo_user_fresh(token, db, settings)
     if u is not None:
         if len(_seo_cache) > 500:
             _seo_cache.clear()
         _seo_cache[token] = (time.monotonic() + SEO_USER_TTL, u)
-        return replace(u)
+        return with_switch(replace(u))
     _seo_cache.pop(token, None)
     return None
 
@@ -115,7 +123,7 @@ def _seo_user_fresh(token: str, db: Session, settings: Settings) -> User | None:
         return None
     if claims.get("pv") != pw_fingerprint(u.password_hash):  # the password was changed or reset since this session was issued (or an old-format token): sign in again
         return None
-    on = bool(u.totp_enabled) and settings.two_factor_enabled
+    on = bool(u.totp_enabled)  # the server-wide switch is applied after the cache (see _seo_user)
     return User(id=str(u.id), name=u.name, email=u.email, role=u.role, department="SEO Platform", source="seo", needs_project_code=on, totp_enabled=on)
 
 
@@ -200,3 +208,35 @@ def require_admin(user: User = Depends(current_user)) -> User:
     if not (user.is_admin or (user.source == "crm" and not user.role)):  # a CRM session with no role keeps the access it always had
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only.")
     return user
+
+
+_cache_hooks_installed = False
+
+
+def install_user_cache_invalidation() -> None:
+    """Any committed change to an account (password, two-step verification, role, active flag, delete) drops the cached user lookups, so it applies to the next request."""
+    global _cache_hooks_installed
+    if _cache_hooks_installed:
+        return
+    from sqlalchemy import event
+    from sqlalchemy.orm import object_session
+
+    from .models import AppUser
+
+    def mark(_mapper, _conn, target):
+        s = object_session(target)
+        if s is not None:
+            s.info["users_changed"] = True
+
+    for name in ("after_insert", "after_update", "after_delete"):
+        event.listen(AppUser, name, mark)
+
+    @event.listens_for(Session, "after_commit")
+    def _after_commit(s):
+        if s.info.pop("users_changed", False):
+            forget_cached_users()
+
+    _cache_hooks_installed = True
+
+
+install_user_cache_invalidation()

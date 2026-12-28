@@ -18,9 +18,10 @@ def test_password_hashing():
     assert hash_password("s3cret-pass") != h  # salted
 
 
-def test_login_flow():
+def test_login_flow(monkeypatch):
     s = get_settings()
-    s.admin_email, s.admin_password, s.admin_name = "admin@example.in", "admin-pass-123", "Owner"
+    for k, v in (("admin_email", "admin@example.in"), ("admin_password", "admin-pass-123"), ("admin_name", "Owner")):
+        monkeypatch.setattr(s, k, v)  # restored after the test: the settings object is shared with every other test
     db = SessionLocal()
     seed_admin(db, s)
     seed_admin(db, s)  # second start: no duplicate

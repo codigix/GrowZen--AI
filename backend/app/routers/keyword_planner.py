@@ -28,18 +28,23 @@ def _business_vocab(db: Session, user: User, business_id: int | None) -> set[str
 
 
 def _cached_difficulty(db: Session, business_id: int, keywords: list[str], country: str) -> dict[str, dict]:
-    """SEO difficulty already worked out for these keywords (by the difficulty endpoints, kept in keyword_reports), keyed by keyword in lower case.
+    """SEO difficulty already worked out for these keywords (by the difficulty endpoints, remembered in memory for an hour: searches are never saved in the database), keyed by keyword in lower case.
     Same key as POST /businesses/{id}/seo/keyword-difficulty/batch with no places, so a score checked there shows here without a new lookup."""
-    keys = {" ".join(k.lower().split())[:255]: k for k in keywords}
-    if not keys:
-        return {}
-    rows = db.execute(select(KeywordReport.keyword, KeywordReport.payload, KeywordReport.fetched_at).where(
-        KeywordReport.business_id == business_id, KeywordReport.kind == "difficulty", KeywordReport.country == country[:2],
-        KeywordReport.places == "", KeywordReport.keyword.in_(list(keys)))).all()
+    from ..services import report_cache
     out = {}
-    for kw, payload, at in rows:
+    for k in keywords:
+        key = " ".join(k.lower().split())[:255]
+        payload = report_cache.get(db, business_id, "difficulty", key, country, None) if key else None
         if isinstance(payload, dict) and payload.get("score") is not None:
-            out[kw] = {"score": payload["score"], "saved_at": at.isoformat() if at else None}
+            out[key] = {"score": payload["score"], "saved_at": payload.get("saved_at")}
+    left = {" ".join(k.lower().split())[:255] for k in keywords} - set(out)
+    if left:  # scores saved in the database before searches were kept in memory only
+        rows = db.execute(select(KeywordReport.keyword, KeywordReport.payload, KeywordReport.fetched_at).where(
+            KeywordReport.business_id == business_id, KeywordReport.kind == "difficulty", KeywordReport.country == country[:2],
+            KeywordReport.places == "", KeywordReport.keyword.in_(list(left)))).all()
+        for kw, payload, at in rows:
+            if isinstance(payload, dict) and payload.get("score") is not None:
+                out[kw] = {"score": payload["score"], "saved_at": at.isoformat() if at else None}
     return out
 
 router = APIRouter(prefix="/keyword-planner", tags=["keyword-planner"], dependencies=[Depends(current_user)])

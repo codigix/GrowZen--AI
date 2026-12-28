@@ -406,9 +406,11 @@ def test_render_endpoint_limits_cache_and_own_site(client, fake_net, monkeypatch
     monkeypatch.setattr(x, "find_chrome", lambda: "/usr/bin/chrome")
     monkeypatch.setattr(x, "resolve_and_validate", lambda u: ValidatedURL(url=u, scheme="https", hostname="asha.example", port=443, resolved_ips=("93.184.216.34",)))
 
+    whole = RENDERED.replace("</main>", "<p>" + " ".join(f"more{i}" for i in range(700)) + "</p></main><footer>Contact us</footer>")  # as long as the page and with its footer: Chrome finished drawing it
+
     def run_chrome(args, timeout=0, cap=0):
         runs["n"] += 1
-        return 0, RENDERED.encode(), False
+        return 0, whole.encode(), False
     monkeypatch.setattr(x, "_run_chrome", run_chrome)
     # a foreign page with render=true: 422, Chrome never starts
     bad = client.post(url, json={"url": "https://competitor.example/", "render": True})
@@ -416,7 +418,7 @@ def test_render_endpoint_limits_cache_and_own_site(client, fake_net, monkeypatch
     # the same foreign page without render is a normal X-Ray
     assert client.post(url, json={"url": "https://competitor.example/"}).status_code == 200
     ok = client.post(url, json={"url": "https://asha.example/", "render": True})
-    assert ok.status_code == 200 and ok.json()["rendering"]["mode"] == "chrome" and runs["n"] == 1
+    assert ok.status_code == 200 and ok.json()["rendering"]["mode"] == "chrome" and runs["n"] == 1, ok.json().get("rendering")
     # the cache key includes render: the plain X-Ray of the same page is a separate run, and the rendered one is cached
     plain = client.post(url, json={"url": "https://asha.example/"})
     assert plain.json()["rendering"]["mode"] == "html"

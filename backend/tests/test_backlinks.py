@@ -809,7 +809,7 @@ def test_outcomes_take_a_baseline_once_and_judge_the_change_later(db, client):
     db.commit()
     assert outcomes.measure_due(db, now + timedelta(days=15)) == 1
     first = db.scalar(select(outcomes.ActionOutcome).where(outcomes.ActionOutcome.check_days == 14))
-    assert first.verdict == "improved" and first.measured["change"]["avg_rank"] == -3.0 and first.measured["change"]["backlinks"] == 2.0
+    assert first.verdict == "improved" and first.measured["change"]["avg_rank"] == -3.0 and first.measured["change"]["backlinks"] == 0.0  # links imported by hand are not counted until the bot has verified them
     assert db.scalar(select(outcomes.ActionOutcome).where(outcomes.ActionOutcome.check_days == 30)).measured_at is None  # not due yet
     assert outcomes.verdict_for({"avg_rank": 5.0, "backlinks": 4}, {"avg_rank": 8.0, "backlinks": 2})[0] == "worse"
     assert outcomes.verdict_for({"avg_rank": 5.0}, {"avg_rank": 5.2})[0] == "flat" and outcomes.verdict_for({}, {})[0] == "unknown"

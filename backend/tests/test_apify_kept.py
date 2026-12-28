@@ -51,7 +51,9 @@ def test_estimated_visits_are_read_once_a_month_for_every_project(monkeypatch):
         def json(self):
             return [{"estimatedMonthlyVisits": {"2026-10-01": 1234}, "globalRank": 5000, "trafficChangeMoM": 3}]
     monkeypatch.setattr(httpx, "post", lambda *a, **k: hits.append(1) or R())
-    monkeypatch.setattr(apify_metrics, "keys", lambda: [(1, "token")])
+    from app.services import paid
+    monkeypatch.setattr(paid, "usable_keys", lambda: [(1, "token")])  # the key pool lives in services/paid.py
+    monkeypatch.setattr(paid, "note_status", lambda *a, **k: None)
     a = overview._visits("visits-site.example")
     b = overview._visits("visits-site.example")
     assert a["visits"] == 1234 and a == b and len(hits) == 1

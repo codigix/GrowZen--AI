@@ -334,4 +334,4 @@ def test_likes_follow_and_tag_pages_and_repeated_anchors_are_not_counted_as_back
     finally:
         db.close()
     got = get(client, bid, "links", limit=200)["links"]
-    assert [x["source_url"].rsplit("/", 1)[-1] for x in got] == ["post"]
+    assert [x["source_url"].rsplit("/", 1)[-1] for x in got] == ["post", "post"]  # likes and tag pages are not backlinks; two different anchors on one real post are two links (told apart by their instance)

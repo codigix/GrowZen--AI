@@ -34,7 +34,7 @@ def google_account():
 
 
 def _stub(monkeypatch, calls, fail_dims=None):
-    monkeypatch.setattr(gsc.SearchConsole, "__init__", lambda self, conn: None)
+    monkeypatch.setattr(gsc.SearchConsole, "__init__", lambda self, conn, host=None: None)
     monkeypatch.setattr(gsc.SearchConsole, "sites", lambda self: [{"siteUrl": "sc-domain:codigix.co", "permissionLevel": "siteOwner"}])
 
     def query(self, site, body):

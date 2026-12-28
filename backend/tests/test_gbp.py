@@ -44,6 +44,8 @@ def fake_google(monkeypatch, vom_enabled=True):
         if url.endswith("/media"):
             return {"mediaItems": [{"name": f"accounts/111/locations/1/media/m{i}", "mediaFormat": "PHOTO", "googleUrl": f"https://lh3.google.com/{i}", "thumbnailUrl": f"https://lh3.google.com/t{i}",
                                     "createTime": "2026-10-01T00:00:00Z", "locationAssociation": {"category": "EXTERIOR"}, "insights": {"viewCount": str(i * 10)}} for i in range(7)], "totalMediaItemCount": 7}
+        if url.endswith("/media/customers"):  # photos customers added: none in these tests
+            return {"mediaItems": []}
         if "fetchMultiDailyMetricsTimeSeries" in url:
             return {}
         if "placeActionTypeMetadata" in url:
@@ -364,6 +366,30 @@ def test_phones_and_booking_links_are_written_to_google_and_read_back(client, mo
         db.close()
 
 
+def test_a_refused_book_button_falls_back_to_the_appointment_links_attribute(client, monkeypatch):
+    fake_google(monkeypatch)
+    cid = connection()
+    bid = client.post(f"/api/v1/connections/{cid}/import", json={"locations": ["locations/1"]}).json()[0]["id"]
+    try:
+        assert client.post(f"/api/v1/businesses/{bid}/sync").status_code == 200
+        base = gbp.GbpClient._req
+
+        def req(self, method, url, **kw):
+            if "placeActionLinks" in url and method in ("POST", "PATCH", "DELETE"):
+                raise gbp.GbpError("Google API 400: Request contains an invalid argument.")
+            if method in ("PATCH", "POST", "PUT", "DELETE") and "/revoke" not in url:
+                return {}
+            return base(self, method, url, **kw)
+        monkeypatch.setattr(gbp.GbpClient, "_req", req)
+        out = client.patch(f"/api/v1/businesses/{bid}", json={"booking_url": "https://saidental.in/book-here"}).json()
+        assert out["booking_url"] == "https://saidental.in/book-here" and not out.get("action_links_error")  # Google took the same link as an attribute: nothing to report
+    finally:
+        db = SessionLocal()
+        db.query(Business).filter(Business.gbp_location == "locations/1").delete()
+        db.commit()
+        db.close()
+
+
 def test_a_booking_link_google_refuses_is_still_saved_here_with_the_reason(client, monkeypatch):
     fake_google(monkeypatch)
     cid = connection()
@@ -375,6 +401,8 @@ def test_a_booking_link_google_refuses_is_still_saved_here_with_the_reason(clien
         def req(self, method, url, **kw):
             if "placeActionLinks" in url and method in ("POST", "PATCH", "DELETE"):
                 raise gbp.GbpError("Google API 400: Request contains an invalid argument.")
+            if "attributes" in url and method == "PATCH":  # the "Appointment links" fallback is refused too
+                raise gbp.GbpError("Google API 400: attribute not available for this category.")
             if method in ("PATCH", "POST", "PUT", "DELETE") and "/revoke" not in url:
                 return {}
             return base(self, method, url, **kw)
