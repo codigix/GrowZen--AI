@@ -287,6 +287,18 @@ class GitHub(Deployer):
             return _ok(c.post(f"{self.API}/repos/{self.repo}/pulls", headers=self._h(), json={"title": title, "head": branch, "base": main, "body": body}), "Open the pull request").json()["html_url"]
 
 
+def _pr_info(self, url: str) -> dict:
+    """State of a pull request given its web address: {"state": "open|closed|merged", "merged_at": iso or None}."""
+    num = url.rstrip("/").rsplit("/", 1)[-1]
+    with site_client(40) as c:
+        r = _ok(c.get(f"{self.API}/repos/{self.repo}/pulls/{num}", headers=self._h()), "Read the pull request").json()
+    merged = r.get("merged_at")
+    return {"state": "merged" if merged else r.get("state", "open"), "merged_at": merged}
+
+
+GitHub.pr_info = _pr_info  # type: ignore[attr-defined]
+
+
 _REPO_LOCKS: dict = {}  # one lock per GitHub repository: this server writes to a repository one commit at a time
 
 

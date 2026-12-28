@@ -25,23 +25,38 @@ _SKIP_PATH = re.compile(r"(admin|checkout|login|cart|node_modules|\.test\.|/ui/|
 # page titles, descriptions and structured data belong to the page plans, never to this step
 _META_LINE = re.compile(r"^\s*(?:export\s+const\s+metadata\b|title|description|metaTitle|metaDescription|ogTitle|ogDescription|keywords|alternates|serviceType|name)\s*[:=]|serviceJsonLd\(|application/ld\+json|\"@type\"", re.I)
 _LEGAL = re.compile(r"\b(Act,?\s+(?:19|20)\d\d|Digital Personal Data|DPDP|GDPR|privacy|disclaimer|compliance|cookie|liability|grievance|terms (?:of|and))\b", re.I)
-_PLACES = {"pune", "pimpri", "chinchwad", "pimpri-chinchwad", "mumbai", "india", "maharashtra", "nashik", "hinjewadi", "wakad", "pcmc"}
+_JOIN = ("in", "at", "for", "and", "near", "of", "from")
 
 
 def _words(s: str) -> list[str]:
     return [w for w in re.findall(r"[a-z]+(?:-[a-z]+)*", s.lower())]
 
 
-def _place_count(s: str) -> int:
-    return sum(1 for w in _words(s) if w in _PLACES)
+def places_of(b: Any) -> set[str]:
+    """The place names of THIS business (city, area, service areas, target areas), lower case, whole and in parts ("pimpri-chinchwad" and "pimpri")."""
+    raw = [getattr(b, "city", None), getattr(b, "area", None), getattr(b, "service_area", None)]
+    raw += list(getattr(b, "target_areas", None) or [])
+    raw += [p.get("name") for p in (getattr(b, "service_area_places", None) or []) if isinstance(p, dict)]
+    out: set[str] = set()
+    for r in raw:
+        for chunk in re.split(r"[,;/|]", str(r or "")):
+            for w in _words(chunk):
+                out.add(w)
+                out.update(x for x in w.split("-") if len(x) >= 4)
+    return out
 
 
-def _only_adds_place(old: str, new: str) -> bool:
+def _place_count(s: str, places: set[str] | None) -> int:
+    return sum(1 for w in _words(s) if places and w in places)
+
+
+def _only_adds_place(old: str, new: str, places: set[str] | None) -> bool:
     """True when the new text is the old text plus place names and little joining words."""
     ow = _words(old)
-    nw = [w for w in _words(new) if w not in _PLACES and w not in ("in", "at", "for", "and", "near", "of", "from")]
-    ow = [w for w in ow if w not in _PLACES and w not in ("in", "at", "for", "and", "near", "of", "from")]
-    return nw == ow and _place_count(new) > _place_count(old)
+    pl = places or set()
+    nw = [w for w in _words(new) if w not in pl and w not in _JOIN]
+    ow = [w for w in ow if w not in pl and w not in _JOIN]
+    return nw == ow and _place_count(new, pl) > _place_count(old, pl)
 _PAGE_PATH = re.compile(r"(^|/)src/(pages|components/(home|layout))/.+\.(tsx|jsx)$")
 # a Next.js site (App Router): the route pages, and the section components they are built from
 _NEXT_PATH = re.compile(r"(^|/)src/(app/.+/page|components/(home|sections|layout|pages)/.+)\.(tsx|jsx)$|(^|/)src/app/page\.(tsx|jsx)$")
@@ -103,7 +118,7 @@ def _numbers(s: str) -> set[str]:
     return set(re.findall(r"\d[\d,\.]*\s?(?:k\+?|\+|%)?", s.lower()))
 
 
-def valid_edit(file_text: str, old: str, new: str, facts_text: str) -> str | None:
+def valid_edit(file_text: str, old: str, new: str, facts_text: str, places: set[str] | None = None) -> str | None:
     """None when the edit is safe to apply, else the reason it is refused."""
     if not old or not new or old == new:
         return "no change"
@@ -119,7 +134,7 @@ def valid_edit(file_text: str, old: str, new: str, facts_text: str) -> str | Non
         return "page titles and descriptions belong to the page plans"
     if _LEGAL.search(old):
         return "legal text is never edited"
-    if _only_adds_place(old, new):
+    if _only_adds_place(old, new, places):
         return "it only adds a place name"
     extra = {n.strip() for n in _numbers(new) - _numbers(old) if re.search(r"\d", n)}
     ft = facts_text.lower()
@@ -143,9 +158,72 @@ _SYSTEM = (
     "(4) If text names a different company, replace that name with the business name. "
     "(5) Never keep a figure, award, guarantee, policy, follower count or customer count that is not in the facts: reword the sentence without it. "
     "Do not add any new number, price, policy or promise. (6) Headings and introductions should say what is offered and use a tracked keyword naturally, never twice in a sentence, never stuffed. "
-    "Do NOT add a city or area name to a sentence that has none. Never edit page titles, meta descriptions, structured data, legal or compliance statements, buttons or small labels. Keep the tone and rough length. "
+    "Do NOT add a city or area name to a sentence that has none. Never edit page titles, meta descriptions, structured data, legal or compliance statements, buttons or small labels. Keep the tone and rough length. Follow the 'focus' given for the file. "
     "(7) Plain text only: no HTML, no markdown, no braces. Leave a sentence alone when it is already fine: 0 to 8 edits per file."
 )
+
+
+def route_of(path: str) -> str | None:
+    """The address a Next.js route file serves (src/app/(site)/about-us/page.tsx -> /about-us); None for a section component."""
+    m = re.search(r"(?:^|/)src/app/(.*?)/?page\.(?:tsx|jsx)$", path)
+    if not m:
+        v = re.search(r"(?:^|/)src/pages/(.+)\.(?:tsx|jsx)$", path)  # a Vite/React site: one file per page, named after its address
+        if not v:
+            return None
+        segs = [re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", s).lower() for s in v.group(1).split("/")]
+        if segs[-1] in ("home", "index", "landing", "homepage"):
+            segs = segs[:-1]
+        return "/" + "/".join(segs) if all(re.fullmatch(r"[a-z0-9-]+", s) for s in segs) else None
+    parts = [s for s in m.group(1).split("/") if s and not (s.startswith("(") and s.endswith(")"))]
+    return "/" + "/".join(parts)
+
+
+def page_score(rows: list[Any]) -> tuple[float, str, str]:
+    """How much a page's text is worth working on, from its Search Console days (position, clicks, impressions): (score, reason, focus for the writer).
+    Score 0 = leave it (already top 3, or no data to judge by)."""
+    imp = sum(r.impressions or 0 for r in rows)
+    if not rows or imp < 20:
+        return 0.0, "no search data yet", ""
+    clicks = sum(r.clicks or 0 for r in rows)
+    pos = sum((r.position or 0) * (r.impressions or 0) for r in rows) / imp
+    ctr = clicks / imp
+    if pos and pos <= 3:
+        return 0.0, f"already in the top 3 (position {pos:.1f})", ""
+    if 8 <= pos <= 20:
+        return imp * 1.5, f"position {pos:.1f} with {imp} impressions: close to page one", "This page ranks just off page one: make the heading and introduction answer what the searcher wants, clearly and early."
+    if ctr < 0.02:
+        return float(imp), f"{imp} impressions but {ctr * 100:.1f}% clicked", "This page is seen but rarely clicked: make the main heading and first lines clearer and more specific about what the visitor gets."
+    return imp * 0.3, f"position {pos:.1f}, {ctr * 100:.1f}% clicked", "Only fix real mistakes on this page; it already does reasonably."
+
+
+def rank_by_search_data(db: Any, b: Any, todo: list[tuple[str, str]], notes: list[str], days: int = 28, focus: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """Order the files by what Search Console says about their page, and drop pages that are already in the top 3.
+    A page file with no data keeps its turn after the pages that have data; section files (no address of their own) go last."""
+    from datetime import date, timedelta
+    from sqlalchemy import select
+    from ..models import PageRankLog
+    since = date.today() - timedelta(days=days)
+    rows = db.scalars(select(PageRankLog).where(PageRankLog.business_id == b.id, PageRankLog.day >= since)).all()
+    by: dict[str, list[Any]] = {}
+    for r in rows:
+        by.setdefault(("/" + r.url.split("://", 1)[-1].split("/", 1)[-1]).rstrip("/") or "/", []).append(r)
+    if not by:
+        return todo
+    scored = []
+    for p, t in todo:
+        route = route_of(p)
+        if route is None:
+            scored.append((-1.0, p, t))
+            continue
+        s, why, hint = page_score(by.get(route.rstrip("/") or "/", []))
+        if why.startswith("already in the top 3"):
+            continue
+        if focus is not None and hint:
+            focus[p] = hint
+        scored.append((s, p, t))
+        notes.append(f"{p.rsplit('/', 1)[-1]} {route}: {why}")
+    scored.sort(key=lambda x: -x[0])
+    return [(p, t) for _, p, t in scored]
 
 
 def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
@@ -173,6 +251,8 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> t
         if state.get(p) == sha(t) or len(prose(t)) < 2:
             continue
         todo.append((p, t))
+    focus: dict[str, str] = {}
+    todo = rank_by_search_data(db, b, todo, [], focus=focus)
     faq_files = sorted({f for fs_ in own_faq_files(ctx).values() for f in fs_ if faq_array(rd(f)) and state.get("faq::" + f) != sha(rd(f))})
     if not todo and not faq_files:
         return {}, [], ["Site text: every page file is already reviewed"]
@@ -185,6 +265,7 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> t
         if len(top) >= 25:
             break
     facts = _facts(b)
+    places = places_of(b)
     facts_text = json.dumps(facts, ensure_ascii=False) + " " + " ".join(x["keyword"] for x in top)
     files: dict[str, str] = {}
     notes: list[str] = []
@@ -195,7 +276,7 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> t
         for path, text in todo[:limit_files]:
             sentences = prose(text)[:70]
             try:
-                r = ai.complete_json(_SYSTEM, json.dumps({"facts": facts, "keywords": top, "file": path.rsplit("/", 1)[-1], "sentences": sentences}, ensure_ascii=False), max_tokens=2200)
+                r = ai.complete_json(_SYSTEM, json.dumps({"facts": facts, "keywords": top, "file": path.rsplit("/", 1)[-1], "focus": focus.get(path, "Fix real mistakes only."), "sentences": sentences}, ensure_ascii=False), max_tokens=2200)
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"Site text {path.rsplit('/', 1)[-1]}: {str(exc)[:80]}")
                 continue
@@ -204,11 +285,11 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> t
                 old, new = str(e.get("old", "")).strip(), str(e.get("new", "")).strip()
                 if old not in sentences:
                     continue
-                why = valid_edit(new_text, old, new, facts_text)
+                why = valid_edit(new_text, old, new, facts_text, places)
                 if why:
                     notes.append(f"{path.rsplit('/', 1)[-1]}: skipped one edit ({why})")
                     continue
-                if _place_count(new) > _place_count(old) and _place_count(new_text) > _place_count(text):
+                if _place_count(new, places) > _place_count(old, places) and _place_count(new_text, places) > _place_count(text, places):
                     notes.append(f"{path.rsplit('/', 1)[-1]}: skipped one edit (one new place mention per file is the limit)")
                     continue
                 new_text = new_text.replace(old, new, 1)

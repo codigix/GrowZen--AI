@@ -216,12 +216,15 @@ function Attention({ ov }) {
   const rp = ov.removed_pages;
   const shownProblems = ov.problems.filter(p => !/autopilot is off/i.test(p.what));
   const bl = ov.blockers || [];
-  if (!items.length && !ov.critical.length && !shownProblems.length && !rp?.items?.length && !bl.length) return null;
+  const cr = ov.copy_results || [];
+  if (!items.length && !ov.critical.length && !shownProblems.length && !rp?.items?.length && !bl.length && !cr.length) return null;
   return (
     <Card title="Needs attention" subtitle="Only what the agent cannot or should not decide alone.">
       <div className="space-y-3">
         {bl.length > 0 && <div><div className="text-13 font-semibold text-slate-900">Holding the automation back <span className="font-normal text-slate-500">({bl.length}): what it is waiting for, and who can clear it</span></div>
           <ul className="mt-1 space-y-1.5 text-13 text-slate-700">{bl.map(x => <li key={x.key} className="flex gap-2"><AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-500" /><span><b>{x.title}</b> <Badge tone="gray">{x.who}</Badge><span className="block text-slate-600">{x.why}</span>{x.examples?.length > 0 && <span className="block break-all text-12 text-slate-500">e.g. {x.examples.join(', ')}</span>}</span></li>)}</ul></div>}
+        {cr.length > 0 && <div><div className="text-13 font-semibold text-slate-900">Did the page-text changes help? <span className="font-normal text-slate-500">measured 14 days after each change, from Search Console</span></div>
+          <ul className="mt-1 space-y-1 text-13 text-slate-700">{cr.map((r, i) => <li key={i} className="flex flex-wrap items-center gap-2"><span>{new Date(r.at).toLocaleDateString()}</span><Badge tone={r.status === 'helped' ? 'green' : r.status === 'hurt' ? 'red' : 'gray'}>{r.status.startsWith('too early') ? 'too early' : r.status}</Badge><span className="text-slate-500">{r.pr ? <a className="text-indigo-700 underline" href={r.pr} target="_blank" rel="noreferrer">pull request</a> : r.status.startsWith('too early') ? r.status.replace('too early: ', '') : (r.pages || []).map(p => `${p.page} ${p.verdict}`).join(' · ')}</span></li>)}</ul></div>}
         {items.length > 0 && <div className="flex flex-wrap gap-2">{items.map(([k, lab, to]) => <Badge key={k} tone="amber">{w[k]} {lab}</Badge>)}</div>}
         {ov.critical.length > 0 && <div><div className="text-13 font-semibold text-slate-900">Critical problems found by the audit <Link to="/fix-plan/seo" className="ml-2 text-12.5 font-normal text-indigo-700 hover:underline">Open the Fix Plan</Link></div>
           <ul className="mt-1 space-y-1 text-13 text-slate-700">{ov.critical.map((c, i) => <li key={i} className="flex gap-2"><AlertTriangle size={14} className="mt-0.5 shrink-0 text-red-600" /><span><b>{c.title}</b>{c.area ? <span className="text-slate-500"> · {c.area}</span> : null}</span></li>)}</ul></div>}

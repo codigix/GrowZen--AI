@@ -244,6 +244,12 @@ def _publish(db: Session, b: Business, a: Article) -> str:
     raise RuntimeError("No publishing destination is connected (Blog Studio, Publish & Schedule).")
 
 
+def _stuck(a: Any) -> bool:
+    """A finished article that has waited unpublished for more than 2 days."""
+    t = getattr(a, "updated_at", None) or getattr(a, "created_at", None)
+    return bool(t) and datetime.now(timezone.utc) - t > timedelta(days=2)
+
+
 def run(db: Session, b: Business, mode: str, wait: bool = False) -> dict[str, Any]:
     from . import ai
     mine = _mine(db, b)
@@ -260,6 +266,13 @@ def run(db: Session, b: Business, mode: str, wait: bool = False) -> dict[str, An
                 notes.append(f"“{a.title or a.keyword}” is written ({w} words) and waits in Blog Studio for you to publish.")
             elif (a.stats or {}).get("post_on") and (a.stats or {})["post_on"] > datetime.now(timezone.utc).date().isoformat():
                 notes.append(f"“{a.title or a.keyword}” is written and ready: it goes live on {(a.stats or {})['post_on']}, as the posting calendar says.")
+            elif (w < MIN_WORDS or warn > MAX_WARNINGS) and _stuck(a) and int((a.stats or {}).get("autopilot_tries", 1)) < 3:
+                # it sat unpublished for 2 days: write it again (a new draft often clears the warnings) instead of blocking every new article
+                n = int((a.stats or {}).get("autopilot_tries", 1))
+                a.status, a.error, a.stats = "pending", None, {**(a.stats or {}), "autopilot_tries": n + 1}
+                db.commit()
+                threading.Thread(target=_write_in_background, args=(a.id,), daemon=True).start()
+                return {"done": done, "note": " ".join(notes + [f"“{a.title or a.keyword}” had {w} words and {warn} warnings for 2 days: writing it again (attempt {n + 1} of 3)."])}
             elif w < MIN_WORDS or warn > MAX_WARNINGS:
                 notes.append(f"“{a.title or a.keyword}” was not published: {w} words and {warn} warnings (it needs {MIN_WORDS}+ words and at most {MAX_WARNINGS} warnings). Open it in Blog Studio.")
             else:

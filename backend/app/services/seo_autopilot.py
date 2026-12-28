@@ -963,9 +963,28 @@ def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | No
 
 
 def _step_page_copy(db: Session, b: Business) -> dict[str, Any]:
-    from . import fix_agent
+    from . import fix_agent, copy_outcomes
+    mode = settings(b)["policy"]["page_copy"]
+    log = (b.seo_autopilot or {}).get(copy_outcomes.LOG) or []
+    if log:
+        from datetime import datetime, timedelta, timezone
+        try:
+            last = datetime.fromisoformat(log[-1]["at"])
+            if datetime.now(timezone.utc) - last < timedelta(days=3):
+                return {"skipped": "The page text was changed less than 3 days ago: one change at a time, so each can be measured."}
+        except (KeyError, ValueError):
+            pass
+    note = ""
+    copy_outcomes.sync_prs(db, b)
+    if mode == "auto":
+        ok, why = copy_outcomes.earned_auto(db, b)
+        if not ok:
+            mode, note = "ask", f" Prepared for review, not published: automatic text changes are earned after 5 measured runs with none that hurt ({why})."
     try:
-        return fix_agent.run_copy(db, b, settings(b)["policy"]["page_copy"])
+        out = fix_agent.run_copy(db, b, mode)
+        if note and isinstance(out, dict) and out.get("note"):
+            out["note"] += note
+        return out
     except fix_agent.Skip as exc:
         return {"skipped": str(exc)}
 
@@ -2055,6 +2074,7 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
         focus, kprog = [], None
     return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
+            "copy_results": [r for r in __import__("app.services.copy_outcomes", fromlist=["x"]).measure(db, b)][-5:],
             "blockers": __import__("app.services.autopilot_blockers", fromlist=["x"]).collect(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),
             "site_gaps": (b.seo_autopilot or {}).get("site_gaps"),

@@ -1976,6 +1976,8 @@ def run_copy(db: Session, b: Business, mode: str) -> dict[str, Any]:
             pr = dep.open_pr(branch, msg[:120], "Prepared by the SEO autopilot: the site text corrected and sharpened for search.\n\nNothing is live until this is merged.")
         except Exception:  # noqa: BLE001
             pr = None
+    from . import copy_outcomes
+    copy_outcomes.record(b, sorted(files), msg, pr=(pr or link) if branch else None)
     fixes = dict((b.seo_autopilot or {}).get("fixes") or {})
     fixes["content:copy"] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
     if not branch:
