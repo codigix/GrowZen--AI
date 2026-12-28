@@ -529,16 +529,24 @@ def _rows_of(d) -> list[dict]:
 def find_post(c: httpx.Client, conn: ReactSiteConnection, base: str, path: str, slug: str) -> str | None:
     """The id of the website's post with this slug, read from its public list and then its admin list (drafts are only there).
     Used when the site's answer to a create carries no id, and before creating, so a post that is already there is updated, never duplicated."""
-    for url, authed in ((base + path, False), (f"{base}{path}/admin/all", True)):
-        try:
-            r = _send(c, conn, "GET", url) if authed else c.get(url)
-            if r.status_code != 200:
-                continue
-            for x in _rows_of(r.json()):
+    for url, authed in ((base + path, True), (base + path, False), (f"{base}{path}/admin/all", True)):  # the list a signed-in admin sees first: an admin endpoint refuses a visitor
+        seen: set[str] = set()
+        for page in range(1, 11):  # lists come in pages (20 rows by default): read on until a page brings nothing new
+            try:
+                q = f"{url}?limit=100&page={page}"
+                r = _send(c, conn, "GET", q) if authed else c.get(q)
+                if r.status_code != 200:
+                    break
+                rows = _rows_of(r.json())
+            except (httpx.HTTPError, ValueError, ReactSiteError):
+                break
+            new = [x for x in rows if (_id_of(x) or id(x)) not in seen]
+            for x in new:
                 if str(x.get("slug") or "") == slug and _id_of(x):
                     return _id_of(x)
-        except (httpx.HTTPError, ValueError, ReactSiteError):
-            continue
+                seen.add(_id_of(x) or str(id(x)))
+            if not new or len(rows) < 20:
+                break
     return None
 
 
@@ -1222,7 +1230,7 @@ def delete(conn: ReactSiteConnection, post_id: str) -> dict:
 # ── the SEO title and description of an article that is already on the website ───────────────────────────────
 
 _SEO_KEYS = (("seoData.seoTitle", "seoData.metaDescription"), ("seo_title", "seo_description"), ("seoTitle", "metaDescription"), ("meta_title", "meta_description"), ("metaTitle", "metaDescription"))
-_READ_ONLY = {"id", "_id", "createdAt", "updatedAt", "created_at", "updated_at", "views", "likes", "__v"}
+_READ_ONLY = {"id", "_id", "createdAt", "updatedAt", "created_at", "updated_at", "views", "likes", "__v", "created_by", "updated_by"}
 
 
 def _get_path(d: dict, path: str):

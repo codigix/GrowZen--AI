@@ -17,24 +17,26 @@ function Pair({ label, before, after }) {
   );
 }
 
-function Change({ b, c, onDone }) {
+function Change({ b, c, onDone, checked, onToggle, locked }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const act = async (what) => { setBusy(what); setErr(''); try { await api(`/businesses/${b.id}/site-changes/${c.id}/${what}`, { method: 'POST', timeout: 180000 }); await onDone(); } catch (e) { setErr(e.message); } finally { setBusy(''); } };
   const [lab, tone] = ST[c.status] || ST.pending;
+  const off = !!busy || locked;
   const extra = Object.entries(c.fields || {}).filter(([k, v]) => !['title', 'description', 'focus_keyword'].includes(k) && v && (!Array.isArray(v) || v.length));
   const code = c.snippet || `<title>${c.fields?.title || ''}</title>\n<meta name="description" content="${c.fields?.description || ''}">`;
   return (
     <li className="py-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        {onToggle && <input type="checkbox" className="h-4 w-4 cursor-pointer accent-indigo-600" checked={checked} onChange={() => onToggle(c.id)} aria-label={`Select ${new URL(c.url).pathname}`} />}
         <a href={c.url} target="_blank" rel="noreferrer" className="text-13.5 font-semibold text-indigo-700 hover:underline inline-flex items-center gap-1 break-all">{new URL(c.url).pathname}<ExternalLink size={12} /></a>
         <Badge tone={tone}>{lab}</Badge>
         {c.method && <span className="text-12 text-slate-500">via {METHOD[c.method] || c.method}</span>}
         <span className="flex-1" />
-        {['pending', 'manual', 'failed'].includes(c.status) && <Button size="sm" variant="primary" icon={busy === 'apply' ? Loader2 : Check} disabled={!!busy} onClick={() => act('apply')}>Apply to the website</Button>}
-        {['applied', 'failed', 'manual'].includes(c.status) && <Button size="sm" icon={busy === 'verify' ? Loader2 : RefreshCw} disabled={!!busy} onClick={() => act('verify')} title="Read the live page again">Check the live page</Button>}
-        {['applied', 'verified', 'failed'].includes(c.status) && c.method && c.method !== 'manual' && <Button size="sm" icon={Undo2} disabled={!!busy} onClick={() => act('revert')}>Undo</Button>}
-        {['pending', 'manual', 'failed'].includes(c.status) && <Button size="sm" icon={X} disabled={!!busy} onClick={() => act('reject')}>Reject</Button>}
+        {['pending', 'manual', 'failed'].includes(c.status) && <Button size="sm" variant="primary" icon={busy === 'apply' ? Loader2 : Check} disabled={off} onClick={() => act('apply')}>Apply to the website</Button>}
+        {['applied', 'failed', 'manual'].includes(c.status) && <Button size="sm" icon={busy === 'verify' ? Loader2 : RefreshCw} disabled={off} onClick={() => act('verify')} title="Read the live page again">Check the live page</Button>}
+        {['applied', 'verified', 'failed'].includes(c.status) && c.method && c.method !== 'manual' && <Button size="sm" icon={Undo2} disabled={off} onClick={() => act('revert')}>Undo</Button>}
+        {['pending', 'manual', 'failed'].includes(c.status) && <Button size="sm" icon={X} disabled={off} onClick={() => act('reject')}>Reject</Button>}
       </div>
       <Pair label="Title" before={c.before?.title} after={c.fields?.title} />
       <Pair label="Description" before={c.before?.description} after={c.fields?.description} />
@@ -126,11 +128,31 @@ export default function SiteChangesPanel({ b }) {
   const [hist, setHist] = useState(false);
   const [chk, setChk] = useState(null); // the answer of "Check the bridge"
   const [checking, setChecking] = useState(false);
+  const [sel, setSel] = useState(() => new Set());
+  const [bulk, setBulk] = useState('');
+  const [bulkMsg, setBulkMsg] = useState('');
   if (o.error) return <Card title="Website changes"><ErrorNote>{o.error.message}</ErrorNote></Card>;
   if (!o.data) return <Card title="Website changes"><SkList rows={3} /></Card>;
   const { capabilities: c, changes } = o.data;
   const hidden = changes.filter(x => ['rejected', 'reverted'].includes(x.status)).length;
   const shown = hist ? changes : changes.filter(x => !['rejected', 'reverted'].includes(x.status));
+  const ACTS = { apply: ['pending', 'manual', 'failed'], verify: ['applied', 'failed', 'manual'], revert: ['applied', 'verified', 'failed'], reject: ['pending', 'manual', 'failed'] };
+  const pickable = shown.filter(x => Object.values(ACTS).some(s => s.includes(x.status)));
+  const chosen = shown.filter(x => sel.has(x.id));
+  const can = (a) => chosen.filter(x => ACTS[a].includes(x.status)).length;
+  const toggle = (id) => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allOn = pickable.length > 0 && pickable.every(x => sel.has(x.id));
+  const runBulk = async (action) => {
+    const ids = chosen.filter(x => ACTS[action].includes(x.status)).map(x => x.id);
+    if (!ids.length) return;
+    setBulk(action); setBulkMsg(''); setErr('');
+    try {
+      const r = await api(`/businesses/${b.id}/site-changes/bulk`, { method: 'POST', body: { ids, action }, timeout: 900000 });
+      const parts = Object.entries(r.summary || {}).map(([s, n]) => `${n} ${(ST[s] || [s])[0].toLowerCase()}`);
+      setBulkMsg(`${r.done.length} change${r.done.length === 1 ? '' : 's'} processed${parts.length ? `: ${parts.join(', ')}` : ''}.${r.skipped.length ? ` ${r.skipped.length} skipped (not in a state that allows this).` : ''}`);
+      setSel(new Set()); await o.reload(true);
+    } catch (e) { setErr(e.message); } finally { setBulk(''); }
+  };
   const download = async () => {
     setErr('');
     try {
@@ -163,7 +185,19 @@ export default function SiteChangesPanel({ b }) {
       <div className="mt-4">
         {!changes.length ? <p className="text-13 text-slate-500">No changes yet. Write a page's SEO plan on the Page SEO page; the autopilot prepares the change from it.</p>
           : <>
-            <ul className="divide-y divide-slate-100">{shown.map(ch => <Change key={ch.id} b={b} c={ch} onDone={() => o.reload(true)} />)}</ul>
+            {pickable.length > 1 && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-13 ring-1 ring-slate-200">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-slate-700"><input type="checkbox" className="h-4 w-4 cursor-pointer accent-indigo-600" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(pickable.map(x => x.id)))} />Select all ({pickable.length})</label>
+                <span className="text-slate-500">{chosen.length ? `${chosen.length} selected` : 'Tick the changes to do together'}</span>
+                <span className="flex-1" />
+                <Button size="sm" variant="primary" icon={bulk === 'apply' ? Loader2 : Check} disabled={!!bulk || !can('apply')} onClick={() => runBulk('apply')}>Apply selected{can('apply') ? ` (${can('apply')})` : ''}</Button>
+                <Button size="sm" icon={bulk === 'verify' ? Loader2 : RefreshCw} disabled={!!bulk || !can('verify')} onClick={() => runBulk('verify')}>Check live pages</Button>
+                <Button size="sm" icon={bulk === 'revert' ? Loader2 : Undo2} disabled={!!bulk || !can('revert')} onClick={() => runBulk('revert')}>Undo selected</Button>
+                <Button size="sm" icon={bulk === 'reject' ? Loader2 : X} disabled={!!bulk || !can('reject')} onClick={() => runBulk('reject')}>Reject selected</Button>
+              </div>)}
+            {bulk && <p className="mb-2 text-13 text-slate-600">Working on {chosen.length} changes. This can take a few minutes; keep this page open.</p>}
+            {bulkMsg && <p className="mb-2 text-13 font-semibold text-emerald-800">{bulkMsg}</p>}
+            <ul className="divide-y divide-slate-100">{shown.map(ch => <Change key={ch.id} b={b} c={ch} onDone={() => o.reload(true)} locked={!!bulk} checked={sel.has(ch.id)} onToggle={pickable.length > 1 && pickable.some(x => x.id === ch.id) ? toggle : null} />)}</ul>
             {!shown.length && <p className="text-13 text-slate-500">Nothing is waiting or live. Rejected and undone changes are hidden.</p>}
             {hidden > 0 && <button type="button" onClick={() => setHist(h => !h)} className="mt-2 cursor-pointer text-12.5 font-semibold text-indigo-700 hover:underline">{hist ? 'Hide' : 'Show'} {hidden} rejected or undone change{hidden === 1 ? '' : 's'} (history)</button>}
           </>}

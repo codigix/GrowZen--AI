@@ -5,7 +5,7 @@ POST /businesses/{id}/site-changes/propose  {url}      a change for the page fro
 POST /businesses/{id}/site-changes/{cid}/apply | verify | revert | reject
 GET  /businesses/{id}/site-changes/bridge-plugin       the GrowZen SEO Bridge file for WordPress sites
 """
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -67,6 +67,44 @@ def propose(body: ProposeIn, b: Business = Depends(get_business), db: Session = 
                                  "add the page on the website first (its address will be the one in this plan), then this plan can be applied to it.")
     ch = sc.propose(db, b, body.url, plan.plan or {})
     return {"change": sc.public(ch) if ch else None, "note": None if ch else "The live page already says this."}
+
+
+class BulkIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    action: Literal["apply", "verify", "revert", "reject"]
+
+
+@router.post("/bulk")
+def bulk(body: BulkIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The same action on several changes at once. Applying goes into one commit for a site kept in a repository (one deploy), each change is then read back from its live page.
+    A change that cannot take the action (wrong state) is skipped and named in `skipped`; one failing change never stops the others."""
+    ids = list(dict.fromkeys(body.ids))
+    rows = [ch for ch in (db.get(SiteChange, i) for i in ids) if ch is not None and ch.business_id == b.id]
+    ok_states = {"apply": ("pending", "manual", "failed"), "reject": ("pending", "manual", "failed"), "verify": ("applied", "failed", "manual"), "revert": ("applied", "verified", "failed")}[body.action]
+    todo = [ch for ch in rows if ch.status in ok_states]
+    skipped = [{"id": ch.id, "url": ch.url, "status": ch.status} for ch in rows if ch.status not in ok_states]
+    if body.action == "apply":
+        sc.begin_batch(b)
+        try:
+            for ch in todo:
+                sc.apply(db, b, ch)
+        finally:
+            sc.end_batch(db, b)
+    else:
+        for ch in todo:
+            if body.action == "verify":
+                sc.verify(db, ch)
+            elif body.action == "revert":
+                sc.revert(db, b, ch)
+            else:
+                ch.status, ch.note = "rejected", "Rejected."
+                db.commit()
+    log(db, user.name, f"site_change_bulk_{body.action}", b.id, count=len(todo))
+    db.commit()
+    out = [db.get(SiteChange, ch.id) for ch in todo]
+    for ch in out:
+        db.refresh(ch)
+    return {"done": [sc.public(ch) for ch in out], "skipped": skipped, "summary": {s: sum(1 for ch in out if ch.status == s) for s in {ch.status for ch in out}}}
 
 
 @router.post("/{cid}/apply")
