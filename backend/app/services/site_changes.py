@@ -25,7 +25,7 @@ from bs4 import BeautifulSoup
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Business, SiteChange, SiteIntegration
+from ..models import Business, ReactSiteConnection, SiteChange, SiteIntegration
 from . import crypto
 from .net import site_client
 
@@ -568,7 +568,31 @@ def _apply_git(db: Session, b: Business, ch: SiteChange) -> None:
     raise RuntimeError("No HTML file and no editable React or Next.js page was found for this address in the site's files.")
 
 
-APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git}
+def _react_article(db: Session, b: Business, url: str):
+    """(connection, slug) when the address is a blog article of the project's connected React.js website: its title and description live in the site's blog data, reached through the blog API."""
+    conn = db.scalar(select(ReactSiteConnection).where(ReactSiteConnection.business_id == b.id))
+    if conn is None or conn.status != "connected" or not conn.publish_endpoint or not conn.api_base_url:
+        return None
+    parts = [p for p in (urlsplit(url).path or "").split("/") if p]
+    prefix = (urlsplit(conn.blog_url or "").path or "").strip("/") or "blog"
+    return (conn, parts[-1]) if len(parts) == 2 and parts[0] == prefix else None
+
+
+def _apply_react(db: Session, b: Business, ch: SiteChange) -> None:
+    from . import react_site
+    hit = _react_article(db, b, ch.url)
+    if hit is None:
+        raise NotEditable("This article is not on the connected website's blog.")
+    f = ch.fields or {}
+    try:
+        r = react_site.set_seo(hit[0], hit[1], (f.get("title") or "").strip() or None, (f.get("description") or "").strip() or None)
+    except react_site.ReactSiteError as exc:
+        raise RuntimeError(str(exc)) from exc
+    ch.before = {**(ch.before or {}), "title": r["old"]["title"] or "", "description": r["old"]["description"] or "", "_react": {"id": r["id"], "keys": r["keys"], "slug": hit[1]}}
+    ch.note = f"Changed the SEO title and description of article {r['id']} through the website's blog API and read them back from it."
+
+
+APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git, "react": _apply_react}
 
 
 # ---------------------------------------------------------------------------------------------------------- the queue
@@ -675,8 +699,9 @@ def verify(db: Session, ch: SiteChange) -> bool:
 
 def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     caps = capabilities(db, b)
-    ch.method = caps["method"] if caps["can_apply"] else "manual"
-    if not caps["can_apply"]:
+    react = _react_article(db, b, ch.url) is not None
+    ch.method = "react" if react else (caps["method"] if caps["can_apply"] else "manual")
+    if not caps["can_apply"] and not react:
         ch.status, ch.note = "manual", "Not applied: " + " ".join(caps["needs"])[:300]
         db.commit()
         return ch
@@ -761,6 +786,12 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
             base, auth = _wp(_integration(db, b))
             with site_client(30) as c:
                 c.post(f"{base}/wp-json/growzen/v1/seo", json={"url": ch.url, **{k: back.get(k, "") for k in ("title", "description")}}, auth=auth).raise_for_status()
+        elif ch.method == "react" and ch.before.get("_react"):
+            from . import react_site
+            hit = _react_article(db, b, ch.url)
+            if hit is None:
+                raise RuntimeError("The website's blog is no longer connected.")
+            react_site.set_seo(hit[0], ch.before["_react"]["slug"], ch.before.get("title") or None, ch.before.get("description") or None)
         elif ch.method == "git" and ch.before.get("_file") and ch.before.get("_source"):
             from . import html_deploy as hd
             dep = hd.for_site(b.website, _deploy_of(_integration(db, b)))

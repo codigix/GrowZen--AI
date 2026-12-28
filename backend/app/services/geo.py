@@ -28,6 +28,10 @@ URL_RE = re.compile(r"https?://[^\s)\]>\"']+")
 def _engines() -> dict[str, Any]:
     s = get_settings()
     found: dict[str, Any] = {}
+    if s.openai_api_key:
+        found["ChatGPT"] = ("openai", "https://api.openai.com/v1", s.openai_api_key, "gpt-4o-mini")
+    if s.perplexity_api_key:
+        found["Perplexity"] = ("openai", "https://api.perplexity.ai", s.perplexity_api_key, "sonar")
     if s.gemini_api_key:
         found["Gemini"] = ("openai", "https://generativelanguage.googleapis.com/v1beta/openai/", s.gemini_api_key, "gemini-flash-latest")
     if s.groq_api_key:
@@ -39,7 +43,7 @@ def _engines() -> dict[str, Any]:
     return found
 
 
-ENGINE_NAMES = ("Gemini", "Groq", "NVIDIA", "Claude")
+ENGINE_NAMES = ("ChatGPT", "Perplexity", "Gemini", "Groq", "NVIDIA", "Claude")
 
 
 def engine_status() -> list[dict[str, Any]]:
@@ -48,7 +52,7 @@ def engine_status() -> list[dict[str, Any]]:
     return [{"engine": n, "connected": n in on, "env": ENV_NAMES[n]} for n in ENGINE_NAMES]
 
 
-ENV_NAMES = {"Gemini": "GEMINI_API_KEY", "Groq": "GROQ_API_KEY", "NVIDIA": "NVIDIA_API_KEY", "Claude": "ANTHROPIC_API_KEY"}
+ENV_NAMES = {"ChatGPT": "OPENAI_API_KEY", "Perplexity": "PERPLEXITY_API_KEY", "Gemini": "GEMINI_API_KEY", "Groq": "GROQ_API_KEY", "NVIDIA": "NVIDIA_API_KEY", "Claude": "ANTHROPIC_API_KEY"}
 
 
 def test_engine(name: str) -> dict[str, Any]:
@@ -69,7 +73,7 @@ def require_engines() -> dict[str, Any]:
     """The engines that have a key. With none there is nothing real to run: say what to set up."""
     engines = _engines()
     if not engines:
-        raise DataUnavailable("AI visibility needs at least one AI engine key: set GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY or ANTHROPIC_API_KEY.")
+        raise DataUnavailable("AI visibility needs at least one AI engine key: set OPENAI_API_KEY, PERPLEXITY_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY or ANTHROPIC_API_KEY.")
     return engines
 
 

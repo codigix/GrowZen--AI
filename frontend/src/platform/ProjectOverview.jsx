@@ -31,7 +31,7 @@ function Step({ n, title, status, value, unit, sub, bar, to, onTab, tab }) {
 }
 
 /** The project from its start to its progress, in four steps: set up the connections, audit the site, fix what the audit found, then grow. Every number is read from the project's own data. */
-export function Journey({ P, onTab }) {
+export function Journey({ P, onTab, last }) {
   const S = summarize(P);
   const conns = (P.conn.data?.connections || []).filter(x => x.key !== 'gbp');
   const on = conns.filter(x => x.connected).length;
@@ -40,12 +40,17 @@ export function Journey({ P, onTab }) {
   const fixTotal = c.fixes_total || 0, fixDone = c.fixes_done || 0;
   const tracked = c.keywords_tracked || 0;
   const num = (x) => (x == null ? '—' : x);
+  // The audit itself lives in memory; what the project kept of the last one fills the step when it is gone.
+  const when = last?.at ? new Date(last.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  const kept = seo.state !== 'ok' && last && last.score != null;
+  const keptSub = kept ? [last.critical != null || last.serious != null ? `${(last.critical || 0) + (last.serious || 0)} errors` : last.failed_checks != null ? `${last.failed_checks} failed checks` : null,
+    last.warnings != null ? `${last.warnings} warnings` : null, last.pages ? `${last.pages} pages` : null, when ? `last audit ${when}` : null].filter(Boolean).join(' · ') : '';
   return (
     <section aria-label="Project journey" className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
       <Step n={1} title="Set up" status={!conns.length ? 'none' : on === conns.length ? 'done' : on ? 'progress' : 'none'} value={conns.length ? `${on} of ${conns.length}` : '—'} unit="connections"
         sub={conns.length ? (on === conns.length ? 'Everything is connected' : `${conns.length - on} still to connect`) : 'Checking…'} bar={conns.length ? (100 * on) / conns.length : null} onTab={onTab} tab="setup" />
-      <Step n={2} title="Audit" status={seo.state === 'ok' ? 'done' : 'none'} value={seo.state === 'ok' ? seo.value : '—'} unit={seo.state === 'ok' ? 'site health' : ''}
-        sub={seo.state === 'ok' ? `${num(seo.facts?.[1]?.[1])} errors · ${num(seo.facts?.[2]?.[1])} warnings · ${num(seo.facts?.[3]?.[1])} pages` : 'The website has not been audited yet'} bar={seo.state === 'ok' ? parseInt(seo.value, 10) : null} onTab={onTab} tab="seo" />
+      <Step n={2} title="Audit" status={seo.state === 'ok' || kept ? 'done' : 'none'} value={seo.state === 'ok' ? seo.value : kept ? `${last.score}` : '—'} unit={seo.state === 'ok' || kept ? 'site health' : ''}
+        sub={seo.state === 'ok' ? `${num(seo.facts?.[1]?.[1])} errors · ${num(seo.facts?.[2]?.[1])} warnings · ${num(seo.facts?.[3]?.[1])} pages` : kept ? keptSub : 'The website has not been audited yet'} bar={seo.state === 'ok' ? parseInt(seo.value, 10) : kept ? last.score : null} onTab={onTab} tab="seo" />
       <Step n={3} title="Fix" status={!fixTotal ? 'none' : fixDone >= fixTotal ? 'done' : fixDone ? 'progress' : 'none'} value={fixTotal ? `${fixDone} of ${fixTotal}` : '—'} unit="fixes confirmed"
         sub={fixTotal ? `${fixTotal - fixDone} still to do` : 'No fixes found yet'} bar={fixTotal ? (100 * fixDone) / fixTotal : null} to="/plan/seo" />
       <Step n={4} title="Grow" status={tracked ? 'progress' : 'none'} value={tracked ? `${c.ranking_top10 ?? 0} of ${fmt(tracked)}` : '—'} unit={tracked ? 'keywords in the top 10' : ''}

@@ -19,7 +19,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
@@ -29,7 +29,8 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business, only_mine
 from ..models import Business, CatalogItem, ChatGPTBusiness
-from ..services import chatgpt_business as svc, ratelimit
+from ..services import chatgpt_business as svc, chatgpt_traffic, ga4, ratelimit
+from .. import access
 from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}/chatgpt", tags=["chatgpt-business"])
@@ -260,6 +261,21 @@ def get_jsonld(b: Business = Depends(get_business), db: Session = Depends(get_db
 @router.get("/agent-guidelines")
 def get_guidelines(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     return {"text": svc.agent_guidelines(b, _row(db, b), _items(db, b))}
+
+
+@router.get("/traffic")
+def traffic(days: int = Query(90, ge=7, le=365), b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The visits ChatGPT really sent to the project's website (Google Analytics 4) and the plan built from them. 409 until the project's Analytics access is complete."""
+    row, items = _row(db, b), _items(db, b)
+    ready = svc.readiness(b, row, items)
+    props = access.ga4_properties(db, user, b)
+    if not props:
+        return {"connected": False, "traffic": None, "strategy": chatgpt_traffic.strategy(None, ready)}
+    try:
+        t = chatgpt_traffic.report(ga4.Ga4(b.connection), props[0]["property"], days)
+    except ga4.Ga4Error as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"connected": True, "property": props[0]["name"], "traffic": t, "strategy": chatgpt_traffic.strategy(t, ready)}
 
 
 # ---------- insights logged from the Hub

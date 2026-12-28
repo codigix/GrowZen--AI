@@ -11,6 +11,7 @@ import { FixStats } from './FixInsights';
 import { SideContext } from './side';
 import { useProjectData, AreaGrid, ConnectionStrip } from './ProjectAreas';
 import TabStats from './ProjectTabs';
+import ClearCacheButton from './ClearCacheButton';
 import { Journey, Scoreboard } from './ProjectOverview';
 
 const AREA_LABEL = { technical: 'Technical SEO', onpage: 'On-page SEO', gbp: 'Google Business Profile', content: 'Content', speed: 'Site speed', geo: 'AI search (GEO)', aeo: 'Answer engines (AEO)', local: 'Local SEO', backlinks: 'Backlinks', reviews: 'Reviews' };
@@ -113,7 +114,7 @@ function ProjectDashboard({ b, tab, setTab }) {
   return (
     <div className="space-y-5">
       <div className="ai-glass-card rounded p-5 flex flex-wrap items-center gap-5">
-        <ScoreRing score={d.seo_score?.score ?? 0} size={104} label={d.seo_score?.score == null ? 'No SEO score' : scoreWord(d.seo_score.score)} />
+        <ScoreRing score={d.seo_score?.score ?? d.last_audit?.score ?? 0} size={104} label={(d.seo_score?.score ?? d.last_audit?.score) == null ? 'No SEO score' : scoreWord(d.seo_score?.score ?? d.last_audit?.score)} />
         <div className="flex-1 min-w-[240px] space-y-1.5">
           <h2 className="text-20 font-semibold text-slate-900">{b.name}</h2>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-slate-600">
@@ -121,16 +122,18 @@ function ProjectDashboard({ b, tab, setTab }) {
             {(b.area || b.city) && <span className="inline-flex items-center gap-1.5"><MapPin size={14} />{[b.area, b.city].filter(Boolean).join(', ')}</span>}
           </div>
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {d.seo_score?.score != null && <Badge tone={tone(d.seo_score.score)}>SEO score {d.seo_score.score}/100</Badge>}
+            {(d.seo_score?.score ?? d.last_audit?.score) != null && <Badge tone={tone(d.seo_score?.score ?? d.last_audit?.score)}>SEO score {d.seo_score?.score ?? d.last_audit?.score}/100{d.seo_score?.score == null && d.last_audit?.at ? ` · ${new Date(d.last_audit.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}</Badge>}
             <Badge tone="blue">{(b.target_scope || 'local') === 'local' ? 'Local' : b.target_scope === 'national' ? 'National' : 'International'} target</Badge>
             {b.created_at && <Badge tone="gray">Started {new Date(b.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</Badge>}
           </div>
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-4 py-2.5"><span className="text-12.5 text-slate-600">A screen shows something old or removed? Clear what the software remembers for this project.</span><ClearCacheButton b={b} /></div>
+
       <TabBar tab={tab} setTab={setTab} />
 
-      {tab === 'overview' && <div className="space-y-5"><Journey P={P} onTab={setTab} /><div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 items-start"><GrowthProgress bid={b.id} compact /><Attention b={b} /></div><Scoreboard P={P} onTab={setTab} /><ProgressSection b={b} view="overview" /></div>}
+      {tab === 'overview' && <div className="space-y-5"><Journey P={P} onTab={setTab} last={d.last_audit} /><div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 items-start"><GrowthProgress bid={b.id} compact /><Attention b={b} /></div><Scoreboard P={P} onTab={setTab} /><ProgressSection b={b} view="overview" /></div>}
       {AREA_TABS.includes(tab) && <TabStats P={P} tab={tab} />}
       {tab === 'progress' && <div className="space-y-6"><GrowthProgress bid={b.id} panesOnly title="How the scores moved" /><FixStats b={b} /><ProgressSection b={b} view="progress" /></div>}
 

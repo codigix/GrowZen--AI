@@ -356,6 +356,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         "overall": audits.overall(db, b),
         "seo_score": audits.seo_score(db, b, latest),
         "failed": _latest_failures(db, b),
+        "last_audit": __import__("app.services.site_overview", fromlist=["x"]).last_audit(b),
         "insights": {"last_30": sums(since, date.today()), "previous_30": sums(prev, since)},
         "daily": rows(db.scalars(select(InsightDay).where(InsightDay.business_id == b.id, InsightDay.day > since).order_by(InsightDay.day))),
         "leads_30": db.scalar(select(func.count(Lead.id)).where(Lead.business_id == b.id, Lead.lead_date > since)) or 0,
@@ -413,6 +414,19 @@ def project_dashboard(range: str = "all", start: date | None = None, end: date |
     """Counts, movement over time and the actions taken, for the project dashboard. Everything so far by default; `range` (30d, 90d, 180d, 365d, this_month, custom with start and end) narrows it."""
     from ..services import project_dashboard as pd
     return pd.build(db, b, range, start, end, group)
+
+
+@router.post("/{business_id}/clear-cache")
+def clear_cache(b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Drop what the software only remembers for this project (saved Google readings, audits kept in memory and their summary) so every screen reads the project as it is now. Saved work is never touched."""
+    from ..services import cache_clear
+    try:
+        out = cache_clear.clear(db, b)
+    except cache_clear.Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    log(db, user.name, "cache_cleared", b.id, **out)
+    db.commit()
+    return {"cleared": out}
 
 
 @router.get("/{business_id}/connections")

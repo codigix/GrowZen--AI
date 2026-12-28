@@ -8,6 +8,7 @@ import { useCrumb } from './crumbs';
 import Select from '../components/Select';
 import { useCopy } from './ShareKit';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
+import ChatGPTTraffic from './ChatGPTTraffic';
 
 const HUB_URL = 'https://chatgpt.com/business-hub';
 const STATUSES = [['Unclaimed', 'Unclaimed'], ['Claim_Pending', 'Claim pending'], ['Claim_Approved', 'Claim approved'], ['Disputed', 'Disputed']];
@@ -543,6 +544,7 @@ function AgentView({ b, d, setData, toast }) {
   return (
     <div className="space-y-4">
       {confirmNode}
+      <ChatGPTTraffic b={b} />
       <Card title="Business Agent" subtitle="Write the rules the ChatGPT Business Agent follows when it answers for this business."
         action={<Button variant="primary" busy={busy === 'save'} disabled={!dirty || over} onClick={save}>Save</Button>}>
         <label className="flex items-start gap-3 cursor-pointer">

@@ -50,3 +50,23 @@ def record(db: Session, b: Business) -> None:
 
 def get(b: Business) -> dict[str, Any] | None:
     return (b.seo_autopilot or {}).get("site_overview")
+
+
+def last_audit(b: Business) -> dict[str, Any] | None:
+    """The last website audit as the project kept it (the audit itself lives in memory only): when, the score and how many problems by level.
+    Read from the saved overview, else the autopilot's audit summary, else the last line of the audit trend. Nothing is estimated; a figure that was not kept is None."""
+    ap = b.seo_autopilot or {}
+    so = ap.get("site_overview") or {}
+    areas = so.get("areas") or {}
+    if areas or so.get("score") is not None:
+        s = lambda k: sum(int(a.get(k) or 0) for a in areas.values())  # noqa: E731
+        return {"at": so.get("at"), "score": so.get("score"), "critical": s("critical"), "serious": s("serious"), "warnings": s("warning"), "pages": so.get("pages_read"), "source": "overview"}
+    sm = ap.get("audit_summary") or {}
+    if sm.get("score") is not None or sm.get("at"):
+        return {"at": sm.get("at"), "score": sm.get("score"), "critical": sm.get("critical"), "serious": sm.get("serious"), "warnings": sm.get("warning"), "pages": None, "source": "summary"}
+    tr = [t for t in (ap.get("audit_trend") or []) if t.get("score") is not None]
+    if tr:
+        t = tr[-1]
+        tot = t.get("totals") or {}
+        return {"at": t.get("day"), "score": t.get("score"), "critical": None, "serious": None, "warnings": tot.get("warn"), "failed_checks": tot.get("fail"), "pages": None, "source": "trend"}
+    return None

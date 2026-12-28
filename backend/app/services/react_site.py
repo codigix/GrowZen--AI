@@ -1217,3 +1217,73 @@ def delete(conn: ReactSiteConnection, post_id: str) -> dict:
     if r.status_code >= 400:
         raise ReactSiteError(f"The website could not delete post {post_id} ({r.status_code}): {_msg(r)}")
     return {"steps": [{"step": "Delete the post on the website", "ok": True, "detail": f"Post {post_id} deleted"}], "already_gone": False}
+
+
+# ── the SEO title and description of an article that is already on the website ───────────────────────────────
+
+_SEO_KEYS = (("seoData.seoTitle", "seoData.metaDescription"), ("seo_title", "seo_description"), ("seoTitle", "metaDescription"), ("meta_title", "meta_description"), ("metaTitle", "metaDescription"))
+_READ_ONLY = {"id", "_id", "createdAt", "updatedAt", "created_at", "updated_at", "views", "likes", "__v"}
+
+
+def _get_path(d: dict, path: str):
+    for k in path.split("."):
+        if not isinstance(d, dict) or k not in d:
+            return KeyError
+        d = d[k]
+    return d
+
+
+def _set_path(d: dict, path: str, value) -> None:
+    *head, last = path.split(".")
+    for k in head:
+        d = d[k]
+    d[last] = value
+
+
+def _record(c: httpx.Client, conn: ReactSiteConnection, base: str, path: str, pid: str) -> tuple[dict, bool]:
+    r = _send(c, conn, "GET", f"{base}{path}/{pid}")
+    if r.status_code != 200:
+        raise ReactSiteError(f"The website would not give article {pid} ({r.status_code}): {_msg(r)}")
+    d = r.json()
+    if isinstance(d, dict) and isinstance(d.get("data"), dict):
+        return d["data"], True
+    if not isinstance(d, dict):
+        raise ReactSiteError("The website's answer for one article is not a record.")
+    return d, False
+
+
+def set_seo(conn: ReactSiteConnection, slug: str, title: str | None, description: str | None) -> dict:
+    """Change the SEO title and meta description of the article with this slug through the website's own blog API (PUT the whole record back with those two fields changed).
+    Returns {id, keys, old: {title, description}}. The values are read back from the site: a site that accepts the call but does not keep them is an error."""
+    path = normalize_path(conn.publish_endpoint)
+    if not path:
+        raise ReactSiteError("The website's blog endpoint is not set.")
+    base = normalize_base(conn.api_base_url)
+    try:
+        with site_client(40) as c:
+            pid = find_post(c, conn, base, path, slug)
+            if not pid:
+                raise ReactSiteError(f"No article with the address name “{slug}” was found in the website's blog list.")
+            rec, _wrapped = _record(c, conn, base, path, pid)
+            keys = next(((t, d) for t, d in _SEO_KEYS if _get_path(rec, t) is not KeyError), None)
+            if keys is None:
+                raise ReactSiteError("The blog record has no SEO title field the software knows (seoData.seoTitle, seo_title, seoTitle, meta_title). Tell me its field names.")
+            tk, dk = keys
+            old = {"title": _get_path(rec, tk), "description": _get_path(rec, dk) if _get_path(rec, dk) is not KeyError else None}
+            body = {k: v for k, v in rec.items() if k not in _READ_ONLY}
+            if title:
+                _set_path(body, tk, title)
+            if description and _get_path(body, dk) is not KeyError:
+                _set_path(body, dk, description)
+            r = _send(c, conn, "PUT", f"{base}{path}/{pid}", json=body)
+            if r.status_code in (401, 403):
+                raise AuthFailed(f"The website refused to change article {pid}: {_msg(r)}")
+            if r.status_code >= 400:
+                raise ReactSiteError(f"The website could not change article {pid} ({r.status_code}): {_msg(r)}")
+            now, _ = _record(c, conn, base, path, pid)
+    except (httpx.HTTPError, SSRFValidationError) as exc:
+        raise ReactSiteError(f"Could not reach the website's API: {str(exc)[:160]}") from exc
+    for want, key in ((title, tk), (description, dk)):
+        if want and _get_path(now, key) not in (want, KeyError) and _get_path(now, key) != want:
+            raise ReactSiteError("The website accepted the update but its blog record still has the old SEO text.")
+    return {"id": pid, "keys": [tk, dk], "old": old}

@@ -91,7 +91,12 @@ def project(db: Session, b: Business) -> dict[str, Any]:
     for s in last.get("steps") or []:
         if s.get("status") == "failed":
             problems.append({"what": f"Autopilot: {s['label']}", "why": s.get("note"), "to": f"/seo-autopilot"})
-    for c in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status == "failed").limit(5)):
+    for c in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status == "failed").order_by(SiteChange.id.desc()).limit(30)):
+        if len([p for p in problems if p["what"].startswith("Website change not working")]) >= 5:
+            break
+        later = db.scalar(select(SiteChange.id).where(SiteChange.business_id == b.id, SiteChange.url == c.url, SiteChange.id > c.id, SiteChange.status.in_(("applied", "verified", "pending", "manual"))).limit(1))
+        if later:  # a newer attempt for the same page went through (or is waiting): the old failure is history, not a problem
+            continue
         problems.append({"what": f"Website change not working: {c.url}", "why": c.note, "to": "/seo-autopilot"})
     for p in db.scalars(select(SocialPost).where(SocialPost.business_id == b.id, SocialPost.status == "failed", SocialPost.updated_at >= week_ago).limit(5)):
         problems.append({"what": f"{p.network} post failed", "why": p.error, "to": "/seo-autopilot"})
