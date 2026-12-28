@@ -1786,7 +1786,7 @@ def _week_text(db: Session, b: Business, key: str) -> str:
 
 # How often each step really does work when the daily run reaches it (the same limits as the step code above).
 CADENCE = {"audit": 1, "fix_critical": 1, "site_gaps": 1, "site_layout": 14, "code_fixes": 1, "services": 30, "competitors": 7, "keywords": 2, "mapping": 1, "page_plans": 1, "website_changes": 1, "page_copy": 1, "ai_pages": 1, "post_check": 1, "page_push": 1, "indexing": 1, "ai_visibility": 1,
-           "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "rank_tracking": 1, "weekly_plan": 7}
+           "backlinks": 6, "link_building": 7, "content_research": 28, "blog_publish": 1, "social": 1, "chatgpt_feed": 7, "rank_tracking": 1, "weekly_plan": 7}
 
 
 def _week_plan(db: Session, b: Business, next_run: str | None) -> list[dict[str, Any]]:

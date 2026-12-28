@@ -31,3 +31,7 @@ def test_ask_mode_writes_nothing(client):
         r = sa._step_chatgpt_feed(db, db.get(Business, bid))
         assert r["done"] == 0 and "waits" in r["note"]
         assert db.query(CatalogItem).filter_by(business_id=bid).count() == 0
+
+
+def test_every_action_has_a_cadence_so_the_overview_can_plan_the_week():
+    assert set(sa.ORDER) <= set(sa.CADENCE)
