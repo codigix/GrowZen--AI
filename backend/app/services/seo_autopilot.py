@@ -86,7 +86,9 @@ ACTIONS.update({
     "page_copy": {"label": "Improve the page text (headings and content) for search", "step": "pages", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                   "why": "Edits the words visitors read, in the site's own files: the business name spelled one way, address and contact as on the profile, claims nobody can check taken out, and headings and introductions that say what is offered and where, using the tracked keywords naturally. Ask: the edits go to a branch and pull request for you to review. Automatic: committed straight to the main branch (undoable). Product text kept in an admin database is not touched."},
 })
-ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "post_check", "rank_tracking", "weekly_plan"]
+ACTIONS["chatgpt_feed"] = {"label": "Build the ChatGPT feed from the services", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
+                         "why": "Lists the services found on the site in the project's ChatGPT feed (name, description, price, link). A service with no price or no link is never listed and is named instead: nothing is invented. Items already in the feed are never changed. Ask: it only says what it would add."}
+ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "chatgpt_feed", "post_check", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
 DEFAULTS = {"enabled": False, "policy": {k: v["default"] for k, v in ACTIONS.items()}, "last_run": None, "runs": []}
 
@@ -1144,8 +1146,35 @@ def _step_weekly_plan(db: Session, b: Business) -> dict[str, Any]:
     return {"done": 1, "note": "This week's plan is ready: " + ", ".join(f"{k} {v}" for k, v in (st or {}).items() if isinstance(v, int))[:160]}
 
 
+def _step_chatgpt_feed(db: Session, b: Business) -> dict[str, Any]:
+    from ..models import CatalogItem
+    from . import chatgpt_business as cb
+    mode = settings(b)["policy"]["chatgpt_feed"]
+    rows, cannot = cb.items_from_services(b)
+    have = set(db.scalars(select(CatalogItem.sku).where(CatalogItem.business_id == b.id)))
+    new = [r for r in rows if r["sku"] not in have]
+    left = f" {len(cannot)} service{'s' if len(cannot) != 1 else ''} cannot be listed: " + "; ".join(f"{e['sku']} ({e['error'].rstrip('.')})" for e in cannot[:4]) + "." if cannot else ""
+    if not new:
+        return {"skipped": "Every service that has a price and a link is already in the feed." + left}
+    if mode != "auto":
+        return {"done": 0, "note": f"{len(new)} service{'s' if len(new) != 1 else ''} can go into the ChatGPT feed ({', '.join(r['title'] for r in new[:4])}). It waits because this action is set to ask: open the ChatGPT feed page and press Build from my services." + left}
+    added = 0
+    for raw in new[: max(0, cb.CATALOG_MAX - len(have))]:
+        try:
+            clean = cb.clean_item(raw)
+        except ValueError:
+            continue
+        row = CatalogItem(business_id=b.id, sku=clean["sku"])
+        for k, v in clean.items():
+            setattr(row, k, v)
+        db.add(row)
+        added += 1
+    db.commit()
+    return {"done": added, "note": f"{added} service{'s' if added != 1 else ''} added to the ChatGPT feed." + left}
+
+
 _R = {"audit": _step_audit, "fix_critical": _step_fix_critical, "site_gaps": _step_site_gaps, "site_layout": _step_site_layout, "code_fixes": _step_code_fixes, "services": _step_services, "competitors": _step_competitors, "keywords": _step_keywords, "mapping": _step_mapping, "page_push": _step_page_push,
-      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "weekly_plan": _step_weekly_plan}
+      "page_plans": _step_page_plans, "website_changes": _step_website, "page_copy": _step_page_copy, "ai_pages": _step_ai_pages, "post_check": _step_post_check, "indexing": _step_indexing, "ai_visibility": _step_ai_visibility, "backlinks": _step_backlinks, "link_building": _step_links, "content_research": _step_content_research, "social": _step_social, "rank_tracking": _step_rank_tracking, "blog_publish": _step_blog, "chatgpt_feed": _step_chatgpt_feed, "weekly_plan": _step_weekly_plan}
 RUNNERS = {k: _R[k] for k in ORDER if k in _R}
 
 
@@ -1678,7 +1707,7 @@ PHASES = [
     ("research", "2. Research", "Competitors and the keywords to win", ["competitors", "keywords"]),
     ("optimise", "3. Optimise the website", "Put each keyword on its best page and update the page", ["mapping", "page_push", "page_plans", "website_changes", "page_copy", "ai_pages", "ai_visibility"]),
     ("authority", "4. Authority", "Backlinks: find, check and audit", ["backlinks", "link_building"]),
-    ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish"]),
+    ("content", "5. Content and reach", "Research what to publish, then post it", ["content_research", "social", "blog_publish", "chatgpt_feed"]),
     ("review", "6. Rankings and weekly plan", "Track every keyword and page day by day, then the week's work list", ["post_check", "rank_tracking", "weekly_plan"]),
 ]
 
@@ -2026,6 +2055,7 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
         focus, kprog = [], None
     return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
+            "blockers": __import__("app.services.autopilot_blockers", fromlist=["x"]).collect(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),
             "site_gaps": (b.seo_autopilot or {}).get("site_gaps"),
             "site_layout": (b.seo_autopilot or {}).get("site_layout"),

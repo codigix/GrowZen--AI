@@ -427,6 +427,34 @@ def fix_mode(key: str) -> str:
     return "manual"
 
 
+# Which step of the SEO autopilot does a Growth Plan fix, by the start of the task key. First match wins. Fixes with no entry here (Google profile and Maps, listings, ChatGPT feed and
+# policies, who the author is) are not done by the autopilot: they keep their own label.
+AUTOPILOT_STEP = (
+    ("fix.site.meta", "website_changes"), ("fix.xray.title", "website_changes"), ("fix.xray.description", "website_changes"), ("fix.xray.descriptive_title", "website_changes"),
+    ("fix.xray.one_h1", "page_copy"), ("fix.xray.og", "website_changes"), ("fix.xray.canonical", "website_changes"), ("fix.onpage.duplicate_titles", "website_changes"),
+    ("fix.onpage.title_length", "website_changes"), ("fix.onpage.missing_meta", "website_changes"), ("fix.blog.meta", "website_changes"),
+    ("fix.xray.faq_schema", "ai_pages"), ("fix.xray.direct_answer", "ai_pages"), ("fix.xray.question_headings", "ai_pages"),
+    ("fix.kw.use", "page_copy"), ("fix.kw.no_target", "mapping"), ("fix.kw.ungrouped", "mapping"), ("fix.comp", "competitors"), ("fix.bl.", "link_building"),
+    ("fix.chatgpt.jsonld", "code_fixes"), ("fix.xray.org_schema", "code_fixes"), ("fix.xray.date", "code_fixes"), ("fix.xray.llms_txt", "code_fixes"), ("fix.xray.ai_crawlers", "code_fixes"),
+    ("fix.xray.viewport", "code_fixes"), ("fix.security.", "code_fixes"), ("fix.technical.", "code_fixes"), ("fix.onpage.filter_view", "code_fixes"), ("fix.site.", "code_fixes"),
+)
+_POLICY_WORD = {"auto": "the autopilot does it", "ask": "the autopilot prepares it, you approve"}
+
+
+def autopilot_label(b: Business, key: str) -> str | None:
+    """"Autopilot: ..." for a fix the project's SEO autopilot is set to do (Auto) or prepare for approval (Ask); None when it is off for this project, set to Never, or not an autopilot fix."""
+    ap = b.seo_autopilot or {}
+    if not ap.get("enabled"):
+        return None
+    k = (key or "").split("@")[0]
+    step = next((s for pre, s in AUTOPILOT_STEP if k.startswith(pre)), None)
+    mode = ((ap.get("policy") or {}).get(step) if step else None)
+    if mode is None and step:
+        from . import seo_autopilot as sa
+        mode = sa.ACTIONS[step]["default"]
+    return f"Autopilot: {_POLICY_WORD[mode]}" if mode in _POLICY_WORD else None
+
+
 SOURCE_LABEL = {"audit:onpage": "Website audit (on-page crawl)", "audit:technical": "Website audit (technical)", "page_xray": "Page X-Ray of the live homepage", "gbp": "Google profile checklist",
                 "listings": "Listing Management (NAP check)", "rankings": "Position Tracking (Google and Maps)", "chatgpt": "Business in ChatGPT checklist", "keywords": "Keyword Management and your content", "competitors": "Competitor research", "backlinks": "Backlink Intelligence (our crawler)",
                 "content": "Blog and content", "Page Indexing": "Page Indexing (Google)"}
@@ -483,7 +511,7 @@ def listing(db: Session, b: Business, today: date | None = None) -> dict[str, An
         ev = a.evidence or {}
         return {**_action_out(a), "severity": ev.get("severity", "warning"), "source": ev.get("source"), "confidence": ev.get("confidence", "confirmed"), "note_check": ev.get("note"),
                 "found_at": ev.get("found_at"), "first_seen": ev.get("first_seen"), "source_label": SOURCE_LABEL.get(ev.get("source"), ev.get("source")), "closes_when": closes_when(a.verify or {}),
-                "last_check": ev.get("details"), "checked_at": ev.get("checked_at"), "draft_kind": growth_drafts.kind_of(a), "draft": ev.get("draft"), "has_solution": bool(ev.get("solution")), "fix_mode": fix_mode(a.key), "fix_mode_label": MODES[fix_mode(a.key)][0], "website_side": growth_solutions.is_website_side(a), "overdue": a.due_on < today and a.status not in ("verified", "skipped")}
+                "last_check": ev.get("details"), "checked_at": ev.get("checked_at"), "draft_kind": growth_drafts.kind_of(a), "draft": ev.get("draft"), "has_solution": bool(ev.get("solution")), "fix_mode": fix_mode(a.key), "fix_mode_label": autopilot_label(b, a.key) or MODES[fix_mode(a.key)][0], "website_side": growth_solutions.is_website_side(a), "overdue": a.due_on < today and a.status not in ("verified", "skipped")}
     open_rows = sorted([item(a) for a in rows if a.status in ("todo", "done", "unverified", "failed", "blocked")], key=lambda x: (ORDER.get(x["severity"], 9), x["due_on"]))
     since = today - timedelta(days=30)
     closed = sorted([item(a) for a in rows if a.status == "verified" and a.verified_at and a.verified_at.date() >= since], key=lambda x: x["verified_at"], reverse=True)
@@ -547,6 +575,6 @@ def xray_sync(db: Session, b: Business, url: str, apply: bool, today: date | Non
             db.add(a)
         ev = a.evidence or {}
         out[ref] = {"id": a.id, "status": a.status, "severity": ev.get("severity", "warning"), "due_on": a.due_on.isoformat(), "overdue": a.due_on < today and a.status not in ("verified", "skipped"),
-                    "how": list(a.how or [])[:4], "why": a.why, "closes_when": closes_when(rule), "fix_mode": fix_mode(a.key), "fix_mode_label": MODES[fix_mode(a.key)][0], "last_check": ev.get("details"), "has_solution": bool(ev.get("solution")), "fix_mode": fix_mode(a.key), "fix_mode_label": MODES[fix_mode(a.key)][0]}
+                    "how": list(a.how or [])[:4], "why": a.why, "closes_when": closes_when(rule), "fix_mode": fix_mode(a.key), "fix_mode_label": autopilot_label(b, a.key) or MODES[fix_mode(a.key)][0], "last_check": ev.get("details"), "has_solution": bool(ev.get("solution")), "fix_mode": fix_mode(a.key), "fix_mode_label": MODES[fix_mode(a.key)][0]}
     db.flush()
     return {"tasks": out, "reason": None}
