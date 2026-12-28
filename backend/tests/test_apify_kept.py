@@ -57,3 +57,15 @@ def test_estimated_visits_are_read_once_a_month_for_every_project(monkeypatch):
     a = overview._visits("visits-site.example")
     b = overview._visits("visits-site.example")
     assert a["visits"] == 1234 and a == b and len(hits) == 1
+
+
+def test_apify_keys_are_used_one_by_one_in_key_order(monkeypatch):
+    from app.services import paid
+    monkeypatch.setattr(apify_metrics, "keys", lambda: [(0, "t0"), (1, "t1"), (2, "t2"), (3, "t3")])
+    monkeypatch.setattr(apify_metrics, "_cool", {})
+    rows = {0: {"n": 0, "left_usd": 0.0}, 1: {"n": 1, "left_usd": 1.0}, 2: {"n": 2, "left_usd": 4.9}, 3: {"n": 3, "error": "not reachable"}}
+    monkeypatch.setattr(paid, "key_rows", lambda force=False: rows)
+    # the main key has no credit: skipped; key 1 comes first although key 2 has more left; the key whose credit cannot be read is last
+    assert [n for n, _t in paid.usable_keys()] == [1, 2, 3]
+    rows[1]["left_usd"] = 0.0  # key 1 used up: the next one takes over
+    assert [n for n, _t in paid.usable_keys()] == [2, 3]

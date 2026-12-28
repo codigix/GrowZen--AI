@@ -22,7 +22,7 @@ from ..models import Business
 
 logger = logging.getLogger("seo.link_agent")
 MAX_PER_RUN = 5
-KEEP_DRAFTS = 20
+KEEP_DRAFTS = 60  # drafts waiting, and the record of what was sent: room for both
 
 
 def drafts(b: Business) -> list[dict[str, Any]]:

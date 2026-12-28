@@ -39,10 +39,26 @@ def build(db: Session, b: Business) -> dict[str, Any]:
     return out
 
 
+def merge(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any] | None:
+    """The one stored overview after an audit: the new audit replaces what it measured, and what it did not measure stays from the last audit.
+    An audit that measured nothing (after a restart the audits are gone from memory) changes nothing: None. Only one overview is ever kept."""
+    if not new.get("areas") and new.get("score") is None:
+        return None
+    if not old:
+        return new
+    out = {**old, **{k: v for k, v in new.items() if v is not None and k != "areas"}}
+    out["areas"] = {**(old.get("areas") or {}), **(new.get("areas") or {})}
+    return out
+
+
 def record(db: Session, b: Business) -> None:
-    """Keep the overview after an audit finished. Never raises: it must not turn a good audit into a failed one."""
+    """Keep the overview after an audit finished (one copy, replaced by each audit, never emptied by an audit that read nothing).
+    Never raises: it must not turn a good audit into a failed one."""
     try:
-        b.seo_autopilot = {**(b.seo_autopilot or {}), "site_overview": build(db, b)}
+        kept = merge((b.seo_autopilot or {}).get("site_overview"), build(db, b))
+        if kept is None:
+            return
+        b.seo_autopilot = {**(b.seo_autopilot or {}), "site_overview": kept}
         db.commit()
     except Exception:  # noqa: BLE001
         db.rollback()

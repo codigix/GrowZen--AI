@@ -8,7 +8,6 @@ import Tip from './Tip';
 import { usePager, Pager, useSorted, SortTh } from './DataTable';
 import { Views as FixPlanViews } from './FixPlanPage';
 import { ContentPlanView, IssuesView, ReportsView, StartCard } from './GrowthIssuesReports';
-import GrowthProgress from './GrowthProgress';
 
 // ---------------------------------------------------------------------------------------------------------------- helpers
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -44,7 +43,7 @@ const TARGET_STATUS = {
 };
 const MODES = { manual: ['Manual', 'bg-slate-100 text-slate-700'], assisted: ['AI-assisted · needs your approval', 'bg-violet-50 text-violet-700'], auto: ['Automatic', 'bg-emerald-50 text-emerald-700'] };
 const PERIODS = [['today', 'daily', 'Today'], ['week', 'weekly', 'This week'], ['month', 'monthly', 'This month']];
-const TABS = [['progress', 'Progress', TrendingUp], ['today', 'Today', Sun], ['week', 'This week', CalendarDays], ['month', 'This month', CalendarDays], ['fixes', 'Fixes & upgrades', Wrench], ['issues', 'Issues', ListChecks], ['content', 'Content plan', Layers], ['reports', 'Reports', FileText], ['reality', 'Reality checks', ShieldCheck], ['history', 'History', HistoryIcon]];
+const TABS = [['today', 'Today', Sun], ['week', 'This week', CalendarDays], ['month', 'This month', CalendarDays], ['fixes', 'Fixes & upgrades', Wrench], ['issues', 'Issues', ListChecks], ['content', 'Content plan', Layers], ['reports', 'Reports', FileText], ['reality', 'Reality checks', ShieldCheck], ['history', 'History', HistoryIcon]];
 
 function targetProgress(t) {
   if (isNum(t.baseline) && isNum(t.current) && isNum(t.target) && t.target !== t.baseline) {
@@ -516,7 +515,7 @@ function Growth({ b }) {
   const [error, setError] = useState(null); // {status, message}
   const [refreshing, setRefreshing] = useState(false);
   const [secs, setSecs] = useState(0);
-  const [tab, setTab] = useState(() => { const h = (typeof window !== 'undefined' ? window.location.hash : '').replace('#', ''); return TABS.some(t => t[0] === h) ? h : 'progress'; });
+  const [tab, setTab] = useState(() => { const h = (typeof window !== 'undefined' ? window.location.hash : '').replace('#', ''); return TABS.some(t => t[0] === h) ? h : 'today'; });
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -581,7 +580,6 @@ function Growth({ b }) {
       </div>
 
       <div id="gp-panel" role="tabpanel" aria-labelledby={`gp-tab-${tab}`} key={tab} className="min-w-0">
-        {tab === 'progress' && <GrowthProgress bid={b.id} />}
         {['today', 'week', 'month'].includes(tab) && <PeriodView g={g} periodKey={tab} bid={b.id} onChanged={load} />}
         {tab === 'fixes' && <FixPlanViews b={b} defaultView="all" />}
         {tab === 'issues' && <IssuesView bid={b.id} />}

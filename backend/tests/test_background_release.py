@@ -84,7 +84,7 @@ def test_each_job_has_its_own_session_so_one_failure_does_not_touch_the_others(p
     calls = []
 
     def run_job(db, s):
-        calls.append(s.job)
+        calls.append(s.id)
         if s.job == "technical":
             raise RuntimeError("the audit crashed")
         if s.job == "report":
@@ -95,7 +95,7 @@ def test_each_job_has_its_own_session_so_one_failure_does_not_touch_the_others(p
         assert schedules.run_due(db, limit=50) >= 3
     finally:
         db.close()
-    assert calls[-3:] == ["geo", "technical", "report"]  # oldest first, as before
+    assert [c for c in calls if c in ids] == ids  # this test's three, oldest first, as before (schedules left by other tests may run too)
     assert status_of(ids[0])[:2] == ("ok", None)
     assert status_of(ids[1]) == ("failed", "the audit crashed", True, True)
     assert status_of(ids[2]) == ("skipped", "SMTP is not set up", True, True)  # a missing key skips the job, as before

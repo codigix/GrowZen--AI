@@ -2,7 +2,7 @@
 
 Before this, five files each looped over the Apify keys their own way: they asked keys that had no credit left, and a key Apify had just refused was asked again by the next call. Now:
 
-    usable_keys()          the keys to try, in order: not resting after a refusal, and with credit left, the one with the most credit first
+    usable_keys()          the keys to try, in order: not resting after a refusal, and with credit left; one at a time in key order (key 1 until its credit is gone, then key 2 ...)
     note_status(n, code)   every call tells what Apify answered; a refusal (no credit, limit reached, invalid, too many requests) lets that key rest for a while
     state()                one summary for the page: how many keys work, the credit left, when it resets, what is paused, and a sentence to show
 
@@ -68,7 +68,8 @@ def _has_credit(row: dict[str, Any] | None) -> bool:
 
 
 def usable_keys() -> list[tuple[int, str]]:
-    """The keys to try, in order. A key resting after a refusal, or with no credit left, is not asked at all."""
+    """The keys to try, in order. A key resting after a refusal, or with no credit left, is not asked at all. The keys are used one by one in their own order: the first one
+    with credit is used until it has none, then the next, instead of spreading every call over all of them."""
     rows = key_rows()
     now = time.time()
     ready = []
@@ -79,8 +80,8 @@ def usable_keys() -> list[tuple[int, str]]:
         if not _has_credit(row):
             continue
         ready.append((n, tok, (row or {}).get("left_usd"), bool(row and "error" in row)))
-    # most credit first; a key whose credit could not be read goes last
-    ready.sort(key=lambda x: (x[3], -(x[2] if x[2] is not None else 1e9)))
+    # one by one in key order (main key, then 1, 2, 3 ...); a key whose credit could not be read goes last
+    ready.sort(key=lambda x: (x[3], x[0]))
     return [(n, tok) for n, tok, _l, _e in ready]
 
 

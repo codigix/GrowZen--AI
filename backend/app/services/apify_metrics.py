@@ -93,7 +93,7 @@ def lookup(domains: list[str]) -> list[dict[str, Any]]:
     if not ks:
         raise ApifyError("APIFY_KEY is not set in the backend settings.")
     from . import paid  # noqa: PLC0415 (paid imports this module)
-    ready = paid.usable_keys()  # not resting, with credit left, the most credit first
+    ready = paid.usable_keys()  # not resting, with credit left, used one by one in key order
     why: list[str] = []
     for n, token in ready:
         try:

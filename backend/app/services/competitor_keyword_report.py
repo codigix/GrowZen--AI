@@ -120,7 +120,7 @@ def ranked(db: Session, b: Business, domain: str, limit: int = 100, min_volume: 
     code = LOCATION_CODES.get(market.serp_country(b).upper(), "2840")
     items: list[dict[str, Any]] | None = None
     last = None
-    for _i, tok in paid.usable_keys():  # keys with credit left, the one with most first; a key refused a moment ago is skipped
+    for _i, tok in paid.usable_keys():  # keys with credit left, one by one in key order; a key refused a moment ago is skipped
         try:
             r = httpx.post(f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items", params={"token": tok, "timeout": 120},
                            json={"target": domain, "limit": limit, "minVolume": min_volume, "locationCode": code}, timeout=130)
