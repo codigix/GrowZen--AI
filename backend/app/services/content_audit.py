@@ -21,7 +21,27 @@ from typing import Any
 
 STATE = "growzen-copy.json"
 AGENT_NOTE = "Written by the SEO agent"
-_SKIP_PATH = re.compile(r"(admin|checkout|login|cart|node_modules|\.test\.|/ui/|/auth/|SeoContent|CategoryLinks|SEO\.tsx|Skeleton)", re.I)
+_SKIP_PATH = re.compile(r"(admin|checkout|login|cart|node_modules|\.test\.|/ui/|/auth/|SeoContent|CategoryLinks|SEO\.tsx|Skeleton|privacy|terms|disclaimer|legal|cookie|refund|policy)", re.I)
+# page titles, descriptions and structured data belong to the page plans, never to this step
+_META_LINE = re.compile(r"^\s*(?:export\s+const\s+metadata\b|title|description|metaTitle|metaDescription|ogTitle|ogDescription|keywords|alternates|serviceType|name)\s*[:=]|serviceJsonLd\(|application/ld\+json|\"@type\"", re.I)
+_LEGAL = re.compile(r"\b(Act,?\s+(?:19|20)\d\d|Digital Personal Data|DPDP|GDPR|privacy|disclaimer|compliance|cookie|liability|grievance|terms (?:of|and))\b", re.I)
+_PLACES = {"pune", "pimpri", "chinchwad", "pimpri-chinchwad", "mumbai", "india", "maharashtra", "nashik", "hinjewadi", "wakad", "pcmc"}
+
+
+def _words(s: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z]+(?:-[a-z]+)*", s.lower())]
+
+
+def _place_count(s: str) -> int:
+    return sum(1 for w in _words(s) if w in _PLACES)
+
+
+def _only_adds_place(old: str, new: str) -> bool:
+    """True when the new text is the old text plus place names and little joining words."""
+    ow = _words(old)
+    nw = [w for w in _words(new) if w not in _PLACES and w not in ("in", "at", "for", "and", "near", "of", "from")]
+    ow = [w for w in ow if w not in _PLACES and w not in ("in", "at", "for", "and", "near", "of", "from")]
+    return nw == ow and _place_count(new) > _place_count(old)
 _PAGE_PATH = re.compile(r"(^|/)src/(pages|components/(home|layout))/.+\.(tsx|jsx)$")
 # a Next.js site (App Router): the route pages, and the section components they are built from
 _NEXT_PATH = re.compile(r"(^|/)src/(app/.+/page|components/(home|sections|layout|pages)/.+)\.(tsx|jsx)$|(^|/)src/app/page\.(tsx|jsx)$")
@@ -58,10 +78,12 @@ def prose(text: str) -> list[str]:
         seen.add(s)
         out.append(s)
 
+    text = "\n".join("" if _META_LINE.search(ln) else ln for ln in text.split("\n"))
     for m in re.finditer(r">([^<>{}\n][^<>{}]*?)<", text):
-        add(m.group(1))
+        if not _LEGAL.search(m.group(1)):
+            add(m.group(1))
     for m in re.finditer(r"""(["'`])((?:(?!\1)[^\n\\]){12,})\1""", text):
-        if " " in m.group(2):
+        if " " in m.group(2) and not _LEGAL.search(m.group(2)):
             add(m.group(2))
     return out
 
@@ -91,6 +113,14 @@ def valid_edit(file_text: str, old: str, new: str, facts_text: str) -> str | Non
         return "markup or code in the new text"
     if len(new) > len(old) * 1.7 + 40:
         return "too much longer"
+    pos = file_text.index(old)
+    line = file_text[file_text.rfind("\n", 0, pos) + 1:(file_text.find("\n", pos) if file_text.find("\n", pos) >= 0 else len(file_text))]
+    if _META_LINE.search(line):
+        return "page titles and descriptions belong to the page plans"
+    if _LEGAL.search(old):
+        return "legal text is never edited"
+    if _only_adds_place(old, new):
+        return "it only adds a place name"
     extra = {n.strip() for n in _numbers(new) - _numbers(old) if re.search(r"\d", n)}
     ft = facts_text.lower()
     extra = {n for n in extra if n.rstrip("+k%, .") not in ft}
@@ -112,13 +142,13 @@ _SYSTEM = (
     "(3) Where text gives the address, phone or email, make it match the facts; fix spelling mistakes. "
     "(4) If text names a different company, replace that name with the business name. "
     "(5) Never keep a figure, award, guarantee, policy, follower count or customer count that is not in the facts: reword the sentence without it. "
-    "Do not add any new number, price, policy or promise. (6) Headings and introductions should say what is offered and where "
-    "(use the city/area) and use a tracked keyword naturally, never twice in a sentence, never stuffed. Keep the tone and rough length. "
+    "Do not add any new number, price, policy or promise. (6) Headings and introductions should say what is offered and use a tracked keyword naturally, never twice in a sentence, never stuffed. "
+    "Do NOT add a city or area name to a sentence that has none. Never edit page titles, meta descriptions, structured data, legal or compliance statements, buttons or small labels. Keep the tone and rough length. "
     "(7) Plain text only: no HTML, no markdown, no braces. Leave a sentence alone when it is already fine: 0 to 8 edits per file."
 )
 
 
-def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
+def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 3) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
     """The edits for up to `limit_files` files that changed (or were never read) since the last pass."""
     from . import ai, agent_profile
     from ..models import Keyword
@@ -177,6 +207,9 @@ def review(db: Any, b: Any, ctx: dict[str, Any], say, limit_files: int = 5) -> t
                 why = valid_edit(new_text, old, new, facts_text)
                 if why:
                     notes.append(f"{path.rsplit('/', 1)[-1]}: skipped one edit ({why})")
+                    continue
+                if _place_count(new) > _place_count(old) and _place_count(new_text) > _place_count(text):
+                    notes.append(f"{path.rsplit('/', 1)[-1]}: skipped one edit (one new place mention per file is the limit)")
                     continue
                 new_text = new_text.replace(old, new, 1)
                 n += 1
