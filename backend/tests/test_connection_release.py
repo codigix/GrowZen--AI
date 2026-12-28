@@ -152,7 +152,7 @@ def test_keyword_difficulty_does_not_hold_a_connection_while_google_and_apify_an
 
 
 def test_keyword_overview_keeps_its_answer_and_holds_no_connection_during_the_ads_calls(client, bid, seen, monkeypatch):
-    from app.routers import seo
+    from app.routers import keyword_ideas as seo
     from app.services import google_ads_client as ads
     db = SessionLocal()
     db.add(Keyword(business_id=bid, keyword="dentist pune", tracked=True, rank=4, prev_rank=6, target_url="https://release.example/"))

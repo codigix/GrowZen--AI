@@ -134,7 +134,7 @@ def test_a_post_is_sent_only_after_its_approval_and_only_at_its_time(project, mo
         d["publish_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
         t.detail = d
         db.commit()
-        assert ap.publish_due(db) == 1 and [c[0] for c in FakeGoogle.calls] == ["post"]  # the picture is hosted at a public address: it is not added to the profile gallery
+        assert ap.publish_due(db) == 1 and [c[0] for c in FakeGoogle.calls] == ["post", "photo"]  # the post goes out, then its picture is also added to the profile's Photos
         assert db.get(AgentTask, t.id).status == "applied" and db.get(Post, d["post_id"]).status == "published"
         from app.models import Notification
         from sqlalchemy import select
@@ -178,7 +178,8 @@ def test_publish_now_sends_at_once_and_an_unlinked_profile_cannot_schedule(proje
             ap.approve(db, b, t, "owner")
         b = link(db, project)
         ap.approve(db, b, t, "owner", now=True)
-        assert [c[0] for c in FakeGoogle.calls] == ["post"]  # the picture is hosted at a public address: it is not added to the profile gallery and db.get(AgentTask, t.id).status == "applied"
+        assert [c[0] for c in FakeGoogle.calls] == ["post", "photo"]  # the post, then its picture added to the profile's Photos
+        assert db.get(AgentTask, t.id).status == "applied"
         with pytest.raises(ap.AutopilotError, match="already"):
             ap.approve(db, b, t, "owner", now=True)  # one approval, one send
     finally:
@@ -375,8 +376,8 @@ def test_posting_now_replaces_the_schedule_so_it_is_sent_once(client, project):
         pid = client.post(f"/api/v1/businesses/{project}/posts", json=body).json()["id"]
         r = client.post(f"/api/v1/businesses/{project}/gbp/posts/{pid}/publish")
         assert r.status_code == 200, r.text
-        assert [c[0] for c in FakeGoogle.calls] == ["post"] and db.query(AgentTask).filter_by(business_id=project, kind="gbp_post", status="scheduled").count() == 0
-        assert ap.publish_due(db) == 0 and [c[0] for c in FakeGoogle.calls] == ["post"]  # nothing left to send at the old time
+        assert [c[0] for c in FakeGoogle.calls] == ["post", "photo"] and db.query(AgentTask).filter_by(business_id=project, kind="gbp_post", status="scheduled").count() == 0
+        assert ap.publish_due(db) == 0 and [c[0] for c in FakeGoogle.calls] == ["post", "photo"]  # nothing left to send at the old time
     finally:
         db.close()
 
