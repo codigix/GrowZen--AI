@@ -210,6 +210,53 @@ function Step({ n, s, busy, save, test, running }) {
   );
 }
 
+const PR_TONE = { critical: 'red', high: 'amber', medium: 'gray', low: 'gray', serious: 'amber', warning: 'gray' };
+function PriorityList({ ov }) {
+  const rows = ov.priorities || [];
+  if (!rows.length) return null;
+  return (
+    <Card title="Priority list" subtitle="What is wrong, most serious first. Each run audits the site, lists these (the audit findings, backlinks, queue), then works in this order: the steps with critical or high problems go right after the audit. Items marked needs a person are not something the agent can change itself.">
+      <ol className="space-y-2">{rows.map((r, i) => (
+        <li key={i} className="flex gap-2 text-13">
+          <span className="w-4 shrink-0 text-slate-400">{i + 1}.</span>
+          <span><b className="text-slate-900">{r.title}</b> {r.count != null && <span className="text-slate-500">({r.count})</span>} <Badge tone={PR_TONE[r.severity] || 'gray'}>{r.severity}</Badge> {r.owner === 'you' && <Badge tone="gray">needs a person</Badge>}<span className="block text-slate-600">{r.why}</span></span>
+        </li>))}</ol>
+    </Card>
+  );
+}
+
+const PB_STATE = { needs_connection: ['amber', 'Connect the website'], queued: ['amber', 'Queued'], waiting: ['gray', 'Waiting for the deploy'], retrying: ['amber', 'Fixing again'], stalled: ['red', 'Stalled'], needs_person: ['red', 'Needs a person'], solved: ['green', 'Solved'] };
+/** Every audit problem from first sight until a later audit stops finding it. The audit, not the fix, decides when it is solved. */
+function ProblemLedger({ ov }) {
+  const p = ov.problems; const rows = p?.rows || [];
+  if (!rows.length) return null;
+  const c = p.counts || {};
+  return (
+    <Card title="Problem tracker" subtitle="Each audit problem, from the day it was first found until a later audit no longer finds it. A fix the audit does not confirm is run again (3 tries), then handed to a person with the reason.">
+      {p.deploy?.state === 'failure' && (
+        <div className="mb-3 rounded-lg bg-red-50 px-3 py-2.5 text-13 text-red-900 ring-1 ring-inset ring-red-200">
+          <b>The site's deploy failed</b>, so applied changes are not on the live pages: <a href={p.deploy.url} target="_blank" rel="noreferrer" className="font-semibold underline">{p.deploy.name}</a> ({new Date(p.deploy.at).toLocaleDateString()}). Re-run: {p.deploy.rerun || 'not tried'}.
+        </div>)}
+      {p.deploy?.state === 'running' && <div className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-13 text-slate-700 ring-1 ring-inset ring-slate-200">The site's deploy is running now. Applied changes are confirmed when it finishes.</div>}
+      {c.needs_connection > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2.5 text-13 text-amber-900 ring-1 ring-inset ring-amber-200">
+          <span><b>{c.needs_connection} problem{c.needs_connection === 1 ? '' : 's'}</b> can be fixed by the agent once it can reach the site's code. Connect the website (GitHub is the recommended way; GitLab, Netlify, FTP, SFTP and WordPress also work). The steps are shown one by one.</span>
+          <Link to="/project-settings?connect=1" className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700">Connect the website</Link>
+        </div>)}
+      <div className="mb-3 flex flex-wrap gap-2 text-12">{Object.entries(PB_STATE).map(([k, [tone, label]]) => c[k] ? <Badge key={k} tone={tone}>{c[k]} {label.toLowerCase()}</Badge> : null)}</div>
+      <ul className="divide-y divide-slate-100">{rows.map(r => (
+        <li key={r.code} className="py-2.5 text-13">
+          <div className="flex flex-wrap items-center gap-2">
+            <b className="text-slate-900">{r.title}</b>{r.count > 1 && <span className="text-slate-500">({r.count})</span>}
+            <Badge tone={PR_TONE[r.level] || 'gray'}>{r.level}</Badge><Badge tone={(PB_STATE[r.state] || ['gray'])[0]}>{(PB_STATE[r.state] || [0, r.state])[1]}</Badge>
+            <span className="text-12 text-slate-500">open {r.days_open} audit{r.days_open === 1 ? '' : 's'}{r.tries ? ` · fixed ${r.tries}×` : ''}</span>
+          </div>
+          <div className="mt-0.5 text-slate-600">{r.reason}</div>
+        </li>))}</ul>
+    </Card>
+  );
+}
+
 const KG_TONE = { open: 'amber', improving: 'green', reached: 'green', stalled: 'gray', dropped: 'gray' };
 function KeywordScorecard({ ov }) {
   const rows = (ov.keyword_scorecard || []).filter(r => ['open', 'improving', 'reached', 'stalled', 'dropped'].includes(r.status));
@@ -652,7 +699,7 @@ function Body({ b }) {
               <IssueBoard b={b} running={!!live?.running} />
             </div>
             <div className="min-w-0 space-y-4">
-              <Attention ov={ov} /><KeywordScorecard ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
+              <PriorityList ov={ov} /><ProblemLedger ov={ov} /><Attention ov={ov} /><KeywordScorecard ov={ov} /><LinkDrafts b={b} ov={ov} reload={() => ovr.reload(true)} />
             </div>
           </div>
         </div>)}

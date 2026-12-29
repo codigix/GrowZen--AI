@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ResponsiveContainer, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
-import { Sparkles, Bot, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target, Search, CheckCircle2, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick, Settings2, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3, Plus } from 'lucide-react';
+import { Sparkles, Bot, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target, Search, CheckCircle2, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick, Settings2, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3, Plus, Link2, Workflow, MessageSquare, Settings } from 'lucide-react';
 import { SeoShell, Card, ChartTooltip, ErrorNote, SERIES, scoreLevel, scoreWord, useModulePath, useSeoBusiness, Drawer, Tabs, Sk, SkStats, SkTable, SkChart, SkList, SkCard } from './SeoUi';
 import { useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
 import { ReportsModal } from './CopilotPanel';
-import SiteAuditTable from './SiteAuditTable';
 const STATUS_META = {
   active: { label: 'Active', tone: 'green', color: '#1abc9c' },
   needs_approval: { label: 'Needs approval', tone: 'amber', color: '#f7b84b' },
@@ -48,13 +47,6 @@ function SectionHeader({ icon: Icon, title, subtitle, right }) {
 }
 
 /* ── Projects ────────────────────────────────────────────────────────────── */
-
-function nextStepFor(p) {
-  const top = p.attention.find(a => a.level === 'critical' || a.level === 'serious') || p.attention[0];
-  if (top) return { text: top.text, level: top.level };
-  if (p.next_job) return { text: `Next: ${p.next_job.label} ${relDay(p.next_job.at)}`, level: 'ok' };
-  return { text: 'On track', level: 'ok' };
-}
 
 /* ── AI operations ───────────────────────────────────────────────────────── */
 
@@ -328,7 +320,9 @@ function Modules({ pf }) {
       { icon: Globe, label: 'Website & on-page', value: score(site), score: site, to: 'website-audit', note: 'Technical and on-page health' },
       { icon: Target, label: 'Competitors', value: 'Compare', to: 'competitor-finder', note: 'Who ranks above you' },
       { icon: Search, label: 'Keywords', value: 'Research', to: 'keyword-management', note: 'Built from the competitor research' },
-      { icon: Navigation, label: 'Rank tracking', value: score(rk), score: rk, to: 'rank-tracking', note: 'Local grid rankings' }] },
+      { icon: Navigation, label: 'Rank tracking', value: score(rk), score: rk, to: 'rank-tracking', note: 'Local grid rankings' },
+      { icon: Link2, label: 'Backlinks', value: 'Open', to: 'backlinks/overview', note: 'Links to your site, audit and outreach' },
+      { icon: Activity, label: 'Website traffic', value: 'Open', to: 'traffic', note: 'Visitors and where they come from' }] },
     { title: 'Local & reputation', icon: Store, tone: 'text-emerald-600 bg-emerald-50', rows: [
       { icon: Store, label: 'Google profile', value: score(gbp), score: gbp, to: 'gmb-profile', note: `${t.gbp_linked} of ${t.projects} linked` },
       { icon: Star, label: 'Reviews', value: `${unreplied} unreplied`, score: unreplied ? 50 : 90, to: 'reviews', note: 'Reviews waiting for a reply' },
@@ -337,11 +331,15 @@ function Modules({ pf }) {
     { title: 'AI search & content', icon: Sparkles, tone: 'text-violet-600 bg-violet-50', rows: [
       { icon: Sparkles, label: 'AI visibility', value: `${coverage.geo?.projects ?? 0} projects`, to: 'geo-optimization', note: 'Tracked in AI answers' },
       { icon: FileText, label: 'Posts & content', value: `${coverage.posts?.projects ?? 0} projects`, to: 'ai-content-generation', note: 'Posts and blogs drafted by AI' },
-      { icon: Bot, label: 'AI agents', value: `${waiting} waiting`, score: waiting ? 50 : 90, to: 'automation', note: 'Changes waiting for approval' }] },
+      { icon: Bot, label: 'AI agents', value: `${waiting} waiting`, score: waiting ? 50 : 90, to: 'gmb-automation', note: 'Changes waiting for approval' },
+      { icon: Workflow, label: 'SEO Autopilot', value: 'Open', to: 'seo-autopilot', note: 'Daily audit, fixes and blog posts' },
+      { icon: MousePointerClick, label: 'Search experience (SXO)', value: 'Open', to: 'sxo', note: 'How visitors use your pages' },
+      { icon: MessageSquare, label: 'ChatGPT business', value: 'Open', to: 'chatgpt-business/claim', note: 'Claim and profile in ChatGPT' }] },
     { title: 'Reporting', icon: BarChart3, tone: 'text-amber-600 bg-amber-50', rows: [
       { icon: BarChart3, label: 'Client reports', value: `${coverage.report?.projects ?? 0} scheduled`, to: 'reports', note: 'Monthly results emails' },
       { icon: Search, label: 'Search & visitor insights', value: 'Open', to: 'search-insights', note: 'Google Search Console and Analytics together' },
-      { icon: Layers, label: 'Data sources', value: 'Open', to: 'data-sources', note: 'Where every value comes from' }] }
+      { icon: Layers, label: 'Data sources', value: 'Open', to: 'data-sources', note: 'Where every value comes from' },
+      { icon: Settings, label: 'Project settings', value: 'Open', to: 'project-settings', note: 'Website connection, blogs and automation' }] }
   ];
   return (
     <section>
@@ -402,33 +400,6 @@ function SetupCoverage({ projects }) {
 }
 
 const PLAN_COLORS = ['#6658dd', '#4a81d4', '#1abc9c', '#f7b84b', '#94a3b8'];
-
-function NeedsAction({ projects, totals, onOpen }) {
-  const path = useModulePath();
-  const hot = projects.filter(p => p.attention.some(a => a.level === 'critical' || a.level === 'serious')).slice(0, 3);
-  return (
-    <Card className="h-full" title="Needs your attention" subtitle="Fix these first">
-      {totals.pending_tasks > 0 && (
-        <Link to={path('automation')} className="mb-3 flex items-center justify-between gap-2 rounded bg-amber-50 ring-1 ring-inset ring-amber-200 px-3 py-2.5 text-13 text-amber-900 hover:bg-amber-100">
-          <span className="flex items-center gap-2"><ClipboardCheck size={15} /><b className="tabular-nums">{totals.pending_tasks}</b> AI changes waiting for approval</span><ArrowRight size={14} />
-        </Link>
-      )}
-      {hot.length ? (
-        <ul className="space-y-2">
-          {hot.map(p => {
-            const step = nextStepFor(p);
-            return (
-              <li key={p.id}><button type="button" onClick={() => onOpen(p.id)} className="w-full text-left rounded ring-1 ring-inset ring-slate-200 px-3 py-2.5 hover:bg-slate-50 cursor-pointer flex items-start gap-2.5">
-                <span className={`mt-[7px] w-1.5 h-1.5 rounded-full shrink-0 ${LEVEL_DOT[step.level] || 'bg-emerald-500'}`} />
-                <span className="min-w-0"><span className="block text-13 font-semibold text-slate-900 truncate">{p.name}</span><span className="block text-12 text-slate-600 line-clamp-2">{step.text}</span></span>
-              </button></li>
-            );
-          })}
-        </ul>
-      ) : <div className="py-6 text-center text-13 text-slate-500"><CheckCircle2 size={22} className="mx-auto text-emerald-500 mb-1" />No critical issues. Everything is on track.</div>}
-    </Card>
-  );
-}
 
 /* ── Growth analytics (real data, weekly, one chart at a time) ───────────── */
 
@@ -588,15 +559,7 @@ function Dashboard() {
             <SetupCoverage projects={projects} />
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
-            <div className="xl:col-span-2 min-w-0"><GrowthAnalytics /></div>
-            <NeedsAction projects={projects} totals={t} onOpen={(id) => openProject(id)} />
-          </div>
-
-          <section>
-            <SectionHeader icon={ScanSearch} title={`All projects (${t.projects})`} subtitle="Site health, Google and AI visibility, issues and the next step for each project" />
-            <SiteAuditTable tracking />
-          </section>
+          <GrowthAnalytics />
 
           {(ai || upcoming || areas) && (
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">

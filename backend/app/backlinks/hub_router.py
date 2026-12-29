@@ -302,6 +302,13 @@ def audit_disavow_draft(b: Business = Depends(get_business), db: Session = Depen
     return backlink_audit.disavow_draft(db, b)
 
 
+@router.get("/audit/disavow/spam")
+def audit_disavow_spam(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
+    """The disavow file for real spam only (a toxic site that also shows a spam marker of its own). Own and client sites are never listed. A person uploads it in Search Console."""
+    from . import curate
+    return curate.run(db, b) or {"whitelisted": 0, "spam": 0, "file": ""}
+
+
 @router.get("/audit/health")
 def audit_health(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
     """The Overall Toxicity verdict and what still needs a decision, kept for a few hours: cheap enough for the sidebar to ask on every page."""

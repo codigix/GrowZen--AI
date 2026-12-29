@@ -163,6 +163,27 @@ class Deployer:
         """Remove files GrowZen itself uploaded (only the deployment check file). False when the host cannot."""
         return False
 
+    WALK_SKIP = {"node_modules", "vendor", "cache", "tmp", "logs", "log", "backup", "backups", "uploads", "cgi-bin", "__pycache__", "venv"}
+
+    def walk_files(self, depth: int = 4, max_calls: int = 90, max_files: int = 800) -> list[str]:
+        """Every file under the site folder of a host that can only list one folder at a time (FTP, SFTP): breadth first, bounded in folders asked, depth and files so a big hosting account is
+        not crawled. A name with a file extension is a file; any other name is tried as a folder. Paths are relative to the site folder."""
+        start = self.root or "."
+        out: list[str] = []
+        queue, calls = [(start, 0)], 0
+        while queue and calls < max_calls and len(out) < max_files:
+            folder, lvl = queue.pop(0)
+            calls += 1
+            for n in self.list_dir(folder):
+                if n.startswith(".") and n not in (".htaccess",) or n in self.WALK_SKIP:
+                    continue
+                full = n if folder == "." else posixpath.join(folder, n)
+                if n == ".htaccess" or re.search(r"\.[A-Za-z0-9]{1,5}$", n):
+                    out.append(full[len(self.root) + 1:] if self.root and full.startswith(self.root + "/") else full)
+                elif lvl < depth:
+                    queue.append((full, lvl + 1))
+        return out
+
     def _need(self, *keys):
         missing = [k for k in keys if not self.cfg.get(k)]
         if missing:
@@ -299,6 +320,33 @@ def _pr_info(self, url: str) -> dict:
 GitHub.pr_info = _pr_info  # type: ignore[attr-defined]
 
 
+def _deploy_runs(self, limit: int = 5) -> list[dict]:
+    """The newest GitHub Actions runs on the branch (the workflow that builds and deploys the site): [{id, name, state, url, at, sha}].
+    state is success | failure | running | other. Empty when the repository has no workflow or the token may not read Actions."""
+    with site_client(30) as c:
+        r = c.get(f"{self.API}/repos/{self.repo}/actions/runs", headers=self._h(), params={"branch": self._br(c), "per_page": limit})
+    if r.status_code >= 400:
+        return []
+    out = []
+    for x in r.json().get("workflow_runs") or []:
+        done = x.get("status") == "completed"
+        concl = x.get("conclusion")
+        out.append({"id": x["id"], "name": x.get("name"), "state": ("success" if concl == "success" else "failure" if concl in ("failure", "timed_out", "startup_failure") else "other") if done else "running",
+                    "url": x.get("html_url"), "at": x.get("created_at"), "sha": (x.get("head_sha") or "")[:7]})
+    return out
+
+
+def _rerun_failed(self, run_id: int) -> bool:
+    """Runs only the failed jobs of one deploy again. False when the token may not (it needs Actions: Read and write)."""
+    with site_client(30) as c:
+        r = c.post(f"{self.API}/repos/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs", headers=self._h())
+    return r.status_code < 300
+
+
+GitHub.deploy_runs = _deploy_runs  # type: ignore[attr-defined]
+GitHub.rerun_failed = _rerun_failed  # type: ignore[attr-defined]
+
+
 _REPO_LOCKS: dict = {}  # one lock per GitHub repository: this server writes to a repository one commit at a time
 
 
@@ -426,6 +474,9 @@ class FTP(Deployer):
     """FTP or FTPS (tls: true), e.g. cPanel hosting. Files are uploaded one by one into the site folder (root)."""
     name = "ftp"
 
+    def list_paths(self):
+        return self.walk_files()
+
     def __init__(self, cfg, website_url=None):
         super().__init__(cfg, website_url)
         self._need("host", "user", "password")
@@ -532,6 +583,9 @@ class SFTP(Deployer):
     with "/". The server's host key is pinned (`host_key`): a changed key is refused, so files never go to an impostor.
     Each file is uploaded to a temporary name and then renamed, so a visitor never sees a half-written file."""
     name = "sftp"
+
+    def list_paths(self):
+        return self.walk_files()
 
     def __init__(self, cfg, website_url=None):
         super().__init__(cfg, website_url)

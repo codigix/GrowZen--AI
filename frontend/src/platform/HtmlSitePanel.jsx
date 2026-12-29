@@ -306,7 +306,7 @@ export default function HtmlSitePanel({ b, article = null, toast = console.log, 
         <p className="flex items-start gap-1.5 text-[12px] text-amber-800"><AlertTriangle size={13} className="shrink-0 mt-0.5" />
           <span>Publishing unlocks after the connection is <b>saved</b> and shows <b>Connected</b> (Save Configuration in step 1).</span></p>
       )}
-      <section className={`space-y-2 ${connected ? '' : 'opacity-50 pointer-events-none'}`}>
+      <section className={`space-y-2 ${article ? '' : 'hidden'} ${connected ? '' : 'opacity-50 pointer-events-none'}`}>
         <Num n={2} done={onSite}>Publish this article</Num>
         <div className="grid grid-cols-2 gap-2">
           {modes.map(m => (

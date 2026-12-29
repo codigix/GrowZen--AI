@@ -28,6 +28,7 @@ const PublicReviewPage = lazy(() => import('./platform/ReviewLink').then(m => ({
 import LoginPage from './pages/LoginPage';
 const OperatorReviewPage = lazy(() => import('./platform/OperatorReviewPage'));
 const SeoAutopilotPage = lazy(() => import('./platform/SeoAutopilotPage'));
+const ProjectSettingsPage = lazy(() => import('./platform/ProjectSettingsPage'));
 const DataSourcesPage = lazy(() => import('./platform/DataSourcesPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
 const SeoOverviewPage = lazy(() => import('./platform/SeoOverviewPage'));
@@ -287,7 +288,10 @@ export default function App() {
         <Route path="google-integrations" element={<ConnectionsPage />} />
         <Route path="weekly-review" element={<OperatorReviewPage />} />
         <Route path="seo-autopilot" element={<SeoAutopilotPage />} />
+        <Route path="project-settings" element={<ProjectSettingsPage />} />
+        <Route path="project-setup" element={<Navigate to="/project-settings" replace />} />
         <Route path="data-sources" element={<DataSourcesPage />} />
+        <Route path="blog-publishing-settings" element={<Navigate to="/project-settings" replace />} />
         <Route path="connect-result" element={<ConnectResultPage />} />
         {user.is_admin && <Route path="users" element={<UsersPage me={user} />} />}
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

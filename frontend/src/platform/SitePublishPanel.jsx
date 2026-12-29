@@ -407,7 +407,7 @@ export default function SitePublishPanel({ b, article, featured, toast, onPublis
       </section>
 
       {/* 3 Publish */}
-      <section className={`space-y-2 ${connected ? '' : 'opacity-50 pointer-events-none'}`}>
+      <section className={`space-y-2 ${article ? '' : 'hidden'} ${connected ? '' : 'opacity-50 pointer-events-none'}`}>
         <Num n={lockMethod ? 2 : 3} done={Boolean(result) || post?.wp_status === 'publish'}>Publish this article</Num>
         <div className="grid grid-cols-3 gap-2">
           {modes.map(m => (

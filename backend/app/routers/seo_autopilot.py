@@ -33,7 +33,8 @@ class SettingsIn(BaseModel):
 def _view(db: Session, b: Business) -> dict[str, Any]:
     st = sa.settings(b)
     return {**st, "actions": [{"key": k, "label": v["label"], "step": v["step"], "modes": list(v["modes"]), "live": v["live"], "why": v["why"]} for k, v in sa.ACTIONS.items()],
-            "journey": flow.evaluate(db, b)}
+            "journey": flow.evaluate(db, b),
+            "phases": [{"key": k, "title": t, "sub": s, "actions": a} for k, t, s, a in sa.PHASES]}
 
 
 @router.get("")

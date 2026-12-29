@@ -61,7 +61,7 @@ function Change({ b, c, onDone, checked, onToggle, locked }) {
 }
 
 
-const WAYS = {
+export const WAYS = {
   wordpress: { label: 'WordPress', help: 'In WordPress: Users, Profile, Application Passwords, add one named GrowZen, and paste it here.', fields: [['username', 'WordPress username'], ['secret', 'Application password', 'password']] },
   github: { label: 'GitHub', help: 'Create a fine-grained token for this repository with Contents: Read and write.', fields: [['repo', 'Repository (owner/name)'], ['branch', 'Branch (optional)'], ['token', 'Access token', 'password']] },
   gitlab: { label: 'GitLab', help: 'Create a project access token with the write_repository scope (Developer role or higher).', fields: [['project', 'Project (group/name)'], ['branch', 'Branch (optional)'], ['base_url', 'GitLab address (only if self-hosted)'], ['token', 'Access token', 'password']] },
@@ -70,8 +70,9 @@ const WAYS = {
   sftp: { label: 'SFTP', help: 'The SSH/SFTP login of your hosting. The server key is saved on the first connection.', fields: [['host', 'Host'], ['port', 'Port (22)'], ['user', 'Username'], ['root', 'Website folder (for example public_html)'], ['password', 'Password', 'password']] },
 };
 
-function Connect({ b, c, onDone }) {
-  const [way, setWay] = useState(c.platform === 'wordpress' ? 'wordpress' : 'github');
+export function Connect({ b, c, onDone, only }) {
+  const ways = Object.entries(WAYS).filter(([k]) => !only?.length || only.includes(k));
+  const [way, setWay] = useState(() => (ways.some(([k]) => k === (c.platform === 'wordpress' ? 'wordpress' : 'github')) ? (c.platform === 'wordpress' ? 'wordpress' : 'github') : (ways[0] || ['github'])[0]));
   const [f, setF] = useState({});
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -104,7 +105,7 @@ function Connect({ b, c, onDone }) {
         </li>
         <li className="space-y-2">
           <div className="font-semibold text-slate-800">2. How can GrowZen reach it?</div>
-          <div className="flex flex-wrap gap-1.5">{Object.entries(WAYS).map(([k, v]) => (
+          <div className="flex flex-wrap gap-1.5">{ways.map(([k, v]) => (
             <button key={k} type="button" onClick={() => { setWay(k); setF({}); setErr(''); setOk(''); }} className={`cursor-pointer rounded-full px-3 py-1 text-12.5 font-semibold ring-1 ${way === k ? 'bg-indigo-600 text-white ring-indigo-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-100'}`}>{v.label}{c.adapter === k || (k === 'wordpress' && c.method === 'wordpress' && c.can_apply) ? ' ✓' : ''}</button>))}</div>
           <p className="text-12.5 text-slate-600">{w.help}</p>
           <div className="grid gap-2 sm:grid-cols-2">{w.fields.map(([k, lab, type]) => (

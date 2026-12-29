@@ -8,8 +8,32 @@ const fmt = (v) => (v == null ? <span className="text-slate-400" title="Not meas
 const Move = ({ v, low }) => (v == null || v === 0 ? null : <span className={`ml-1 text-12 font-semibold ${(v > 0) !== !!low ? 'text-emerald-600' : 'text-red-600'}`}>{v > 0 ? '+' : ''}{v}</span>);
 const when = (iso) => { const t = new Date(iso); return Number.isNaN(t.getTime()) ? 'never' : t.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }); };
 
-function Figure({ label, value, moved, low, hint }) {
-  return <div title={hint}><div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="text-18 font-bold tabular-nums text-slate-900">{fmt(value)}<Move v={moved} low={low} /></div></div>;
+/** A small line of one figure across the saved weekly snapshots, ending today. Needs two measured points; it never fills a gap. */
+function Spark({ points, low }) {
+  const pts = points.map((v, i) => [i, v]).filter(([, v]) => v != null);
+  if (pts.length < 2) return <div className="mt-1 h-8 text-11 leading-8 text-slate-400">builds weekly</div>;
+  const W = 96, H = 32, vs = pts.map(([, v]) => Number(v)), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1;
+  const x = (i) => (i / (points.length - 1)) * (W - 4) + 2, y = (v) => H - 4 - ((Number(v) - lo) / span) * (H - 8);
+  const d = pts.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
+  const first = vs[0], last = vs[vs.length - 1], good = last === first ? null : (last > first) !== !!low;
+  const color = good == null ? '#94a3b8' : good ? '#10b981' : '#ef4444';
+  const [li, lv] = pts[pts.length - 1];
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 h-8 w-full" role="img" aria-label={`${pts.length} weekly points, from ${first} to ${last}`}>
+      <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={x(li)} cy={y(lv)} r="2.5" fill={color} />
+    </svg>
+  );
+}
+
+function Figure({ label, value, moved, low, hint, series }) {
+  return (
+    <div title={hint}>
+      <div className="text-11.5 font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="text-18 font-bold tabular-nums text-slate-900">{fmt(value)}<Move v={moved} low={low} /></div>
+      <Spark points={series || []} low={low} />
+    </div>
+  );
 }
 
 function Project({ p, onOpen }) {
@@ -18,6 +42,7 @@ function Project({ p, onOpen }) {
   if (p.error) return <Card title={p.name}><ErrorNote>{p.error}</ErrorNote></Card>;
   const n = p.now, m = p.moved || {};
   const w = p.waiting;
+  const h = (k) => (p.history || []).map(x => x.v?.[k] ?? null);
   const mail = async () => { setBusy(true); try { const r = await api(`/businesses/${p.id}/review/email`, { method: 'POST' }); toast(`Sent to ${r.sent_to}`); } catch (e) { toast(e.message); } finally { setBusy(false); } };
   return (
     <div className="rounded-xl bg-white ring-1 ring-slate-200">
@@ -32,12 +57,12 @@ function Project({ p, onOpen }) {
         <Button size="sm" variant="primary" icon={ArrowRight} onClick={() => onOpen(p.id)}>Open</Button>
       </div>
       <div className="grid grid-cols-2 gap-4 px-4 py-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Figure label="Keywords ranking" value={n.ranking_keywords} moved={m.ranking_keywords} hint={`${n.tracked_keywords} tracked`} />
-        <Figure label="In the top 10" value={n.top10} moved={m.top10} />
-        <Figure label="Average position" value={n.avg_position} moved={m.avg_position} low hint="Lower is better" />
-        <Figure label="Backlinks" value={n.backlinks} moved={m.backlinks} hint={n.referring_domains != null ? `from ${n.referring_domains} sites` : ''} />
-        <Figure label="Pages indexed" value={n.indexed_pages} moved={m.indexed_pages} hint={n.pages_known != null ? `of ${n.pages_known} known` : ''} />
-        <Figure label="Google clicks, 28 days" value={n.organic_clicks_28d} moved={m.organic_clicks_28d} />
+        <Figure label="Keywords ranking" value={n.ranking_keywords} series={h('ranking_keywords')} moved={m.ranking_keywords} hint={`${n.tracked_keywords} tracked`} />
+        <Figure label="In the top 10" value={n.top10} series={h('top10')} moved={m.top10} />
+        <Figure label="Average position" value={n.avg_position} series={h('avg_position')} moved={m.avg_position} low hint="Lower is better" />
+        <Figure label="Backlinks" value={n.backlinks} series={h('backlinks')} moved={m.backlinks} hint={n.referring_domains != null ? `from ${n.referring_domains} sites` : ''} />
+        <Figure label="Pages indexed" value={n.indexed_pages} series={h('indexed_pages')} moved={m.indexed_pages} hint={n.pages_known != null ? `of ${n.pages_known} known` : ''} />
+        <Figure label="Google clicks, 28 days" value={n.organic_clicks_28d} series={h('organic_clicks_28d')} moved={m.organic_clicks_28d} />
       </div>
       <div className="grid gap-3 border-t border-slate-100 px-4 py-3 text-13 lg:grid-cols-3">
         <div>
@@ -62,6 +87,7 @@ function Project({ p, onOpen }) {
           {p.next && <p className="mt-2 text-slate-600">Next step: <Link to={p.next.link} className="text-indigo-700 hover:underline">{p.next.title}</Link></p>}
         </div>
       </div>
+      <p className="border-t border-slate-100 px-4 py-1.5 text-11.5 text-slate-500">Lines show each figure week by week (up to the last 12 weeks), ending today. Green is better, red is worse.</p>
       {p.compared_with == null && <p className="border-t border-slate-100 px-4 py-2 text-12 text-slate-500">The “since last week” changes appear after the first full week: today's figures are saved as the starting point.</p>}
       {node}
     </div>

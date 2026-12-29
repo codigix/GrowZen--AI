@@ -62,6 +62,14 @@ def _snapshot(db: Session, b: Business, now_vals: dict[str, Any]) -> dict[str, A
     return older[0] if older else None
 
 
+def history(b: Business, now_vals: dict[str, Any]) -> list[dict[str, Any]]:
+    """The saved weekly figures, oldest first, ending with today's: what the inline progress charts draw. Only real snapshots, never filled in."""
+    snaps = list((b.seo_autopilot or {}).get("snapshots") or [])
+    pts = [{"at": s["at"], "v": s.get("v") or {}} for s in reversed(snaps)]
+    pts.append({"at": _now().isoformat(), "v": now_vals})
+    return pts
+
+
 def project(db: Session, b: Business) -> dict[str, Any]:
     from . import flow, seo_autopilot
     j = flow.evaluate(db, b)
@@ -106,7 +114,7 @@ def project(db: Session, b: Business) -> dict[str, Any]:
         problems.append({"what": "The SEO autopilot is off", "why": "Nothing runs on its own for this project.", "to": "/seo-autopilot"})
     return {"id": b.id, "name": b.name, "website": b.website, "autopilot_on": st["enabled"], "stage": j.get("stage"), "done": j["done"], "total": j["total"], "next": j.get("next"),
             "last_run_at": last.get("at"), "did": [s["label"] for s in (last.get("steps") or []) if s.get("status") == "done"], "waiting": waiting, "waiting_total": sum(waiting.values()),
-            "problems": problems, "now": now, "moved": moves, "compared_with": before["at"] if before else None, "week": {"website_changes_confirmed": applied, "social_posts_published": published},
+            "problems": problems, "now": now, "history": history(b, now), "moved": moves, "compared_with": before["at"] if before else None, "week": {"website_changes_confirmed": applied, "social_posts_published": published},
             "rhythm_due": [r["title"] for r in j.get("rhythm", []) if r.get("due") and r.get("unlocked")]}
 
 

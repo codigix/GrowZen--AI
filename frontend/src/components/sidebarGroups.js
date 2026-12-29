@@ -213,7 +213,7 @@ const RAW_SECTIONS = [
     ]
   },
   { id: 'apps', label: 'Apps', title: 'App Center', icon: LayoutGrid, groups: [{ items: [soon('apps-store'), soon('apps-mine')] }] },
-  { id: 'settings', label: 'Settings', title: 'Settings', icon: Settings, groups: [{ items: [link('/data-sources', 'Data Source Map'), page('/users')] }] }
+  { id: 'settings', label: 'Settings', title: 'Settings', icon: Settings, groups: [{ items: [link('/project-settings', 'Project settings'), link('/data-sources', 'Data Source Map'), page('/users')] }] }
 ];
 
 // Priority: pages that work come before "Soon" placeholders, inside every group, groups with a working page before groups of placeholders only,

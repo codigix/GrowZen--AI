@@ -248,6 +248,11 @@ def capabilities(db: Session, b: Business) -> dict[str, Any]:
             else:
                 out["needs"].append("Upload the GrowZen SEO Bridge file to the site (download it below): " + (br.get("note") or ""))
         return out
+    if row.method == "shopify" or row.platform == "shopify":
+        if row.method == "shopify" and row.secret_enc and row.base_url:
+            return {**out, "method": "shopify", "can_apply": True}
+        out["needs"].append("Connect the store with an Admin API access token (Project settings, Blogs or Website connection) so page, product and collection titles and descriptions can be written.")
+        return out
     try:
         from . import html_deploy as hd
         dep = hd.for_site(b.website, _deploy_of(row))
@@ -592,7 +597,75 @@ def _apply_react(db: Session, b: Business, ch: SiteChange) -> None:
     ch.note = f"Changed the SEO title and description of article {r['id']} through the website's blog API and read them back from it."
 
 
-APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git, "react": _apply_react}
+SHOPIFY_KINDS = {"pages": "page", "products": "product", "collections": "collection"}
+
+
+def paste_where(platform: str | None, url: str) -> str:
+    """Where to paste a prepared change on a hosted platform (the menu path in its own admin), so a site without a connection still gets a clear next step. Empty for other platforms."""
+    from . import fix_examples as fe
+    key = fe._platform_key(platform)
+    path = (fe.WHERE.get("meta") or {}).get(key)
+    if not path or key in ("generic", "spa", "nextjs", "wordpress"):
+        return ""
+    page = (urlsplit(url).path.strip("/").rsplit("/", 1)[-1].replace("-", " ") or "Home").title()
+    return " Where to paste it: " + path.replace("{page}", page) + ". The page is checked afterwards."
+
+
+def shopify_target(url: str) -> tuple[str, str, str | None]:
+    """(kind, handle, blog handle) of a store address: /pages/<h>, /products/<h>, /collections/<h> or /blogs/<blog>/<h>. NotEditable for the home page and anything else."""
+    parts = [x for x in (urlsplit(url).path or "/").split("/") if x]
+    if len(parts) == 2 and parts[0] in SHOPIFY_KINDS:
+        return SHOPIFY_KINDS[parts[0]], parts[1], None
+    if len(parts) == 3 and parts[0] == "blogs":
+        return "article", parts[2], parts[1]
+    raise NotEditable("Shopify keeps the home page title and description in Online Store > Preferences, which the API cannot write. Change it there.")
+
+
+def _apply_shopify(db: Session, b: Business, ch: SiteChange) -> None:
+    """Search-engine title and description of a Shopify page, product, collection or blog article, written through the Admin API (the same `global` SEO fields the admin's Search engine listing box edits)."""
+    import httpx
+    from . import site_adapters as sa
+    row = _integration(db, b)
+    kind, handle, blog = shopify_target(ch.url)
+    f = ch.fields or {}
+    seo = {k: v for k, v in (("metafields_global_title_tag", (f.get("title") or "").strip()), ("metafields_global_description_tag", (f.get("description") or "").strip())) if v}
+    if not seo:
+        raise NotEditable("This change has no title or description for Shopify to store.")
+    base, hdr, ver = row.base_url.rstrip("/"), sa._shop_headers(crypto.unseal(row.secret_enc)), sa.SHOPIFY_API_VERSION
+    api = f"{base}/admin/api/{ver}"
+    try:
+        with site_client(30) as c:
+            def one(path: str, key: str, **q) -> dict | None:
+                r = c.get(f"{api}/{path}", headers=hdr, params={**q, "limit": 1})
+                if r.status_code in (401, 403):
+                    raise RuntimeError("Shopify refused the token: it needs write_content (pages, articles) and write_products (products, collections). Reconnect the store.")
+                r.raise_for_status()
+                rows = r.json().get(key) or []
+                return rows[0] if rows else None
+            if kind == "article":
+                bl = next((x for x in (c.get(f"{api}/blogs.json", headers=hdr).json().get("blogs") or []) if x.get("handle") == blog), None)
+                hit, put_path, wrap = (one(f"blogs/{bl['id']}/articles.json", "articles", handle=handle), "blogs/%s/articles/{id}.json" % bl["id"], "article") if bl else (None, "", "")
+            elif kind == "page":
+                hit, put_path, wrap = one("pages.json", "pages", handle=handle), "pages/{id}.json", "page"
+            elif kind == "product":
+                hit, put_path, wrap = one("products.json", "products", handle=handle), "products/{id}.json", "product"
+            else:
+                hit = one("custom_collections.json", "custom_collections", handle=handle)
+                put_path, wrap = "custom_collections/{id}.json", "custom_collection"
+                if hit is None:
+                    hit, put_path, wrap = one("smart_collections.json", "smart_collections", handle=handle), "smart_collections/{id}.json", "smart_collection"
+            if hit is None:
+                raise NotEditable(f"Shopify has no {kind} with the address name '{handle}'.")
+            ch.before = {**(ch.before or {}), "title": hit.get("metafields_global_title_tag") or "", "description": hit.get("metafields_global_description_tag") or "", "_shopify": {"id": hit["id"], "kind": kind}}
+            r = c.put(f"{api}/{put_path.format(id=hit['id'])}", headers=hdr, json={wrap: {"id": hit["id"], **seo}})
+            if r.status_code >= 400:
+                raise RuntimeError(f"Shopify refused the change ({r.status_code}): {r.text[:160]}")
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Could not reach Shopify: {str(exc)[:120]}") from exc
+    ch.note = f"Changed the search engine title and description of the Shopify {kind} '{handle}' and will read the live page to confirm."
+
+
+APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git, "react": _apply_react, "shopify": _apply_shopify}
 
 
 # ---------------------------------------------------------------------------------------------------------- the queue
@@ -702,7 +775,7 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     react = _react_article(db, b, ch.url) is not None
     ch.method = "react" if react else (caps["method"] if caps["can_apply"] else "manual")
     if not caps["can_apply"] and not react:
-        ch.status, ch.note = "manual", "Not applied: " + " ".join(caps["needs"])[:300]
+        ch.status, ch.note = "manual", ("Not applied: " + " ".join(caps["needs"])[:300] + paste_where(caps.get("platform"), ch.url))[:600]
         db.commit()
         return ch
     try:
@@ -754,6 +827,83 @@ def apply(db: Session, b: Business, ch: SiteChange) -> SiteChange:
     return ch
 
 
+FOLLOW_UP_WAITS = (45, 90, 180, 300, 480)  # seconds between looks at the live page after an Apply (a deploy takes a few minutes)
+_following: set[int] = set()
+
+
+VERIFY_WINDOW_DAYS = 21  # a change that is still not on the live page after days is still worth looking at; it was 2 days, so older ones were never confirmed
+
+
+def deploy_state(db: Session, b: Business, rerun: bool = True) -> dict[str, Any] | None:
+    """Why applied changes might not be live: the state of the site's GitHub deploy. Looks at the newest Actions runs; when the latest one failed it is re-run once (failed jobs only,
+    only when the token may) and the finding is kept on the project: {state, name, url, at, rerun, checked}. None when the site is not deployed from GitHub or has no workflow."""
+    from . import html_deploy as hd
+    row = _integration(db, b)
+    dep = hd.for_site(b.website, _deploy_of(row)) if row else None
+    if dep is None or getattr(dep, "name", "") != "github":
+        return None
+    try:
+        runs = dep.deploy_runs()
+    except Exception:  # noqa: BLE001 - GitHub not reachable now
+        return None
+    if not runs:
+        return None
+    top = runs[0]
+    prev = (b.seo_autopilot or {}).get("deploy") or {}
+    info: dict[str, Any] = {"state": top["state"], "name": top["name"], "url": top["url"], "at": top["at"], "checked": _now().isoformat(), "rerun": prev.get("rerun") if prev.get("run") == top["id"] else None, "run": top["id"]}
+    if top["state"] == "failure" and rerun and info["rerun"] is None:
+        try:
+            info["rerun"] = "started" if dep.rerun_failed(top["id"]) else "not allowed: give the token Actions: Read and write, or re-run it on GitHub"
+        except Exception:  # noqa: BLE001
+            info["rerun"] = "not started"
+    b.seo_autopilot = {**(b.seo_autopilot or {}), "deploy": info}
+    db.add(b)
+    db.commit()
+    return info
+
+
+def verify_waiting(db: Session, b: Business, only: list[int] | None = None) -> int:
+    """Reads the live page of every applied change that is not confirmed yet. Returns how many are still waiting."""
+    q = select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status == "applied", SiteChange.applied_at >= _now() - timedelta(days=VERIFY_WINDOW_DAYS)).order_by(SiteChange.id.desc())
+    if only:
+        q = q.where(SiteChange.id.in_(only))
+    left = 0
+    for ch in list(db.scalars(q.limit(80))):
+        try:
+            if not verify(db, ch):
+                left += 1
+        except Exception:  # noqa: BLE001 - a network blip leaves it waiting for the next look
+            db.rollback()
+            left += 1
+    return left
+
+
+def follow_up(business_id: int, ids: list[int]) -> None:
+    """After Apply the software keeps looking at the live pages itself (deploy time), so nobody has to press Verify.
+    One watcher per business; it stops when every change is confirmed or after the last wait."""
+    import threading
+    import time
+    if not ids or business_id in _following:
+        return
+    _following.add(business_id)
+
+    def run() -> None:
+        from ..db import SessionLocal
+        try:
+            for wait in FOLLOW_UP_WAITS:
+                time.sleep(wait)
+                with SessionLocal() as s:
+                    b = s.get(Business, business_id)
+                    if b is None or verify_waiting(s, b, ids) == 0:
+                        return
+        except Exception:  # noqa: BLE001
+            logger.exception("follow-up of applied changes failed")
+        finally:
+            _following.discard(business_id)
+
+    threading.Thread(target=run, name=f"verify-changes-{business_id}", daemon=True).start()
+
+
 def _plan_status(db: Session, b: Business, ch: SiteChange) -> None:
     """The Page SEO list shows a plan as "done" once its title and description are on the page, and back to "draft" when the change is undone or failed."""
     from ..models import PagePlan
@@ -792,6 +942,16 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
             if hit is None:
                 raise RuntimeError("The website's blog is no longer connected.")
             react_site.set_seo(hit[0], ch.before["_react"]["slug"], ch.before.get("title") or None, ch.before.get("description") or None)
+        elif ch.method == "shopify" and ch.before.get("_shopify"):
+            from . import site_adapters as sa
+            row, tgt = _integration(db, b), ch.before["_shopify"]
+            kind = tgt["kind"]
+            put = {"page": "pages/{id}.json", "product": "products/{id}.json", "custom_collection": "custom_collections/{id}.json"}.get(kind)
+            if kind in ("article", "collection") or put is None:
+                raise RuntimeError("Put this one back in the Shopify admin (Search engine listing); the stored copy is in the change's history.")
+            with site_client(30) as c:
+                c.put(f"{row.base_url.rstrip('/')}/admin/api/{sa.SHOPIFY_API_VERSION}/{put.format(id=tgt['id'])}", headers=sa._shop_headers(crypto.unseal(row.secret_enc)),
+                      json={kind: {"id": tgt["id"], "metafields_global_title_tag": back.get("title", ""), "metafields_global_description_tag": back.get("description", "")}}).raise_for_status()
         elif ch.method == "git" and ch.before.get("_file") and ch.before.get("_source"):
             from . import html_deploy as hd
             dep = hd.for_site(b.website, _deploy_of(_integration(db, b)))

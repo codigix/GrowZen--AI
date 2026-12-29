@@ -164,12 +164,15 @@ WHY_NOT = {
            "lighthouse:valid-source-maps": "A build setting, and only matters for debugging.", "lighthouse:errors-in-console": "The errors come from files or addresses the page loads that answer with an error (listed below). If they are in the site's database (for example image links saved in the admin), they are fixed there, not in the code."}
 
 
-def _site(db: Session, b: Business):
+CODE_HOSTS = ("github", "gitlab", "netlify", "ftp", "sftp")  # hosts the code fixes can write to; only GitHub has branches and pull requests to review first
+
+
+def _site(db: Session, b: Business, any_host: bool = False):
     from . import html_deploy as hd, site_changes as sc
     row = sc._integration(db, b)
     dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
-    if dep is None or dep.name != "github":
-        raise Skip("The fix agent needs the site's files connected through GitHub (Website changes panel).")
+    if dep is None or dep.name not in (CODE_HOSTS if any_host else ("github",)):
+        raise Skip("The fix agent needs the site's files connected through GitHub, GitLab, Netlify, FTP or SFTP (Website changes panel)." if any_host else "This step needs the site's files connected through GitHub (Website changes panel).")
     return dep
 
 
@@ -1481,6 +1484,76 @@ export default function SeoContent() {
 """
 
 
+def _content_next(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
+    """Visible page text for a Next.js site: the AI writes an answer paragraph, questions and an author line for each planned page from the project's own facts; they are stored in
+    seo-content.json and one small client component, mounted once in the public layout, shows the text that belongs to the page's address (it is part of the server-rendered HTML)."""
+    import json
+    from urllib.parse import urlsplit
+    from sqlalchemy import select
+    from ..models import PagePlan
+    from . import fix_extras as fx
+    if ctx.get("mode") == "auto":  # AI-written text on public pages is read by a person first: it goes out as a pull request, never straight to the live site
+        return {}, [], ["Page text for the Next.js site is written only while code fixes are set to 'Ask me first', so you read it in the pull request before it goes live."]
+    paths = ctx["paths"]
+    layout = fx.next_layout(paths)
+    if not layout:
+        return {}, [], ["Page text: no layout file found in the Next.js app"]
+    root = fx.next_root(paths)
+    data_path, comp_path = root + "seo-content.json", root + "components/SeoContent.tsx"
+    raw = ctx["read"](data_path)
+    try:
+        have = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:  # noqa: BLE001
+        have = {}
+    todo = []
+    for pl in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)).all():
+        path = urlsplit(pl.url).path.rstrip("/") or "/"
+        if path in have or re.search(r"/(admin|checkout|login|cart|account|search|thank)", path) or re.search(r"\[|\]", path) or (pl.plan or {}).get("new_page"):
+            continue
+        if (pl.plan or {}).get("primary"):
+            todo.append((path, pl.plan or {}))
+    todo = todo[:8]
+    mount = fx.mount_seo_content((ctx["read"](layout) or b"").decode("utf-8", "replace"), layout, comp_path) if not (ctx["read"](comp_path)) else None
+    if not todo and mount is None:
+        return {}, [], ["Page text: every planned page already has its text"]
+    say(f"Writing the text for {len(todo)} page{'s' if len(todo) != 1 else ''}")
+    out = _page_texts(b, todo, have, set(), set())
+    n = len(out) - len(have)
+    if not n:
+        return {}, [], ["Page text: the AI could not write the text this time; it tries again next run"]
+    files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
+    if not ctx["read"](comp_path):
+        files[comp_path] = fx.NEXT_SEO_COMPONENT
+        if mount:
+            files[layout] = mount
+    return files, [{"code": "content:page_text", "label": f"Write the text, questions and author for {n} page{'s' if n != 1 else ''} (Next.js)"}], []
+
+
+def _page_texts(b: Business, todo: list, have: dict, own_intro: set, own_faq: set) -> dict:
+    """The AI writes the visible text of each planned page (intro, questions, author, date) from the project's own facts only. Returns `have` plus the new entries."""
+    import json
+    from datetime import date
+    from . import ai, agent_profile
+    out = dict(have)
+    with agent_profile.active(b):
+        for path, pp in todo:
+            try:
+                r = ai.complete_json(
+                    "You write the visible text of one page of a business website, for real customers and for search engines. Use ONLY facts given to you or in the project brief: never invent prices, numbers, awards, years, addresses, delivery promises or policies. "
+                    'Plain, warm, specific language; use the main keyword naturally, never stuff it. Reply with JSON only: {"intro":["paragraph 1 (45 to 70 words)","paragraph 2 (45 to 70 words)"],"faq":[{"q":"a question a customer really asks","a":"a short honest answer (25 to 45 words) that makes no promise you cannot know"}]} with exactly 4 questions.',
+                    json.dumps({"business": b.name, "page": path, "main_keyword": pp.get("primary"), "other_keywords": pp.get("secondary"), "page_title": pp.get("title"), "page_description": pp.get("description")}),
+                    max_tokens=1400)
+                intro = [str(x).strip() for x in (r.get("intro") or []) if str(x).strip()][:3]
+                faq = [{"q": str(f.get("q", "")).strip(), "a": str(f.get("a", "")).strip()} for f in (r.get("faq") or []) if f.get("q") and f.get("a")][:5]
+                intro = [] if path in own_intro else intro
+                faq = [] if path in own_faq else faq
+                if intro or faq:
+                    out[path] = {"intro": intro, "faq": faq, "author": b.name, "updated": date.today().strftime("%d %B %Y")}
+            except Exception:  # noqa: BLE001
+                continue
+    return out
+
+
 def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
     """Thin pages: real text for each page the agent planned (an introduction and questions with FAQPage data, an author and a date).
     The text is written by the AI from the shop's own categories and the project brief; it is stored in src/seo-content.json and shown by one small component placed before the footer."""
@@ -1493,6 +1566,8 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
     paths = ctx["paths"]
     app = next((p for p in paths if re.search(r"(^|/)src/App\.(tsx|jsx)$", p)), None)
     if not app:
+        if _next_root(paths) is not None:
+            return _content_next(db, b, ctx, say)
         return {}, [], ["Page text: no App file found"]
     root = app.rsplit("/src/", 1)[0] + "/src/" if "/src/" in app else "src/"
     data_path, comp_path = root + "seo-content.json", root + "components/layout/SeoContent.tsx"
@@ -1535,23 +1610,7 @@ def _content(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[s
             return {data_path: json.dumps(have, indent=2, ensure_ascii=False) + "\n"}, [{"code": "content:no_double_faq", "label": f"Remove {cleaned} duplicate section{'s' if cleaned != 1 else ''} the site already has on its own"}], []
         return {}, [], ["Page text: every planned page already has its text"]
     say(f"Writing the text for {len(todo)} page{'s' if len(todo) != 1 else ''}")
-    out = dict(have)
-    with agent_profile.active(b):
-        for path, pp in todo:
-            try:
-                r = ai.complete_json(
-                    "You write the visible text of one page of a business website, for real customers and for search engines. Use ONLY facts given to you or in the project brief: never invent prices, numbers, awards, years, addresses, delivery promises or policies. "
-                    'Plain, warm, specific language; use the main keyword naturally, never stuff it. Reply with JSON only: {"intro":["paragraph 1 (45 to 70 words)","paragraph 2 (45 to 70 words)"],"faq":[{"q":"a question a customer really asks","a":"a short honest answer (25 to 45 words) that makes no promise you cannot know"}]} with exactly 4 questions.',
-                    json.dumps({"business": b.name, "page": path, "main_keyword": pp.get("primary"), "other_keywords": pp.get("secondary"), "page_title": pp.get("title"), "page_description": pp.get("description")}),
-                    max_tokens=1400)
-                intro = [str(x).strip() for x in (r.get("intro") or []) if str(x).strip()][:3]
-                faq = [{"q": str(f.get("q", "")).strip(), "a": str(f.get("a", "")).strip()} for f in (r.get("faq") or []) if f.get("q") and f.get("a")][:5]
-                intro = [] if path in own_intro else intro
-                faq = [] if path in own_faq else faq
-                if intro or faq:
-                    out[path] = {"intro": intro, "faq": faq, "author": b.name, "updated": date.today().strftime("%d %B %Y")}
-            except Exception:  # noqa: BLE001
-                continue
+    out = _page_texts(b, todo, have, own_intro, own_faq)
     if len(out) == len(have) and not cleaned:
         return {}, [], ["Page text: the AI could not write the text this time; it tries again next run"]
     files: dict[str, Any] = {data_path: json.dumps(out, indent=2, ensure_ascii=False) + "\n"}
@@ -1776,7 +1835,101 @@ def _more(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str,
     if codes & {"cat:security:hsts", "cat:security:nosniff", "cat:security:csp", "cat:security:referrer", "cat:security:frame", "lighthouse:cache-insight"}:
         if "deploy/nginx-seo.conf" not in ctx["paths"]:
             put({"deploy/nginx-seo.conf": _NGINX}, "audit:server_file", "Prepare the server settings file (security headers, compression, cache): deploy/nginx-seo.conf")
+    from . import fix_extras as fx
+    cur = lambda p: (files.get(p) if isinstance(files.get(p), str) else (ctx["read"](p) or b"").decode("utf-8", "replace"))  # noqa: E731 - a file as this run has already changed it
+    if "cat:geo:mcp" in codes:
+        put(fx.agent_card(b, _public_dir(ctx), ctx["paths"]), "geo:agent_card", "Publish an agent card (/.well-known/agent-card.json) from the project's own profile")
+    if "lighthouse:valid-source-maps" in codes:
+        new, why = fx.source_maps(ctx["paths"], cur)
+        put(new, "audit:source_maps", "Ship source maps with the production build")
+        notes += [why] if why else []
+    if codes & {"lighthouse:cls-culprits-insight", "lighthouse:layout-shifts"}:
+        put(fx.layout_shift(ctx["paths"], cur), "audit:layout_shift", "Keep pictures their shape while loading and show text while fonts load")
+    if any(k.endswith(("fix.xray.author", "fix.xray.eeat")) for k in {a.key for a in growth_open(db, b)}):
+        put(fx.author_meta(b, ctx["paths"], cur), "aeo:author_next", "Name the author in the page head (Next.js layout)")
+    if "http_error" in codes or _broken_targets(db, b):
+        new, rn = _redirects(db, b, ctx, cur, sa)
+        put(new, "audit:redirects", "Redirect addresses that no longer work to the page's live address (301)")
+        notes += rn
+    if codes & {"title_length", "cat:content:dup_meta", "missing_meta_description", "duplicate_titles"} and _next_root(ctx["paths"]) is not None:
+        first = re.split(r"(?<=[.!?])\s", (b.description or "").strip())[0][:110] if b.description else ""
+        filler = first or f"{b.name}" + (f" in {b.city}" if getattr(b, "city", None) else "")
+        put(fx.fit_all_templates(ctx["paths"], cur, filler), "audit:template_meta", "Fit the titles and descriptions made by page templates ([slug] pages) to search lengths")
+    if "no_viewport" in codes:
+        put(fx.viewport(ctx["paths"], cur), "audit:viewport", "Add the mobile viewport tag to every page template")
+    if "robots_blocks_all" in codes:
+        new, why = fx.robots_open(ctx["paths"], cur)
+        put(new, "audit:robots_open", "Lift the block on all crawlers in robots.txt")
+        notes += [why] if why else []
+    if "noindex" in codes:
+        import re as _re2
+        from urllib.parse import urlsplit
+        from ..models import PagePlan
+        planned = {urlsplit(u).path or "/" for u in db.scalars(select(PagePlan.url).where(PagePlan.business_id == b.id))}
+        bad = [m.group(1) for i in sa._issues(db, b) if i.get("code") == "noindex" and (m := _re2.match(r"(\S+) has noindex", str(i.get("title") or "")))]
+        new, nn = fx.noindex_pages(bad, planned, ctx["paths"], cur)
+        put(new, "audit:noindex", "Take noindex off the public pages planned to rank")
+        notes += nn
+    if "lighthouse:errors-in-console" in codes:
+        import re as _re
+        notes += fx.console_pointers(_details(db, b).get("lighthouse:errors-in-console", []), ctx["paths"], ctx["read"], _re.sub(r"^https?://(www\.)?", "", b.website or "").strip("/"))
     return files, done, notes
+
+
+def _broken_targets(db: Session, b: Business) -> list[str]:
+    """Addresses of this site that other sites link to and that no longer load (the backlink audit's "target page broken")."""
+    from urllib.parse import urlsplit
+    try:
+        from ..backlinks import hub
+        dom = hub.own_domain(db, b.id)
+        if not dom:
+            return []
+        return list(dict.fromkeys((urlsplit(bl.target_url).path or "/") for bl, _pg, _sd in hub._rows(db, dom, {"BROKEN_TARGET"}, 500)))
+    except Exception:  # noqa: BLE001 - no backlink data: the audit's own 404 list is used
+        db.rollback()
+        return []
+
+
+def redirect_pairs(db: Session, b: Business, sa) -> tuple[dict[str, str], list[str]]:
+    """{old address: live address} for addresses that answer 404 now and have exactly one live page with the same last segment, and the addresses left unmatched.
+    Both ends are checked live first: an address that works is never touched."""
+    import re as _re
+    from urllib.parse import urlsplit
+    from sqlalchemy import select as _select
+    from ..models import PagePlan
+    from . import fix_extras as fx, site_changes as sc
+    base = (b.website or "").rstrip("/")
+    cand = [m.group(1) for i in sa._issues(db, b) if i.get("code") == "http_error" and (m := _re.match(r"(\S+) returns 404", str(i.get("title") or "")))] + _broken_targets(db, b)
+    live = {urlsplit(u).path.rstrip("/") or "/" for u in db.scalars(_select(PagePlan.url).where(PagePlan.business_id == b.id)) if urlsplit(u).path.strip("/")}
+    gone = []
+    for p in list(dict.fromkeys(cand))[:60]:
+        try:
+            if p.strip("/") and sc.read_live(base + p).get("status") == 404:
+                gone.append(p)
+        except Exception:  # noqa: BLE001 - not reachable now: not judged
+            continue
+    pairs, left = fx.match_redirects(gone, live)
+    ok: dict[str, str] = {}
+    for old, new in pairs.items():
+        try:
+            if sc.read_live(base + new).get("status") == 200:
+                ok[old] = new
+            else:
+                left.append(old)
+        except Exception:  # noqa: BLE001
+            left.append(old)
+    return ok, left
+
+
+def _redirects(db: Session, b: Business, ctx: dict[str, Any], cur, sa) -> tuple[dict[str, str], list[str]]:
+    """301 redirects written into the site's code for the pairs `redirect_pairs` finds."""
+    from . import fix_extras as fx
+    ok, left = redirect_pairs(db, b, sa)
+    new, why = fx.redirect_edits(ok, ctx["paths"], cur)
+    notes = [why] if why else []
+    if left:
+        notes.append(f"Redirects: {len(left)} address{'es' if len(left) != 1 else ''} that no longer load ha{'ve' if len(left) != 1 else 's'} no single matching live page (e.g. {', '.join(left[:3])}). Choose where each should go; nothing was guessed.")
+    return new, notes
 
 
 def _apply_labels(cur: str, orig: str, lst: list[tuple[int, re.Match]], labels: dict[int, str]) -> str:
@@ -1798,6 +1951,10 @@ COVERS = {  # audit problems the agent handles through another step of the run (
     "cat:security:hsts": "Prepare the server settings file (paste once in nginx)", "cat:security:nosniff": "Prepare the server settings file (paste once in nginx)",
     "cat:security:csp": "Prepare the server settings file (paste once in nginx)", "cat:security:referrer": "Prepare the server settings file (paste once in nginx)",
     "cat:security:frame": "Prepare the server settings file (paste once in nginx)", "lighthouse:cache-insight": "Prepare the server settings file (paste once in nginx)",
+    "noindex": "Take noindex off the public pages planned to rank (login, admin, cart, search, tag and category pages are left alone)", "robots_blocks_all": "Lift the block on all crawlers in robots.txt",
+    "no_viewport": "Add the mobile viewport tag to every page template", "http_error": "Redirect addresses that no longer work to the page's live address (301); the rest are listed",
+    "cat:geo:mcp": "Publish an agent card from the project's own profile", "lighthouse:valid-source-maps": "Ship source maps with the production build",
+    "lighthouse:cls-culprits-insight": "Keep pictures their shape while loading and show text while fonts load", "lighthouse:layout-shifts": "Keep pictures their shape while loading and show text while fonts load",
     "duplicate_titles": "Write a different title for each page", "title_length": "Rewrite the long title", "cat:content:dup_meta": "Write a different description for each page",
     "missing_alt": "Write alt text", "cat:images:dimensions": "Give pictures their real width and height", "lighthouse:unsized-images": "Give pictures their real width and height", "cat:content:heading_skip": "Stop pages skipping heading levels", "h1_count": "Add the missing H1", "cat:images:lazy": "Load pictures when scrolled to",
 }
@@ -1822,12 +1979,17 @@ def plan(db: Session, b: Business) -> list[dict[str, Any]]:
 def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     from . import seo_autopilot as sa
     say = lambda t: sa.progress(db, b, t)  # noqa: E731
-    say("Connecting to the site's code repository")
-    dep = _site(db, b)
+    say("Connecting to the site's files")
+    dep = _site(db, b, any_host=True)
+    github = dep.name == "github"
+    if not github and mode != "auto":
+        raise Skip(f"{dep.name.upper()} has no branch or pull request to review first: a fix is written straight to the site (each run can be undone). Set code fixes to Auto to let it write.")
     dep.check()
     say("Reading the list of files")
     paths = dep.list_paths()
-    ctx = {"b": b, "db": db, "paths": paths, "read": dep.read}
+    if not paths:
+        raise Skip(f"The file list of the {dep.name} site could not be read (empty folder or a login that cannot list it).")
+    ctx = {"b": b, "db": db, "paths": paths, "read": dep.read, "mode": mode}
     say("Checking the audit for problems that can be fixed in code")
     todo = [p for p in plan(db, b) if p["code"] in FIXERS and not p["done"]]
     say(f"{len(todo)} problem{'s' if len(todo) != 1 else ''} to fix in code" if todo else "No code problem is due")
@@ -1919,10 +2081,12 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     branch = None if mode == "auto" else f"growzen/seo-fixes-{day}"
     msg = "SEO: " + "; ".join([FIXERS[p["code"]][0] for p in applied] + [g["label"] for g in gdone])[:200]
-    say(f"Committing {len(files)} file{'s' if len(files) != 1 else ''} to " + (branch or dep.branch))
-    result = dep.write({k: (v if isinstance(v, bytes) else v.encode("utf-8")) for k, v in files.items()}, msg, branch=branch)
+    where_ = branch or getattr(dep, "branch", None) or dep.name
+    say(f"Writing {len(files)} file{'s' if len(files) != 1 else ''} to " + where_)
+    payload = {k: (v if isinstance(v, bytes) else v.encode("utf-8")) for k, v in files.items()}
+    result = dep.write(payload, msg, branch=branch) if github else dep.write(payload, msg)
     fixes = dict((b.seo_autopilot or {}).get("fixes") or {})
-    link = f"https://github.com/{dep.repo}/compare/{dep.branch}...{branch}?expand=1" if branch else None
+    link = f"https://github.com/{dep.repo}/compare/{dep.branch}...{branch}?expand=1" if branch and github else None
     pr = None
     if branch:  # the pull request is opened for you; when the token cannot, the compare link below does the same in one click
         try:
@@ -1932,15 +2096,15 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pr = None
     for g in gdone:
-        fixes[g["code"]] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(gfiles), "merged": not branch}
+        fixes[g["code"]] = {"at": _now(), "where": where_, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(gfiles), "merged": not branch}
     for p in applied:
-        fixes[p["code"]] = {"at": _now(), "where": branch or dep.branch, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
+        fixes[p["code"]] = {"at": _now(), "where": where_, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
     if not branch:
         fixes["_undo"] = {"at": _now(), "message": msg, "before": before}
     b.seo_autopilot = {**(b.seo_autopilot or {}), "fixes": fixes}
     db.add(b)
     db.commit()
-    where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else "on the main branch: the host is rebuilding the site"
+    where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else ("on the main branch: the host is rebuilding the site" if dep.rebuilds else f"on the {dep.name.upper()} site: the files are live now")
     names = [FIXERS[p["code"]][0] for p in applied] + [g["label"] for g in gdone]
     return {"done": len(names), "note": f"{len(names)} fix{'es' if len(names) != 1 else ''} ({', '.join(names)}) committed {where}." + (f" Skipped: {'; '.join(notes)}" if notes else "")}
 
@@ -2060,7 +2224,7 @@ def run_ai_pages(db: Session, b: Business, mode: str) -> dict[str, Any]:
 
 def undo(db: Session, b: Business) -> str:
     """Put back the files as they were before the last fix committed straight to main."""
-    dep = _site(db, b)
+    dep = _site(db, b, any_host=True)
     u = ((b.seo_autopilot or {}).get("fixes") or {}).get("_undo")
     if not u:
         raise Skip("There is no fix committed to the main branch to undo.")

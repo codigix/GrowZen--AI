@@ -12,6 +12,7 @@ Every run is kept (what was done, skipped and why) for the operator's weekly rev
 from __future__ import annotations
 
 import json
+import sys
 import re
 import logging
 import time
@@ -88,7 +89,7 @@ ACTIONS.update({
 })
 ACTIONS["chatgpt_feed"] = {"label": "Build the ChatGPT feed from the services", "step": "content", "modes": ("auto", "ask", "never"), "default": "ask", "live": True,
                          "why": "Lists the services found on the site in the project's ChatGPT feed (name, description, price, link). A service with no price or no link is never listed and is named instead: nothing is invented. Items already in the feed are never changed. Ask: it only says what it would add."}
-ACTIONS["keyword_growth"] = {"label": "Improve keywords close to page one", "step": "pages", "modes": ("auto", "never"), "default": "auto", "live": False,
+ACTIONS["keyword_growth"] = {"label": "Improve keywords close to page one", "step": "pages", "modes": ("auto", "never"), "default": "auto", "live": True,
                            "why": "Takes up to 3 tracked keywords at a time that sit at positions 8-20 (or on page one but rarely clicked) from Search Console, and tries one thing every 14 days only while the keyword has not moved up 2 places: the page-text step works on its page, a list of strong pages that should link to it is made, then a planned blog topic that covers it moves to the front of the calendar. Edits nothing on the website by itself; every action is logged and shown in the keyword scorecard."}
 ORDER = ["audit", "fix_critical", "site_gaps", "site_layout", "code_fixes", "indexing", "services", "competitors", "keywords", "mapping", "page_push", "page_plans", "website_changes", "keyword_growth", "page_copy", "ai_pages", "ai_visibility", "backlinks", "link_building", "content_research", "blog_publish", "social", "chatgpt_feed", "post_check", "rank_tracking", "weekly_plan"]
 ACTIONS = {k: ACTIONS[k] for k in ORDER}
@@ -618,6 +619,14 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
     made = applied = held = failed = queued = 0
     today = db.scalar(select(func.count()).select_from(SiteChange).where(SiteChange.business_id == b.id, SiteChange.applied_at >= datetime.now(timezone.utc) - timedelta(days=1))) or 0
     progress(db, b, "Re-checking recent changes on the live pages")
+    try:
+        if sc.verify_waiting(db, b):  # applied by hand or by an earlier run, deploy not finished then: confirm them now
+            progress(db, b, "Some applied changes are not on the live pages yet: checking the site's deploy")
+            dp = sc.deploy_state(db, b)
+            if dp and dp["state"] == "failure":
+                progress(db, b, f"The deploy '{dp['name']}' failed ({dp['url']}); re-run: {dp['rerun']}")
+    except Exception:  # noqa: BLE001
+        db.rollback()
     undone = sc.watchdog(db, b)
     redo = _unique_titles(db, b)
     from . import site_guard, site_ledger
@@ -638,6 +647,18 @@ def _step_website(db: Session, b: Business) -> dict[str, Any]:
     progress(db, b, "Looking for page plans that are not on the site yet")
     sc.begin_batch(b)  # every edit of this run goes out as one commit
     try:
+        if mode == "auto" and caps["can_apply"]:
+            # a change that only waited (daily limit, an earlier failed run) is put on the site now: it is never proposed again, so without this it would wait for ever
+            for ch in db.scalars(select(SiteChange).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual")), SiteChange.note.like("Waiting:%")).order_by(SiteChange.id)):
+                if today + applied + queued >= MAX_APPLIED_PER_DAY or failed >= MAX_FAILED_IN_RUN:
+                    break
+                if not mine(ch.url):
+                    continue
+                res = sc.apply(db, b, ch)
+                queued += int(res.status == "pending" and "Queued for this run" in (res.note or ""))
+                applied += int(res.status in ("verified", "applied"))
+                failed += int(res.status == "failed")
+                progress(db, b, f"Retried a change that was waiting: {ch.url}")
         imp, foc, weak = page_impressions(db, b), focus_ranks(db, b), weak_pages(db, b)
         for plan in sorted(db.scalars(select(PagePlan).where(PagePlan.business_id == b.id).order_by(PagePlan.id)), key=lambda p_: page_order(p_.url, imp, 999, p_.id, foc, weak)):
             if made >= PAGES_PER_RUN:
@@ -721,23 +742,60 @@ def _issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
-def critical_report(db: Session, b: Business, level: str = "critical") -> dict[str, Any]:
-    """The critical problems of the latest audits, grouped by kind, each saying who solves it: the agent (it has a fix for it and a way to reach the site) or a person (a developer,
-    the hosting, a decision). Straight from the audit and the fix agent's own list: nothing is guessed."""
-    import re
-    from . import fix_agent, site_changes as sc
+def who_fixes(code: str, connected: bool, github: bool, wp: bool) -> tuple[str, str]:
+    """Who solves an audit problem: ("agent", what it does) when it has a fix and a way to reach the site, else ("you", why a person is needed)."""
+    from . import fix_agent
+    in_code, covered = code in fix_agent.FIXERS, code in fix_agent.COVERS
+    if in_code and not github:
+        return "you", "The agent fixes this in the site's code, but only when the site's files are connected through GitHub (Website changes panel). It is not connected that way yet."
+    if in_code:
+        return "agent", fix_agent.FIXERS[code][0]
+    if covered and (connected or wp):
+        return "agent", fix_agent.COVERS[code]
+    if covered:
+        return "you", "The agent handles this once the website is connected (Website changes panel)."
+    return "you", fix_agent.WHY_NOT.get(code, "It needs a developer, the hosting company or a decision from you. The agent cannot change it by itself.")
+
+
+def reach(db: Session, b: Business) -> tuple[bool, bool, bool]:
+    """(site connected for changes, files connected through GitHub, WordPress)."""
+    from . import site_changes as sc
     row = sc._integration(db, b)
     connected = bool(row and row.status == "connected")
     github = False
     try:
         from . import html_deploy as hd
         dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
-        github = bool(dep is not None and dep.name == "github")
+        github = bool(dep is not None and dep.name in ("github", "gitlab", "netlify", "ftp", "sftp"))  # a host the code fixes can write to (only GitHub also offers a pull request to review)
         if dep is not None and dep.name != "manual":
             connected = True  # files connected through GitHub, GitLab, Netlify, FTP or SFTP: the row's own "status" is only set by the WordPress and webhook connections
     except Exception:  # noqa: BLE001
         github = False
     wp = bool(row and (row.platform == "wordpress" or row.method == "wordpress"))
+    return connected, github, wp
+
+
+def needs_connection(code: str, connected: bool, github: bool, wp: bool) -> bool:
+    """True when a person has to connect the website before the agent can fix this problem: the agent has a fix for it, but no way to reach the site (or, for a code-level fix, the site's files)."""
+    from . import fix_agent
+    if code in fix_agent.FIXERS:
+        return not github
+    if code in fix_agent.COVERS:
+        if not (connected or wp):
+            return True
+        return not github and not wp and code not in SITE_TEXT_CODES
+    return False
+
+
+SITE_TEXT_CODES = {"duplicate_titles", "title_length", "cat:content:dup_meta"}  # written as website changes: any connection that can apply a change is enough
+
+
+def critical_report(db: Session, b: Business, level: str = "critical") -> dict[str, Any]:
+    """The critical problems of the latest audits, grouped by kind, each saying who solves it: the agent (it has a fix for it and a way to reach the site) or a person (a developer,
+    the hosting, a decision). Straight from the audit and the fix agent's own list: nothing is guessed."""
+    import re
+    from . import fix_agent
+    connected, github, wp = reach(db, b)
     done = (b.seo_autopilot or {}).get("fixes") or {}
     groups: dict[str, dict[str, Any]] = {}
     for i in _issues(db, b):
@@ -751,18 +809,7 @@ def critical_report(db: Session, b: Business, level: str = "critical") -> dict[s
     items = []
     for g in groups.values():
         code = g["code"]
-        in_code = code in fix_agent.FIXERS
-        covered = code in fix_agent.COVERS
-        if in_code and not github:
-            who, why = "you", "The agent fixes this in the site's code, but only when the site's files are connected through GitHub (Website changes panel). It is not connected that way yet."
-        elif in_code:
-            who, why = "agent", fix_agent.FIXERS[code][0]
-        elif covered and (connected or wp):
-            who, why = "agent", fix_agent.COVERS[code]
-        elif covered:
-            who, why = "you", "The agent handles this once the website is connected (Website changes panel)."
-        else:
-            who, why = "you", fix_agent.WHY_NOT.get(code, "It needs a developer, the hosting company or a decision from you. The agent cannot change it by itself.")
+        who, why = who_fixes(code, connected, github, wp)
         if code == "http_error" and any(re.search(r"returns (429|50\d)", e) for e in g["examples"]):
             who, why = "you", "The pages answered with a server error (508 means the hosting hit its resource limit; 429 and 503 mean it was too busy). That is the hosting, not the pages: wait a few minutes with nothing crawling the site and run the audit again. If it keeps happening, ask the hosting company to raise the limits."
         items.append({**g, "who": who, "how": why, "done": bool(done.get(code)), "title": re.sub(r"^/\S*\s+", "", g["title"] or "") if g["count"] > 1 else g["title"]})
@@ -956,6 +1003,19 @@ def _wordpress_fixes(db: Session, b: Business, mode: str) -> dict[str, Any] | No
                     out["note"] += " " + "; ".join(notes)[:200]
         except wp_bridge.BridgeError as exc:
             out["note"] += f" Bridge 2.0 items did not finish: {str(exc)[:120]}"
+        try:  # addresses that no longer load get a 301 to their live page (the bridge keeps them as redirects from removed pages)
+            from . import fix_agent, wp_bridge as wb
+            br2 = wb.WpBridge.for_business(db, b)
+            if br2 is not None and br2.has("settings"):
+                pairs, left = fix_agent.redirect_pairs(db, b, sys.modules[__name__])
+                if pairs:
+                    br2.set_settings(redirects=pairs)
+                    out["done"] = max(out["done"], 0) + 1
+                    out["note"] += f" {len(pairs)} redirect{'s' if len(pairs) != 1 else ''} added for addresses that no longer load."
+                if left:
+                    out["note"] += f" {len(left)} address{'es' if len(left) != 1 else ''} have no single live page to go to: choose them by hand."
+        except Exception as exc:  # noqa: BLE001
+            out["note"] += f" Redirects did not finish: {str(exc)[:100]}"
         return out
     except StopRun:
         raise
@@ -1166,6 +1226,14 @@ def _step_backlinks(db: Session, b: Business) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - the toxicity reading failing never stops the audit
         db.rollback()
         tox = ""
+    try:  # the account's own and client sites are whitelisted; the disavow file lists real spam only
+        from ..backlinks import curate
+        cu = curate.run(db, b)
+        if cu:
+            tox += f" {cu['whitelisted']} own or client site{'s' if cu['whitelisted'] != 1 else ''} whitelisted; {cu['spam']} spam site{'s' if cu['spam'] != 1 else ''} in the disavow file." if (cu["whitelisted"] or cu["spam"]) else ""
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("backlink curation failed for %s", b.id)
     a = _latest_audits(db, b).get("backlinks")
     if a and a.status == "done" and (_age_days(a.finished_at) or 99) < 6:
         return {"done": 1, "note": "Backlinks were audited in the last 6 days." + tox} if tox else {"skipped": "Backlinks were audited in the last 6 days."}
@@ -1490,7 +1558,7 @@ def work_board(db: Session, b: Business) -> dict[str, Any]:
     try:
         from . import html_deploy as hd
         dep = hd.for_site(b.website, sc._deploy_of(row)) if row else None
-        github = bool(dep is not None and dep.name == "github")
+        github = bool(dep is not None and dep.name in ("github", "gitlab", "netlify", "ftp", "sftp"))  # a host the code fixes can write to (only GitHub also offers a pull request to review)
         if dep is not None and dep.name != "manual":
             connected = True  # files connected through GitHub, GitLab, Netlify, FTP or SFTP: the row's own "status" is only set by the WordPress and webhook connections
     except Exception:  # noqa: BLE001
@@ -1626,18 +1694,27 @@ def _run_steps(db: Session, b: Business, force: bool = False, only: str | None =
             agent_profile.build(db, b)
     except Exception:  # noqa: BLE001 -- the run goes on with what it knew
         db.rollback()
-    todo = [k for k in RUNNERS if only in (None, k)]
+    from . import triage
+    try:  # list the problems first, rank them, then work in that order (nothing is measured again: it reads what the project already holds)
+        priorities = triage.build(db, b)
+        run_order = triage.order(list(RUNNERS), priorities)
+    except Exception:  # noqa: BLE001 - without a list the normal journey order is used
+        db.rollback()
+        priorities, run_order = [], list(RUNNERS)
+    todo = [k for k in run_order if only in (None, k)]
     started = datetime.now(timezone.utc).isoformat()
-    live = {"running": True, "started": started, "current": None, "only": only, "resumed": bool(prior), "fresh_audit": bool(force and only in (None, "audit") and not prior),
+    live = {"running": True, "priorities": priorities[:12], "started": started, "current": None, "only": only, "resumed": bool(prior), "fresh_audit": bool(force and only in (None, "audit") and not prior),
             "steps": [{"action": k, "label": ACTIONS[k]["label"], "mode": st["policy"][k], "status": "off" if st["policy"][k] == "never" else "waiting"} for k in todo]}
     _live(db, b, live)
     _heartbeat(b.id, started)
     from . import cancel
     cancel.set_check(lambda: _check_stop(b, live))  # a crawl or page scan inside a step stops at its next unit of work
     results = []
-    for key, fn in RUNNERS.items():
-        if key not in todo:
-            continue
+    queue, seen = list(todo), []
+    while queue:
+        key = queue.pop(0)
+        seen.append(key)
+        fn = RUNNERS[key]
         spec, mode = ACTIONS[key], st["policy"][key]
         row = {"action": key, "label": spec["label"], "mode": mode}
         slot = next(x for x in live["steps"] if x["action"] == key)
@@ -1701,6 +1778,24 @@ def _run_steps(db: Session, b: Business, force: bool = False, only: str | None =
         results.append(row)
         slot["log"] = next((x.get("log") for x in ((b.seo_autopilot or {}).get("live") or {}).get("steps", []) if x["action"] == key), None)
         slot.update(status=row["status"], note=row.get("note"), finished=datetime.now(timezone.utc).isoformat())
+        if key == "audit" and only is None and row["status"] == "done":  # the audit just read the whole site: list its problems now, rank them, and put the rest of the run in that order
+            try:
+                from . import problem_ledger
+                led = problem_ledger.reconcile(db, b)  # the audit's verdict: solved ones close, fixes it did not confirm go back on the agent's list
+                from . import connect_alert
+                connect_alert.ask(db, b, (led.get("counts") or {}).get("needs_connection", 0))  # the owner is asked in the bell and by email, not only on this page
+            except Exception:  # noqa: BLE001 - the run goes on without it
+                db.rollback()
+                logger.exception("problem ledger failed for %s", b.id)
+            try:
+                priorities = triage.build(db, b)
+                nxt = triage.order([k for k in run_order if k not in seen], priorities)
+                queue = [k for k in nxt if k in queue]
+                rank = {k: i for i, k in enumerate([*seen, *queue])}
+                live["steps"].sort(key=lambda s_: rank.get(s_["action"], 99))
+                live["priorities"] = priorities[:12]
+            except Exception:  # noqa: BLE001 - the run goes on in the order it had
+                db.rollback()
         _live(db, b, live)
     cancel.set_check(None)
     _RUNNING.discard(b.id)
@@ -2091,6 +2186,8 @@ def _overview(db: Session, b: Business) -> dict[str, Any]:
     return {"growth_mode": errors_fixed(db, b), "focus": focus, "keyword_plan": kprog, "strategy": ((b.seo_autopilot or {}).get("strategy") or {}).get("topics", [])[:6], "live": live_state(b), "paused": paused_info(b), "activity": events[:40], "phases": phases, "next_run_at": sched.next_run_at.isoformat() if sched and sched.next_run_at and st["enabled"] else None,
             "blog_pace": _blog_pace(db, b),
             "keyword_scorecard": _keyword_scorecard(db, b),
+            "priorities": __import__("app.services.triage", fromlist=["x"]).build(db, b)[:12],
+            "problems": {**__import__("app.services.problem_ledger", fromlist=["x"]).summary((b.seo_autopilot or {}).get("problems") or {}), "deploy": (b.seo_autopilot or {}).get("deploy")},
             "copy_results": [r for r in __import__("app.services.copy_outcomes", fromlist=["x"]).measure(db, b)][-5:],
             "blockers": __import__("app.services.autopilot_blockers", fromlist=["x"]).collect(db, b),
             "xray_site": (b.seo_autopilot or {}).get("xray_site"),

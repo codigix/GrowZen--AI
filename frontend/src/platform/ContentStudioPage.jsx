@@ -2377,13 +2377,13 @@ function PublishDestinations({ b, children }) {
 }
 
 /** Blog publishing setup, on its own: connect the website (WordPress, React or HTML) once, any time after the business is added. */
-function PublishingSetup({ b, toast = window.__seoToast || console.log }) {
+export function PublishingSetup({ b, toast = window.__seoToast || console.log, bare = false }) {
   return (
     <div className="space-y-4">
-      <Card>
+      {!bare && <Card>
         <h2 className="text-18 font-semibold text-slate-900">Blog publishing setup</h2>
         <p className="text-13 text-slate-600 mt-1 max-w-2xl">Choose where articles for <b>{b.name}</b> are published and connect it once. After that, every article you write can be sent to the website as a draft, published now or scheduled. You can change or disconnect this at any time.</p>
-      </Card>
+      </Card>}
       <Card>
         <PublishDestinations key={b.id} b={b}>
           {(dest, setReactConn, setHtmlConn, nx) => dest === 'html' ? (

@@ -104,6 +104,8 @@ def bulk(body: BulkIn, b: Business = Depends(get_business), db: Session = Depend
     out = [db.get(SiteChange, ch.id) for ch in todo]
     for ch in out:
         db.refresh(ch)
+    if body.action == "apply":  # nobody has to press Verify: the software looks at the live pages itself until they show the change
+        sc.follow_up(b.id, [ch.id for ch in out if ch.status == "applied"])
     return {"done": [sc.public(ch) for ch in out], "skipped": skipped, "summary": {s: sum(1 for ch in out if ch.status == s) for s in {ch.status for ch in out}}}
 
 
@@ -112,6 +114,8 @@ def apply(cid: int, b: Business = Depends(get_business), db: Session = Depends(g
     ch = sc.apply(db, b, _get(db, b, cid))
     log(db, user.name, "site_change_apply", b.id, url=ch.url, status=ch.status)
     db.commit()
+    if ch.status == "applied":
+        sc.follow_up(b.id, [ch.id])
     return sc.public(ch)
 
 

@@ -181,6 +181,8 @@ from .routers import growth_plan as growth_plan_router  # noqa: E402
 from .routers import autopilot as autopilot_router  # noqa: E402
 from .routers import seo_autopilot as seo_autopilot_router  # noqa: E402
 from .routers import site_changes as site_changes_router  # noqa: E402
+from .routers import project_setup as project_setup_router  # noqa: E402
+from .routers import blog_publishing_settings as blog_publishing_router  # noqa: E402
 from .routers import social as social_router  # noqa: E402
 from .routers import review as review_router  # noqa: E402
 from .routers import backlink_check as backlink_check_router  # noqa: E402
@@ -191,6 +193,8 @@ app.include_router(backlink_check_router.router, prefix=settings.api_prefix)
 app.include_router(autopilot_router.router, prefix=settings.api_prefix)
 app.include_router(seo_autopilot_router.router, prefix=settings.api_prefix)
 app.include_router(site_changes_router.router, prefix=settings.api_prefix)
+app.include_router(project_setup_router.router, prefix=settings.api_prefix)
+app.include_router(blog_publishing_router.router, prefix=settings.api_prefix)
 app.include_router(social_router.router, prefix=settings.api_prefix)
 app.include_router(review_router.router, prefix=settings.api_prefix)
 app.include_router(growth_plan_router.router, prefix=settings.api_prefix)
