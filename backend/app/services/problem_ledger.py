@@ -8,7 +8,7 @@ States of an open problem:
   queued        the agent has a fix (or covers it) and will do it on the next run
   waiting       a fix was made less than WAIT_HOURS ago: the deploy may still be running, the audit's verdict is not taken yet
   retrying      the fix was made, the audit still finds the problem: the fix runs again (try n of MAX_TRIES)
-  stalled       the agent covers it, but it has stayed open for STALL_DAYS audits: its changes are not reaching the live page
+  stalled       the agent covers it and has not run on it, but it has stayed open for STALL_DAYS audits: its changes are not reaching the live page
   needs_connection  the agent has a fix but cannot reach the site: the person is asked to connect it (Project settings)
   needs_person  no fix exists, the site is not connected, or the fix was tried MAX_TRIES times without the audit agreeing: a person must act
 A problem that a later audit no longer lists is "solved" and stays listed for KEEP_SOLVED_DAYS.
@@ -40,7 +40,7 @@ def _t(v: str | None) -> datetime | None:
     return d if d is None or d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def step(ledger: dict[str, dict[str, Any]], issues: list[dict[str, Any]], fixes: dict[str, Any], route: Callable[[str], tuple[str, str]], now: datetime, conn: Callable[[str], bool] = lambda c: False) -> tuple[dict[str, dict[str, Any]], set[str]]:
+def step(ledger: dict[str, dict[str, Any]], issues: list[dict[str, Any]], fixes: dict[str, Any], route: Callable[[str], tuple[str, str]], now: datetime, conn: Callable[[str], bool] = lambda c: False, idle: dict[str, Any] | None = None) -> tuple[dict[str, dict[str, Any]], set[str]]:
     """One audit's verdict applied to the ledger. Returns the new ledger and the fix codes to forget so the fixer runs them again. Pure: no database."""
     groups: dict[str, dict[str, Any]] = {}
     for i in issues:
@@ -85,6 +85,8 @@ def step(ledger: dict[str, dict[str, Any]], issues: list[dict[str, Any]], fixes:
                 rec["tries"] += 1
                 forget.add(code)
                 state, reason = "retrying", f"Fixed on {fixed_at.date().isoformat()} but the audit still finds it: running the fix again (try {rec['tries']} of {MAX_TRIES})."
+        elif not fix and who == "agent" and (idle or {}).get(code):
+            state, reason = "needs_person", f"The agent looked at the site's code on {str(idle[code].get('at'))[:10]} and found nothing it can change safely for this kind of site. {why}. A developer, or you in the site's editor, needs to make this change."
         elif not fix and who == "agent" and len(days) >= STALL_DAYS:
             state, reason = "stalled", f"On the list for {len(days)} audits. {why}. Its changes are not reaching the live page: open Website changes to see what is waiting or held."
         else:
@@ -100,10 +102,10 @@ def reconcile(db: Session, b: Business) -> dict[str, Any]:
     connected, github, wp = sa.reach(db, b)
     ap = dict(b.seo_autopilot or {})
     fixes = dict(ap.get("fixes") or {})
-    issues = sa._issues(db, b)
+    issues = sa.split_server_errors(sa._issues(db, b))
     if not issues:  # no finished audit in memory (a restart clears them): nothing is concluded from silence
         return summary(ap.get("problems") or {})
-    ledger, forget = step(ap.get("problems") or {}, issues, fixes, lambda c: sa.who_fixes(c, connected, github, wp), datetime.now(timezone.utc), lambda c: sa.needs_connection(c, connected, github, wp))
+    ledger, forget = step(ap.get("problems") or {}, issues, fixes, lambda c: sa.who_fixes(c, connected, github, wp), datetime.now(timezone.utc), lambda c: sa.needs_connection(c, connected, github, wp), ap.get("idle") or {})
     for code in forget:
         fixes.pop(code, None)
     ap["problems"], ap["fixes"] = ledger, fixes

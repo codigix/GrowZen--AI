@@ -62,8 +62,9 @@ def read_live(url: str) -> dict[str, Any]:
     soup = BeautifulSoup(r.text or "", "html.parser")
     d = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
     k = soup.find("meta", attrs={"name": re.compile(r"^keywords$", re.I)})
+    keep = ("age", "cache-control", "cf-cache-status", "x-vercel-cache", "x-cache", "x-nextjs-cache", "x-served-by", "via", "server")
     return {"status": r.status_code, "title": (soup.title.string or "").strip() if soup.title and soup.title.string else "", "description": (d.get("content") or "").strip() if d else "",
-            "keywords": (k.get("content") or "").strip() if k else "", "html": r.text or ""}
+            "keywords": (k.get("content") or "").strip() if k else "", "html": r.text or "", "headers": {h: r.headers[h] for h in keep if h in r.headers}, "final_url": str(r.url).split("gz=")[0].rstrip("?&")}
 
 
 def _integration(db: Session, b: Business) -> SiteIntegration | None:
@@ -252,6 +253,11 @@ def capabilities(db: Session, b: Business) -> dict[str, Any]:
         if row.method == "shopify" and row.secret_enc and row.base_url:
             return {**out, "method": "shopify", "can_apply": True}
         out["needs"].append("Connect the store with an Admin API access token (Project settings, Blogs or Website connection) so page, product and collection titles and descriptions can be written.")
+        return out
+    if row.method == "webflow" or row.platform == "webflow":
+        if row.method == "webflow" and row.secret_enc and (row.config or {}).get("site_id"):
+            return {**out, "method": "webflow", "can_apply": True}
+        out["needs"].append("Connect the Webflow site with an API token (Project settings, Website connection) so page titles and descriptions can be written.")
         return out
     try:
         from . import html_deploy as hd
@@ -665,7 +671,65 @@ def _apply_shopify(db: Session, b: Business, ch: SiteChange) -> None:
     ch.note = f"Changed the search engine title and description of the Shopify {kind} '{handle}' and will read the live page to confirm."
 
 
-APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git, "react": _apply_react, "shopify": _apply_shopify}
+def _apply_webflow(db: Session, b: Business, ch: SiteChange) -> None:
+    """The SEO title and description of a static Webflow page (Page settings > SEO settings), written through the Data API; the site is published afterwards so the page shows them."""
+    import httpx
+    from . import site_adapters as sa
+    row = _integration(db, b)
+    f = ch.fields or {}
+    new = {k: v for k, v in (("title", (f.get("title") or "").strip()), ("description", (f.get("description") or "").strip())) if v}
+    if not new:
+        raise NotEditable("This change has no title or description for Webflow to store.")
+    token, site_id = crypto.unseal(row.secret_enc), (row.config or {}).get("site_id")
+    try:
+        with site_client(30) as c:
+            page = sa.webflow_page_for(sa.webflow_pages(c, token, site_id), urlsplit(ch.url).path)
+            if page is None:
+                raise NotEditable("Webflow has no static page at this address. Pages made from a CMS collection (blog posts, products) are edited in their collection item, not here.")
+            old = page.get("seo") or {}
+            ch.before = {**(ch.before or {}), "title": old.get("title") or "", "description": old.get("description") or "", "_webflow": {"id": page["id"]}}
+            r = c.patch(f"{sa.WEBFLOW_API}/pages/{page['id']}", headers=sa._wf_headers(token), json={"seo": {"title": new.get("title", old.get("title") or ""), "description": new.get("description", old.get("description") or "")}})
+            if r.status_code in (401, 403):
+                raise RuntimeError("Webflow refused the change: the token needs the pages:write permission. Make a new token and reconnect.")
+            if r.status_code >= 400:
+                raise RuntimeError(f"Webflow refused the change ({r.status_code}): {r.text[:160]}")
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Could not reach Webflow: {str(exc)[:120]}") from exc
+    except sa.AdapterError as exc:
+        raise RuntimeError(str(exc)) from exc
+    row.config = {**(row.config or {}), "unpublished": True}
+    note = webflow_publish(db, b)
+    ch.note = f"Changed the SEO title and description of the Webflow page. {note}"
+
+
+def webflow_publish(db: Session, b: Business) -> str:
+    """Publish the Webflow site when edits are waiting. Webflow allows one publish a minute: when it says wait, the edits stay marked and the next run publishes them."""
+    import httpx
+    from . import site_adapters as sa
+    row = _integration(db, b)
+    if row is None or row.method != "webflow" or not (row.config or {}).get("unpublished"):
+        return ""
+    token, site_id = crypto.unseal(row.secret_enc), (row.config or {}).get("site_id")
+    try:
+        with site_client(30) as c:
+            s = c.get(f"{sa.WEBFLOW_API}/sites/{site_id}", headers=sa._wf_headers(token))
+            s.raise_for_status()
+            ids = [d["id"] for d in (s.json().get("customDomains") or []) if d.get("id")]
+            r = c.post(f"{sa.WEBFLOW_API}/sites/{site_id}/publish", headers=sa._wf_headers(token), json={"customDomains": ids, "publishToWebflowSubdomain": not ids})
+            if r.status_code == 429:
+                return "Webflow allows one publish a minute: the next run publishes it."
+            if r.status_code in (401, 403):
+                return "The token cannot publish (it needs sites:write): publish the site in Webflow."
+            if r.status_code >= 400:
+                return f"Publishing answered {r.status_code}: publish the site in Webflow."
+    except httpx.HTTPError as exc:
+        return f"Could not publish now ({str(exc)[:80]}): the next run tries again."
+    row.config = {k: v for k, v in (row.config or {}).items() if k != "unpublished"}
+    db.commit()
+    return "The site was published."
+
+
+APPLIERS = {"wordpress": _apply_wordpress, "git": _apply_git, "react": _apply_react, "shopify": _apply_shopify, "webflow": _apply_webflow}
 
 
 # ---------------------------------------------------------------------------------------------------------- the queue
@@ -734,6 +798,28 @@ def propose(db: Session, b: Business, url: str, plan: dict[str, Any]) -> SiteCha
     return ch
 
 
+def stale_reason(ch: SiteChange, live: dict[str, Any], hours_since_applied: float) -> str | None:
+    """Why the live page still shows the old text although the change is in the site's files: the most likely cause from what the page and its headers say. None while the deploy has had
+    less than an hour (it may simply still be building)."""
+    if hours_since_applied < 1:
+        return None
+    f, h = ch.fields or {}, {k.lower(): str(v) for k, v in (live.get("headers") or {}).items()}
+    want = f.get("title") or ""
+    sent, got = urlsplit(ch.url), urlsplit(live.get("final_url") or ch.url)
+    if got.netloc.lower().removeprefix("www.") != sent.netloc.lower().removeprefix("www.") or got.path.rstrip("/") != sent.path.rstrip("/"):
+        return f"The address redirects to {live.get('final_url')}, so the page that was checked is not the page that was edited."
+    html = live.get("html") or ""
+    text = re.sub(r"<(script|style)\b[\s\S]*?</\1>|<[^>]+>", " ", html)
+    if len(" ".join(text.split())) < 200 and "<script" in html:
+        return "The page is drawn in the browser: the HTML the server sends has almost no text, so its title and description never reach search engines or this check. It needs pre-rendering (server-side rendering)."
+    cache = [f"{k}: {v}" for k, v in h.items() if (k in ("cf-cache-status", "x-vercel-cache", "x-cache", "x-nextjs-cache") and re.search(r"hit|stale", v, re.I)) or (k == "age" and v.isdigit() and int(v) > 600)]
+    if cache:
+        return "The page is answered from a cache (" + "; ".join(cache[:2]) + "), so it still shows the old copy. Clear the host or CDN cache, or wait for it to expire."
+    if want and _norm(want)[:25] and _norm(want)[:25] in _norm(live.get("title") or "") and _norm(live.get("title") or "") != _norm(want):
+        return f"The live title contains the new one but adds text: the site's template appends '{(live.get('title') or '')[len(want):].strip(' |-–')[:40]}'. Shorten the new title or change the template."
+    return "The new text is in the site's files but not on the live page. Check that the latest deploy includes this commit (the deploy status is on the Problem tracker)."
+
+
 def verify(db: Session, ch: SiteChange) -> bool:
     live = read_live(ch.url)
     if (ch.before or {}).get("_spa") and not live["title"].strip().lower().startswith(_norm((ch.fields or {}).get("title") or "")[:12]):
@@ -765,7 +851,9 @@ def verify(db: Session, ch: SiteChange) -> bool:
         ch.status = "verified"
         ch.note = (ch.note or "").split(" The live page")[0] + " The live page now shows it."
     else:
-        ch.note = (ch.note or "").split(" The live page")[0] + f" The live page still shows: “{live['title'][:70]}”. A page cache or a rebuild may need a few minutes: check again."
+        age = ((_now() - ch.applied_at).total_seconds() / 3600) if ch.applied_at else 0
+        why = stale_reason(ch, live, age)
+        ch.note = (ch.note or "").split(" The live page")[0] + f" The live page still shows: “{live['title'][:70]}”. " + (f"Likely cause: {why}" if why else "A page cache or a rebuild may need a few minutes: check again.")
     db.commit()
     return ok
 
@@ -839,6 +927,9 @@ def deploy_state(db: Session, b: Business, rerun: bool = True) -> dict[str, Any]
     only when the token may) and the finding is kept on the project: {state, name, url, at, rerun, checked}. None when the site is not deployed from GitHub or has no workflow."""
     from . import html_deploy as hd
     row = _integration(db, b)
+    if row is not None and getattr(row, "method", None) == "webflow":
+        webflow_publish(db, b)  # edits that could not be published at once (Webflow allows one publish a minute) go out now
+        return None
     dep = hd.for_site(b.website, _deploy_of(row)) if row else None
     if dep is None or getattr(dep, "name", "") != "github":
         return None
@@ -952,6 +1043,14 @@ def revert(db: Session, b: Business, ch: SiteChange) -> SiteChange:
             with site_client(30) as c:
                 c.put(f"{row.base_url.rstrip('/')}/admin/api/{sa.SHOPIFY_API_VERSION}/{put.format(id=tgt['id'])}", headers=sa._shop_headers(crypto.unseal(row.secret_enc)),
                       json={kind: {"id": tgt["id"], "metafields_global_title_tag": back.get("title", ""), "metafields_global_description_tag": back.get("description", "")}}).raise_for_status()
+        elif ch.method == "webflow" and ch.before.get("_webflow"):
+            from . import site_adapters as sa
+            row = _integration(db, b)
+            token = crypto.unseal(row.secret_enc)
+            with site_client(30) as c:
+                c.patch(f"{sa.WEBFLOW_API}/pages/{ch.before['_webflow']['id']}", headers=sa._wf_headers(token), json={"seo": {"title": back.get("title", ""), "description": back.get("description", "")}}).raise_for_status()
+            row.config = {**(row.config or {}), "unpublished": True}
+            webflow_publish(db, b)
         elif ch.method == "git" and ch.before.get("_file") and ch.before.get("_source"):
             from . import html_deploy as hd
             dep = hd.for_site(b.website, _deploy_of(_integration(db, b)))

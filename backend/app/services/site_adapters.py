@@ -355,6 +355,86 @@ def verify_shopify(url: str, token: str, blog_id: str | None = None) -> tuple[li
         return steps, None
 
 
+# ── Webflow (Data API v2): the SEO title and description of a site's pages, then publish the site ───────────────────────────────────────────────
+WEBFLOW_API = "https://api.webflow.com/v2"
+
+
+def _wf_headers(token: str) -> dict:
+    return {"Authorization": "Bearer " + token.strip(), "accept": "application/json", "Content-Type": "application/json"}
+
+
+def _host(u: str) -> str:
+    return re.sub(r"^www\.", "", (urlsplit(u if "://" in u else "https://" + u).netloc or "").lower())
+
+
+def webflow_pages(c, token: str, site_id: str) -> list[dict]:
+    """Every page of the site (the API gives at most 100 a time)."""
+    out: list[dict] = []
+    while True:
+        r = c.get(f"{WEBFLOW_API}/sites/{site_id}/pages", headers=_wf_headers(token), params={"limit": 100, "offset": len(out)})
+        if r.status_code in (401, 403):
+            raise AdapterError("Webflow rejected the token. It needs the permissions pages:read, pages:write, sites:read and sites:write.")
+        r.raise_for_status()
+        got = r.json().get("pages") or []
+        out += got
+        if len(got) < 100 or len(out) >= 2000:
+            return out
+
+
+def webflow_page_for(pages: list[dict], path: str) -> dict | None:
+    """The static page that answers at this address ('/' is the home page). Pages made from a CMS collection are not static pages, drafts and archived pages are not live."""
+    want = "/" + (path or "").strip("/")
+    for p in pages:
+        if p.get("collectionId") or p.get("draft") or p.get("archived"):
+            continue
+        pub = p.get("publishedPath")
+        mine = ("/" + pub.strip("/")) if pub else ("/" + (p.get("slug") or "").strip("/"))
+        if mine == want:
+            return p
+    return None
+
+
+def verify_webflow(url: str, token: str, site_id: str | None = None) -> tuple[list[dict], dict | None]:
+    steps: list[dict] = []
+
+    def step(name: str, ok: bool, detail: str) -> bool:
+        steps.append({"step": name, "ok": ok, "detail": detail})
+        return ok
+
+    if not (url or "").strip():
+        step("Read the website address", False, "Enter the website's address.")
+        return steps, None
+    step("Read the website address", True, _host(url))
+    try:
+        with site_client(20) as c:
+            r = c.get(f"{WEBFLOW_API}/sites", headers=_wf_headers(token))
+            if r.status_code in (401, 403):
+                step("Sign in with the token", False, "Webflow rejected the token. In Webflow: Site settings > Apps & integrations > API access > Generate API token, with Pages and Sites read and write.")
+                return steps, None
+            if r.status_code >= 400:
+                step("Sign in with the token", False, f"Webflow answered {r.status_code}: {r.text[:120]}")
+                return steps, None
+            sites = r.json().get("sites") or []
+            step("Sign in with the token", True, f"{len(sites)} site{'s' if len(sites) != 1 else ''} can be reached with this token")
+            host = _host(url)
+            mine = next((s for s in sites if site_id and s.get("id") == site_id), None) or next((s for s in sites if host in {_host(d.get("url") or "") for d in (s.get("customDomains") or [])} or host == f"{s.get('shortName')}.webflow.io"), None)
+            if mine is None and len(sites) == 1:
+                mine = sites[0]
+            if mine is None:
+                step("Find the site", False, "None of the sites this token can reach uses " + host + ". Make the token from that site (Site settings > Apps & integrations).")
+                return steps, None
+            step("Find the site", True, f"{mine.get('displayName') or mine.get('shortName')}")
+            pages = webflow_pages(c, token, mine["id"])
+            step("Read the pages", True, f"{len([p for p in pages if not p.get('collectionId')])} pages can be edited")
+            return steps, {"site_name": mine.get("displayName") or mine.get("shortName"), "user": "API token", "site_id": mine["id"], "base": None}
+    except AdapterError as exc:
+        step("Read the pages", False, str(exc))
+        return steps, None
+    except (httpx.HTTPError, SSRFValidationError) as exc:
+        step("Reach Webflow", False, f"Could not connect: {str(exc)[:140]}")
+        return steps, None
+
+
 def publish_shopify(row: SiteIntegration, a: Article, mode: str, when: datetime | None, steps: list[dict]) -> dict:
     cfg = row.config or {}
     from . import articles as article_svc

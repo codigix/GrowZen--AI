@@ -14,6 +14,7 @@ const METHODS = {
   ftp: { ...WAYS.ftp, kind: 'files', steps: ['In the hosting panel open FTP Accounts and note the host, user and password.', 'The website folder is usually public_html.'] },
   sftp: { ...WAYS.sftp, kind: 'files', steps: ['Use the SSH/SFTP login of the hosting.', 'The server key is saved the first time, so later connections are checked against it.'] },
   shopify: { label: 'Shopify', kind: 'site', help: 'A custom app token lets GrowZen publish blog posts.', steps: ['Shopify admin, Settings, Apps and sales channels, Develop apps.', 'Create an app, give it the Content (blog and articles) access, install it.', 'Copy the Admin API access token and paste it below with the store address.'], fields: [['url', 'Store address (yourstore.myshopify.com)'], ['secret', 'Admin API access token', 'password']] },
+  webflow: { label: 'Webflow', kind: 'site', help: 'An API token lets GrowZen write page titles and descriptions and publish the site.', steps: ['Webflow, open the site, Site settings, Apps & integrations, API access.', 'Generate an API token with Pages and Sites read and write.', 'Copy the token and paste it below with the site address.'], fields: [['url', 'Site address (https://yoursite.com)'], ['secret', 'API token', 'password']] },
   ghost: { label: 'Ghost', kind: 'site', help: 'An Admin API key lets GrowZen publish blog posts.', steps: ['Ghost admin, Settings, Integrations, Add custom integration.', 'Copy the Admin API key and paste it below.'], fields: [['url', 'Site address'], ['secret', 'Admin API key', 'password']] },
 };
 

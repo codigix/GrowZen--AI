@@ -36,6 +36,10 @@ def plan_for(platform: str | None) -> dict[str, Any]:
         return {"group": "shopify", "status": "partial", "title": "Shopify", "methods": [("shopify", "Shopify Admin API token (custom app)")],
                 "automates": ["Blog posts", "Search engine title and description of pages, products, collections and blog posts"],
                 "manual": ["The home page title and description (Online Store > Preferences; the API cannot write them)", "Theme code", "Not tested on a live store yet: each change is read back from the live page and flagged if it did not take"]}
+    if p == "webflow":
+        return {"group": "webflow", "status": "partial", "title": "Webflow", "methods": [("webflow", "Webflow API token (site token)")],
+                "automates": ["SEO title and description of the site's static pages (then the site is published)"],
+                "manual": ["Pages made from CMS collections (blog posts, products): edited in their collection item", "Page text, images and structured data", "Not tested on a live Webflow site yet: each change is read back from the live page and flagged if it did not take"]}
     if p == "ghost":
         return {"group": "ghost", "status": "partial", "title": "Ghost", "methods": [("ghost", "Ghost Admin API key")], "automates": ["Blog posts"], "manual": ["Page SEO fields: planned"]}
     if p in BUILDERS:

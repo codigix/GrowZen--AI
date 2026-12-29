@@ -559,6 +559,10 @@ def verify_shopify(url: str, token: str, blog_id: str | None = None) -> tuple[li
     return _adapted(site_adapters.verify_shopify, url, token, blog_id)
 
 
+def verify_webflow(url: str, token: str, site_id: str | None = None) -> tuple[list[dict], dict | None]:
+    return _adapted(site_adapters.verify_webflow, url, token, site_id)
+
+
 def verify_saved(row: SiteIntegration) -> tuple[list[dict], dict | None]:
     """Re-run the checks with a connection's saved credentials."""
     secret = crypto.unseal(row.secret_enc)
@@ -571,6 +575,8 @@ def verify_saved(row: SiteIntegration) -> tuple[list[dict], dict | None]:
         return verify_ghost(row.base_url, secret)
     if row.method == "shopify":
         return verify_shopify(row.base_url, secret, cfg.get("blog_id"))
+    if row.method == "webflow":
+        return verify_webflow(row.base_url, secret, cfg.get("site_id"))
     return verify_webhook(row.base_url, secret)
 
 

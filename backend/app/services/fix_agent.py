@@ -42,6 +42,17 @@ def _shell(paths: list[str], read) -> str:
     raise Skip("No page shell (index.html with an app root) was found in the site's files.")
 
 
+def same_as(b: Any) -> list[str]:
+    """The business's own social pages as saved on the project (Facebook address, Instagram name): the 'sameAs' list of its structured data. Nothing is added that the project does not hold."""
+    s = getattr(b, "social_accounts", None) or {}
+    out = []
+    if s.get("facebook"):
+        out.append(str(s["facebook"]))
+    if s.get("instagram"):
+        out.append("https://www.instagram.com/" + str(s["instagram"]).lstrip("@") + "/")
+    return out
+
+
 def _schema_next(ctx: dict[str, Any], nroot: str) -> dict[str, str]:
     """LocalBusiness structured data for a Next.js site: one more JSON-LD script in the root layout, built only from the project's saved profile."""
     b: Business = ctx["b"]
@@ -65,6 +76,8 @@ def _schema_next(ctx: dict[str, Any], nroot: str) -> dict[str, str]:
         data["address"] = addr
     if b.description:
         data["description"] = " ".join(b.description.split())[:300]
+    if same_as(b):
+        data["sameAs"] = same_as(b)
     lit = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     tag = '        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(' + lit + ') }} />\n'
     i = src.rindex("</body>")
@@ -93,6 +106,8 @@ def _schema(ctx: dict[str, Any]) -> dict[str, str]:
         data["address"] = addr
     if b.description:
         data["description"] = " ".join(b.description.split())[:300]
+    if same_as(b):
+        data["sameAs"] = same_as(b)
     tag = '    <script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + "</script>\n"
     if "</head>" not in html:
         raise Skip("The page shell has no </head>.")
@@ -153,7 +168,7 @@ def _prerender(ctx: dict[str, Any]) -> dict[str, str]:
     raise Skip("Needs the pre-render step in the build (see the SEO autopilot notes).")
 
 
-FIXERS = {"no_localbusiness_schema": ("Add LocalBusiness structured data", _schema), "lighthouse:unused-javascript": ("Load each page's code only when it is opened", _lazy),
+FIXERS = {"no_localbusiness_schema": ("Add LocalBusiness structured data", _schema), "cat:eeat:address": ("Put the business address in the site's structured data (from the project's profile)", _schema), "lighthouse:unused-javascript": ("Load each page's code only when it is opened", _lazy),
           "javascript_only": ("Pre-render the pages", _prerender), "lighthouse:image-delivery-insight": ("Serve Cloudinary images in a smaller format (f_auto,q_auto)", _cloudinary)}
 WHY_NOT = {
            "lighthouse:cache-insight": "Cache lifetimes are set by the web server, not the code. This site deploys to nginx: add to its site config  location /assets/ { expires 1y; add_header Cache-Control \"public, immutable\"; }  then reload nginx.",
@@ -204,6 +219,22 @@ def _details(db: Session, b: Business) -> dict[str, list[str]]:
             out["lighthouse:" + sp["id"]] = lines
     _DETAILS_KEPT[b.id] = (_t.monotonic(), out)
     return out
+
+
+def key_file_path(paths: list[str], read) -> str:
+    """Where the IndexNow key file must go so it is served at the site root."""
+    return _public_dir({"paths": paths, "read": read}) + "{key}.txt"
+
+
+def place_key_file(db: Session, b: Business, key: str) -> str:
+    """Write the IndexNow key file to the connected site (GitHub, GitLab, Netlify, FTP or SFTP). One tiny text file, written straight to the live branch. Returns what happened."""
+    dep = _site(db, b, any_host=True)
+    paths = dep.list_paths()
+    target = key_file_path(paths, dep.read).format(key=key)
+    if (dep.read(target) or b"").decode("utf-8", "replace").strip() == key:
+        return "The key file is already in the site's files."
+    dep.write({target: key.encode("utf-8")}, "SEO: add the IndexNow key file")
+    return f"Added the key file ({target}) to the site" + ("; it is live after the next deploy." if getattr(dep, "rebuilds", True) else ".")
 
 
 GROWTH_FILES = ("fix.xray.llms_txt", "fix.site.sitemap.incomplete")  # Growth Plan tasks whose answer is a file that can be committed to the site
@@ -1715,7 +1746,7 @@ _FONTS = re.compile(r'<link\s+(?:[^>]*?\s)?href="(https://fonts\.googleapis\.com
 
 def _more(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str, str], list[dict[str, str]], list[str]]:
     """The rest of the code-level audit fixes. Each is a mechanical, idempotent edit (nothing is guessed); the AI only writes the short labels for icon-only buttons and links."""
-    from . import seo_autopilot as sa
+    from . import fix_extras as fx, seo_autopilot as sa
     codes = {i.get("code") for i in sa._issues(db, b)}
     files: dict[str, str] = {}
     done: list[dict[str, str]] = []
@@ -1839,6 +1870,11 @@ def _more(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str,
     cur = lambda p: (files.get(p) if isinstance(files.get(p), str) else (ctx["read"](p) or b"").decode("utf-8", "replace"))  # noqa: E731 - a file as this run has already changed it
     if "cat:geo:mcp" in codes:
         put(fx.agent_card(b, _public_dir(ctx), ctx["paths"]), "geo:agent_card", "Publish an agent card (/.well-known/agent-card.json) from the project's own profile")
+    if "lighthouse:render-blocking-insight" in codes:
+        new_d, n_d = fx.defer_scripts(ctx["paths"], cur)
+        put(new_d, "audit:defer_scripts", f"Load {n_d} script{'s' if n_d != 1 else ''} after the page shows (defer)")
+    if "cat:geo:agents_md" in codes:
+        put(fx.agents_md(b, _public_dir(ctx), ctx["paths"]), "geo:agents_md", "Publish AGENTS.md (a guide for AI agents) from the project's own profile")
     if "lighthouse:valid-source-maps" in codes:
         new, why = fx.source_maps(ctx["paths"], cur)
         put(new, "audit:source_maps", "Ship source maps with the production build")
@@ -1855,6 +1891,10 @@ def _more(db: Session, b: Business, ctx: dict[str, Any], say) -> tuple[dict[str,
         first = re.split(r"(?<=[.!?])\s", (b.description or "").strip())[0][:110] if b.description else ""
         filler = first or f"{b.name}" + (f" in {b.city}" if getattr(b, "city", None) else "")
         put(fx.fit_all_templates(ctx["paths"], cur, filler), "audit:template_meta", "Fit the titles and descriptions made by page templates ([slug] pages) to search lengths")
+    if "missing_canonical" in codes and _next_root(ctx["paths"]) is not None and b.website:
+        from urllib.parse import urlparse as _up
+        _u = _up(b.website if "://" in b.website else "https://" + b.website)
+        put(fx.fit_all_templates(ctx["paths"], cur, "", origin=f"{_u.scheme}://{_u.netloc}", canonical_only=True), "audit:template_canonical", "Add a canonical address to the [slug] page templates")
     if "no_viewport" in codes:
         put(fx.viewport(ctx["paths"], cur), "audit:viewport", "Add the mobile viewport tag to every page template")
     if "robots_blocks_all" in codes:
@@ -1946,17 +1986,31 @@ def _apply_labels(cur: str, orig: str, lst: list[tuple[int, re.Match]], labels: 
 
 COVERS = {  # audit problems the agent handles through another step of the run (no entry in FIXERS)
     "cat:security:mixed": "Load every file over https", "cat:accessibility:labels": "Label every form field", "cat:accessibility:buttons": "Name icon-only buttons",
-    "cat:links:empty_links": "Name icon-only links", "lighthouse:render-blocking-insight": "Load fonts without blocking", "lighthouse:image-delivery-insight": "Resize and compress pictures",
+    "cat:links:empty_links": "Name icon-only links", "lighthouse:render-blocking-insight": "Load fonts without blocking and defer plain scripts on pages with no inline script", "lighthouse:image-delivery-insight": "Resize and compress pictures",
     "lighthouse:total-byte-weight": "Cap picture width", "cat:structured:breadcrumb": "Add breadcrumb data", "cat:structured:schema": "Add structured data",
     "cat:security:hsts": "Prepare the server settings file (paste once in nginx)", "cat:security:nosniff": "Prepare the server settings file (paste once in nginx)",
     "cat:security:csp": "Prepare the server settings file (paste once in nginx)", "cat:security:referrer": "Prepare the server settings file (paste once in nginx)",
     "cat:security:frame": "Prepare the server settings file (paste once in nginx)", "lighthouse:cache-insight": "Prepare the server settings file (paste once in nginx)",
     "noindex": "Take noindex off the public pages planned to rank (login, admin, cart, search, tag and category pages are left alone)", "robots_blocks_all": "Lift the block on all crawlers in robots.txt",
     "no_viewport": "Add the mobile viewport tag to every page template", "http_error": "Redirect addresses that no longer work to the page's live address (301); the rest are listed",
-    "cat:geo:mcp": "Publish an agent card from the project's own profile", "lighthouse:valid-source-maps": "Ship source maps with the production build",
+    "cat:geo:agents_md": "Publish AGENTS.md (a guide for AI agents) from the project's own profile", "cat:geo:mcp": "Publish an agent card from the project's own profile", "lighthouse:valid-source-maps": "Ship source maps with the production build",
     "lighthouse:cls-culprits-insight": "Keep pictures their shape while loading and show text while fonts load", "lighthouse:layout-shifts": "Keep pictures their shape while loading and show text while fonts load",
-    "duplicate_titles": "Write a different title for each page", "title_length": "Rewrite the long title", "cat:content:dup_meta": "Write a different description for each page",
+    "missing_canonical": "Add a canonical address to the [slug] page templates (Next.js)", "duplicate_titles": "Write a different title for each page", "title_length": "Rewrite the long title", "cat:content:dup_meta": "Write a different description for each page",
     "missing_alt": "Write alt text", "cat:images:dimensions": "Give pictures their real width and height", "lighthouse:unsized-images": "Give pictures their real width and height", "cat:content:heading_skip": "Stop pages skipping heading levels", "h1_count": "Add the missing H1", "cat:images:lazy": "Load pictures when scrolled to",
+}
+
+
+AUDIT_CODES = {  # what a step records as done  ->  the audit problems it answers (the problem tracker follows the audit's own codes)
+    "audit:robots_open": ["robots_blocks_all"], "audit:viewport": ["no_viewport"], "audit:noindex": ["noindex"], "audit:redirects": ["http_error"],
+    "audit:source_maps": ["lighthouse:valid-source-maps"], "audit:layout_shift": ["lighthouse:cls-culprits-insight", "lighthouse:layout-shifts"],
+    "geo:agent_card": ["cat:geo:mcp"], "geo:agents_md": ["cat:geo:agents_md"], "audit:template_canonical": ["missing_canonical"],
+    "audit:template_meta": ["title_length", "duplicate_titles", "cat:content:dup_meta", "missing_meta_description"],
+    "audit:defer_scripts": ["lighthouse:render-blocking-insight"], "audit:fonts": ["lighthouse:render-blocking-insight"], "audit:mixed": ["cat:security:mixed"],
+    "audit:labels": ["cat:accessibility:labels"], "audit:icon_labels": ["cat:accessibility:buttons", "cat:links:empty_links"],
+    "audit:image_width": ["cat:images:dimensions", "lighthouse:unsized-images"], "audit:breadcrumb": ["cat:structured:breadcrumb"],
+    "audit:server_file": ["cat:security:hsts", "cat:security:nosniff", "cat:security:csp", "cat:security:referrer", "cat:security:frame", "lighthouse:cache-insight"],
+    "markup:alt": ["missing_alt"], "markup:alt_fill": ["missing_alt"], "markup:h1": ["h1_count"], "markup:heading_levels": ["cat:content:heading_skip"], "markup:heading_order": ["cat:content:heading_skip"],
+    "markup:img_size": ["cat:images:dimensions", "lighthouse:unsized-images"], "geo:llms_txt": ["cat:geo:llms_txt"], "sitemap:clean": ["cat:sitemap:noindex"],
 }
 
 
@@ -1974,6 +2028,18 @@ def plan(db: Session, b: Business) -> list[dict[str, Any]]:
         out.append({"code": code, "title": i.get("title"), "level": i.get("level"), "can_fix": code in FIXERS or code in COVERS, "what": FIXERS[code][0] if code in FIXERS else COVERS.get(code),
                     "why_not": None if (code in FIXERS or code in COVERS) else WHY_NOT.get(code, "Needs a developer."), "done": done.get(code), "detail": det.get(code, [])})
     return out
+
+
+def _record_idle(db: Session, b: Business) -> None:
+    """After a run: the problems the agent covers, that the audit still lists, and that it looked at but changed nothing for (the stack has nothing it can edit mechanically). The problem
+    tracker hands those to a person with a plain reason, instead of calling them stalled."""
+    now = _now()
+    ap = dict(b.seo_autopilot or {})
+    fx_ = ap.get("fixes") or {}
+    ap["idle"] = {p["code"]: {"at": now} for p in plan(db, b) if p["can_fix"] and not isinstance(fx_.get(p["code"]), dict)}
+    b.seo_autopilot = ap
+    db.add(b)
+    db.commit()
 
 
 def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
@@ -2077,6 +2143,7 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
         files[path] = new
     notes += gnotes
     if not files:
+        _record_idle(db, b)
         return {"done": 0, "note": "; ".join(notes)[:300] or "No code fix is due."}
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     branch = None if mode == "auto" else f"growzen/seo-fixes-{day}"
@@ -2097,6 +2164,8 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
             pr = None
     for g in gdone:
         fixes[g["code"]] = {"at": _now(), "where": where_, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(gfiles), "merged": not branch}
+        for ac in AUDIT_CODES.get(g["code"], []):  # the problem tracker follows the audit's own code: so it sees this fix and can tell whether the next audit still finds the problem
+            fixes[ac] = {**fixes[g["code"]], "via": g["code"]}
     for p in applied:
         fixes[p["code"]] = {"at": _now(), "where": where_, "mode": mode, "compare": pr or link, "pr": pr, "files": sorted(files), "merged": not branch}
     if not branch:
@@ -2104,6 +2173,7 @@ def run(db: Session, b: Business, mode: str) -> dict[str, Any]:
     b.seo_autopilot = {**(b.seo_autopilot or {}), "fixes": fixes}
     db.add(b)
     db.commit()
+    _record_idle(db, b)
     where = (f"on branch {branch} and opened a pull request: {pr} . Review and merge it" if pr else f"on branch {branch}: open {link} and press Create pull request, then merge it") if branch else ("on the main branch: the host is rebuilding the site" if dep.rebuilds else f"on the {dep.name.upper()} site: the files are live now")
     names = [FIXERS[p["code"]][0] for p in applied] + [g["label"] for g in gdone]
     return {"done": len(names), "note": f"{len(names)} fix{'es' if len(names) != 1 else ''} ({', '.join(names)}) committed {where}." + (f" Skipped: {'; '.join(notes)}" if notes else "")}

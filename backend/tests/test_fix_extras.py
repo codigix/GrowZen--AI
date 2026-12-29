@@ -177,3 +177,59 @@ def test_ftp_style_hosts_list_their_files_folder_by_folder_within_limits():
     d = Fake({"root": ""})
     assert sorted(d.walk_files()) == [".htaccess", "about/index.php", "css/img/a.png", "css/site.css", "index.html"]
     assert d.walk_files(max_files=2) and len(d.walk_files(max_files=2)) <= 3
+
+
+def test_key_file_goes_to_the_public_folder(monkeypatch):
+    from app.services import fix_agent
+    assert fix_agent.key_file_path(["next.config.js", "src/app/page.tsx"], lambda p: None) == "public/{key}.txt"
+    wrote = {}
+
+    class Dep:
+        name, rebuilds = "github", True
+        def list_paths(self): return ["next.config.js"]
+        def read(self, p): return None
+        def write(self, files, msg, **k): wrote.update(files)
+    monkeypatch.setattr(fix_agent, "_site", lambda db, b, any_host=False: Dep())
+    out = fix_agent.place_key_file(None, None, "abc123")
+    assert wrote == {"public/abc123.txt": b"abc123"} and "next deploy" in out
+
+
+def test_canonical_added_to_slug_template():
+    from app.services import fix_extras as fx
+    src = 'export async function generateMetadata({ params }) {\n  const p = get(params.slug);\n  if (!p) return { title: "Not found" };\n  return { title: p.title, description: p.d };\n}\n'
+    out = fx.add_canonical(src, "src/app/blog/[slug]/page.tsx", "https://a.example")
+    assert out and "return { alternates: { canonical: `https://a.example/blog/${params.slug}` }, title: p.title" in out
+    assert 'return { title: "Not found" }' in out
+    assert fx.add_canonical(out, "src/app/blog/[slug]/page.tsx", "https://a.example") is None  # already has one
+    des = 'export async function generateMetadata({ params }) {\n  const { slug } = await params;\n  return { title: slug, description: "x" };\n}'
+    assert "${slug}" in fx.add_canonical(des, "app/(site)/services/[slug]/page.tsx", "https://a.example/")
+    assert fx.add_canonical(src, "app/[...all]/page.tsx", "https://a.example") is None
+    assert fx.add_canonical("export default function P(){}", "app/b/[slug]/page.tsx", "https://a.example") is None
+
+
+def test_agents_md_uses_only_the_profile():
+    from types import SimpleNamespace as NS
+    from app.services import fix_extras as fx
+    b = NS(name="Acme", website="https://a.example/", description="We fix roofs.", services=[{"name": "Roof repair"}, "Gutters"], address=None, city="Pune", phone=None, email="hi@a.example")
+    out = fx.agents_md(b, "public/", ["public/llms.txt"])["public/AGENTS.md"]
+    assert "# Acme" in out and "- Roof repair" in out and "- Gutters" in out and "Pune" in out and "hi@a.example" in out and "Phone" not in out and "https://a.example/llms.txt" in out
+    assert fx.agents_md(b, "public/", ["public/AGENTS.md"]) == {}
+
+
+def test_same_as_from_profile_only():
+    from types import SimpleNamespace as NS
+    from app.services import fix_agent
+    assert fix_agent.same_as(NS(social_accounts={"facebook": "https://facebook.com/acme", "instagram": "@acme"})) == ["https://facebook.com/acme", "https://www.instagram.com/acme/"]
+    assert fix_agent.same_as(NS(social_accounts=None)) == []
+    assert "cat:eeat:address" in fix_agent.FIXERS
+
+
+def test_defer_only_where_nothing_can_break():
+    from app.services import fix_extras as fx
+    ok = '<html><head><script src="/a.js"></script><script src="/b.js" async></script><script type="module" src="/m.js"></script><script type="application/ld+json">{}</script></head><body></body></html>'
+    inline = '<html><head><script src="/a.js"></script></head><body><script>init()</script></body></html>'
+    tpl = '<?php ?><html><head><script src="/a.js"></script></head></html>'
+    pages = {"a.html": ok, "b.html": inline, "c.php": tpl, "dist/x.html": ok}
+    out, n = fx.defer_scripts(list(pages), pages.get)
+    assert list(out) == ["a.html"] and n == 1
+    assert '<script src="/a.js" defer></script>' in out["a.html"] and '<script src="/b.js" async>' in out["a.html"] and 'type="module" src="/m.js" defer' not in out["a.html"]

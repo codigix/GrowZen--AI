@@ -20,7 +20,7 @@ class DetectIn(BaseModel):
 
 
 class ConnectIn(BaseModel):
-    method: Literal["wordpress", "webhook", "github", "ghost", "shopify"]
+    method: Literal["wordpress", "webhook", "github", "ghost", "shopify", "webflow"]
     url: str = Field(min_length=3, max_length=500)  # the site's address (WordPress/Ghost/Shopify/GitHub-hosted site), or the webhook endpoint
     username: str | None = Field(default=None, max_length=255)
     secret: str | None = Field(default=None, max_length=500)  # application password / webhook secret / GitHub token / Ghost Admin key / Shopify token
@@ -52,7 +52,7 @@ def _verify(body: ConnectIn) -> tuple[list[dict], dict | None, dict]:
         return steps, info, {}
     if not body.secret:
         raise HTTPException(400, {"webhook": "Enter the signing secret that the website will use to check the requests.", "github": "Paste the GitHub access token.",
-                                  "ghost": "Paste the Ghost Admin API key.", "shopify": "Paste the Shopify Admin API access token."}[m])
+                                  "ghost": "Paste the Ghost Admin API key.", "shopify": "Paste the Shopify Admin API access token.", "webflow": "Paste the Webflow API token."}[m])
     if m == "webhook":
         steps, info = sp.verify_webhook(body.url, body.secret)
         return steps, info, {}
@@ -67,6 +67,9 @@ def _verify(body: ConnectIn) -> tuple[list[dict], dict | None, dict]:
     if m == "ghost":
         steps, info = sp.verify_ghost(body.url, body.secret)
         return steps, info, {"version": info.get("version")} if info else {}
+    if m == "webflow":
+        steps, info = sp.verify_webflow(body.url, body.secret, cfg.get("site_id"))
+        return steps, info, {"site_id": info["site_id"]} if info else {}
     steps, info = sp.verify_shopify(body.url, body.secret, cfg.get("blog_id"))
     return steps, info, ({"blog_id": info["blog_id"], "blog_handle": info["blog_handle"], "public_domain": info["public_domain"]} if info else {})
 

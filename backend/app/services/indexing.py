@@ -785,6 +785,18 @@ def run_auto(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
         out["checked_pages"], out["blocked_pages"], out["risky_pages"] = t["checked"], t["blocked"], t["risky"]
     except Exception as exc:  # noqa: BLE001 - the daily routine goes on
         out["tech_note"] = str(exc)[:160]
+    if not st.key_verified_at:
+        try:  # the key file is put on the site by the autopilot through the connected files, then checked
+            st = ensure_key(db, b)
+            db.commit()
+            if verify_key(db, b)[0]:
+                st = setting(db, b)
+            else:
+                from . import fix_agent
+                out["key_note"] = fix_agent.place_key_file(db, b, st.indexnow_key)
+                st = setting(db, b)
+        except Exception as exc:  # noqa: BLE001 - no connected files, or the write failed: the person is told below
+            out["key_note"] = f"The key file was not added automatically: {str(exc)[:120]}"
     if st.key_verified_at:
         try:
             r = submit(db, b)
@@ -792,7 +804,7 @@ def run_auto(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
         except IndexingError as exc:
             out["submit_note"] = str(exc)
     else:
-        out["submit_note"] = "Waiting for the key file on the site: pages are found but not sent yet."
+        out["submit_note"] = (out.get("key_note") or "") + " Waiting for the key file to be live on the site: pages are found but not sent yet."
     try:
         c = inspect(db, b)
         out["inspected"] = c["checked"]

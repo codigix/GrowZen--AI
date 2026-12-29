@@ -229,12 +229,21 @@ function DisavowTab({ b, rep, toast }) {
     const el = document.createElement('a'); el.href = url; el.download = `disavow-draft-${data.domain}.txt`; el.click(); URL.revokeObjectURL(url);
     toast(`Draft with ${r.count} toxic site${r.count === 1 ? '' : 's'} downloaded. Check each one before you upload it.`);
   });
+  // real spam only: a toxic site that also shows a spam marker. Own and client sites are put on the whitelist first, so they are never in this file.
+  const spam = () => run('spam', async () => {
+    const r = await api(`/businesses/${b.id}/backlink-hub/audit/disavow/spam`);
+    if (!r.spam) { toast(r.whitelisted ? `No spam found. ${r.whitelisted} own or client site${r.whitelisted === 1 ? '' : 's'} kept on the whitelist.` : 'No real spam found.'); rep.reload(true); return; }
+    const url = URL.createObjectURL(new Blob([r.file], { type: 'text/plain' }));
+    const el = document.createElement('a'); el.href = url; el.download = `disavow-spam-${data.domain}.txt`; el.click(); URL.revokeObjectURL(url);
+    toast(`File with ${r.spam} spam site${r.spam === 1 ? '' : 's'} downloaded${r.whitelisted ? `; ${r.whitelisted} own or client site${r.whitelisted === 1 ? '' : 's'} whitelisted` : ''}. Check it, then upload it in Search Console.`);
+    rep.reload(true);
+  });
   const csv = () => downloadCsv(`disavow-${data.domain}`, ['Domain', 'Status', 'Toxicity Score', 'Backlinks', 'First seen'], shown.map(d => [d.domain, d.review === 'disavowed' ? 'Disavowed' : 'In file, not uploaded yet', d.toxicity ?? '', d.links, date(d.first_seen)]));
   // the three steps, each with its own button and a state that follows the data
   const steps = [
     {
       n: 1, title: 'Build the list', state: rows.length ? 'done' : 'now', text: rows.length ? `${rows.length} site${rows.length === 1 ? ' is' : 's are'} on the list.` : 'Press Disavow on a site in the Audit tab, or import a file you already have.',
-      action: <div className="flex flex-wrap gap-2"><Button size="sm" icon={Download} busy={busy2 === 'draft'} onClick={draft} title="Download a draft of the toxic sites nobody has decided about. Nothing is sent.">Draft from toxic sites</Button><Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button></div>
+      action: <div className="flex flex-wrap gap-2"><Button size="sm" icon={Download} busy={busy2 === 'draft'} onClick={draft} title="Download a draft of the toxic sites nobody has decided about. Nothing is sent.">Draft from toxic sites</Button><Button size="sm" icon={Download} busy={busy2 === 'spam'} onClick={spam} title="Real spam only. Your own and client sites are whitelisted first and never listed. Nothing is sent.">Spam-only file</Button><Button size="sm" icon={Upload} busy={busy2 === 'import'} onClick={() => file.current?.click()}>Import disavow file</Button></div>
     },
     {
       n: 2, title: 'Export and upload', state: !rows.length ? 'wait' : waiting.length ? 'now' : 'done', text: 'Upload the whole file in Google Search Console, Disavow links tool. A new file replaces the old one, and Google can take weeks to apply it.',

@@ -10,7 +10,8 @@ def test_each_kind_of_website_has_an_honest_connection_plan():
         assert plan["group"] == "code" and plan["status"] == "ready"
         assert [k for k, _ in plan["methods"]] == ["github", "gitlab", "netlify", "ftp", "sftp"]
     assert ps.plan_for("shopify")["status"] == "partial"
-    for p in ("wix", "squarespace", "webflow"):
+    assert [k for k, _ in ps.plan_for("webflow")["methods"]] == ["webflow"] and ps.plan_for("webflow")["status"] == "partial"
+    for p in ("wix", "squarespace"):
         plan = ps.plan_for(p)
         assert plan["status"] == "planned" and plan["methods"] == []  # no connector yet: it says so
     assert ps.plan_for(None)["group"] == "code"

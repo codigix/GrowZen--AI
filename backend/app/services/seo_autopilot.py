@@ -742,9 +742,19 @@ def _issues(db: Session, b: Business) -> list[dict[str, Any]]:
     return out
 
 
+SERVER_ERROR = "http_error:server"
+
+
+def split_server_errors(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Broken pages are two different problems: a page that is gone (404, the agent redirects it) and a server error (the hosting, a person). The audit gives both the same code."""
+    return [{**i, "code": SERVER_ERROR} if i.get("code") == "http_error" and re.search(r"returns (429|5\d\d)\b", str(i.get("title") or "")) else i for i in issues]
+
+
 def who_fixes(code: str, connected: bool, github: bool, wp: bool) -> tuple[str, str]:
     """Who solves an audit problem: ("agent", what it does) when it has a fix and a way to reach the site, else ("you", why a person is needed)."""
     from . import fix_agent
+    if code == SERVER_ERROR:
+        return "you", "The pages answered with a server error (500, 503, 508) or 'too many requests' (429). That is the hosting being overloaded or broken, not the pages: the redirect fixer only handles pages that are gone (404). Check the hosting, then run the audit again."
     in_code, covered = code in fix_agent.FIXERS, code in fix_agent.COVERS
     if in_code and not github:
         return "you", "The agent fixes this in the site's code, but only when the site's files are connected through GitHub (Website changes panel). It is not connected that way yet."

@@ -38,6 +38,26 @@ def agent_card(b: Any, public: str, paths: list[str]) -> dict[str, str]:
     return {target: json.dumps(card, ensure_ascii=False, indent=2) + "\n"}
 
 
+def agents_md(b: Any, public: str, paths: list[str]) -> dict[str, str]:
+    """/AGENTS.md: a short guide for AI agents, written only from what the project's profile says (name, what it does, services, where it is, how to reach it). Nothing is invented."""
+    target = public + "AGENTS.md"
+    if target in paths or public.rstrip("/") + "/agents.md" in paths or not (b.website and b.name):
+        return {}
+    site = b.website.rstrip("/")
+    lines = [f"# {b.name}", "", (b.description or "").strip() or f"{b.name}: {site}", "", "## Where to read", f"- Website: {site}", f"- Sitemap: {site}/sitemap.xml"]
+    if (public + "llms.txt") in paths:
+        lines.append(f"- Summary for AI assistants: {site}/llms.txt")
+    svc = [str(s.get("name") if isinstance(s, dict) else s or "").strip() for s in (b.services or [])[:12]]
+    if any(svc):
+        lines += ["", "## What we offer"] + [f"- {n}" for n in svc if n]
+    place = ", ".join(x for x in (getattr(b, "address", None), getattr(b, "city", None)) if x)
+    contact = [f"- {k}: {v}" for k, v in (("Address", place), ("Phone", getattr(b, "phone", None)), ("Email", getattr(b, "email", None))) if v]
+    if contact:
+        lines += ["", "## Contact"] + contact
+    lines += ["", "## Notes for agents", "- Quote the pages above; do not state prices, hours or availability that are not written on them.", "- For anything an agent cannot answer from the site, point the person to the contact details."]
+    return {target: "\n".join(lines) + "\n"}
+
+
 def source_maps(paths: list[str], cur: Callable[[str], str]) -> tuple[dict[str, str], str | None]:
     """Build-config switch so the browser bundle ships source maps (Next.js: productionBrowserSourceMaps, Vite: build.sourcemap). Returns the edit and a note when it could not be done."""
     for p in paths:
@@ -136,6 +156,39 @@ def viewport(paths: list[str], cur: Callable[[str], str]) -> dict[str, str]:
         if k:
             out[p] = n
     return out
+
+
+_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.I | re.S)
+
+
+def defer_scripts(paths: list[str], cur: Callable[[str], str]) -> tuple[dict[str, str], int]:
+    """Scripts in the <head> that stop the page from showing until they have loaded get `defer` (they still run in the same order, after the page is read). Only done on a page where that
+    cannot change what runs first: it has no inline script that could depend on them (data blocks such as JSON-LD are fine), and the script is a plain external one (not async, not a
+    module, not already deferred). Returns the edits and the number of scripts changed."""
+    out: dict[str, str] = {}
+    total = 0
+    for p in paths:
+        if not PAGE_FILES.search(p) or any(d in p for d in SKIP_DIRS):
+            continue
+        t = cur(p)
+        h = re.search(r"<head\b[^>]*>(.*?)</head>", t, re.I | re.S)
+        if not h or "<?php" in t or "{{" in t or "{%" in t:  # a template language: the page is built by code, so it is not touched
+            continue
+        tags = list(_SCRIPT.finditer(t))
+        if any(not re.search(r"\bsrc\s*=", m.group(1)) and m.group(2).strip() and not re.search(r"type\s*=\s*[\"']application/(ld\+)?json", m.group(1), re.I) for m in tags):
+            continue  # an inline script may use the files above it: leave this page alone
+        new, n = t, 0
+        for m in tags:
+            if not (h.start(1) <= m.start() < h.end(1)):
+                continue
+            a = m.group(1)
+            if not re.search(r"\bsrc\s*=", a) or re.search(r"\b(async|defer)\b|type\s*=\s*[\"']module", a, re.I) or re.search(r"type\s*=\s*[\"'](?!text/javascript)", a, re.I):
+                continue
+            new = new.replace(m.group(0), f"<script{a.rstrip()} defer>{m.group(2)}</script>", 1)
+            n += 1
+        if n:
+            out[p], total = new, total + n
+    return out, total
 
 
 def robots_open(paths: list[str], cur: Callable[[str], str]) -> tuple[dict[str, str], str | None]:
@@ -442,11 +495,46 @@ def fit_template(text: str, lib_import: str, fallback: str) -> str | None:
     return out[: last[-1].end()] + "\n" + imp.rstrip("\n") + out[last[-1].end():] if last else imp + out
 
 
+def route_of(page_path: str) -> str | None:
+    """'src/app/blog/[slug]/page.tsx' -> ('/blog/', 'slug'-style template '/blog/{slug}'). None for catch-all or route-group-only shapes it cannot name."""
+    m = re.match(r"^(?:src/)?app/(.*)/page\.(?:tsx|jsx|js|ts)$", page_path)
+    if not m or "[..." in m.group(1) or "@" in m.group(1):
+        return None
+    segs = [s for s in m.group(1).split("/") if not (s.startswith("(") and s.endswith(")"))]
+    return "/" + "/".join(re.sub(r"^\[([^\]]+)\]$", r"{\1}", s) for s in segs)
+
+
+def add_canonical(text: str, page_path: str, origin: str) -> str | None:
+    """Give a [slug] page template's generateMetadata a canonical address (its own address, without filters). Only when generateMetadata has none, the parameter is read in plain view
+    (params.slug or const { slug } = ...) and the return object can be found. None when nothing is changed."""
+    g = text.find("generateMetadata")
+    route = route_of(page_path)
+    if g < 0 or not route or not origin or re.search(r"\balternates\b", text[g:]):
+        return None
+    url = origin.rstrip("/") + route
+    for name in re.findall(r"\{(\w+)\}", route):
+        if re.search(r"\bparams\s*\.\s*" + name + r"\b", text[g:]):
+            ref = "${params." + name + "}"
+        elif re.search(r"(const|let)\s*\{[^}]*\b" + name + r"\b[^}]*\}\s*=\s*(await\s+)?\(?params", text[g:]):
+            ref = "${" + name + "}"
+        else:
+            return None
+        url = url.replace("{" + name + "}", ref)
+    rets = list(re.finditer(r"return\s*\{", text[g:]))
+    if not rets:
+        return None
+    last = rets[-1]  # the last return is the full one; an early return is usually the "not found" fallback
+    at = g + last.end()
+    if "title" not in text[at:at + 400] and "description" not in text[at:at + 600]:
+        return None
+    return text[:at] + f" alternates: {{ canonical: `{url}` }}," + text[at:]
+
+
 def dynamic_pages(paths: list[str]) -> list[str]:
     return [p for p in paths if re.match(r"^(?:src/)?app/.*\[[^/\]]+\]/(?:[^/]+/)*page\.(tsx|jsx|js|ts)$", p) or re.match(r"^(?:src/)?app/(?:.*/)?\[[^/\]]+\]/page\.(tsx|jsx|js|ts)$", p)]
 
 
-def fit_all_templates(paths: list[str], cur: Callable[[str], str], fallback: str) -> dict[str, str]:
+def fit_all_templates(paths: list[str], cur: Callable[[str], str], fallback: str, origin: str = "", canonical_only: bool = False) -> dict[str, str]:
     import posixpath
     pages = dynamic_pages(paths)
     if not pages:
@@ -457,9 +545,10 @@ def fit_all_templates(paths: list[str], cur: Callable[[str], str], fallback: str
     for p in pages:
         rel = posixpath.relpath(lib[:-3], posixpath.dirname(p))
         rel = rel if rel.startswith(".") else "./" + rel
-        n = fit_template(cur(p), rel, fallback)
-        if n:
-            out[p] = n
-    if out and lib not in paths:
+        n = None if canonical_only else fit_template(cur(p), rel, fallback)
+        c = add_canonical(n or cur(p), p, origin) if origin else None
+        if c or n:
+            out[p] = c or n
+    if out and lib not in paths and not canonical_only:
         out[lib] = SEO_FIT_TS
     return out
