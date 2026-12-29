@@ -403,7 +403,14 @@ const PLAN_COLORS = ['#6658dd', '#4a81d4', '#1abc9c', '#f7b84b', '#94a3b8'];
 
 /* ── Growth analytics (real data, weekly, one chart at a time) ───────────── */
 
-const weekLabel = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const weekLabel = (iso, size = 'week') => {
+  const d = new Date(`${iso}T00:00:00`);
+  if (size === 'year') return String(d.getFullYear());
+  if (size === 'month') return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+const RANGES = [['day', 'Day', '30 days', 'day'], ['week', 'Week', '12 weeks', 'week'], ['month', 'Month', '12 months', 'month'], ['year', 'Year', '5 years', 'year'], ['custom', 'Custom', '', 'period']];
+const todayIso = () => new Date().toISOString().slice(0, 10);
 
 // Each tab: what it plots, which way is good, and the weekly series (keys come from GET /businesses/analytics).
 const METRICS = [
@@ -415,11 +422,11 @@ const METRICS = [
   { id: 'projects', label: 'Portfolio', icon: Briefcase, hint: 'Projects under management', better: 'up', series: [{ key: 'projects', name: 'Projects', color: '#4a81d4' }], headline: 'projects', empty: 'No projects yet.' }
 ];
 
-function GrowthTooltip({ active, payload, label }) {
+function GrowthTooltip({ active, payload, label, size = 'week' }) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded bg-white/95 backdrop-blur ring-1 ring-slate-200 shadow-xl px-3 py-2 text-12">
-      <div className="text-slate-500 font-medium mb-1">Week of {label}</div>
+      <div className="text-slate-500 font-medium mb-1">{size === 'week' ? 'Week of ' : ''}{label}</div>
       {payload.filter(p => p.value != null).map(p => (
         <div key={p.dataKey} className="flex items-center gap-2 py-0.5"><span className="w-2 h-2 rounded-full" style={{ background: p.color }} /><span className="text-slate-600">{p.name}</span><span className="ml-auto pl-4 font-bold text-slate-900 tabular-nums">{p.value}</span></div>
       ))}
@@ -428,12 +435,18 @@ function GrowthTooltip({ active, payload, label }) {
 }
 
 function GrowthAnalytics() {
-  const a = useApi('/businesses/analytics?weeks=12');
+  const [range, setRange] = useState('week');
+  const [from, setFrom] = useState(() => new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10));
+  const [to, setTo] = useState(todayIso);
+  const customOk = range !== 'custom' || (from && to && from <= to);
+  const a = useApi(range === 'week' ? '/businesses/analytics?weeks=12' : range === 'custom' ? (customOk ? `/businesses/analytics?granularity=custom&from=${from}&to=${to}` : null) : `/businesses/analytics?granularity=${range}`);
   const [tab, setTab] = useState('health');
   if (a.error) return null;
   if (!a.data) return <GrowthSkeleton />;
   const m = METRICS.find(x => x.id === tab);
-  const rows = a.data.series.map(p => ({ ...p, label: weekLabel(p.week) }));
+  const size = a.data.granularity || 'week';
+  const unit = size === 'day' ? 'day' : size;
+  const rows = a.data.series.map(p => ({ ...p, label: weekLabel(p.week, size) }));
   const values = rows.map(p => p[m.headline]).filter(v => v != null);
   const latest = values.length ? values[values.length - 1] : null;
   const change = a.data.change[m.headline] ?? (values.length >= 2 ? Math.round((values[values.length - 1] - values[values.length - 2]) * 10) / 10 : null);
@@ -452,7 +465,20 @@ function GrowthAnalytics() {
             </button>
           ))}
         </div>
-        <span className="text-11 text-slate-500">Last 12 weeks · all projects</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-0.5 p-0.5 rounded bg-slate-100" role="tablist" aria-label="Time range">
+            {RANGES.map(([id, name]) => (
+              <button key={id} type="button" role="tab" aria-selected={range === id} onClick={() => setRange(id)} className={`h-7 px-2.5 rounded-lg text-12 font-semibold cursor-pointer transition-colors ${range === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>{name}</button>
+            ))}
+          </div>
+          {range === 'custom' && (
+            <div className="flex items-center gap-1.5 text-12 text-slate-600">
+              <input type="date" value={from} max={to || todayIso()} onChange={e => setFrom(e.target.value)} aria-label="From" className="h-7 rounded border border-slate-200 px-1.5 text-12" />
+              <span>to</span>
+              <input type="date" value={to} min={from} max={todayIso()} onChange={e => setTo(e.target.value)} aria-label="To" className="h-7 rounded border border-slate-200 px-1.5 text-12" />
+            </div>)}
+          <span className="text-11 text-slate-500">{range === 'custom' ? `${weekLabel(a.data.from, 'day')} to ${weekLabel(a.data.to, 'day')}` : `Last ${RANGES.find(r => r[0] === range)[2]}`} · all projects</span>
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-1">
@@ -460,8 +486,8 @@ function GrowthAnalytics() {
           <div className="text-12 text-slate-500">{m.hint}</div>
           <div className="flex items-baseline gap-2">
             <span className="text-32 leading-none font-bold text-slate-900 tabular-nums">{latest ?? '—'}</span>
-            {total != null && <span className="text-12 text-slate-500">{total} in 12 weeks</span>}
-            {change != null && change !== 0 && <span className={`inline-flex items-center gap-0.5 text-12 font-semibold ${good ? 'text-emerald-700' : 'text-red-600'}`}>{change > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(change)} vs last week</span>}
+            {total != null && <span className="text-12 text-slate-500">{total} in this period</span>}
+            {change != null && change !== 0 && <span className={`inline-flex items-center gap-0.5 text-12 font-semibold ${good ? 'text-emerald-700' : 'text-red-600'}`}>{change > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(change)} vs previous {unit}</span>}
           </div>
         </div>
         {m.series.length > 1 && <div className="ml-auto flex gap-3 text-12 text-slate-600">{m.series.map(s => <span key={s.key} className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: s.color }} />{s.name}</span>)}</div>}
@@ -475,7 +501,7 @@ function GrowthAnalytics() {
               <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 4" vertical={false} />
               <XAxis dataKey="label" {...axis} axisLine={false} minTickGap={22} />
               <YAxis {...axis} axisLine={false} width={38} allowDecimals={false} domain={m.domain} reversed={m.reversed} />
-              <Tooltip content={<GrowthTooltip />} cursor={{ stroke: '#94a3b8', strokeDasharray: '4 4' }} />
+              <Tooltip content={<GrowthTooltip size={size} />} cursor={{ stroke: '#94a3b8', strokeDasharray: '4 4' }} />
               {m.series.map(s => (
                 <Area key={s.key} type="monotone" dataKey={s.key} name={s.name} stroke={s.color} strokeWidth={2.75} strokeLinecap="round" fill={`url(#gz-g-${m.id}-${s.key})`}
                   connectNulls dot={{ r: 3.5, strokeWidth: 2, fill: '#fff', stroke: s.color }} activeDot={{ r: 6, strokeWidth: 2, fill: '#fff', stroke: s.color }} />

@@ -58,7 +58,11 @@ def record(db: Session, b: Business) -> None:
         kept = merge((b.seo_autopilot or {}).get("site_overview"), build(db, b))
         if kept is None:
             return
-        b.seo_autopilot = {**(b.seo_autopilot or {}), "site_overview": kept}
+        ap = {**(b.seo_autopilot or {}), "site_overview": kept}
+        if kept.get("score") is not None:  # one score per day, from every audit (manual or automatic): the history the dashboard charts are drawn from
+            hist = {**(ap.get("score_history") or {}), datetime.now(timezone.utc).date().isoformat(): kept["score"]}
+            ap["score_history"] = dict(sorted(hist.items())[-800:])
+        b.seo_autopilot = ap
         db.commit()
     except Exception:  # noqa: BLE001
         db.rollback()

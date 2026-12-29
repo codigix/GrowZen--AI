@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -40,9 +40,9 @@ def list_businesses(db: Session = Depends(get_db), user: User = Depends(current_
 
 
 @router.get("/analytics")
-def analytics(weeks: int = 12, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def analytics(weeks: int = 12, granularity: str = "week", date_from: date | None = Query(None, alias="from"), date_to: date | None = Query(None, alias="to"), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Weekly growth across every client (health, rankings, customer actions, leads, reviews, AI work, projects)."""
-    return analytics_service.summary(db, weeks, my_business_ids(db, user))
+    return analytics_service.summary(db, weeks, my_business_ids(db, user), granularity if granularity in ("day", "week", "month", "year", "custom") else "week", date_from, date_to)
 
 
 @router.get("/site-audit")
