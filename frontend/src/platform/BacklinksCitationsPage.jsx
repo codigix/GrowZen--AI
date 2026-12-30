@@ -10,7 +10,7 @@ import OutreachHub from './OutreachHub';
 import FlowSteps from './FlowSteps';
 
 const sameDigits = (a, b) => { const x = String(a || '').replace(/\D/g, ''), y = String(b || '').replace(/\D/g, ''); return x.length >= 7 && y.length >= 7 && (x.endsWith(y.slice(-8)) || y.endsWith(x.slice(-8))); };
-const STATUS_PILL = { listed: ['good', 'Correct'], inconsistent: ['warning', 'Mismatch'], pending: ['info', 'Waiting'], missing: ['critical', 'Missing'] };
+const STATUS_PILL = { listed: ['good', 'Correct'], inconsistent: ['warning', 'Mismatch'], pending: ['info', 'Waiting'], missing: ['critical', 'Missing'], unchecked: ['info', 'Could not check'] };
 
 function CopyButton({ text, label }) {
   const [done, setDone] = useState(false);
@@ -26,7 +26,8 @@ function ListingRow({ d, n, nap, base, reload, toast }) {
   const [url, setUrl] = useState(d.url || '');
   const [ask, confirmNode] = useDoubleConfirm();
   const unconfirmed = d.status === 'missing' && d.source === 'auto'; // the Google search did not return it: that is not proof it does not exist
-  const [tone, label] = unconfirmed ? ['warning', 'Not found'] : (STATUS_PILL[d.status] || STATUS_PILL.missing);
+  const noLink = d.status === 'missing' && !d.url && d.confidence === 'unchecked'; // never searched and no link saved: nothing is known about this site
+  const [tone, label] = noLink ? ['info', 'No link yet'] : unconfirmed ? ['warning', 'Not found'] : (STATUS_PILL[d.status] || STATUS_PILL.missing);
   const proof = { verified: 'Checked on the listing page', search: 'Matched from a Google search result', self_reported: 'Entered by you, not checked yet', not_found: 'Not in Google search results', unchecked: 'Not checked yet' }[d.confidence];
   const saveUrl = () => run('save', async () => {
     await api(`${base}/listings/${d.key}`, { method: 'PUT', body: { url: url.trim() } });
@@ -49,7 +50,7 @@ function ListingRow({ d, n, nap, base, reload, toast }) {
         </div>
       </td>
       <td className="px-2.5 py-2"><span title={d.evidence}><StatusPill level={tone}>{label}</StatusPill></span>
-        {(d.issues || []).filter(i => i !== label && !(i === 'Not Present' && unconfirmed)).length > 0 && <div className="mt-1 flex flex-wrap gap-1">{d.issues.filter(i => i !== label && !(i === 'Not Present' && unconfirmed)).map(i => <span key={i} className="rounded bg-amber-50 px-1.5 py-0.5 text-10.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">{i}</span>)}</div>}
+        {(d.issues || []).filter(i => i !== label && !(i === 'Not Present' && (unconfirmed || noLink))).length > 0 && <div className="mt-1 flex flex-wrap gap-1">{d.issues.filter(i => i !== label && !(i === 'Not Present' && (unconfirmed || noLink))).map(i => <span key={i} className="rounded bg-amber-50 px-1.5 py-0.5 text-10.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">{i}</span>)}</div>}
         {proof && <div className="text-10.5 text-slate-400 mt-1 max-w-[150px] leading-tight">{proof}{d.checked_at && d.confidence === 'verified' ? ` · ${fmtDateTime(d.checked_at)}` : ''}</div>}</td>
       <td className="px-2.5 py-2 text-12 max-w-[300px]">
         {editing ? (
@@ -64,9 +65,10 @@ function ListingRow({ d, n, nap, base, reload, toast }) {
         <div className="flex flex-wrap gap-1.5 justify-end">
           {d.managed ? <Button size="sm" onClick={() => navigate('/gmb-profile?tab=profile')}>Manage</Button> : (
             <>
-              {d.status !== 'listed' && d.submit_url && <a href={d.submit_url} target="_blank" rel="noreferrer" className="h-8 px-3 rounded inline-flex items-center gap-1.5 text-12.5 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"><ExternalLink size={12} />Add business</a>}
+              {d.status !== 'listed' && d.status !== 'unchecked' && d.submit_url && <a href={d.submit_url} target="_blank" rel="noreferrer" className="h-8 px-3 rounded inline-flex items-center gap-1.5 text-12.5 font-semibold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"><ExternalLink size={12} />Add business</a>}
               {d.url && <Button size="sm" icon={ShieldCheck} busy={busy === 'verify'} onClick={verify}>Check</Button>}
               {!editing && <Button size="sm" icon={d.url ? Pencil : Link2} onClick={() => { setUrl(d.url || ''); setEditing(true); setError(''); }}>{d.url ? 'Edit link' : 'I have a link'}</Button>}
+              {d.status === 'unchecked' && d.url && <Button size="sm" icon={Check} busy={busy === 'mark'} onClick={() => mark('listed')} title="I opened the link and the name, address and phone are right">It is correct</Button>}
               {d.status === 'missing' && !d.url && <Button size="sm" icon={Clock3} busy={busy === 'mark'} onClick={() => mark('pending')}>Mark submitted</Button>}
               {d.source === 'manual' && <button type="button" onClick={remove} aria-label={`Remove ${d.label} entry`} className="h-8 w-8 flex items-center justify-center text-slate-400 hover:text-red-600 cursor-pointer"><Trash2 size={14} /></button>}
             </>
@@ -77,7 +79,7 @@ function ListingRow({ d, n, nap, base, reload, toast }) {
   );
 }
 
-const STATUS_ORDER = { inconsistent: 0, missing: 1, pending: 2, listed: 3 };
+const STATUS_ORDER = { inconsistent: 0, missing: 1, unchecked: 2, pending: 3, listed: 4 };
 const listingValue = (d, k) => ({ site: d.label, status: STATUS_ORDER[d.status] ?? 1, url: d.url ? d.url.replace(/^https?:\/\/(www\.)?/, '') : null })[k];
 const LTH = 'p-2 whitespace-nowrap';
 const CSV_BTN = 'h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-12 font-semibold cursor-pointer bg-slate-100 text-slate-600 hover:bg-slate-200';
@@ -117,9 +119,9 @@ function Listings({ b, ov, reload, toast, finishedAt, source, running, onRecheck
         </div>
 
         <div className="rounded-xl bg-white ring-1 ring-slate-200 p-3">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className={`grid grid-cols-2 gap-2 ${s.unchecked ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
             {[['listed', 'Correct', s.total ? `${s.listed}/${s.total}` : '—', '#10b981', `${s.verified ?? 0} checked on the page · ${s.score ?? 0}% of the sites`],
-              ['inconsistent', 'Need fixing', s.inconsistent ?? 0, '#f59e0b', 'Name or phone differs'], ['missing', 'Not listed yet', s.missing ?? 0, '#f43f5e', 'Add the business there'], ['pending', 'Waiting', s.pending ?? 0, '#64748b', 'Submitted, not live yet']].map(([id, label, value, color, hint]) => {
+              ['inconsistent', 'Need fixing', s.inconsistent ?? 0, '#f59e0b', 'Name or phone differs'], ['missing', 'Not listed yet', s.missing ?? 0, '#f43f5e', 'Add the business there'], ['pending', 'Waiting', s.pending ?? 0, '#64748b', 'Submitted, not live yet'], ...(s.unchecked ? [['unchecked', 'Could not check', s.unchecked, '#0ea5e9', 'The site blocked our check: open the link yourself']] : [])].map(([id, label, value, color, hint]) => {
               const on = filter === id;
               return (
                 <button key={id} type="button" onClick={() => setFilter(on ? 'all' : id)} title={`${hint}. Click to show only these.`}
@@ -128,7 +130,7 @@ function Listings({ b, ov, reload, toast, finishedAt, source, running, onRecheck
                 </button>);
             })}
           </div>
-          <div className="mt-2.5"><Segments total={s.total || 1} parts={[{ label: 'Correct', value: s.listed ?? 0, color: '#10b981' }, { label: 'Need fixing', value: s.inconsistent ?? 0, color: '#f59e0b' }, { label: 'Waiting', value: s.pending ?? 0, color: '#94a3b8' }, { label: 'Not listed yet', value: s.missing ?? 0, color: '#f43f5e' }]} /></div>
+          <div className="mt-2.5"><Segments total={s.total || 1} parts={[{ label: 'Correct', value: s.listed ?? 0, color: '#10b981' }, { label: 'Need fixing', value: s.inconsistent ?? 0, color: '#f59e0b' }, { label: 'Waiting', value: s.pending ?? 0, color: '#94a3b8' }, { label: 'Could not check', value: s.unchecked ?? 0, color: '#0ea5e9' }, { label: 'Not listed yet', value: s.missing ?? 0, color: '#f43f5e' }]} /></div>
         </div>
       </div>
 

@@ -25,7 +25,7 @@ from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, autopilot as ap, localtime
+from ..services import agent, auto_publish, autopilot as ap, localtime
 from ..services import growth_plan as plan
 from ..services.activity import log
 
@@ -45,7 +45,7 @@ def _task(db: Session, b: Business, tid: int) -> AgentTask:
 def _item(db: Session, b: Business, t: AgentTask) -> dict[str, Any]:
     d = t.detail or {}
     out: dict[str, Any] = {"id": t.id, "kind": t.kind, "status": t.status, "title": t.title, "publish_at": d.get("publish_at"), "approved_by": d.get("approved_by"), "approved_at": d.get("approved_at"),
-                           "created_at": t.created_at.isoformat() if t.created_at else None, "result": t.result or {}, "source": d.get("source") or "agent"}
+                           "created_at": t.created_at.isoformat() if t.created_at else None, "result": t.result or {}, "source": d.get("source") or "agent", "auto": bool(d.get("auto"))}
     if t.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
         out |= {"text": (p.body if p else d.get("body")) or "", "headline": p.title if p else None, "cta": p.cta_type if p else None, "image_url": p.image_url if p else None, "topic": d.get("topic"), "post_id": d.get("post_id"),
@@ -91,7 +91,9 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     failed = [i for i in items if i["status"] == "failed"][:20]  # these need a decision: try again, or dismiss
     recent = [i for i in items if i["status"] in ("applied", "rejected", "handoff")][:25]
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
-    return {"rule": ap.RULE, "settings": ap.settings(b), "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
+    st = ap.settings(b)
+    rule = ap.RULE if not (st["auto_posts"] or st["auto_replies"]) else "Routine items you allowed are published without asking. Everything else waits for your approval."
+    return {"rule": rule, "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
             "counts": {"inbox": len(inbox), "scheduled": len(scheduled)}, "scheduled": scheduled, "failed": failed, "recent": recent, "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
@@ -108,11 +110,15 @@ class SettingsIn(BaseModel):
     photo_time: str | None = Field(default=None, max_length=5)
     keywords: bool | None = None
     language: str | None = Field(default=None, max_length=30)
+    auto_posts: bool | None = None
+    auto_replies: bool | None = None
 
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    out = ap.save_settings(db, b, body.model_dump(exclude_unset=True))
+    if (body.auto_posts or body.auto_replies) and auto_publish.blocked(b):
+        raise HTTPException(409, auto_publish.blocked(b))
+    out = ap.save_settings(db, b, body.model_dump(exclude_unset=True), user.name)
     if out["enabled"]:  # make sure the daily job exists and runs soon
         from ..services import schedules
         schedules.ensure_jobs(db, b)
@@ -121,7 +127,7 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
             if s.every == "off":
                 s.every = "daily"
             s.next_run_at = datetime.now(timezone.utc)
-    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"])
+    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"], auto_posts=out["auto_posts"], auto_replies=out["auto_replies"])
     db.commit()
     return out
 

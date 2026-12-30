@@ -2,44 +2,20 @@ import OutcomesPanel from './OutcomesPanel';
 import GmbAutomationBoard from './GmbAutomationBoard';
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, Lock, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
+import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
 import { SeoShell, useSeoBusiness, Card, Tabs, Badge, Button, ErrorNote, areaCls, useToast, useAction, useBusinesses, LoadMore } from './SeoUi';
 import { api, useApi, usePaged, fmtDateTime } from './seoApi';
 
 const GMB_AGENTS = 'gbp,review';
-const AUTOPILOT_RULES = [
-  {
-    key: 'review_reply_high',
-    label: 'Positive Review Replies (4–5★)',
-    description: 'Replies to 4 and 5 star reviews can be posted without waiting for approval when this is switched on.',
-    risk: 'Low Risk',
-    riskTone: 'green',
-    locked: false
-  },
-  {
-    key: 'review_reply_low',
-    label: 'Critical Review Replies (1–3★)',
-    description: 'Drafts replies to unhappy customers. A person reads and approves each one before it is posted.',
-    risk: 'Medium Risk (Human Escalation)',
-    riskTone: 'amber',
-    locked: false
-  },
-  {
-    key: 'gbp_post',
-    label: 'Google Business Profile Posts',
-    description: 'Drafts posts for the profile. Turn the switch on to post them without waiting for approval.',
-    risk: 'Low Risk',
-    riskTone: 'green',
-    locked: false
-  },
-  {
-    key: 'profile_edit',
-    label: 'Core Profile Edits (Name, Category, Address, Phone)',
-    description: 'The name, address and phone are what Google verified. They are never changed automatically.',
-    risk: 'High Risk (Policy Locked)',
-    riskTone: 'red',
-    locked: true
-  },
+// How publishing to Google is decided. Only the two "Publish without asking" switches (Automations tab) change any of it.
+const PUBLISH_RULES = [
+  ['Posts with no price, offer, link or number', 'You choose', 'green'],
+  ['Replies to new 5★ reviews with no complaint', 'You choose', 'green'],
+  ['All other posts and review replies', 'Needs approval', 'amber'],
+  ['Photos and profile description or services', 'Needs approval', 'amber'],
+  ['Every item of a health business', 'Needs approval', 'amber'],
+  ['Name, address, phone, category and hours', 'You change them', 'red'],
+
 ];
 
 // Rejection Quick Reason Templates
@@ -318,13 +294,6 @@ export default function AiAgentPage() {
     );
   };
 
-  const setRule = (key, value) => run(key, async () => {
-    const rules = { ...(playbook.data?.approval_rules || {}), [key]: value };
-    const out = await api('/playbook', { method: 'PUT', body: { approval_rules: rules } });
-    playbook.setData(out);
-    toast(`Autopilot rule updated: ${key} is now ${value ? 'requiring approval' : 'fully automated'}`);
-  });
-
   // Reload everything from the server (new proposals appear after the scheduled audits, review syncs and weekly jobs run).
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
@@ -383,11 +352,10 @@ export default function AiAgentPage() {
     });
   };
 
-  // Autopilot active count
-  const autopilotRulesCount = useMemo(() => {
-    if (!playbook.data?.approval_rules) return 0;
-    return Object.values(playbook.data.approval_rules).filter(v => v === false).length;
-  }, [playbook.data]);
+  // How many of the two "Publish without asking" switches are on for the selected business (kept current by the Automations tab).
+  const autopilot = useApi(business ? `/businesses/${business.id}/autopilot` : null);
+  const autoSettings = autopilot.data?.settings;
+  const autoOn = autoSettings ? [autoSettings.auto_posts, autoSettings.auto_replies].filter(Boolean).length : null;
 
   return (
     <SeoShell
@@ -439,17 +407,17 @@ export default function AiAgentPage() {
           <div className="flex items-center justify-between gap-2">
             <span className="text-11 font-bold   text-indigo-700  truncate flex items-center gap-1.5">
               <Zap size={13} className="text-cyan-700" />
-              Autopilot Triggers
+              Publish without asking
             </span>
             <div className="w-8 h-8 rounded bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-700 shrink-0">
               <Cpu size={16} />
             </div>
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2 font-display tracking-tight flex items-baseline gap-2">
-            {autopilotRulesCount}
-            <span className="text-12 font-medium text-slate-500">of {AUTOPILOT_RULES.length} on their own</span>
+            {autoOn ?? '—'}
+            <span className="text-12 font-medium text-slate-500">of 2 switched on</span>
           </div>
-          <div className="text-11 text-slate-500 mt-1"><span>Actions that may run without approval</span></div>
+          <div className="text-11 text-slate-500 mt-1"><span>For the selected business</span></div>
         </div>
 
         <div className="ai-glass-card rounded p-[18px] relative overflow-hidden group border-rose-500/20">
@@ -473,14 +441,14 @@ export default function AiAgentPage() {
           tabs={[
             { id: 'auto', label: 'Automations' },
             { id: 'queue', label: 'Approval Queue', count: counts.data ? (counts.data.pending ?? 0) : undefined },
-            { id: 'playbook', label: 'Automation rules' },
+            { id: 'playbook', label: 'Publishing rules' },
             { id: 'results', label: 'What worked' },
             { id: 'log', label: 'Activity log' }
           ]}
         />
       </div>
 
-      {tab === 'auto' && <GmbAutomationBoard business={business} />}
+      {tab === 'auto' && <GmbAutomationBoard business={business} onData={autopilot.setData} />}
 
       {/* TAB 1: APPROVAL QUEUE */}
       {tab === 'queue' && (
@@ -592,88 +560,19 @@ export default function AiAgentPage() {
       {/* TAB 3: AUTOPILOT PLAYBOOK & SAFETY RULES */}
       {tab === 'playbook' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Rules Configuration (Left 2 cols) */}
-          <div className="lg:col-span-2 space-y-4">
-            <Card
-              title="Autonomous Autopilot Rules"
-              subtitle="Toggle which task kinds the AI applies immediately without waiting for human signoff"
-            >
-              {!playbook.data ? (
-                <div className="py-12 flex justify-center text-slate-500">
-                  <Loader2 size={20} className="animate-spin text-cyan-700" />
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-200">
-                  {AUTOPILOT_RULES.map((rule) => {
-                    const isAuto = playbook.data.approval_rules?.[rule.key] === false;
-                    const isLocked = rule.locked;
-
-                    return (
-                      <div key={rule.key} className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-13 font-bold text-slate-900">
-                              {rule.label}
-                            </span>
-                            <span className={`text-10  px-2 py-0.5 rounded-full border ${rule.riskTone === 'red'
-                              ? 'bg-rose-500/15 text-rose-700 border-rose-500/30'
-                              : rule.riskTone === 'amber'
-                                ? 'bg-amber-500/15 text-amber-700 border-amber-500/30'
-                                : 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
-                              }`}>
-                              {rule.risk}
-                            </span>
-                          </div>
-                          <p className="text-11 text-slate-500 mt-1 leading-relaxed">
-                            {rule.description}
-                          </p>
-                        </div>
-
-                        {/* Interactive Switch */}
-                        <div className="shrink-0 flex items-center gap-2 pt-1">
-                          {isLocked ? (
-                            <div className="flex items-center gap-1.5 px-3 py-1 rounded bg-white border border-slate-200 text-slate-500 text-11 font-medium cursor-not-allowed">
-                              <Lock size={12} className="text-rose-600" />
-                              Strictly Locked
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy === rule.key}
-                              onClick={() => setRule(rule.key, isAuto ? true : false)}
-                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isAuto ? 'bg-gradient-to-r from-emerald-500 to-teal-400 shadow-emerald-500/30' : 'bg-slate-100'
-                                }`}
-                            >
-                              <span
-                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${isAuto ? 'translate-x-5' : 'translate-x-0'
-                                  }`}
-                              />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+          <div className="lg:col-span-2">
+            <Card title="What publishes, and what waits" subtitle="The same for every business; you choose only the first two, on the Automations tab">
+              <ul className="divide-y divide-slate-200">
+                {PUBLISH_RULES.map(([label, mode, tone]) => (
+                  <li key={label} className="py-3 flex items-center justify-between gap-4 text-13 text-slate-800">{label}<Badge tone={tone}>{mode}</Badge></li>
+                ))}
+              </ul>
+              <Button size="sm" variant="primary" className="mt-3" onClick={() => setTab('auto')}>Change what publishes by itself</Button>
             </Card>
           </div>
 
           {/* What the rules above mean, and what the assistant learnt from the rejections (real data only) */}
           <div className="space-y-4">
-            <Card title="How approval works" subtitle="Nothing reaches Google or your website without a rule or a person allowing it">
-              <div className="space-y-3 text-12">
-                <div className="p-3.5 rounded bg-slate-50 border border-slate-200">
-                  <div className="flex items-center gap-2 text-rose-700 font-bold text-13 mb-1"><ShieldCheck size={16} className="text-rose-600" />Profile name, address and phone</div>
-                  <p className="text-slate-500 text-11 leading-relaxed">Always need a person. The switch is locked off because Google verified these details.</p>
-                </div>
-                <div className="p-3.5 rounded bg-slate-50 border border-slate-200">
-                  <div className="flex items-center gap-2 text-amber-700 font-bold text-13 mb-1"><AlertTriangle size={16} className="text-amber-700" />Everything else</div>
-                  <p className="text-slate-500 text-11 leading-relaxed">Waits in the Approval Queue until you approve it, unless you switch its rule to run on its own. Every decision is written to the Activity log.</p>
-                </div>
-              </div>
-            </Card>
-
             <Card title="Learnt from your rejections" subtitle="When you reject a task and give a reason, the reason is kept here">
               {playbook.data?.learnt?.length > 0 ? (
                 <div className="space-y-2">

@@ -28,7 +28,8 @@ logger = logging.getLogger("seo.autopilot")
 GATED_KINDS = ("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add")
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULTS = {"enabled": False, "posts_per_week": 3, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
-            "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English"}
+            "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": ""}  # publishing without asking: services/auto_publish.py
 MAX_PENDING_POSTS = 6
 MAX_PENDING_PHOTOS = 12
 RULE = "Nothing is posted, replied, uploaded or changed on Google until you approve that exact item."
@@ -53,8 +54,14 @@ def _hhmm(v: Any, default: str) -> str:
         return default
 
 
-def save_settings(db: Session, b: Business, body: dict[str, Any]) -> dict[str, Any]:
+def save_settings(db: Session, b: Business, body: dict[str, Any], actor: str = "owner") -> dict[str, Any]:
     cur = settings(b)
+    was_auto = cur["auto_posts"] or cur["auto_replies"]
+    for k in ("auto_posts", "auto_replies"):
+        if body.get(k) is not None:
+            cur[k] = bool(body[k])
+    if (cur["auto_posts"] or cur["auto_replies"]) and not was_auto:  # who allowed it, and from when: only newer reviews qualify
+        cur["auto_by"], cur["auto_since"] = actor, datetime.now(timezone.utc).isoformat()
     if "enabled" in body and body["enabled"] is not None:
         cur["enabled"] = bool(body["enabled"])
     for k in ("replies", "profile", "keywords"):
@@ -452,7 +459,7 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
             raise AutopilotError("Choose a date and time for it, or press Publish now.")
         if not now and slot <= when + timedelta(minutes=2):
             raise AutopilotError("Choose a time in the future, or press Publish now.")
-        task.detail = {**(task.detail or {}), "publish_at": slot.isoformat(), "approved_by": user, "approved_at": when.isoformat()}
+        task.detail = {**(task.detail or {}), "publish_at": slot.isoformat(), "approved_by": user, "approved_at": when.isoformat(), "auto": user.startswith("auto: ")}
         if task.kind == "gbp_post":
             p = db.get(Post, (task.detail or {}).get("post_id"))
             if p is None or p.business_id != b.id:
@@ -498,6 +505,15 @@ def _publish_one(db: Session, t: AgentTask, d: dict[str, Any], now: datetime) ->
     if not linked(b):
         t.status, t.result = "failed", {"error": "The Google profile is no longer linked."}
         return 0
+    if d.get("auto"):
+        from . import auto_publish
+        if not auto_publish.allowed(b, t.kind):  # switched off since it was scheduled: it waits for a person again
+            t.status, t.decided_by, t.decided_at = "pending", None, None
+            t.detail = {k: v for k, v in d.items() if k not in ("approved_by", "approved_at", "auto")}
+            p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+            if p is not None:
+                p.status, p.approved_at, p.approved_by = "draft", None, None
+            return 0
     agent.apply(db, t, f"scheduled:{d.get('approved_by')}")
     if t.status == "failed" and (t.result or {}).get("retry"):
         # A passing problem (Google busy or unreachable, or the post's picture briefly not reachable): the item keeps its approval and is tried again every 10 minutes for an hour.
@@ -539,12 +555,15 @@ def run_job(db: Session, b: Business) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not st["enabled"]:
         return {"skipped": "Autopilot is off"}
+    from . import auto_publish
+    before = auto_publish.mark(db)
     out["posts"] = plan_posts(db, b)
     out["replies"] = draft_replies(db, b)
     out["profile"] = propose_profile(db, b)
     out["keywords"] = plan_keywords(db, b) if datetime.now(timezone.utc).weekday() == 0 or not db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add")) else {"made": 0}
     made = sum(int(v.get("made") or 0) for v in out.values() if isinstance(v, dict))
-    if made:
+    made -= auto_publish.run(db, b, before)  # those need nothing from the owner
+    if made > 0:
         from ..models import Notification
         db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="autopilot", title=f"{made} new item{'s' if made != 1 else ''} wait for your approval",
                             body="Autopilot prepared posts, replies or profile changes. Nothing is published until you approve it.", link="/google-posts"))

@@ -4,6 +4,7 @@ import { Sparkles, MessageSquare, Image as ImageIcon, Newspaper, UserCog, KeyRou
 import { Card, Button, Badge, ErrorNote, SkList, useAction } from './SeoUi';
 import { api, useApi, fmtDateTime } from './seoApi';
 import { BusinessAvatar } from './GbpWorkspace';
+import GmbAutomationFlow from './GmbAutomationFlow';
 
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 const dayText = (l) => (l || []).map(d => DAYS.find(x => x[0] === d)?.[1] || d).join(', ');
@@ -57,6 +58,20 @@ function ProfileAutomation({ p, onLoaded }) {
               </div>
             ))}
           </div>
+          <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3 space-y-2">
+            <div className="text-13 font-semibold text-slate-900">Publish without asking</div>
+            {d.auto_blocked ? <p className="text-12 text-amber-800">{d.auto_blocked}</p> : <>
+              {[['auto_posts', 'Posts', 'Posts with no price, offer, link or number. Each still waits until its scheduled time, so you can take it back.'],
+                ['auto_replies', '5★ review replies', 'Only new 5★ reviews with no complaint. Every other review waits for you.']].map(([k, title, note]) => (
+                <div key={k} className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1"><div className="text-12.5 font-semibold text-slate-800">{title}</div><div className="text-11.5 text-slate-500">{note}</div></div>
+                  <Switch on={s[k]} busy={busy === k} disabled={!s[k] && (!s.enabled || !d.linked)} label={`Publish ${title} without asking`}
+                    onChange={(v) => { if (!v || window.confirm(`Publish ${title} for ${p.name} without asking you first?`)) save(k, { [k]: v }); }} />
+                </div>
+              ))}
+              <p className="text-11.5 text-slate-400">Switching it off also stops what was scheduled this way.</p>
+            </>}
+          </div>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-12 text-slate-500">
             <Clock size={13} />{s.enabled ? (d.next_run ? <>Next automatic run {fmtDateTime(d.next_run)} ({d.timezone})</> : 'Runs daily') : 'Switch automation on to start the daily run'}
             <span className="ml-auto flex items-center gap-2">
@@ -85,19 +100,21 @@ function ProfileAutomation({ p, onLoaded }) {
   );
 }
 
-export default function GmbAutomationBoard({ business }) {
+export default function GmbAutomationBoard({ business, onData }) {
   const port = useApi('/gbp/portfolio');
+  const [auto, setAuto] = useState(null);  // the selected profile's autopilot data, for the steps
   const p = (port.data?.projects || []).find(x => x.id === business?.id);
   return (
     <div className="space-y-4">
       <div className="rounded-xl bg-indigo-50/60 ring-1 ring-indigo-100 px-4 py-3 text-13 text-slate-700 flex items-start gap-3">
         <Sparkles size={16} className="text-indigo-600 mt-0.5 shrink-0" />
-        <p>What runs <b>by itself</b> for the selected profile: the assistant prepares posts, review replies, photos and profile fixes on the schedule you set. Anything that goes to Google is approved by a person first, in the <b>Approval Queue</b>.</p>
+        <p>What runs <b>by itself</b> for the selected profile: the assistant prepares posts, review replies, photos and profile fixes on the schedule you set. Anything that goes to Google is approved by a person first, in the <b>Approval Queue</b>, unless you allow it under <b>Publish without asking</b>.</p>
       </div>
       <ErrorNote>{port.error?.message}</ErrorNote>
+      {p && <GmbAutomationFlow p={p} d={auto?.id === p.id ? auto.d : null} />}
       {!business || !port.data ? <Card><SkList rows={4} /></Card>
         : !p?.google?.linked ? <Card><div className="py-8 text-center text-13 text-slate-500"><PlugZap size={22} className="mx-auto mb-2 text-slate-400" /><b className="text-slate-800">{business.name}</b> is not connected to Google, so nothing can be automated for it. <Link to="/gmb-profile/onboarding" className="text-indigo-700 font-semibold hover:underline">Connect it</Link> or pick another profile in the switcher at the top.</div></Card>
-          : <ProfileAutomation key={p.id} p={p} />}
+          : <ProfileAutomation key={p.id} p={p} onLoaded={(id, d) => { setAuto({ id, d }); if (id === business?.id) onData?.(d); }} />}
     </div>
   );
 }

@@ -112,7 +112,10 @@ def run_job(db: Session, s: Schedule) -> None:
         from . import autopilot
         st = autopilot.settings(b)
         if st["replies"]:  # "Review replies" switched off stops this job too
+            from . import auto_publish
+            before = auto_publish.mark(db)
             agent.draft_review_replies(db, b, st["language"])
+            auto_publish.run(db, b, before)
     elif s.job == "posts":
         from . import autopilot
         if not autopilot.settings(b)["enabled"]:  # Autopilot plans the week itself when it is on

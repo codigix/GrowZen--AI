@@ -9,6 +9,16 @@ from app.services import agent, ai, autopilot as ap, gbp
 from test_autopilot import FakeGoogle, fake_google, link, project  # noqa: F401 - fixtures
 
 
+@pytest.fixture(autouse=True)
+def _leave_nothing_waiting():
+    """The publisher reads every project: an item left scheduled here would be picked up by a later test once its time (or retry time) comes."""
+    yield
+    with SessionLocal() as db:
+        for t in db.query(AgentTask).filter(AgentTask.status == "scheduled"):
+            t.status = "rejected"
+        db.commit()
+
+
 def _iso(d):
     return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

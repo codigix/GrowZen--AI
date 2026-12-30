@@ -92,3 +92,32 @@ def test_a_social_profile_with_only_the_brand_name_is_listed_with_a_warning_and_
     assert r["status"] == "listed" and r["found"]["phone"] is None and "make sure this profile is yours" in r["note"]
     # the same page on a directory is still not accepted
     assert sites.check_listing(B, "https://www.justdial.com/x", page)["status"] == "missing"
+
+
+def test_a_page_that_cannot_be_read_is_not_reported_missing(client, monkeypatch):
+    bid = _project(client)
+    base = f"/api/v1/businesses/{bid}/citations"
+    link = f"{base}/listings/instagram"
+    row = lambda: next(d for d in client.get(f"{base}/overview").json()["directories"] if d["key"] == "instagram")
+    client.put(link, json={"url": "https://www.instagram.com/asharentals"})
+    for code in (429, 999, 403):
+        monkeypatch.setattr(sites, "fetch_page", lambda url, code=code: (code, ""))
+        assert client.post(f"{link}/verify").json()["status"] == "unchecked"
+    assert row()["status"] == "unchecked" and row()["issues"] == [] and row()["confidence"] == "self_reported"
+    # a person confirms it: a later blocked check keeps that
+    client.put(link, json={"status": "listed"})
+    client.post(f"{link}/verify")
+    assert row()["status"] == "listed"
+    # a new link starts again
+    client.put(link, json={"url": "https://www.instagram.com/other"})
+    assert row()["status"] == "unchecked"
+
+
+def test_dashboard_links_and_sign_in_pages_are_not_judged():
+    class B:
+        name, phone, country = "Asha Rentals", "+91 98765 43210", "IN"
+    assert sites.check_listing(B, "https://www.bing.com/forbusiness/singleEntity?bizid=1", (200, "Search"))["status"] == "unchecked"
+    assert sites.check_listing(B, "https://www.instagram.com/x", (200, "<title>Login &bull; Instagram</title>"))["status"] == "unchecked"
+    login = (200, "<title>Sign in | IndiaMART Member Login</title><body>+91-96-9696-9696</body>")
+    for url in ("https://buyer.indiamart.com/?tabname=profile", "https://www.indiamart.com/login"):
+        assert sites.check_listing(B, url, login)["status"] == "unchecked"
