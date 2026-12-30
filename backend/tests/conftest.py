@@ -15,8 +15,8 @@ os.environ.update({
     "CRM_JWT_SECRET": "test-secret-0123456789-abcdefghijklmnop",
     "CRM_API_URL": "",
     "SCHEDULER_ENABLED": "false", "BACKLINK_AUTOSTART": "false",
-    **{k: "" for k in ["APIFY_KEY"] + [f"APIFY_KEY_{n}" for n in range(1, 11)]},  # the real Apify tokens in .env must never make a test spend credit
-    "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "",
+    **{k: "" for k in ["APIFY_KEY"] + [f"APIFY_KEY_{n}" for n in range(1, 16)]},  # the real Apify tokens in .env must never make a test spend credit
+    "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", **{f"GEMINI_API_KEY_{n}": "" for n in range(1, 11)}, "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "",
     "CRAWLER_URL": "", "CRAWLER_API_KEY": "",  # the real backlink crawler in .env must never be called by a test (the crawler tests switch a fake one on themselves)
     "PUBLIC_BASE_URL": "", "FRONTEND_URL": "http://localhost:3100", "COOKIE_SECURE": "false",  # the test client speaks plain http: a Secure cookie from the developer's .env would never be sent back
     "INTAKE_ALLOWED_SENDERS": "codigixinfotech.com", "INTAKE_WEBHOOK_TOKEN": "hook-token",

@@ -59,7 +59,7 @@ _key_cooling: dict[str, float] = {}  # a Gemini key -> when it may be tried agai
 
 
 def _keys_for(provider: str) -> list[str]:
-    """Every key of a provider, the ones that are not cooling down first. Gemini can have several (GEMINI_API_KEY, _1 ... _5)."""
+    """Every key of a provider, the ones that are not cooling down first. Gemini can have several (GEMINI_API_KEY, _1 ... _10)."""
     if _norm(provider) == "gemini":
         keys = get_settings().gemini_keys
         now = time.monotonic()

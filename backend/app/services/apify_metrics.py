@@ -1,6 +1,6 @@
 """DA, PA (home page) and spam score for domains from Apify's `omkar-cloud/moz-domain-authority-checker` actor.
 
-The tokens are APIFY_KEY, APIFY_KEY_1 ... APIFY_KEY_10 in the backend settings (never in code); a key that runs out of credit or hits its limit is skipped and the next one is used. Apify bills per run, so callers look up each SITE once. A site the actor does
+The tokens are APIFY_KEY, APIFY_KEY_1 ... APIFY_KEY_15 in the backend settings (never in code); a key that runs out of credit or hits its limit is skipped and the next one is used. Apify bills per run, so callers look up each SITE once. A site the actor does
 not answer for is simply missing from the result: nothing is estimated.
 """
 import logging
@@ -33,9 +33,9 @@ _lock = threading.Lock()
 
 
 def keys() -> list[tuple[int, str]]:
-    """The configured tokens in order: APIFY_KEY, APIFY_KEY_1 ... APIFY_KEY_10 (numbered 0, 1 ... 10; empty ones are skipped)."""
+    """The configured tokens in order: APIFY_KEY, APIFY_KEY_1 ... APIFY_KEY_15 (numbered 0, 1 ... 15; empty ones are skipped)."""
     s = get_settings()
-    found = [(n, str(getattr(s, "apify_key" if n == 0 else f"apify_key_{n}", "") or "").strip()) for n in range(0, 11)]
+    found = [(n, str(getattr(s, "apify_key" if n == 0 else f"apify_key_{n}", "") or "").strip()) for n in range(0, 16)]
     return [(n, k) for n, k in found if k]
 
 
