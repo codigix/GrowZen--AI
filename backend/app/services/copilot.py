@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..db import release_connection
 from ..models import AgentTask, Audit, Business, InsightDay, Keyword, Review
+from .review_counts import UNANSWERED
 from . import countries, ai
 
 RISKS = ["low", "medium", "high"]
@@ -156,7 +157,7 @@ def alerts(db: Session, today: date | None = None, owner_ids: list[int] | None =
     week_by = dict(db.execute(select(InsightDay.business_id, actions).where(InsightDay.day > today - timedelta(days=7), InsightDay.day <= today).group_by(InsightDay.business_id)).all())
     before_by = dict(db.execute(select(InsightDay.business_id, actions).where(InsightDay.day > today - timedelta(days=35), InsightDay.day <= today - timedelta(days=7)).group_by(InsightDay.business_id)).all())
     reviews_by: dict[int, list[Review]] = {}
-    for r in db.scalars(select(Review).where(Review.business_id.in_(ids), Review.rating <= 2, Review.reply_status != "posted", Review.review_date >= today - timedelta(days=14))):
+    for r in db.scalars(select(Review).where(Review.business_id.in_(ids), Review.rating <= 2, *UNANSWERED, Review.review_date >= today - timedelta(days=14))):
         reviews_by.setdefault(r.business_id, []).append(r)
     keywords_by: dict[int, list[Keyword]] = {}
     for k in db.scalars(select(Keyword).where(Keyword.business_id.in_(ids), Keyword.rank.is_not(None), Keyword.prev_rank.is_not(None))):

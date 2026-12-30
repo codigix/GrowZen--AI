@@ -4,6 +4,7 @@ A profile edit sent to Google is reviewed before it goes live on Search and Maps
 values, so the only reliable signal is Google's own flag on the profile: metadata.hasPendingEdits. When an edit reaches Google, `record` keeps what was sent on the project
 (google_watch); the scheduler calls `run_due`, which asks Google now and then, and when the flag is gone the person gets a notification (bell) and an email."""
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -48,6 +49,41 @@ def held_fields(b: Business) -> set[str]:
     except Exception:  # noqa: BLE001
         return set()
     return {f for k in (w.get("fields") or []) for f in HELD.get(k, ())}
+
+
+# The details a customer relies on: a sync that replaces one of them says so.
+WATCHED = {"name": "name", "primary_category": "main category", "phone": "phone number", "website": "website", "address": "address", "hours": "opening hours"}
+
+
+def snapshot(b: Business) -> dict:
+    return {f: getattr(b, f) for f in WATCHED}
+
+
+def _same(field: str, old, new) -> bool:
+    """Equal apart from how it is written (spaces, capitals, +91, https://www.)."""
+    if field == "hours":
+        def periods(v):
+            return sorted(tuple(str(p.get(k) or "") for k in ("openDay", "openTime", "closeDay", "closeTime")) for p in v.get("periods") or [])
+        if not (isinstance(old, dict) and isinstance(new, dict) and old.get("periods")):
+            return True  # hours saved in another form (read from Maps) cannot be compared
+        return periods(old) == periods(new)
+    a, z = str(old).lower(), str(new).lower()
+    if field == "website":
+        a, z = (re.sub(r"^https?://(www\.)?", "", x).rstrip("/") for x in (a, z))
+    elif field == "phone":
+        a, z = (re.sub(r"\D", "", x)[-10:] for x in (a, z))
+    else:
+        a, z = (re.sub(r"[\W_]+", "", x) for x in (a, z))
+    return a == z
+
+
+def report_overwritten(db: Session, b: Business, before: dict) -> list[str]:
+    """Tell the owner which saved details Google's copy has just replaced. The caller commits."""
+    changed = [f for f, old in before.items() if old not in (None, "", {}) and not _same(f, old, getattr(b, f))]
+    if changed:
+        what = "; ".join(WATCHED[f] if f == "hours" else f"{WATCHED[f]}: \"{before[f]}\" is now \"{getattr(b, f)}\"" for f in changed)
+        _notify(db, b, f"Google shows different details: {b.name}", f"The profile on Google differs from what was saved here, and Google's version has been taken ({what}). If you did not make this change, open the profile and correct it.")
+    return changed
 
 
 def record(b: Business, pushed: list[str], sent: dict | None = None) -> None:

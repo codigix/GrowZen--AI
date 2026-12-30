@@ -102,7 +102,7 @@ function downloadJson(d) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function Report({ r, onAgain, running }) {
+export function Report({ r, onAgain, running }) {
   const [pdfBusy, pdfError, runPdf] = useAction();
   const [all, setAll] = useState(false);
   const perf = r.performance || {};

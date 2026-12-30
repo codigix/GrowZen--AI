@@ -12,6 +12,7 @@ from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
 from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, Competitor, GoogleConnection, GrowthAction, GrowthReport, GeoResult, IndexPage, Keyword, PagePlan, Post, Review
+from .review_counts import UNANSWERED
 
 STEPS: list[dict[str, Any]] = [
     # The order of a project's SEO: details, Search Console, website audit and fixes, competitors, keywords, mapping, the main pages one by one, then content, links and the weekly report.
@@ -106,7 +107,7 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
     counts = db.execute(select(
         select(func.count(GrowthAction.id)).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.status == "verified").scalar_subquery(),
         select(func.count(Post.id)).where(Post.business_id == b.id, Post.status == "published", Post.published_at >= since).scalar_subquery(),
-        select(func.count(Review.id)).where(Review.business_id == b.id, Review.reply_status != "posted").scalar_subquery(),
+        select(func.count(Review.id)).where(Review.business_id == b.id, *UNANSWERED).scalar_subquery(),
         select(func.count(Review.id)).where(Review.business_id == b.id).scalar_subquery(),
         select(func.count(BacklinkCheck.id)).where(BacklinkCheck.business_id == b.id).scalar_subquery(),
         select(func.count(BacklinkCheck.id)).where(BacklinkCheck.business_id == b.id, BacklinkCheck.state == "working").scalar_subquery(),

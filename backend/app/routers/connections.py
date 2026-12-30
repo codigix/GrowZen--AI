@@ -71,8 +71,11 @@ def google_start(request: Request, purpose: str = "gbp", account: str = "", db: 
 
 
 @router.get("/google/callback")
-def google_callback(code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
+def google_callback(request: Request, code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db), settings=Depends(get_settings)):
     """Google redirects here after sign-in; we store the account and send the user back to the app."""
+    if gbp.read_purpose(state) == "login":  # the free audit's "Continue with Google": a name-and-email sign-in, not a connection of a Google account
+        from .free_audit import login_callback
+        return login_callback(request, code, state, error, db, settings)
     front = (gbp.read_front(state) or get_settings().frontend_url).rstrip("/")
     if error or not code:
         return RedirectResponse(f"{front}/connect-result?error={error or 'cancelled'}")

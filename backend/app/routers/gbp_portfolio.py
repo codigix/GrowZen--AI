@@ -16,6 +16,8 @@ from ..auth import User, current_user
 from ..db import SessionLocal, get_db
 from ..deps import only_mine
 from ..models import ActivityLog, AgentTask, Business, InsightDay, Post, Review
+from ..services import localtime
+from ..services.review_counts import UNANSWERED
 
 router = APIRouter(prefix="/gbp", tags=["gbp-portfolio"])
 
@@ -50,12 +52,30 @@ def _months(db: Session, bid: int, n: int = 6) -> list[dict]:
     return [{"month": st.strftime("%Y-%m"), "views": acc[st][0] if acc[st][2] else None, "actions": acc[st][1] if acc[st][2] else None} for st in starts]
 
 
-def _hours_line(h) -> str | None:
-    """Today's opening hours as one short line (from Google's weekday descriptions), or None."""
-    lines = (h or {}).get("weekdayDescriptions") if isinstance(h, dict) else None
+_WEEKDAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+
+
+def _clock(t) -> str:
+    return f"{int((t or {}).get('hours') or 0):02d}:{int((t or {}).get('minutes') or 0):02d}"
+
+
+def _hours_line(h, day: date | None = None) -> str | None:
+    """Today's opening hours as one short line, or None when none are saved. Hours are saved as Google's opening periods (a synced profile) or as its weekday descriptions (read from Maps)."""
+    if not isinstance(h, dict):
+        return None
+    day = day or date.today()
+    periods = h.get("periods") or []
+    if periods:
+        spans = sorted((_clock(p.get("openTime")), _clock(p.get("closeTime"))) for p in periods if p.get("openDay") == _WEEKDAYS[day.weekday()])
+        if not spans:
+            return "Closed"
+        if spans == [("00:00", "24:00")]:
+            return "Open 24 hours"
+        return ", ".join(f"{a} – {b}" for a, b in spans)
+    lines = h.get("weekdayDescriptions")
     if not lines:
         return None
-    line = str(lines[date.today().weekday() % len(lines)])
+    line = str(lines[day.weekday() % len(lines)])
     return line.split(":", 1)[1].strip() if ":" in line else line
 
 
@@ -74,7 +94,7 @@ def row_for(db: Session, b: Business) -> dict:
     series = [(lambda d: (d.calls + d.directions + d.website_clicks) if d else 0)(days.get(today - timedelta(days=29 - i))) for i in range(30)]
     views = [(lambda d: (d.views_search + d.views_maps) if d else 0)(days.get(today - timedelta(days=29 - i))) for i in range(30)]
     live = Review.business_id == b.id, Review.gone_at.is_(None)
-    waiting = _count(db, Review, *live, Review.reply_status != "posted")
+    waiting = _count(db, Review, Review.business_id == b.id, *UNANSWERED)
     posts30 = _count(db, Post, Post.business_id == b.id, Post.status == "published", Post.published_at >= since)
     scheduled = _count(db, Post, Post.business_id == b.id, Post.status == "scheduled")
     drafts = _count(db, Post, Post.business_id == b.id, Post.status == "draft")
@@ -82,7 +102,7 @@ def row_for(db: Session, b: Business) -> dict:
     photos30 = _count(db, ActivityLog, ActivityLog.business_id == b.id, ActivityLog.action == "gbp_media_added", ActivityLog.created_at >= since)
     updates30 = _count(db, ActivityLog, ActivityLog.business_id == b.id, ActivityLog.action == "business_updated", ActivityLog.created_at >= since)
     last_update = db.scalar(select(func.max(ActivityLog.created_at)).where(ActivityLog.business_id == b.id, ActivityLog.action == "business_updated"))
-    pending = _count(db, AgentTask, AgentTask.business_id == b.id, AgentTask.status == "pending")
+    pending = _count(db, AgentTask, AgentTask.business_id == b.id, AgentTask.status == "pending", AgentTask.agent.in_(("gbp", "review")))  # what the profile's Approval Queue lists
     attention: list[str] = []
     if not linked:
         attention.append("Not connected to Google")
@@ -100,7 +120,7 @@ def row_for(db: Session, b: Business) -> dict:
         attention.append(f"{pending} item{'s' if pending != 1 else ''} wait for approval")
     return {
         "id": b.id, "name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city, "website": b.website,
-        "address": b.address, "phone": b.phone, "hours": _hours_line(b.hours),
+        "address": b.address, "phone": b.phone, "hours": _hours_line(b.hours, localtime.today(b)),
         "google": {"linked": linked, "email": conn.email if conn else None, "status": conn.status if conn else None, "verification": b.verification, "open_status": b.open_status,
                    "last_sync": conn.last_sync_at.isoformat() if conn and conn.last_sync_at else None, "under_review": bool(b.google_watch)},
         "profile": {"rating": b.rating, "reviews": b.review_count, "photos": b.photo_count, "services": len(b.services or []), "score": b.last_audit_score},

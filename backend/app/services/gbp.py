@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import Business, GoogleConnection, InsightDay, Review
+from ..models import AgentTask, Business, GoogleConnection, InsightDay, Review
 from . import crypto, site_guard
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -46,7 +46,7 @@ STAR = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5}
 
 
 class GbpError(RuntimeError):
-    pass
+    status: int | None = None  # Google's answer code, when the error came from Google
 
 
 def _redirect_uri() -> str:
@@ -161,7 +161,9 @@ class GbpClient:
                 msg = r.json().get("error", {}).get("message") or ""
             except ValueError:
                 msg = "" if r.text.lstrip().lower().startswith(("<!doctype", "<html")) else r.text[:200]  # Google's own error page is a web page: its markup is not shown
-            raise GbpError(explain_google_error(r.status_code, msg, url))
+            error = GbpError(explain_google_error(r.status_code, msg, url))
+            error.status = r.status_code
+            raise error
         return r.json() if r.content else {}
 
     # Read
@@ -1076,6 +1078,22 @@ def fill_pin_from_maps(b: Business) -> bool:
 _SYNC_LOCKS: dict[int, Any] = {}
 
 
+REPLY_SHOWS_WITHIN = timedelta(hours=1)  # a reply sent just now may not be in Google's list yet
+
+
+def _older_than(moment: datetime | None, age: timedelta) -> bool:
+    if moment is None:
+        return True
+    return datetime.now(timezone.utc) - (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)) > age
+
+
+def _drop_reply_drafts(db: Session, b: Business, review: Review, why: str, statuses: tuple[str, ...] = ("pending", "failed")) -> None:
+    """Close the reply drafts waiting (or failed) for one review, so an outdated text cannot be sent."""
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "review_reply", AgentTask.status.in_(statuses))):
+        if (t.detail or {}).get("review_id") == review.id:
+            t.status, t.result = "rejected", {"note": why}
+
+
 def sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     """One sync per project at a time: two at once (the page loading and the button) both saw a review as new and saved it twice."""
     import threading
@@ -1101,6 +1119,7 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     # Google is the source of truth for a linked profile: bring its name, categories, contact, address and hours in.
     from . import google_changes
     held = google_changes.held_fields(b)  # an edit still under Google's review: its copy may be the old value, which must not undo what the owner just saved
+    before = google_changes.snapshot(b) if (b.gbp_status or {}).get("live") else None  # None on the first read, which only brings Google's copy in
     for k, v in location_to_fields(loc).items():
         if k in held:
             continue
@@ -1108,6 +1127,8 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
             if k == "website" and ".grexa.site" in str(v) and b.website and ".grexa.site" not in b.website:
                 continue  # Grexa's auto-generated placeholder site on the profile must not replace the business's real website
             setattr(b, k, v)
+    if before is not None:
+        google_changes.report_overwritten(db, b, before)
     fill_pin_from_maps(b)
     status = listing_status(loc) | {k: (b.gbp_status or {}).get(k) for k in ("account_name", "account_role", "account_type")}
     live = fetch_live(client, b, loc)
@@ -1131,6 +1152,11 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
             row = Review(business_id=b.id, external_id=ext)
             added += 1
             fresh.append(row)
+        elif row.reply_status == "draft" and not rv.get("reviewReply") and (row.rating, (row.body or "").strip()) != (STAR.get(rv.get("starRating"), 0), (rv.get("comment") or "").strip()):
+            _drop_reply_drafts(db, b, row, "The customer changed the review after this reply was written.")
+            row.reply_text, row.reply_status = None, "none"  # the next drafting run writes a reply to what the review says now
+        if row.id and rv.get("reviewReply"):
+            _drop_reply_drafts(db, b, row, "The review has a reply on Google now.", ("failed",))
         row.author = (rv.get("reviewer") or {}).get("displayName")
         row.rating = STAR.get(rv.get("starRating"), 0)
         row.body = rv.get("comment")
@@ -1140,6 +1166,8 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
             row.reply_text = rv["reviewReply"].get("comment")
             row.reply_status = "posted"
             row.replied_at = _google_time(rv["reviewReply"].get("updateTime")) or row.replied_at
+        elif row.reply_status == "posted" and _older_than(row.replied_at, REPLY_SHOWS_WITHIN):  # the reply was deleted on Google
+            row.reply_text, row.reply_status, row.replied_at = None, "none", None
         row.sentiment = row.sentiment or ("positive" if row.rating >= 4 else "negative" if row.rating <= 2 else "neutral")
         row.gone_at = None
         db.add(row)

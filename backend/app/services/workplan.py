@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..backlinks.models import Backlink, BacklinkEvent, BiDomain
 from ..backlinks.summary import own_site_links
 from ..models import AgentTask, Article, Audit, Business, Keyword, KeywordRankLog, Post, Review, Schedule, SiteProfile, WeeklyReport, WorkItem
+from .review_counts import UNANSWERED
 from . import ai, audits, ranking_checklist, site_research, task_detail
 from .activity import log
 
@@ -94,7 +95,7 @@ def _research_candidates(db: Session, b: Business) -> list[dict[str, Any]]:
 def _checklist_context(db: Session, b: Business) -> dict[str, Any]:
     onpage = audits.latest(db, b).get("onpage")
     pages = ((onpage.result or {}).get("pages") or []) if onpage and onpage.status == "done" else []
-    unreplied = db.scalar(select(func.count(Review.id)).where(Review.business_id == b.id, Review.reply_status.in_(("none", "draft")))) or 0
+    unreplied = db.scalar(select(func.count(Review.id)).where(Review.business_id == b.id, *UNANSWERED)) or 0
     cannibal = 0
     latest_day = {}
     for kw, day, urls in db.execute(select(KeywordRankLog.keyword, KeywordRankLog.day, KeywordRankLog.own_urls).where(KeywordRankLog.business_id == b.id).order_by(KeywordRankLog.day.desc())):

@@ -109,7 +109,10 @@ def run_job(db: Session, s: Schedule) -> None:
     elif s.job == "reviews":
         if b.connection and b.gbp_location:
             gbp.sync_business(db, b, days=7)
-        agent.draft_review_replies(db, b)
+        from . import autopilot
+        st = autopilot.settings(b)
+        if st["replies"]:  # "Review replies" switched off stops this job too
+            agent.draft_review_replies(db, b, st["language"])
     elif s.job == "posts":
         from . import autopilot
         if not autopilot.settings(b)["enabled"]:  # Autopilot plans the week itself when it is on

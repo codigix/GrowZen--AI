@@ -103,7 +103,7 @@ class Business(TimestampMixin, Base):
     cover_photo: Mapped[str | None] = mapped_column(String(500))
     logo: Mapped[str | None] = mapped_column(String(500))
     autopilot: Mapped[dict | None] = mapped_column(JSON)  # Autopilot settings (services/autopilot.py): what is prepared and when; approval is always required
-    seo_autopilot: Mapped[dict | None] = mapped_column(JSON)  # SEO autopilot (services/seo_autopilot.py): the policy per action and the last runs
+    seo_autopilot: Mapped[dict | None] = mapped_column(JSON)  # SEO autopilot (app/seo_autopilot/engine.py): the policy per action and the last runs
     growth_notify: Mapped[dict | None] = mapped_column(JSON)  # Growth Plan emails: {email, weekly, monthly, alerts, to, last_alert}: who is told, and about what
     local_competitors: Mapped[dict | None] = mapped_column(JSON)  # GBP competitor analysis: {at, keyword, items: [{id, name, rating, reviews, website, maps_link, source}]}
     citation_listings: Mapped[dict | None] = mapped_column(JSON)  # listing management: {site key: {url, status, note, found, checked_at}} entered or checked by a person

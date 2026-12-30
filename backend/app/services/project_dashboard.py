@@ -15,6 +15,7 @@ from ..backlinks.analytics import SourceDomain, TargetDomain
 from ..backlinks.lifecycle import LIVE_STATES
 from ..backlinks.models import Backlink, BiOpportunity, BiTrackedTarget
 from ..models import (ActivityLog, AgentTask, Article, Audit, BacklinkCheck, Business, GrowthAction, IndexPage, InsightDay, Keyword, KeywordCandidate, Lead, Post, Review)
+from .review_counts import UNANSWERED
 
 
 ACTION_WORDS = {
@@ -182,7 +183,7 @@ def build(db: Session, b: Business, range_key: str = "all", start: date | None =
         # fourteen counts in one query (one round trip instead of fourteen)
         (select(cnt(Keyword), cnt(Keyword, Keyword.tracked.is_(True)), cnt(KeywordCandidate),
                 cnt(Article, Article.status == "completed"), cnt(Article, Article.wp_status == "publish"), cnt(Article, Article.react_status == "publish"),
-                cnt(Post, Post.status == "published"), cnt(Post, Post.status.in_(("draft", "scheduled"))), cnt(Review, Review.reply_status != "posted"),
+                cnt(Post, Post.status == "published"), cnt(Post, Post.status.in_(("draft", "scheduled"))), cnt(Review, *UNANSWERED),
                 cnt(Lead), cnt(BacklinkCheck), cnt(IndexPage), cnt(IndexPage, IndexPage.g_state.in_(("indexed", "INDEXED", "Submitted and indexed", "PASS"))),
                 cnt(AgentTask, AgentTask.status == "pending")), "one"),  # 14
         (select(Keyword).where(Keyword.business_id == bid).order_by(Keyword.tracked.desc(), Keyword.rank.is_(None), Keyword.rank, Keyword.volume.desc().nulls_last()).limit(8), "scalars"),  # 28

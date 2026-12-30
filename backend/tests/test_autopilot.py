@@ -39,6 +39,9 @@ class FakeGoogle:
         assert post.get("image_url") == "https://pub.example/post.jpg" and require_photo is True  # a Google post always carries a picture, at a public address, and is not sent without it
         return {"name": f"{location}/localPosts/1"}
 
+    def reviews(self, account, location):
+        return []  # no reply on the review yet: a reply is read for before one is sent
+
     def reply_review(self, account, location, rid, text):
         FakeGoogle.calls.append(("reply", text))
 

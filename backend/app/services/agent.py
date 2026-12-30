@@ -1,17 +1,19 @@
 import logging
+import threading
 """The AI agent: a planner turns audit results into tasks; workers draft the changes; a person
 approves (or the playbook's autopilot rules do); approved tasks are applied through the APIs.
 
 Nothing reaches Google or the website from here without passing `needs_approval` first.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+import httpx
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..models import AgentTask, Business, Post, Review
-from . import ai, copilot, gbp
+from . import ai, copilot, gbp, locks
 from .activity import log
 from .playbook import get_playbook
 
@@ -78,10 +80,25 @@ def plan_from_audits(db: Session, b: Business, issues: list[dict[str, Any]], aud
     return tasks
 
 
+MAX_REJECTED_DRAFTS = 3  # after this many turned-down drafts the person writes the reply
+
+
 def draft_review_replies(db: Session, b: Business, language: str = "English") -> int:
     """Review agent: draft a reply for every unanswered review."""
     drafted = 0
-    for r in db.scalars(select(Review).where(Review.business_id == b.id, Review.reply_status == "none").limit(20)):
+    history: dict[int, list[AgentTask]] = {}
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "review_reply").order_by(AgentTask.id)):
+        history.setdefault((t.detail or {}).get("review_id"), []).append(t)
+    for r in db.scalars(select(Review).where(Review.business_id == b.id, Review.reply_status == "draft")):  # rejected before rejecting freed the review
+        last = (history.get(r.id) or [None])[-1]
+        if last is not None and last.status == "rejected" and (last.detail or {}).get("text") == r.reply_text:
+            r.reply_text, r.reply_status = None, "none"
+    db.flush()
+    for r in db.scalars(select(Review).where(Review.business_id == b.id, Review.reply_status == "none", Review.gone_at.is_(None))):
+        if drafted >= 20:
+            break
+        if sum(1 for t in history.get(r.id, []) if t.status == "rejected" and not t.result) >= MAX_REJECTED_DRAFTS:  # a draft closed by the system carries a note
+            continue
         text = ai.complete(
             f"You reply to Google reviews for the business owner.\n{ai.RULES}\n- Never offer anything in exchange for reviews.\n- For negative reviews: thank, acknowledge the issue, invite them to contact the business offline.",
             f"Business profile:\n{ai.profile_text(b)}\n\nReview ({r.rating} stars) by {r.author or 'a customer'}:\n\"{r.body or '(rating only)'}\"\n\nWrite the owner's reply in {language}, 40-90 words. Return only the reply.",
@@ -111,10 +128,44 @@ def draft_weekly_post(db: Session, b: Business, topic: str = "") -> AgentTask | 
     return task
 
 
+# What is sent to Google as a new item or a new text: each is sent by one worker at a time, once.
+SENT_ONCE = {"gbp_post", "gbp_photo", "review_reply"}
+SEND_LOCK_BASE = 731_100_000_000
+_SENDING: set[int] = set()
+_SENDING_GUARD = threading.Lock()
+
+
+def _planned_later(task: AgentTask) -> bool:
+    """A post or photo whose chosen time has not come yet."""
+    from . import autopilot
+    try:
+        when = autopilot.parse_when((task.detail or {}).get("publish_at"))
+    except autopilot.AutopilotError:
+        return False
+    return when is not None and when > datetime.now(timezone.utc) + timedelta(minutes=2)
+
+
 def decide(db: Session, task: AgentTask, approve: bool, actor: str) -> AgentTask:
-    task.status = "approved" if approve else "rejected"
+    if approve and task.kind in ("gbp_post", "gbp_photo") and _planned_later(task):
+        from . import autopilot
+        b = db.get(Business, task.business_id)
+        if b is not None and autopilot.linked(b):  # approving keeps the chosen time; "publish now" takes the time off first
+            return autopilot.approve(db, b, task, actor)
+    status = "approved" if approve else "rejected"
+    db.flush()
+    # One decision per item: of two requests arriving together, only the first changes it.
+    claimed = db.execute(update(AgentTask).where(AgentTask.id == task.id, AgentTask.status.in_(("pending", "scheduled"))).values(status=status).execution_options(synchronize_session=False)).rowcount
+    if not claimed:
+        db.commit()
+        db.refresh(task)
+        return task
+    task.status = status
     task.decided_by, task.decided_at = actor, datetime.now(timezone.utc)
     log(db, actor, "task_approved" if approve else "task_rejected", task.business_id, task_id=task.id, title=task.title)
+    if not approve and task.kind == "review_reply":
+        r = db.get(Review, (task.detail or {}).get("review_id"))
+        if r is not None and r.reply_status == "draft":  # the review is unanswered again, so another reply can be written
+            r.reply_text, r.reply_status = None, "none"
     db.commit()
     if approve:
         apply(db, task, actor)
@@ -132,7 +183,76 @@ def _track_outcome(db: Session, task: AgentTask) -> None:
 
 
 def apply(db: Session, task: AgentTask, actor: str = "agent") -> AgentTask:
-    """Carry out an approved task. Google writes need the business linked to a connected account."""
+    """Carry out an approved task. Google writes need the business linked to a connected account.
+
+    The scheduler's two jobs, "publish now" and a retry can all reach the same item: it is locked while it is sent, and read again inside the lock."""
+    if task.kind not in SENT_ONCE:
+        return _apply(db, task, actor)
+    with _SENDING_GUARD:
+        if task.id in _SENDING:
+            return task
+        _SENDING.add(task.id)
+    try:
+        with locks.AdvisoryLock(db.get_bind(), SEND_LOCK_BASE + task.id) as lock:  # other server processes
+            if not lock.acquired:
+                return task
+            db.commit()  # what the caller changed is saved before the item is read again
+            db.refresh(task)
+            if task.status not in ("approved", "scheduled"):  # another worker has dealt with it
+                return task
+            return _apply(db, task, actor)
+    finally:
+        with _SENDING_GUARD:
+            _SENDING.discard(task.id)
+
+
+class ReplyExists(gbp.GbpError):
+    pass
+
+
+def _keep_newer_reply(client: Any, b: Business, rid: str, r: Review, task: AgentTask, text: str) -> None:
+    """Google holds one reply per review and sending replaces it: a reply this draft was not written to replace is kept."""
+    live = next((x for x in client.reviews(b.gbp_account, b.gbp_location) if (x.get("reviewId") or (x.get("name") or "").rsplit("/", 1)[-1]) == rid), None)
+    reply = (live or {}).get("reviewReply") or {}
+    there = (reply.get("comment") or "").strip()
+    if not there or there == (text or "").strip():
+        return
+    written = gbp._google_time(reply.get("updateTime"))
+    created = task.created_at if task.created_at is None or task.created_at.tzinfo else task.created_at.replace(tzinfo=timezone.utc)
+    if r.replied_at is not None and written is not None and created is not None and written <= created:
+        return  # the app knew of that reply when this text was prepared: the person is changing it
+    r.reply_text, r.reply_status, r.replied_at = there, "posted", written or datetime.now(timezone.utc)
+    raise ReplyExists("This review already has a reply on Google, so yours was not sent. The reply that is there is now shown on the review; edit it if you want to change it.")
+
+
+MAX_SEND_TRIES = 6
+
+
+def _not_taken(exc: Exception) -> bool:
+    """Google certainly did not take the item (too many requests, unavailable, never reached), so sending it again cannot post it twice.
+    A server error or a time-out is not in this list: the item may already be on the profile."""
+    return getattr(exc, "status", None) in (429, 503) or isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def _close_other_failures(db: Session, task: AgentTask) -> None:
+    """One item went out: earlier failed attempts at the same review or post are closed, so none of them can send it again."""
+    key = {"review_reply": "review_id", "gbp_post": "post_id"}.get(task.kind)
+    if not key:
+        return
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == task.business_id, AgentTask.kind == task.kind, AgentTask.status == "failed", AgentTask.id != task.id)):
+        if (t.detail or {}).get(key) == (task.detail or {}).get(key):
+            t.status, t.result = "rejected", {"note": "A later attempt went through."}
+
+
+def _by_hand(db: Session, task: AgentTask, actor: str, result: dict[str, Any]) -> AgentTask:
+    """Nothing was sent: the task says a person has to do it, and is not counted as done."""
+    task.status, task.result = "handoff", result
+    log(db, actor, "task_handed_off", task.business_id, task_id=task.id, kind=task.kind)
+    db.commit()
+    return task
+
+
+def _apply(db: Session, task: AgentTask, actor: str) -> AgentTask:
     b = db.get(Business, task.business_id)
     try:
         if task.kind == "review_reply":
@@ -145,11 +265,12 @@ def apply(db: Session, task: AgentTask, actor: str = "agent") -> AgentTask:
                     if not rid:
                         raise gbp.GbpError(gbp.ONLY_PUBLIC_REVIEW)
                     r.external_id = rid
+                _keep_newer_reply(client, b, rid, r, task, task.detail.get("text") or r.reply_text)
                 client.reply_review(b.gbp_account, b.gbp_location, rid, task.detail.get("text") or r.reply_text)
                 r.reply_status, r.replied_at = "posted", datetime.now(timezone.utc)
                 task.result = {"posted": True, "confirmed": gbp.reply_confirmed(client, b.gbp_account, b.gbp_location, rid)}
             else:
-                task.result = {"posted": False, "note": "Not linked to Google: reply saved, post it manually."}
+                return _by_hand(db, task, actor, {"posted": False, "note": "Not linked to Google: the reply is saved, post it yourself on Google."})
         elif task.kind == "gbp_post":
             p = db.get(Post, task.detail.get("post_id"))
             if p and b.connection and b.gbp_account:
@@ -171,7 +292,7 @@ def apply(db: Session, task: AgentTask, actor: str = "agent") -> AgentTask:
                         photos_note = f"The post is live, but its picture could not be added to the profile's Photos: {str(exc)[:200]}"
                 task.result = {"published": True} | ({"note": photos_note} if photos_note else {}) | ({"note": "Published without " + " and ".join(created["dropped"]) + ": Google refused " + ("it" if len(created["dropped"]) == 1 else "them") + ". Add a photo uploaded to the profile (Photos) or a link to a real page and publish again."} if created.get("dropped") else {})
             else:
-                task.result = {"published": False, "note": "Not linked to Google."}
+                return _by_hand(db, task, actor, {"published": False, "note": "Not linked to Google."})
         elif task.kind == "keyword_add" and (task.detail or {}).get("source") == "autopilot":
             from . import autopilot
             task.result = autopilot.apply_keyword(db, b, task)
@@ -191,17 +312,36 @@ def apply(db: Session, task: AgentTask, actor: str = "agent") -> AgentTask:
             db.commit()
             return task
         task.status, task.applied_at = "applied", datetime.now(timezone.utc)
+        _close_other_failures(db, task)
         log(db, actor, "task_applied", task.business_id, task_id=task.id, kind=task.kind, result=task.result)
         _track_outcome(db, task)
         if task.kind == "gbp_post":
             _tell_post(db, b, task, True)
     except Exception as exc:
-        task.status, task.result = "failed", {"error": str(exc)[:500]}
+        tries = int((task.detail or {}).get("tries") or 0)
+        # A post or photo the scheduler sends is tried again by itself; a picture Google could not fetch counts as passing too.
+        again = actor.startswith("scheduled:") and task.kind in ("gbp_post", "gbp_photo") and tries < MAX_SEND_TRIES and (_not_taken(exc) or (task.kind == "gbp_post" and "picture" in str(exc).lower()))
+        task.status, task.result = "failed", {"error": str(exc)[:500]} | ({"retry": True} if again else {})
         log(db, actor, "task_failed", task.business_id, task_id=task.id, error=str(exc)[:200])
-        if task.kind == "gbp_post":
-            _tell_post(db, b, task, False)
+        if task.kind == "review_reply":  # the record a retry needs: who approved it
+            task.detail = {**(task.detail or {}), "approved_by": task.decided_by or actor}
+        if not again:
+            if task.kind == "gbp_post":
+                _tell_post(db, b, task, False)
+            else:
+                _tell_failed(db, b, task)
     db.commit()
     return task
+
+
+def _tell_failed(db: Session, b: Business | None, task: AgentTask) -> None:
+    """A reply, photo or profile change could not be sent: the owner is told in the bell."""
+    what = {"review_reply": "review reply", "gbp_photo": "photo", "profile_edit": "profile change"}.get(task.kind)
+    if b is None or what is None:
+        return
+    from ..models import Notification
+    db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="publish_failed", title=f"A {what} could not be sent: {b.name}",
+                        body=str((task.result or {}).get("error") or "unknown error")[:300], link="/reviews" if task.kind == "review_reply" else "/google-posts"))
 
 
 def _tell_post(db: Session, b: Business | None, task: AgentTask, ok: bool) -> None:

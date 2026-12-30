@@ -385,7 +385,7 @@ def publish_now(post_id: int, b: Business = Depends(get_business), db: Session =
     if not task:
         task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
         db.flush()
-    elif task.status == "scheduled":  # posting now replaces the scheduled time: the same item is sent once, now, and the scheduler has nothing left to send
+    else:  # posting now replaces the planned time: the same item is sent once, now, and the scheduler has nothing left to send
         task.detail = {k: v for k, v in (task.detail or {}).items() if k != "publish_at"}
     agent.decide(db, task, True, user.name)
     db.refresh(p)

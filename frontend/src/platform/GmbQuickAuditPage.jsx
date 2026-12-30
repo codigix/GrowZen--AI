@@ -21,7 +21,7 @@ function Ring({ score, size = 104 }) {
 
 const byArea = (list) => { const m = new Map(); list.forEach(x => { const a = x.area || 'Profile'; if (!m.has(a)) m.set(a, []); m.get(a).push(x); }); return [...m.entries()]; };
 
-function Report({ r, onBack }) {
+export function Report({ r, onBack, publicView = false }) {
   const [pdf, setPdf] = useState(false);
   const download = async () => { setPdf(true); try { await (await import('./gmbQuickPdf')).downloadGmbQuickPdf(r); } finally { setPdf(false); } };
   const col = COL[tone(r.score)];
@@ -41,7 +41,7 @@ function Report({ r, onBack }) {
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" icon={Download} busy={pdf} onClick={download}>Download report (PDF)</Button>
             {r.maps_url && <a href={r.maps_url} target="_blank" rel="noreferrer"><Button icon={ExternalLink}>Open on Google Maps</Button></a>}
-            <Link to="/gmb-profile/onboarding"><Button icon={Plus}>Onboard this business</Button></Link>
+            {!publicView && <Link to="/gmb-profile/onboarding"><Button icon={Plus}>Onboard this business</Button></Link>}
           </div>
         </div>
       </Card>

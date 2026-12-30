@@ -356,7 +356,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         "overall": audits.overall(db, b),
         "seo_score": audits.seo_score(db, b, latest),
         "failed": _latest_failures(db, b),
-        "last_audit": __import__("app.services.site_overview", fromlist=["x"]).last_audit(b),
+        "last_audit": __import__("app.seo_autopilot.site_overview", fromlist=["x"]).last_audit(b),
         "insights": {"last_30": sums(since, date.today()), "previous_30": sums(prev, since)},
         "daily": rows(db.scalars(select(InsightDay).where(InsightDay.business_id == b.id, InsightDay.day > since).order_by(InsightDay.day))),
         "leads_30": db.scalar(select(func.count(Lead.id)).where(Lead.business_id == b.id, Lead.lead_date > since)) or 0,

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ResponsiveContainer, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
-import { Sparkles, Bot, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target, Search, CheckCircle2, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick, Settings2, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3, Plus, Link2, Workflow, MessageSquare, Settings } from 'lucide-react';
+import { Sparkles, Bot, ShieldCheck, CalendarClock, Briefcase, Activity, AlertTriangle, ClipboardCheck, Layers, Target, Search, CheckCircle2, ArrowUp, ArrowDown, ArrowRight, Phone, Navigation, MousePointerClick, Settings2, ScanSearch, Globe, Store, Star, Send, User, ChevronRight, FileText, HeartPulse, BarChart3, Plus, Link2, Workflow, MessageSquare, Settings, Plug, Wrench, PenLine, TrendingUp, MapPin, Lightbulb, Radar, Swords } from 'lucide-react';
 import { SeoShell, Card, ChartTooltip, ErrorNote, SERIES, scoreLevel, scoreWord, useModulePath, useSeoBusiness, Drawer, Tabs, Sk, SkStats, SkTable, SkChart, SkList, SkCard } from './SeoUi';
 import { useApi, usePoll, fmtDate, fmtDateTime } from './seoApi';
 import { ReportsModal } from './CopilotPanel';
@@ -206,7 +206,7 @@ function Coverage({ coverage, total }) {
         {Object.entries(coverage).map(([job, c]) => (
           <li key={job}>
             <div className="flex items-center justify-between text-13"><span className="font-medium text-slate-800">{c.label}</span><span className="text-12 text-slate-500"><b className="text-slate-900 tabular-nums">{c.projects}</b> of {total}</span></div>
-            <div className="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${total ? (c.projects / total) * 100 : 0}%` }} /></div>
+            <div className="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${total ? (c.projects / total) * 100 : 0}%` }} /></div>
           </li>
         ))}
       </ul>
@@ -307,47 +307,99 @@ function ModuleRow({ icon: Icon, label, value, note, to, score }) {
   );
 }
 
-/** Every part of the software, grouped the way the sidebar is, each with its number and a link in. */
+/** The whole job in six steps, each with the live count of how far the projects have got. */
+function HowItWorks({ pf }) {
+  const { totals: t, projects, coverage = {}, ai, areas = {} } = pf;
+  const n = t.projects;
+  const waiting = Object.values(ai?.agents || {}).reduce((s, a) => s + a.pending, 0);
+  const applied = Object.values(ai?.agents || {}).reduce((s, a) => s + a.applied_30, 0);
+  const steps = [
+    { icon: Plug, title: 'Connect', text: 'Add the website and link the Google profile.', figure: `${projects.filter(p => p.website).length}/${n}`, caption: 'have a website', to: 'onboarding' },
+    { icon: ScanSearch, title: 'Audit', text: 'Crawl the site, the profile and the links; score each part.', figure: `${projects.filter(p => p.health != null).length}/${n}`, caption: 'audited', to: 'website-audit' },
+    { icon: Wrench, title: 'Fix', text: 'The AI proposes fixes; you approve, or let it apply them.', figure: waiting, caption: `waiting · ${applied} applied in 30d`, to: 'fix-plan' },
+    { icon: PenLine, title: 'Publish', text: 'Blog posts, Google posts and replies, written for you.', figure: coverage.posts?.projects ?? 0, caption: 'projects with posts', to: 'ai-content-generation' },
+    { icon: Navigation, title: 'Track', text: 'Rankings, visitors, AI answers and customer actions.', figure: areas.rankings?.audited ?? 0, caption: 'projects with rankings', to: 'rank-tracking' },
+    { icon: FileText, title: 'Report', text: 'Monthly results sent to the client.', figure: coverage.report?.projects ?? 0, caption: 'reports scheduled', to: 'reports' }
+  ];
+  return (
+    <section>
+      <SectionHeader icon={Workflow} title="How bevisibe works" subtitle="We run search visibility for a business: find what is wrong, fix it, publish content, then measure and report." />
+      <ol className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        {steps.map((s, i) => <HowStep key={s.title} step={s} index={i + 1} last={i === steps.length - 1} />)}
+      </ol>
+    </section>
+  );
+}
+
+function HowStep({ step: s, index, last }) {
+  const path = useModulePath();
+  return (
+    <li className="relative">
+      <Link to={path(s.to)} className="ai-glass-card rounded p-3.5 h-full flex flex-col gap-2 hover:-translate-y-0.5 transition-transform outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-12 font-bold flex items-center justify-center">{index}</span>
+          <s.icon size={15} className="text-slate-500" />
+          <span className="text-14 font-semibold text-slate-900">{s.title}</span>
+        </div>
+        <p className="text-12 text-slate-500 leading-snug flex-1">{s.text}</p>
+        <div><span className="text-20 font-bold text-slate-900 tabular-nums">{s.figure}</span> <span className="text-11.5 text-slate-500">{s.caption}</span></div>
+      </Link>
+      {!last && <ArrowRight size={14} className="hidden xl:block absolute -right-2.5 top-1/2 -translate-y-1/2 text-slate-300 z-10" />}
+    </li>
+  );
+}
+
+/** Every part of the software, in the order of the sidebar: what it is for, its numbers, a link in. */
 function Modules({ pf }) {
   const { totals: t, areas = {}, coverage = {}, ai, projects } = pf;
   const avg = (...keys) => { const v = keys.map(k => areas[k]?.avg).filter(x => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
   const score = (n) => (n == null ? 'Not audited' : `${n}/100`);
   const waiting = Object.values(ai?.agents || {}).reduce((n, a) => n + a.pending, 0);
   const unreplied = projects.reduce((n, p) => n + (p.unreplied_reviews || 0), 0);
-  const site = avg('technical', 'onpage'), gbp = areas.gbp?.avg ?? null, rk = areas.rankings?.avg ?? null, cit = areas.citations?.avg ?? null;
+  const site = avg('technical', 'onpage'), gbp = areas.gbp?.avg ?? null, rk = areas.rankings?.avg ?? null, cit = areas.citations?.avg ?? null, bl = areas.backlinks?.avg ?? null;
   const groups = [
-    { title: 'Search & website', icon: Globe, tone: 'text-sky-600 bg-sky-50', rows: [
-      { icon: Globe, label: 'Website & on-page', value: score(site), score: site, to: 'website-audit', note: 'Technical and on-page health' },
+    { title: 'SEO', icon: TrendingUp, tone: 'text-sky-600 bg-sky-50', what: 'Make the website easy for Google to find, read and rank.', rows: [
+      { icon: Workflow, label: 'SEO Autopilot', value: 'Open', to: 'seo-autopilot', note: 'Daily audit, fixes and blog posts, run for you' },
+      { icon: Globe, label: 'Website audit', value: score(site), score: site, to: 'website-audit', note: 'Technical and on-page health' },
       { icon: Target, label: 'Competitors', value: 'Compare', to: 'competitor-finder', note: 'Who ranks above you' },
-      { icon: Search, label: 'Keywords', value: 'Research', to: 'keyword-management', note: 'Built from the competitor research' },
-      { icon: Navigation, label: 'Rank tracking', value: score(rk), score: rk, to: 'rank-tracking', note: 'Local grid rankings' },
-      { icon: Link2, label: 'Backlinks', value: 'Open', to: 'backlinks/overview', note: 'Links to your site, audit and outreach' },
-      { icon: Activity, label: 'Website traffic', value: 'Open', to: 'traffic', note: 'Visitors and where they come from' }] },
-    { title: 'Local & reputation', icon: Store, tone: 'text-emerald-600 bg-emerald-50', rows: [
-      { icon: Store, label: 'Google profile', value: score(gbp), score: gbp, to: 'gmb-profile', note: `${t.gbp_linked} of ${t.projects} linked` },
+      { icon: Search, label: 'Keywords', value: 'Research', to: 'keyword-management', note: 'Find, map and track keywords' },
+      { icon: Navigation, label: 'Position tracking', value: score(rk), score: rk, to: 'rank-tracking', note: 'Where you rank, by place' },
+      { icon: Link2, label: 'Backlinks', value: score(bl), score: bl, to: 'backlinks/overview', note: 'Links to your site: audit and outreach' }] },
+    { title: 'GMB · Google profile', icon: MapPin, tone: 'text-emerald-600 bg-emerald-50', what: 'Run the Google Business Profile: details, posts, photos, reviews.', rows: [
+      { icon: Store, label: 'Profile manager', value: score(gbp), score: gbp, to: 'gmb-profile', note: `${t.gbp_linked} of ${t.projects} linked` },
       { icon: Star, label: 'Reviews', value: `${unreplied} unreplied`, score: unreplied ? 50 : 90, to: 'reviews', note: 'Reviews waiting for a reply' },
-      { icon: ShieldCheck, label: 'Citations & NAP', value: score(cit), score: cit, to: 'off-page-seo', note: 'Listings and backlinks' },
+      { icon: ShieldCheck, label: 'Citations & NAP', value: score(cit), score: cit, to: 'off-page-seo/citations', note: 'Name, address and phone on other sites' },
+      { icon: Bot, label: 'GMB automation', value: `${waiting} waiting`, score: waiting ? 50 : 90, to: 'gmb-automation', note: 'Changes waiting for approval' },
       { icon: Phone, label: 'Leads', value: `${t.leads_30} in 30d`, to: 'leads', note: 'Calls, forms and bookings' }] },
-    { title: 'AI search & content', icon: Sparkles, tone: 'text-violet-600 bg-violet-50', rows: [
-      { icon: Sparkles, label: 'AI visibility', value: `${coverage.geo?.projects ?? 0} projects`, to: 'geo-optimization', note: 'Tracked in AI answers' },
-      { icon: FileText, label: 'Posts & content', value: `${coverage.posts?.projects ?? 0} projects`, to: 'ai-content-generation', note: 'Posts and blogs drafted by AI' },
-      { icon: Bot, label: 'AI agents', value: `${waiting} waiting`, score: waiting ? 50 : 90, to: 'gmb-automation', note: 'Changes waiting for approval' },
-      { icon: Workflow, label: 'SEO Autopilot', value: 'Open', to: 'seo-autopilot', note: 'Daily audit, fixes and blog posts' },
-      { icon: MousePointerClick, label: 'Search experience (SXO)', value: 'Open', to: 'sxo', note: 'How visitors use your pages' },
-      { icon: MessageSquare, label: 'ChatGPT business', value: 'Open', to: 'chatgpt-business/claim', note: 'Claim and profile in ChatGPT' }] },
-    { title: 'Reporting', icon: BarChart3, tone: 'text-amber-600 bg-amber-50', rows: [
-      { icon: BarChart3, label: 'Client reports', value: `${coverage.report?.projects ?? 0} scheduled`, to: 'reports', note: 'Monthly results emails' },
+    { title: 'Blogs & content', icon: FileText, tone: 'text-amber-600 bg-amber-50', what: 'Find topics, write articles, publish them to the website.', rows: [
+      { icon: Lightbulb, label: 'Topic finder', value: 'Open', to: 'ai-content-generation/trends', note: 'What people search for' },
+      { icon: Sparkles, label: 'AI article writer', value: `${coverage.posts?.projects ?? 0} projects`, to: 'ai-content-generation/blog', note: 'Drafts written from your keywords' },
+      { icon: CalendarClock, label: 'Content calendar', value: 'Open', to: 'ai-content-generation/calendar', note: 'What is posted and when' },
+      { icon: Settings2, label: 'Publishing setup', value: 'Open', to: 'ai-content-generation/publishing', note: 'How posts reach the website' }] },
+    { title: 'AI search (GEO)', icon: Sparkles, tone: 'text-violet-600 bg-violet-50', what: 'Be named in ChatGPT, Gemini and Google AI answers.', rows: [
+      { icon: Radar, label: 'AI visibility', value: `${coverage.geo?.projects ?? 0} projects`, to: 'geo-optimization', note: 'Tracked in AI answers' },
+      { icon: ShieldCheck, label: 'AI readiness', value: 'Open', to: 'ai-readiness', note: 'Can AI tools read the site' },
+      { icon: MessageSquare, label: 'ChatGPT business', value: 'Open', to: 'chatgpt-business/claim', note: 'Claim and profile in ChatGPT' },
+      { icon: MousePointerClick, label: 'Search experience (SXO)', value: 'Open', to: 'sxo', note: 'How visitors use your pages' }] },
+    { title: 'Traffic & market', icon: BarChart3, tone: 'text-sky-600 bg-sky-50', what: 'See visitors, search performance and competitor movement.', rows: [
+      { icon: Activity, label: 'Website traffic', value: 'Open', to: 'traffic', note: 'Visitors and where they come from' },
       { icon: Search, label: 'Search & visitor insights', value: 'Open', to: 'search-insights', note: 'Google Search Console and Analytics together' },
+      { icon: Globe, label: 'Search performance', value: 'Open', to: 'domain-overview', note: 'Your domain overview and top pages' },
+      { icon: Swords, label: 'Competitor watch', value: 'Open', to: 'competitor-watch', note: 'Changes on competitor sites' }] },
+    { title: 'Reports & settings', icon: BarChart3, tone: 'text-slate-600 bg-slate-100', what: 'Show the client the results; connect the data and the website.', rows: [
+      { icon: FileText, label: 'Client reports', value: `${coverage.report?.projects ?? 0} scheduled`, to: 'reports', note: 'Monthly results emails' },
       { icon: Layers, label: 'Data sources', value: 'Open', to: 'data-sources', note: 'Where every value comes from' },
-      { icon: Settings, label: 'Project settings', value: 'Open', to: 'project-settings', note: 'Website connection, blogs and automation' }] }
+      { icon: Settings, label: 'Project settings', value: 'Open', to: 'project-settings', note: 'Website connection, blogs and automation' },
+      { icon: Briefcase, label: 'All projects', value: `${t.projects}`, to: 'projects', note: 'Every client in one list' }] }
   ];
   return (
     <section>
-      <SectionHeader icon={Layers} title="Control panel" subtitle="Every part of the software with its number. Click a row to open it." />
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+      <SectionHeader icon={Layers} title="Everything in the software" subtitle="Each area, what it is for, and its numbers. Click a row to open it. Ads, AI PR and Social are still being built." />
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {groups.map(g => (
           <div key={g.title} className="ai-glass-card rounded p-3">
-            <div className="mb-1.5 flex items-center gap-2 px-1"><span className={`flex h-6 w-6 items-center justify-center rounded ${g.tone}`}><g.icon size={13} /></span><h3 className="text-12 font-semibold uppercase tracking-wide text-slate-500">{g.title}</h3></div>
+            <div className="flex items-center gap-2 px-1"><span className={`flex h-7 w-7 items-center justify-center rounded ${g.tone}`}><g.icon size={14} /></span><h3 className="text-14 font-semibold text-slate-900">{g.title}</h3></div>
+            <p className="px-1 mt-1 mb-1.5 text-12 text-slate-500">{g.what}</p>
             <div>{g.rows.map(r => <ModuleRow key={r.label} {...r} />)}</div>
           </div>))}
       </div>
@@ -563,6 +615,8 @@ function Dashboard() {
         <>
           <StatusBand t={t} onReports={() => setReports(true)} />
 
+          <HowItWorks pf={pf.data} />
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <KpiLink icon={Briefcase} tone="indigo" label="Total projects" value={t.projects} hint={`${t.by_status.active} active · ${t.by_status.needs_approval} to approve · ${t.by_status.paused} paused`} to="projects" />
             <KpiLink icon={Activity} tone={t.avg_health == null ? 'slate' : scoreLevel(t.avg_health) === 'good' ? 'emerald' : 'amber'} label="Average SEO health" value={t.avg_health == null ? '—' : `${t.avg_health}/100`} hint={t.avg_health == null ? 'No audits yet' : `${scoreWord(t.avg_health)} · ${projects.filter(p => p.health != null).length} audited`} to="website-audit" />
@@ -573,6 +627,10 @@ function Dashboard() {
             <KpiLink icon={Target} tone="violet" label="Leads · 30 days" value={t.leads_30} hint="All projects" to="leads" />
             <KpiLink icon={Phone} tone="sky" label="Customer actions · 30 days" value={actions30.toLocaleString()} hint={actionsPrev ? `${actions30 >= actionsPrev ? '+' : ''}${Math.round(((actions30 - actionsPrev) / actionsPrev) * 100)}% vs previous 30 days` : 'Calls, directions, website clicks'} to="gmb-profile" />
           </div>
+
+          <GrowthAnalytics />
+
+          <Modules pf={pf.data} />
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
             <Split title="By status" subtitle="Where every project stands" total={t.projects} items={Object.entries(STATUS_META).map(([k, m]) => ({ label: m.label, color: m.color, n: t.by_status[k] || 0 }))} />
@@ -585,16 +643,12 @@ function Dashboard() {
             <SetupCoverage projects={projects} />
           </div>
 
-          <GrowthAnalytics />
-
           {(ai || upcoming || areas) && (
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
               {areas && <AreaHealth areas={areas} total={t.projects} />}
               {ai && <Agents ai={ai} />}
               {upcoming && <AgentSchedule upcoming={upcoming} />}
             </div>)}
-
-          <Modules pf={pf.data} />
         </>
       )}
 

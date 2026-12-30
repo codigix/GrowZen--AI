@@ -71,7 +71,7 @@ export function ItemCard({ it, bid, onChanged }) {
             {it.status === 'failed' && <p className="mt-1 text-12.5 text-red-700">{it.result?.error || 'It could not be sent.'}</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {pending && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => run('approve', {}, 'a')}>Approve and post</Button>}
-              {pending && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>Reject</Button>}
+              {(pending || it.status === 'failed') && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>{pending ? 'Reject' : 'Dismiss'}</Button>}
               {it.status === 'scheduled' && <Button size="sm" icon={busy === 'u' ? Loader2 : Undo2} disabled={!!busy} onClick={() => run('unschedule', {}, 'u')}>Take back</Button>}
               {it.status === 'failed' && it.approved_by && <Button size="sm" variant="primary" icon={busy === 'y' ? Loader2 : RefreshCw} disabled={!!busy} onClick={() => run('retry', {}, 'y')}>Try again</Button>}
               <span className="ml-auto text-11 text-slate-400">{text.length} characters</span>
@@ -147,7 +147,7 @@ export function ItemCard({ it, bid, onChanged }) {
         {pending && it.kind === 'review_reply' && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => run('approve', {}, 'a')}>Approve and post the reply</Button>}
         {pending && it.kind === 'keyword_add' && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => run('approve', {}, 'a')}>Approve: track this keyword</Button>}
         {pending && it.kind === 'profile_edit' && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => { if (window.confirm('Apply this to your profile (and to Google, if it is linked)?')) run('approve', {}, 'a'); }}>Approve and apply</Button>}
-        {pending && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>Reject</Button>}
+        {(pending || it.status === 'failed') && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>{pending ? 'Reject' : 'Dismiss'}</Button>}
         {it.status === 'scheduled' && <Button size="sm" icon={busy === 'u' ? Loader2 : Undo2} disabled={!!busy} onClick={() => run('unschedule', {}, 'u')}>Take back (do not send)</Button>}
         {it.status === 'failed' && it.approved_by && <Button size="sm" variant="primary" icon={busy === 'y' ? Loader2 : RefreshCw} disabled={!!busy} onClick={() => run('retry', {}, 'y')}>Try again</Button>}
       </div>
@@ -249,7 +249,7 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
   if (error && !d) return <Card className="p-4 text-13 text-red-700">{error} <button type="button" className="font-semibold underline cursor-pointer" onClick={load}>Try again</button></Card>;
   if (!d) return <div className="h-24 rounded-xl bg-slate-100 animate-pulse" role="status" aria-busy="true" />;
   const mine = (i) => cfg.kinds.includes(i.kind) && (feature !== 'profile' || i.source === 'autopilot');
-  const inbox = d.inbox.filter(mine), scheduled = d.scheduled.filter(mine), recent = d.recent.filter(mine).slice(0, 8);
+  const inbox = d.inbox.filter(mine), scheduled = d.scheduled.filter(mine), failed = (d.failed || []).filter(mine), recent = d.recent.filter(mine).slice(0, 8);
   const posts = inbox.filter(i => i.kind === 'gbp_post');
   const on = d.settings.enabled;
   const slim = hideItems || feature === 'photos'; // the photo scheduler keeps its header on one line and holds the upload row inside the same card
@@ -286,15 +286,16 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
       </Card>
       {hideItems ? null : <>
       {posts.length > 1 && d.linked && <div><Button size="sm" icon={bulk ? Loader2 : Check} disabled={bulk} onClick={approveAll}>Approve all {posts.length} posts at their times</Button></div>}
-      {feature === 'keywords' ? ((inbox.length + scheduled.length + recent.length) > 0 && <KeywordItemsTable items={[...inbox, ...scheduled, ...d.recent.filter(mine)]} bid={bid} onChanged={load} />) : <>
+      {feature === 'keywords' ? ((inbox.length + scheduled.length + failed.length + recent.length) > 0 && <KeywordItemsTable items={[...inbox, ...scheduled, ...failed, ...d.recent.filter(mine)]} bid={bid} onChanged={load} />) : <>
       {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{(allWaiting || inbox.length <= 6 ? inbox : inbox.slice(0, 5)).map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}{inbox.length > 6 && <button type="button" onClick={() => setAllWaiting(v => !v)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer">{allWaiting ? 'Show fewer' : `Show all ${inbox.length}`}</button>}</div>}
       {scheduled.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">Approved and scheduled</div>{scheduled.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
+      {failed.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-red-700">Could not be sent</div>{failed.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
       {recent.length > 0 && (
         <details className="rounded-xl border border-slate-200 bg-white px-4 py-3"><summary className="text-13 font-semibold text-slate-800 cursor-pointer">Recently decided ({recent.length})</summary>
           <ul className="mt-2 divide-y divide-slate-100">{recent.map(it => <li key={it.id} className="py-2 flex flex-wrap items-center gap-2 text-13"><span className="min-w-0 flex-1 text-slate-700 truncate">{it.title}</span>
-            {it.status === 'applied' && <span className="text-emerald-700 flex items-center gap-1"><CheckCircle2 size={13} />Done</span>}{it.status === 'rejected' && <span className="text-slate-500">Rejected</span>}{it.status === 'failed' && <span className="text-red-700">Failed: {it.result?.error || ''}</span>}</li>)}</ul></details>
+            {it.status === 'applied' && <span className="text-emerald-700 flex items-center gap-1"><CheckCircle2 size={13} />Done</span>}{it.status === 'rejected' && <span className="text-slate-500">Rejected</span>}{it.status === 'handoff' && <span className="text-amber-700">{it.result?.note || 'Needs a person'}</span>}{it.status === 'failed' && <span className="text-red-700">Failed: {it.result?.error || ''}</span>}</li>)}</ul></details>
       )}
-      {inbox.length === 0 && scheduled.length === 0 && (feature !== 'photos' || on) && <p className="text-13 text-slate-500">Nothing waits for you here. {on ? 'The next drafts appear after the next automatic run, or press “Prepare drafts now”.' : 'Turn Autopilot on to have drafts prepared for you every day.'}</p>}
+      {inbox.length === 0 && scheduled.length === 0 && failed.length === 0 && (feature !== 'photos' || on) && <p className="text-13 text-slate-500">Nothing waits for you here. {on ? 'The next drafts appear after the next automatic run, or press “Prepare drafts now”.' : 'Turn Autopilot on to have drafts prepared for you every day.'}</p>}
       </>}
       {feature === 'keywords' && inbox.length === 0 && scheduled.length === 0 && recent.length === 0 && <p className="text-13 text-slate-500">Nothing waits for you here. {on ? 'The next suggestions appear after the next automatic run, or press “Prepare” above.' : 'Turn it on, or press “Prepare” above.'}</p>}
       </>}

@@ -24,6 +24,7 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
+from ..services.review_counts import UNANSWERED
 from ..services import agent, autopilot as ap, localtime
 from ..services import growth_plan as plan
 from ..services.activity import log
@@ -76,7 +77,7 @@ def _results(db: Session, b: Business) -> dict[str, Any]:
     for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status == "applied", AgentTask.kind.in_(ap.GATED_KINDS), AgentTask.applied_at >= since)):
         by[t.kind] = by.get(t.kind, 0) + 1
     return {"period_days": 30, "now": now_, "before": before, "sent": by, "has_insights": any(now_.values()) or any(before.values()),
-            "reviews": {"total": b.review_count, "rating": float(b.rating) if b.rating else None, "unanswered": db.query(Review).filter(Review.business_id == b.id, Review.reply_status != "posted").count()}}
+            "reviews": {"total": b.review_count, "rating": float(b.rating) if b.rating else None, "unanswered": db.query(Review).filter(Review.business_id == b.id, *UNANSWERED).count()}}
 
 
 @router.get("")
@@ -87,10 +88,11 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     order = {"gbp_post": 0, "review_reply": 1, "profile_edit": 2, "gbp_photo": 3, "keyword_add": 4}
     inbox = sorted([i for i in items if i["status"] == "pending"], key=lambda i: (order.get(i["kind"], 9), i["publish_at"] or "9"))
     scheduled = sorted([i for i in items if i["status"] == "scheduled"], key=lambda i: i["publish_at"] or "")
-    recent = [i for i in items if i["status"] in ("applied", "failed", "rejected", "handoff")][:25]
+    failed = [i for i in items if i["status"] == "failed"][:20]  # these need a decision: try again, or dismiss
+    recent = [i for i in items if i["status"] in ("applied", "rejected", "handoff")][:25]
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
     return {"rule": ap.RULE, "settings": ap.settings(b), "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
-            "counts": {"inbox": len(inbox), "scheduled": len(scheduled)}, "scheduled": scheduled, "recent": recent, "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
+            "counts": {"inbox": len(inbox), "scheduled": len(scheduled)}, "scheduled": scheduled, "failed": failed, "recent": recent, "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
 
@@ -241,14 +243,14 @@ class RejectIn(BaseModel):
 @router.post("/items/{task_id}/reject")
 def reject_item(task_id: int, body: RejectIn | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = _task(db, b, task_id)
-    if t.status not in OPEN:
+    if t.status not in (*OPEN, "failed"):
         raise HTTPException(409, f"This item is already {t.status}.")
     d = dict(t.detail or {})
     if t.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
         if p and p.status != "published":
             p.status, p.approved_at, p.approved_by = "draft", None, None
-    t.status = "pending"  # decide() works on a pending item
+    t.status, t.result = "pending", None  # decide() works on a pending item; a result would mark this as closed by the system
     agent.decide(db, t, False, user.name)
     if body and body.note:
         from ..services.playbook import get_playbook
@@ -281,10 +283,22 @@ def retry(task_id: int, b: Business = Depends(get_business), db: Session = Depen
     """Send an approved item that failed once more (it keeps its approval; without the approval record it must be approved again)."""
     t = _task(db, b, task_id)
     d = t.detail or {}
-    if t.status != "failed" or not d.get("approved_by") or t.kind not in ("gbp_post", "gbp_photo"):
+    if t.status != "failed" or not d.get("approved_by") or t.kind not in ("gbp_post", "gbp_photo", "review_reply"):
         raise HTTPException(409, "Only an approved item that failed can be retried; approve it again otherwise.")
+    if t.kind == "review_reply":
+        r = db.get(Review, d.get("review_id"))
+        if r is None or r.reply_status == "posted":
+            raise HTTPException(409, "This review has a reply already, or is no longer there.")
+        t.status, t.result = "approved", {}
+        db.commit()
+        agent.apply(db, t, user.name)
+        db.refresh(t)
+        return _item(db, b, t)
+    p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+    if p is not None and p.status == "published":
+        raise HTTPException(409, "This post is already live, so it is not sent again.")
     t.status, t.result = "scheduled", {}
-    t.detail = {**d, "publish_at": datetime.now(timezone.utc).isoformat()}
+    t.detail = {**{k: v for k, v in d.items() if k not in ("tries", "retry_at")}, "publish_at": datetime.now(timezone.utc).isoformat()}
     db.commit()
     ap.publish_due(db)
     db.refresh(t)

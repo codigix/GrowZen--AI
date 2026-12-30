@@ -21,6 +21,7 @@ import Layout from './components/Layout';
 import PasswordGate from './components/PasswordGate';
 const LandingPage = lazy(() => import('./public/LandingPage'));
 const LegalPage = lazy(() => import('./public/LegalPage'));
+const FreeAuditPage = lazy(() => import('./public/FreeAudit'));
 const ClientReportPage = lazy(() => import('./platform/ClientReportPage'));
 const DevAuditPage = lazy(() => import('./platform/DevAuditPage'));
 const GmbDevAuditPage = lazy(() => import('./platform/GmbDevAuditPage'));
@@ -164,6 +165,7 @@ export default function App() {
   if (/^\/gmb-dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><GmbDevAuditPage token={decodeURIComponent(publicPath.slice(15))} /></Suspense>; // the profile developer's fix list: no sign-in
   if (/^\/r\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><PublicReviewPage token={decodeURIComponent(publicPath.slice(3))} /></Suspense>; // a customer's review page: no sign-in
   if (publicPath === '/terms') return <Suspense fallback={<PageLoading />}><LegalPage kind="terms" /></Suspense>;
+  if (/^\/free-audit\/(seo|gmb)$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><FreeAuditPage tool={publicPath.slice(12)} user={user || null} /></Suspense>; // the free audits: no sign-in to run them
 
   if (user === undefined) {
     // Keep the sidebar on screen while the session is checked; the page area is a neutral skeleton laid out like a real page.
@@ -176,6 +178,8 @@ export default function App() {
     );
   }
   if (!user) return <LoginPage onSignedIn={loadMe} />;
+  // An account made by "Continue with Google" on the free audit pages can use those pages only: the server refuses everything else, so the app is never shown to it.
+  if (String(user.role || '').toLowerCase() === 'free') return <Suspense fallback={<PageLoading />}><FreeAuditPage tool="seo" user={user} onLogout={logout} /></Suspense>;
 
   return (
     <>

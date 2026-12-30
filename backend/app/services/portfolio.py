@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import AgentTask, Audit, Business, InsightDay, Lead, Playbook, Review, Schedule
+from .review_counts import UNANSWERED
 from . import ai, market
 from .audits import KINDS
 from .playbook import DEFAULT_APPROVAL
@@ -78,7 +79,7 @@ def summary(db: Session, ids: list[int] | None = None) -> dict[str, Any]:
         pending[bid] = pending.get(bid, 0) + n
         pending_by_agent[agent_name] = pending_by_agent.get(agent_name, 0) + n
     leads = per_business(select(Lead.business_id, func.count()).where(Lead.lead_date > since, *_in(Lead.business_id, ids)).group_by(Lead.business_id))
-    unreplied = per_business(select(Review.business_id, func.count()).where(Review.reply_status.in_(["none", "draft"]), *_in(Review.business_id, ids)).group_by(Review.business_id))
+    unreplied = per_business(select(Review.business_id, func.count()).where(*UNANSWERED, *_in(Review.business_id, ids)).group_by(Review.business_id))
     running = {bid for (bid,) in db.execute(select(Audit.business_id).where(Audit.business_id.is_not(None), Audit.status.in_(["queued", "running"]), *_in(Audit.business_id, ids))).all()}
 
     # Google customer actions: last 30 days and the 30 before, per business (one query, two conditional sums), and per day across the user's projects.

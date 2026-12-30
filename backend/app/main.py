@@ -179,7 +179,7 @@ from .routers import indexing as indexing_router  # noqa: E402
 from .routers import search_insights as search_insights_router  # noqa: E402
 from .routers import growth_plan as growth_plan_router  # noqa: E402
 from .routers import autopilot as autopilot_router  # noqa: E402
-from .routers import seo_autopilot as seo_autopilot_router  # noqa: E402
+from .seo_autopilot import router as seo_autopilot_router  # noqa: E402
 from .routers import site_changes as site_changes_router  # noqa: E402
 from .routers import project_setup as project_setup_router  # noqa: E402
 from .routers import blog_publishing_settings as blog_publishing_router  # noqa: E402
@@ -221,6 +221,10 @@ from .routers import gbp_local_seo  # noqa: E402
 app.include_router(gbp_local_seo.router, prefix=settings.api_prefix)
 from .routers import gmb_quick  # noqa: E402
 app.include_router(gmb_quick.router, prefix=settings.api_prefix)
+from .routers import free_audit as free_audit_router  # noqa: E402
+app.include_router(free_audit_router.router, prefix=settings.api_prefix)
+from .routers import public_growth as public_growth_router  # noqa: E402
+app.include_router(public_growth_router.router, prefix=settings.api_prefix)
 from .routers import gbp_competitors  # noqa: E402
 app.include_router(gbp_competitors.router, prefix=settings.api_prefix)
 from .routers import citations_manage  # noqa: E402

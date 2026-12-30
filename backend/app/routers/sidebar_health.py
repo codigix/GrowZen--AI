@@ -16,6 +16,7 @@ from ..db import get_db
 from ..deps import get_business
 from ..db import utcnow
 from ..models import Post, Review, GeoPrompt, GeoResult, Lead, PageXRayRun, SearchSnapshot, Article, Audit, BacklinkCheck, Business, Competitor, CompetitorKeyword, IndexPage, Keyword, KeywordCandidate, WorkItem
+from ..services.review_counts import UNANSWERED
 
 import threading
 import time
@@ -353,7 +354,7 @@ def _reviews(db: Session, b: Business) -> dict[str, Any] | None:
     total = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None))
     if not total:
         return {"tone": "warn", "label": "No reviews", "tip": "No review has been read for this profile yet."}
-    open_n = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None), Review.reply_status.in_(("none", "draft")))
+    open_n = _count(db, Review, Review.business_id == b.id, *UNANSWERED)
     if open_n:
         return {"tone": "bad" if open_n >= 5 else "warn", "label": f"{open_n} to reply", "tip": f"{open_n} of {total} reviews have no reply yet."}
     return {"tone": "good", "label": "All replied", "tip": f"All {total} reviews have a reply."}

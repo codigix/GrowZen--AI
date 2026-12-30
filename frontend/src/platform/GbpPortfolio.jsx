@@ -150,7 +150,7 @@ export default function GbpPortfolio({ onOpen }) {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <Tile icon={Layers} label="Connected businesses" value={t.projects} color="#6366f1" sub="linked to Google" />
             <Tile icon={AlertTriangle} label="Need attention" value={t.needs_attention} color={t.needs_attention ? '#f59e0b' : '#10b981'} sub={t.needs_attention ? 'click to list them' : 'all clear'} onClick={t.needs_attention ? () => setOnly(only === 'attention' ? 'all' : 'attention') : undefined} active={only === 'attention'} />
-            <Tile icon={MessageSquare} label="Reviews to reply" value={t.reviews_waiting} color={t.reviews_waiting ? '#f43f5e' : '#10b981'} sub={t.reviews_waiting ? `${t.replied_30d} replied in 30 days · click to answer` : `${t.replied_30d} replied in 30 days`} onClick={t.reviews_waiting ? () => navigate('/gmb-profile/reviews') : undefined} />
+            <Tile icon={MessageSquare} label="Reviews to reply (all profiles)" value={t.reviews_waiting} color={t.reviews_waiting ? '#f43f5e' : '#10b981'} sub={t.reviews_waiting ? `${t.replied_30d} replied in 30 days · click to answer` : `${t.replied_30d} replied in 30 days`} onClick={t.reviews_waiting ? () => navigate('/gmb-profile/reviews') : undefined} />
             <Tile icon={MousePointerClick} label="Customer actions (30 d)" value={fmt(t.actions[0])} color="#0ea5e9" delta={<Delta now={t.actions[0]} before={t.actions[1]} />} sub="calls, directions, clicks" />
           </div>
 

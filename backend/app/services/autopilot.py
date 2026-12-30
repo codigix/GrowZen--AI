@@ -157,8 +157,36 @@ def _count_pending(db: Session, b: Business, kind: str) -> int:
     return db.query(AgentTask).filter(AgentTask.business_id == b.id, AgentTask.kind == kind, AgentTask.status == "pending", AgentTask.detail["source"].as_string() == "autopilot").count()
 
 
+STALE_AFTER = timedelta(days=2)
+
+
+def tidy_waiting(db: Session, b: Business) -> None:
+    """Drafts nobody decided in time must not block new ones: a post whose day has passed is closed (the post itself stays as a draft), and a waiting photo, which does not age, gets the next free photo day."""
+    now = datetime.now(timezone.utc)
+    waiting = [t for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "gbp_photo")), AgentTask.status.in_(("pending", "scheduled"))))]
+    taken = {(t.detail or {}).get("publish_at") for t in waiting}
+    st = settings(b)
+    for t in waiting:
+        d = t.detail or {}
+        due = parse_when(d.get("publish_at"))
+        if t.status != "pending" or d.get("source") != "autopilot" or due is None or due > now:
+            continue
+        if t.kind == "gbp_photo":
+            slot = next(iter(_free_slots(b, st["photo_days"] or ["tue", "sat"], st["photo_time"], 1, taken, horizon=120)), None)
+            if slot:
+                taken.add(slot.isoformat())
+                t.detail = {**d, "publish_at": slot.isoformat()}
+        elif now - due > STALE_AFTER:
+            t.status, t.result = "rejected", {"note": "Its day passed without approval, so it was set aside. The post is still in your drafts."}
+            p = db.get(Post, d.get("post_id"))
+            if p is not None and p.status != "published":
+                p.scheduled_for = None
+    db.commit()
+
+
 def plan_posts(db: Session, b: Business) -> dict[str, Any]:
     """Draft the posts for the coming days (one per chosen weekday, at most posts_per_week). Drafts only: each waits for approval."""
+    tidy_waiting(db, b)
     st = settings(b)
     if not st["posts_per_week"] or not st["post_days"]:
         return {"made": 0, "note": "Posts are switched off in the settings."}
@@ -471,13 +499,10 @@ def _publish_one(db: Session, t: AgentTask, d: dict[str, Any], now: datetime) ->
         t.status, t.result = "failed", {"error": "The Google profile is no longer linked."}
         return 0
     agent.apply(db, t, f"scheduled:{d.get('approved_by')}")
-    tries = int(d.get("tries") or 0)
-    why = str((t.result or {}).get("error") or "")
-    if t.kind == "gbp_post" and t.status == "failed" and "picture" in why.lower() and tries < 6:
-        # The picture could not be put at an address Google can fetch (a tunnel or the website was briefly down). The post keeps its approved time and is tried again every 10 minutes
-        # for an hour instead of being dropped, so it still goes out as soon as the picture can be reached.
+    if t.status == "failed" and (t.result or {}).get("retry"):
+        # A passing problem (Google busy or unreachable, or the post's picture briefly not reachable): the item keeps its approval and is tried again every 10 minutes for an hour.
         t.status = "scheduled"
-        t.detail = {**(t.detail or {}), "tries": tries + 1, "retry_at": (now + timedelta(minutes=10)).isoformat()}
+        t.detail = {**(t.detail or {}), "tries": int(d.get("tries") or 0) + 1, "retry_at": (now + timedelta(minutes=10)).isoformat()}
         p = db.get(Post, d.get("post_id"))
         if p is not None:
             p.status = "scheduled"
