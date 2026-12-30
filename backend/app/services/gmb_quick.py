@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 from statistics import median
 from typing import Any
 
@@ -339,6 +340,7 @@ def audit(place_id: str, db: Any = None, user: Any = None) -> dict[str, Any]:
     if verdict in ("Excellent", "Good") and not owner:
         verdict = "Strong on public data"  # replies, posts and services are unread, so it cannot be called excellent
     return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
         "benchmark": bench, "competitive_score": cmp_score, "profile_score": profile_score, "report_card": report_card, "improve_count": len(problems),
         "place_id": place_id, "name": b.get("name"), "category": b.get("category"), "address": b.get("address"), "maps_url": p.get("maps_url"), "review_url": p.get("review_url"),
         "problems": problems, "wins": wins, "score": score, "verdict": verdict,

@@ -92,7 +92,7 @@ def approve_low_risk(business_id: int | None = None, db: Session = Depends(get_d
     """Approve every pending task the copilot rated low risk (text and markup fixes, thank-you replies).
     Profile edits never count as low risk, so they always wait for a person."""
     q = _scope(db, user, select(AgentTask).where(AgentTask.status == "pending"), AgentTask.business_id, business_id)
-    done = [agent.decide(db, t, True, user.name) for t in db.scalars(q).all() if (t.detail or {}).get("risk") == "low" and t.kind not in agent.ALWAYS_ASK]
+    done = [agent.decide(db, t, True, user.name) for t in db.scalars(q).all() if (t.detail or {}).get("risk") == "low" and not (t.detail or {}).get("risk_flags") and t.kind not in agent.ALWAYS_ASK]
     return {"approved": len(done), "tasks": rows(done)}
 
 
@@ -140,7 +140,7 @@ def triage(business_id: int | None = None, approve_low_risk: bool = False, db: S
     ranked = sorted(pending, key=lambda t: (-weight.get(t.impact, 1), t.created_at))
     approved = 0
     if approve_low_risk:
-        approved = len([agent.decide(db, t, True, user.name) for t in pending if (t.detail or {}).get("risk") == "low" and t.kind not in agent.ALWAYS_ASK])
+        approved = len([agent.decide(db, t, True, user.name) for t in pending if (t.detail or {}).get("risk") == "low" and not (t.detail or {}).get("risk_flags") and t.kind not in agent.ALWAYS_ASK])
     activity_log.log(db, user.name, "tasks_triaged", business_id, resolved=resolved, duplicates=duplicates, approved=approved)
     db.commit()
     return {"resolved": resolved, "duplicates_rejected": duplicates, "approved_low_risk": approved, "remaining": len(pending) - approved,

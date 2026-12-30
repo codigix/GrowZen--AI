@@ -35,7 +35,7 @@ export function ReviewLinkCard({ b, children }) {
 export function PublicReviewPage({ token }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
-  const [rating, setRating] = useState(5);
+  const [rating, setRating] = useState(0); // none is preselected: the customer chooses
   const [hover, setHover] = useState(0);
   const [picked, setPicked] = useState([]);
   const [notes, setNotes] = useState('');
@@ -97,7 +97,7 @@ export function PublicReviewPage({ token }) {
 
       <div className="mt-5 flex items-end gap-3">
         <div className="w-36 shrink-0"><div className="text-13 font-semibold text-slate-800 mb-1.5">Language</div><Select className={inputCls} value={language} onChange={e => setLanguage(e.target.value)} aria-label="Language">{info.languages.map(l => <option key={l} value={l}>{l}</option>)}</Select></div>
-        <button type="button" onClick={write} disabled={busy} className="flex-1 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-14 font-semibold inline-flex items-center justify-center gap-2 cursor-pointer">{busy ? <Loader2 size={16} className="animate-spin" /> : text ? <RefreshCw size={16} /> : <Sparkles size={16} />}{text ? 'Write another version' : 'Write my review'}</button>
+        <button type="button" onClick={write} disabled={busy || !rating} className="flex-1 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-14 font-semibold inline-flex items-center justify-center gap-2 cursor-pointer">{busy ? <Loader2 size={16} className="animate-spin" /> : text ? <RefreshCw size={16} /> : <Sparkles size={16} />}{!rating ? 'Choose your stars first' : text ? 'Write another version' : 'Write my review'}</button>
       </div>
       {error && <p className="text-13 text-red-600 mt-3">{error}</p>}
 

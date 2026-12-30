@@ -5,13 +5,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..backlinks import autostart as backlink_autostart
-from ..services import audits, project_services, schedules
+from ..services import approvals, audits, project_services, schedules
 from ..auth import User, current_user, require_admin
 from ..config import get_settings
 from ..conn_access import my_connection, only_my_connections
 from ..db import get_db
 from ..deps import only_mine
-from ..models import Business, GoogleConnection
+from ..models import AgentTask, Business, GoogleConnection
 from ..schemas import ImportLocationsIn
 from ..serialize import row
 from ..services import gbp
@@ -166,6 +166,12 @@ def sync_connection(connection_id: int, db: Session = Depends(get_db), user: Use
 @router.delete("/{connection_id}", status_code=204)
 def disconnect(connection_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     c = _conn(db, connection_id, user)
+    revoked = gbp.revoke(c)  # Google forgets the access too, not only this app
     c.status, c.refresh_token_enc = "revoked", None
-    log(db, user.name, "google_disconnected", None, email=c.email)
+    held = 0
+    for b in db.scalars(select(Business).where(Business.connection_id == c.id)):
+        for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status == "scheduled", AgentTask.kind.in_(approvals.KINDS))):
+            approvals.send_back(db, t, "The Google account was disconnected before it was sent.")
+            held += 1
+    log(db, user.name, "google_disconnected", None, email=c.email, revoked_at_google=revoked, held=held)
     db.commit()

@@ -19,6 +19,21 @@ PREFIX = "auto: "
 SETTING = {"gbp_post": "auto_posts", "review_reply": "auto_replies"}
 HEALTH = re.compile(r"\b(clinic\w*|hospital\w*|doctor\w*|dr|dent\w*|derma\w*|medical|health\w*|onco\w*|cancer|surg\w*|physio\w*|diagnostic\w*|patholog\w*|pharmac\w*|therap\w*|psycholog\w*|psychiatr\w*|"
                     r"ayurved\w*|homeopath\w*|p(a)?ediatric\w*|gyn\w*|orthop\w*|nursing|skin|hair transplant)\b", re.I)
+# Reviews a person must read before any answer: safety, legal, privacy, medical, money disputes, harassment, discrimination. Keyword based and English only.
+HIGH_RISK = {
+    "safety": r"\b(unsafe|danger\w*|injur\w*|accident\w*|fire|electric shock|food poisoning|unhygienic|assault\w*)\b",
+    "legal": r"\b(police|court|lawyer\w*|legal|sue[ds]?|suing|fir|consumer forum|complaint filed)\b",
+    "privacy": r"\b(privacy|personal (data|details|information)|leaked|without (my )?(consent|permission)|my (phone )?number|aadhaar)\b",
+    "medical": r"\b(infection\w*|allerg\w*|side effects?|misdiagnos\w*|wrong (medicine|treatment|diagnosis)|bleeding)\b",
+    "money dispute": r"\b(fraud\w*|scam\w*|cheat\w*|stole|theft|overcharg\w*|refund\w*|deposit not|charged twice)\b",
+    "harassment or discrimination": r"\b(harass\w*|abus\w*|threat\w*|misbehav\w*|touched|racis\w*|caste\w*|discriminat\w*)\b",
+}
+
+
+def risk_flags(text: str | None) -> list[str]:
+    return [name for name, pattern in HIGH_RISK.items() if re.search(pattern, text or "", re.I)]
+
+
 # A person decides about money, promises, links and numbers.
 SENSITIVE = re.compile(r"₹|\$|\brs\.?\s?\d|\binr\b|\d\s?%|https?://|www\.|\d{7,}|\b(offer\w*|discount\w*|free|sale|price\w*|cashback|coupon\w*|deal\w*|guarantee\w*|cure\w*)\b", re.I)
 # A happy rating can still carry a complaint.
@@ -33,7 +48,7 @@ def blocked(b: Business) -> str | None:
 
 def allowed(b: Business, kind: str) -> bool:
     st = autopilot.settings(b)
-    return bool(st["enabled"] and st.get(SETTING.get(kind, ""), False) and autopilot.linked(b) and blocked(b) is None)
+    return bool(st["enabled"] and not st["paused"] and st.get(SETTING.get(kind, ""), False) and autopilot.linked(b) and blocked(b) is None)
 
 
 def mark(db: Session) -> int:
@@ -46,7 +61,7 @@ def _qualifies(db: Session, b: Business, t: AgentTask, since: datetime) -> bool:
     if t.kind == "gbp_post":
         return not SENSITIVE.search(str(d.get("body") or ""))
     r = db.get(Review, d.get("review_id"))
-    if r is None or r.gone_at or r.rating != 5 or COMPLAINT.search(r.body or "") or SENSITIVE.search(str(d.get("text") or "")):
+    if r is None or r.gone_at or r.rating != 5 or risk_flags(r.body) or COMPLAINT.search(r.body or "") or SENSITIVE.search(str(d.get("text") or "")):
         return False
     written = autopilot._aware(r.review_at) if r.review_at else None
     if (written.date() if written else r.review_date) is None or (written.date() if written else r.review_date) < since.date():

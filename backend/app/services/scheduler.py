@@ -71,6 +71,12 @@ def tick() -> dict[str, int]:
             db.rollback()
             log.warning("Review request emails failed: %s", exc)
         try:
+            from . import client_notice
+            client_notice.send_due(db)  # clients are told what changed on their profile
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.warning("Client change notices failed: %s", exc)
+        try:
             from . import autopilot
             out["posts"] += autopilot.publish_due(db)  # Google posts and photos a person approved for a time
         except Exception as exc:  # noqa: BLE001

@@ -136,6 +136,31 @@ def exchange_code(db: Session, code: str, actor: str) -> GoogleConnection:
 _tokens: dict[int, tuple[float, str]] = {}
 
 
+def revoke(conn: GoogleConnection) -> bool:
+    """Ask Google to cancel the access this account gave. False when Google could not be told (the stored token is deleted all the same)."""
+    _tokens.pop(conn.id, None)
+    if not conn.refresh_token_enc:
+        return False
+    try:
+        return httpx.post("https://oauth2.googleapis.com/revoke", data={"token": crypto.unseal(conn.refresh_token_enc)}, timeout=15).status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _access_lost(connection_id: int, why: str) -> None:
+    """Google no longer accepts the sign-in: the account is marked (so scheduled work for it stops) and the owners are told once."""
+    from sqlalchemy import select, update
+    from ..db import SessionLocal
+    from ..models import Business, Notification
+    with SessionLocal() as db:  # its own session: nothing the caller has half done is saved
+        first = db.execute(update(GoogleConnection).where(GoogleConnection.id == connection_id, GoogleConnection.status == "active").values(status="error", last_error=why[:500])).rowcount
+        if first:
+            for b in db.scalars(select(Business).where(Business.connection_id == connection_id)):
+                db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="publish_failed", title=f"Reconnect Google: {b.name}",
+                                    body="Google no longer accepts the sign-in, so nothing can be read or published until the account is connected again.", link="/google-integrations"))
+        db.commit()
+
+
 class GbpClient:
     def __init__(self, conn: GoogleConnection):
         if not conn.refresh_token_enc:
@@ -150,6 +175,11 @@ class GbpClient:
         r = httpx.post(TOKEN_URL, data={"client_id": s.google_client_id, "client_secret": s.google_client_secret, "refresh_token": crypto.unseal(self.conn.refresh_token_enc), "grant_type": "refresh_token"}, timeout=20)
         tok = r.json()
         if r.status_code != 200:
+            if tok.get("error") == "invalid_grant" and self.conn.id:
+                try:
+                    _access_lost(self.conn.id, str(tok.get("error_description") or tok["error"]))
+                except Exception:  # noqa: BLE001 - the error below is what the caller needs
+                    pass
             raise GbpError(f"Google access for {self.conn.email} was revoked or expired: {tok.get('error_description') or tok.get('error')}")
         _tokens[self.conn.id] = (time.time() + int(tok.get("expires_in", 3000)) - 60, tok["access_token"])
         return tok["access_token"]

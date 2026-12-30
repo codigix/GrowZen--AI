@@ -85,6 +85,7 @@ MAX_REJECTED_DRAFTS = 3  # after this many turned-down drafts the person writes 
 
 def draft_review_replies(db: Session, b: Business, language: str = "English") -> int:
     """Review agent: draft a reply for every unanswered review."""
+    from .auto_publish import risk_flags
     drafted = 0
     history: dict[int, list[AgentTask]] = {}
     for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "review_reply").order_by(AgentTask.id)):
@@ -93,6 +94,10 @@ def draft_review_replies(db: Session, b: Business, language: str = "English") ->
         last = (history.get(r.id) or [None])[-1]
         if last is not None and last.status == "rejected" and (last.detail or {}).get("text") == r.reply_text:
             r.reply_text, r.reply_status = None, "none"
+    for t in [t for ts in history.values() for t in ts if t.status == "pending" and "risk_flags" not in (t.detail or {})]:  # drafts made before reviews were flagged
+        r = db.get(Review, (t.detail or {}).get("review_id"))
+        if r is not None and (flags := risk_flags(r.body)):
+            t.detail = {**(t.detail or {}), "risk_flags": flags}
     db.flush()
     for r in db.scalars(select(Review).where(Review.business_id == b.id, Review.reply_status == "none", Review.gone_at.is_(None))):
         if drafted >= 20:
@@ -106,7 +111,9 @@ def draft_review_replies(db: Session, b: Business, language: str = "English") ->
         if not text:
             continue
         r.reply_text, r.reply_status, r.reply_language = text, "draft", language
-        _task(db, b, "review", "review_reply", f"Reply to {r.rating}★ review by {r.author or 'a customer'}", "High" if r.rating <= 3 else "Medium", review_id=r.id, rating=r.rating, text=text)
+        flags = risk_flags(r.body)
+        _task(db, b, "review", "review_reply", f"Reply to {r.rating}★ review by {r.author or 'a customer'}", "High" if r.rating <= 3 or flags else "Medium", review_id=r.id, rating=r.rating, text=text,
+              **({"risk_flags": flags} if flags else {}))
         drafted += 1
     db.commit()
     return drafted
@@ -125,6 +132,8 @@ def draft_weekly_post(db: Session, b: Business, topic: str = "") -> AgentTask | 
     db.flush()
     task = _task(db, b, "gbp", "gbp_post", f"Weekly post: {post.body[:60]}…", "Medium", post_id=post.id, body=post.body)
     db.commit()
+    from . import post_pictures
+    post_pictures.attach(db, b, [post])
     return task
 
 
@@ -161,6 +170,9 @@ def decide(db: Session, task: AgentTask, approve: bool, actor: str) -> AgentTask
         return task
     task.status = status
     task.decided_by, task.decided_at = actor, datetime.now(timezone.utc)
+    if approve:
+        from . import approvals
+        approvals.record(db, task, actor)
     log(db, actor, "task_approved" if approve else "task_rejected", task.business_id, task_id=task.id, title=task.title)
     if not approve and task.kind == "review_reply":
         r = db.get(Review, (task.detail or {}).get("review_id"))
@@ -254,6 +266,19 @@ def _by_hand(db: Session, task: AgentTask, actor: str, result: dict[str, Any]) -
 
 def _apply(db: Session, task: AgentTask, actor: str) -> AgentTask:
     b = db.get(Business, task.business_id)
+    from . import approvals
+    if why := approvals.problem(db, task, actor.startswith("scheduled:")):
+        approvals.send_back(db, task, why)
+        log(db, actor, "task_needs_approval_again", task.business_id, task_id=task.id, why=why)
+        from ..models import Notification
+        db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="publish_failed", title=f"Approve again: {task.title[:120]}", body=why, link="/gmb-automation"))
+        db.commit()
+        return task
+    from . import reconcile
+    if reconcile.open_for(db, task):
+        approvals.send_back(db, task, "An earlier attempt is still being checked on Google, so this was not sent.")
+        db.commit()
+        return task
     try:
         if task.kind == "review_reply":
             r = db.get(Review, task.detail.get("review_id"))
@@ -321,6 +346,14 @@ def _apply(db: Session, task: AgentTask, actor: str) -> AgentTask:
         tries = int((task.detail or {}).get("tries") or 0)
         # A post or photo the scheduler sends is tried again by itself; a picture Google could not fetch counts as passing too.
         again = actor.startswith("scheduled:") and task.kind in ("gbp_post", "gbp_photo") and tries < MAX_SEND_TRIES and (_not_taken(exc) or (task.kind == "gbp_post" and "picture" in str(exc).lower()))
+        if task.kind in reconcile.KINDS and reconcile.lost(exc):  # Google may have taken it: never resent before it is checked
+            reconcile.hold(task, exc)
+            from ..models import Notification
+            db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="publish_failed", title=f"Google did not answer: {task.title[:110]}",
+                                body="It is being checked on Google and is not sent again meanwhile.", link="/gmb-automation"))
+            log(db, actor, "task_outcome_unknown", task.business_id, task_id=task.id, error=str(exc)[:200])
+            db.commit()
+            return task
         task.status, task.result = "failed", {"error": str(exc)[:500]} | ({"retry": True} if again else {})
         log(db, actor, "task_failed", task.business_id, task_id=task.id, error=str(exc)[:200])
         if task.kind == "review_reply":  # the record a retry needs: who approved it

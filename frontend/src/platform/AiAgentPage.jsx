@@ -1,5 +1,6 @@
 import OutcomesPanel from './OutcomesPanel';
 import GmbAutomationBoard from './GmbAutomationBoard';
+import { PostCreator, PostPicture } from './PostStudio';
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
@@ -48,7 +49,7 @@ function DraftChange({ c }) {
   );
 }
 
-function TaskCard({ t, businessName, onDone }) {
+function TaskCard({ t, businessName, post, onChanged, onDone }) {
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState('');
   const [showDetail, setShowDetail] = useState(false);
@@ -205,6 +206,14 @@ function TaskCard({ t, businessName, onDone }) {
         </div>
       )}
 
+      {task.detail?.risk_flags?.length > 0 && (
+        <div className="mt-3 px-3 py-2 rounded bg-rose-50 border border-rose-200 flex items-center gap-2 text-12 text-rose-800">
+          <ShieldAlert size={14} className="shrink-0" />High-risk review ({task.detail.risk_flags.join(', ')}). Read the review and the reply yourself before approving.
+        </div>
+      )}
+
+      {t.kind === 'gbp_post' && post && <PostPicture post={post} onChanged={onChanged} />}
+
       {/* Rejection Learning Drawer */}
       {rejecting && (
         <div className="mt-4 p-4 rounded bg-rose-50 border border-rose-500/30 animate-in fade-in slide-in-from-top-2 duration-150">
@@ -260,6 +269,27 @@ function TaskCard({ t, businessName, onDone }) {
   );
 }
 
+function ApprovalHistory({ business }) {
+  const h = useApi(`/businesses/${business.id}/autopilot/approvals`);
+  const names = { gbp_post: 'Post', gbp_photo: 'Photo', review_reply: 'Review reply', profile_edit: 'Profile change' };
+  return (
+    <div className="mb-4">
+      <Card title="Approvals" subtitle="Who approved exactly what, and when">
+        <ErrorNote>{h.error?.message}</ErrorNote>
+        {h.data && !h.data.length && <p className="text-12 text-slate-500">No approvals recorded yet.</p>}
+        <ul className="divide-y divide-slate-200 max-h-96 overflow-y-auto">
+          {(h.data || []).map(a => (
+            <li key={a.id} className="py-2.5 text-12.5 text-slate-700">
+              <div><b className="text-slate-900">{names[a.kind] || a.kind}</b> approved by {a.approved_by} on {fmtDateTime(a.approved_at)}{a.publish_at ? `, to publish ${fmtDateTime(a.publish_at)}` : ''}</div>
+              {a.text && <div className="text-slate-500 mt-0.5 line-clamp-2">{a.text}</div>}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}
+
 /**
  * Main Autonomous AI Agent Page
  */
@@ -278,6 +308,10 @@ export default function AiAgentPage() {
   const counts = useApi(bq ? `/tasks/counts?${bq}` : null);
   const activity = useApi(tab === 'log' && bq ? `/activity?limit=200&${bq}` : null);
   const playbook = useApi('/playbook');
+  const unknown = useApi(bq ? `/tasks?status=unknown&${bq}` : null); // sent, but Google did not answer
+  const posts = useApi(business ? `/businesses/${business.id}/posts` : null); // the pictures of the waiting posts
+  const postOf = (id) => (posts.data || []).find(p => p.id === id);
+  const reloadPosts = () => Promise.all([tasks.reload(true), posts.reload(true), counts.reload(true)]);
   const [busy, error, run] = useAction();
   const [toast, toastNode] = useToast();
 
@@ -331,7 +365,7 @@ export default function AiAgentPage() {
 
   // Bulk Approve All High Impact Tasks
   const handleBatchApproveHigh = () => {
-    const highTasks = (tasks.data || []).filter(t => (t.impact || '').toLowerCase() === 'high');
+    const highTasks = (tasks.data || []).filter(t => (t.impact || '').toLowerCase() === 'high' && !t.detail?.risk_flags?.length); // high-risk reviews are approved one by one
     if (highTasks.length === 0) {
       toast('No high impact tasks pending approval');
       return;
@@ -453,6 +487,16 @@ export default function AiAgentPage() {
       {/* TAB 1: APPROVAL QUEUE */}
       {tab === 'queue' && (
         <div className="space-y-4">
+          <p className="text-12 text-slate-500">Approving publishes exactly what you see. If it changes afterwards, or is not sent within 2 days of its time, it needs a new approval.</p>
+
+          {(Array.isArray(unknown.data) ? unknown.data : unknown.data?.items || []).map(t => (
+            <div key={t.id} className="px-3.5 py-2.5 rounded bg-amber-50 border border-amber-200 text-12.5 text-amber-900">
+              <b>Checking with Google:</b> {t.title}. Google did not answer, so nothing is sent again until it is checked.
+            </div>
+          ))}
+
+          {business && <PostCreator key={business.id} business={business} onCreated={reloadPosts} />}
+
           {/* Queue Filter & Search Bar */}
           <div className="ai-glass-card rounded p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
@@ -545,8 +589,10 @@ export default function AiAgentPage() {
             <div className="space-y-3">
               {filteredTasks.map(t => (
                 <TaskCard
-                  key={t.id}
+                  key={`${t.id}:${t.detail?.body || ''}`}
                   t={t}
+                  post={postOf(t.detail?.post_id)}
+                  onChanged={reloadPosts}
                   businessName={nameOf(t.business_id)}
                   onDone={finished}
                 />
@@ -590,6 +636,8 @@ export default function AiAgentPage() {
       )}
 
       {tab === 'results' && <OutcomesPanel />}
+
+      {tab === 'log' && business && <ApprovalHistory key={business.id} business={business} />}
 
       {/* TAB 4: LIVE AUDIT & EXECUTION STREAM */}
       {tab === 'log' && (

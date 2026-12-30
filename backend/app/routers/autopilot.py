@@ -11,6 +11,7 @@ POST /businesses/{id}/autopilot/items/{id}/reject | unschedule | retry
 POST /businesses/{id}/autopilot/approve-posts       {ids}   approve several posts, each at its own proposed time
 Nothing reaches Google except through an approval of that exact item.
 """
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -25,7 +26,7 @@ from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, auto_publish, autopilot as ap, localtime
+from ..services import agent, auto_publish, autopilot as ap, client_notice, localtime
 from ..services import growth_plan as plan
 from ..services.activity import log
 
@@ -53,7 +54,7 @@ def _item(db: Session, b: Business, t: AgentTask) -> dict[str, Any]:
     elif t.kind == "review_reply":
         r = db.get(Review, d.get("review_id"))
         when = (r.review_at or r.review_date) if r else None
-        out |= {"text": (r.reply_text if r and r.reply_text else d.get("text")) or "", "review": {"author": r.author, "rating": r.rating, "text": r.body, "at": str(when) if when else None} if r else None}
+        out |= {"risk_flags": d.get("risk_flags") or [], "text": (r.reply_text if r and r.reply_text else d.get("text")) or "", "review": {"author": r.author, "rating": r.rating, "text": r.body, "at": str(when) if when else None} if r else None}
     elif t.kind == "profile_edit":
         out |= {"changes": d.get("changes"), "before": d.get("before"), "added_services": d.get("added_services"), "editable": bool(d.get("changes"))}
     elif t.kind == "keyword_add":
@@ -93,7 +94,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
     st = ap.settings(b)
     rule = ap.RULE if not (st["auto_posts"] or st["auto_replies"]) else "Routine items you allowed are published without asking. Everything else waits for your approval."
-    return {"rule": rule, "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
+    return {"rule": rule, "client_email": b.contact_email, "mail_ready": client_notice.mail_ready(), "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
             "counts": {"inbox": len(inbox), "scheduled": len(scheduled)}, "scheduled": scheduled, "failed": failed, "recent": recent, "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
@@ -112,12 +113,22 @@ class SettingsIn(BaseModel):
     language: str | None = Field(default=None, max_length=30)
     auto_posts: bool | None = None
     auto_replies: bool | None = None
+    paused: bool | None = None
+    client_notice: bool | None = None
+    client_email: str | None = Field(default=None, max_length=255)
 
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     if (body.auto_posts or body.auto_replies) and auto_publish.blocked(b):
         raise HTTPException(409, auto_publish.blocked(b))
+    if body.client_email is not None:
+        email = body.client_email.strip()
+        if email and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", email):
+            raise HTTPException(422, "That email address could not be read.")
+        b.contact_email = email or None
+    if body.client_notice and not b.contact_email:
+        raise HTTPException(422, "Add the client's email first.")
     out = ap.save_settings(db, b, body.model_dump(exclude_unset=True), user.name)
     if out["enabled"]:  # make sure the daily job exists and runs soon
         from ..services import schedules
@@ -127,7 +138,7 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
             if s.every == "off":
                 s.every = "daily"
             s.next_run_at = datetime.now(timezone.utc)
-    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"], auto_posts=out["auto_posts"], auto_replies=out["auto_replies"])
+    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"], auto_posts=out["auto_posts"], auto_replies=out["auto_replies"], paused=out["paused"])
     db.commit()
     return out
 
@@ -332,6 +343,13 @@ def add_photos(body: PhotosIn, b: Business = Depends(get_business), db: Session 
     log(db, user.name, "autopilot_photos_queued", b.id, count=len(out["added"]))
     db.commit()
     return out
+
+
+@router.get("/approvals")
+def approval_history(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Who approved what, newest first."""
+    from ..services import approvals
+    return approvals.history(db, b)
 
 
 @router.get("/photos/{task_id}")

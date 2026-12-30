@@ -29,7 +29,7 @@ GATED_KINDS = ("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULTS = {"enabled": False, "posts_per_week": 3, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
             "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
-            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": ""}  # publishing without asking: services/auto_publish.py
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": ""}  # publishing without asking: services/auto_publish.py
 MAX_PENDING_POSTS = 6
 MAX_PENDING_PHOTOS = 12
 RULE = "Nothing is posted, replied, uploaded or changed on Google until you approve that exact item."
@@ -62,8 +62,17 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], actor: str = "
             cur[k] = bool(body[k])
     if (cur["auto_posts"] or cur["auto_replies"]) and not was_auto:  # who allowed it, and from when: only newer reviews qualify
         cur["auto_by"], cur["auto_since"] = actor, datetime.now(timezone.utc).isoformat()
+    if body.get("client_notice") is not None:
+        if body["client_notice"] and not cur["client_notice"]:  # nothing from before the switch is sent
+            from . import client_notice
+            cur["client_notice_after"] = client_notice.newest(db)
+        cur["client_notice"] = bool(body["client_notice"])
     if "enabled" in body and body["enabled"] is not None:
         cur["enabled"] = bool(body["enabled"])
+    if body.get("paused") is not None:
+        if cur["paused"] and not body["paused"]:
+            hold_overdue(db, b)  # before the pause is lifted: what is late must not all go out at once
+        cur["paused"] = bool(body["paused"])
     for k in ("replies", "profile", "keywords"):
         if body.get(k) is not None:
             cur[k] = bool(body[k])
@@ -83,6 +92,25 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], actor: str = "
     db.add(b)
     db.flush()
     return cur
+
+
+def hold_overdue(db: Session, b: Business) -> int:
+    """A scheduled post or photo whose time passed during a pause goes back to waiting for a person."""
+    now = datetime.now(timezone.utc)
+    n = 0
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status == "scheduled", AgentTask.kind.in_(("gbp_post", "gbp_photo")))):
+        d = dict(t.detail or {})
+        due = parse_when(d.get("publish_at"))
+        if due is None or due > now:
+            continue
+        for k in ("approved_by", "approved_at", "retry_at", "auto"):
+            d.pop(k, None)
+        t.detail, t.status, t.decided_by, t.decided_at = d, "pending", None, None
+        p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+        if p is not None and p.status != "published":
+            p.status, p.approved_at, p.approved_by, p.scheduled_for = "draft", None, None, None
+        n += 1
+    return n
 
 
 def linked(b: Business) -> bool:
@@ -219,6 +247,7 @@ def plan_posts(db: Session, b: Business) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         return {"made": 0, "note": f"The AI service did not answer ({type(exc).__name__}). It will try again at the next run."}
     made = 0
+    drafted: list[Post] = []
     existing = {p.body[:60].lower() for p in posts}
     for slot, item in zip(slots, (out.get("posts") if isinstance(out, dict) else None) or []):
         body = " ".join(str(item.get("body") or "").split())[:1500]
@@ -234,9 +263,12 @@ def plan_posts(db: Session, b: Business) -> dict[str, Any]:
         t = AgentTask(business_id=b.id, agent="gbp", kind="gbp_post", title=f"Post for {local:%a %d %b}: {(p.title or body)[:60]}", impact="Medium", requires_approval=True,
                       detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": str(item.get("topic") or "")[:80], "source": "autopilot"})
         db.add(t)
+        drafted.append(p)
         existing.add(body[:60].lower())
         made += 1
     db.commit()
+    from . import post_pictures
+    post_pictures.attach(db, b, drafted)
     return {"made": made, "note": None if made else "The AI answer had no usable post."}
 
 
@@ -471,6 +503,8 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
             agent.decide(db, task, True, user)
             return task
         task.status, task.decided_by, task.decided_at = "scheduled", user, when
+        from . import approvals
+        approvals.record(db, task, user, slot)
         log(db, user, "autopilot_scheduled", b.id, task_id=task.id, kind=task.kind, at=slot.isoformat())
         db.commit()
         return task
@@ -529,6 +563,8 @@ def publish_due(db: Session, limit: int = 20) -> int:
     """Send what was approved for a time that has come. Refuses anything without an approval record, and anything for a profile that is no longer linked.
     Every item's result is saved as soon as it is done (not once at the end of the run): a failure later in the run cannot send an item a second time, and no connection is held
     across the whole run of Google calls."""
+    from . import reconcile
+    reconcile.run(db)  # sends whose answer was lost are looked up first
     now = datetime.now(timezone.utc)
     n = 0
     tasks = list(db.scalars(select(AgentTask).where(AgentTask.status == "scheduled", AgentTask.kind.in_(("gbp_post", "gbp_photo"))).order_by(AgentTask.id).limit(200)))
@@ -542,6 +578,9 @@ def publish_due(db: Session, limit: int = 20) -> int:
         retry_at = parse_when(d.get("retry_at"))
         if retry_at is not None and retry_at > now:
             continue  # a picture that could not be hosted is tried again a little later
+        owner = db.get(Business, t.business_id)
+        if owner is not None and settings(owner)["paused"]:
+            continue  # paused: it stays scheduled and nothing goes to Google
         n += _publish_one(db, t, d, now)
         db.commit()
     db.commit()

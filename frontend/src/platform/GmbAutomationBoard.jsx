@@ -18,13 +18,21 @@ function Switch({ on, onChange, busy, label, disabled }) {
   );
 }
 
-function ProfileAutomation({ p, onLoaded }) {
+function ProfileAutomation({ p, projects, onLoaded }) {
   const ap = useApi(`/businesses/${p.id}/autopilot`);
   const [busy, error, run] = useAction();
   const [open, setOpen] = useState(false);
   const d = ap.data;
   React.useEffect(() => { if (d) onLoaded?.(p.id, d); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = d?.settings;
+  const pauseAll = (paused) => run('pauseall', async () => {
+    const failed = [];
+    for (const x of projects) {
+      try { await api(`/businesses/${x.id}/autopilot/settings`, { method: 'PUT', body: { paused } }); } catch { failed.push(x.name); }
+    }
+    await ap.reload(true);
+    if (failed.length) throw new Error(`${paused ? 'Not paused' : 'Not resumed'}: ${failed.join(', ')}. Try again.`);
+  });
   const save = (key, patch) => run(key, async () => { await api(`/businesses/${p.id}/autopilot/settings`, { method: 'PUT', body: patch }); await ap.reload(true); });
   const generate = () => run('gen', async () => { await api(`/businesses/${p.id}/autopilot/generate`, { method: 'POST', body: { what: 'all' } }); await ap.reload(true); });
   const toggleDay = (field, day) => { const cur = s[field] || []; save(field, { [field]: cur.includes(day) ? cur.filter(x => x !== day) : [...cur, day] }); };
@@ -47,6 +55,16 @@ function ProfileAutomation({ p, onLoaded }) {
         {d && <div className="flex items-center gap-2"><span className={`text-12.5 font-semibold ${s.enabled ? 'text-emerald-700' : 'text-slate-500'}`}>{s.enabled ? 'Automation on' : 'Automation off'}</span><Switch on={s.enabled} busy={busy === 'enabled'} label={`Automation for ${p.name}`} onChange={(v) => save('enabled', { enabled: v })} /></div>}
       </div>
       <ErrorNote>{error || ap.error?.message}</ErrorNote>
+      {s && (
+        <div className={`mt-3 rounded-lg ring-1 px-3.5 py-2.5 flex flex-wrap items-center gap-3 ${s.paused ? 'bg-rose-50 ring-rose-200' : 'ring-slate-200'}`}>
+          <div className="min-w-0 flex-1 text-12.5">
+            <div className={`font-semibold ${s.paused ? 'text-rose-800' : 'text-slate-800'}`}>{s.paused ? 'Sending to Google is paused' : 'Pause sending to Google'}</div>
+            <div className="text-11.5 text-slate-500">{s.paused ? 'Scheduled posts and photos are held. Any whose time passes will ask for approval again.' : 'Holds scheduled posts and photos and stops publishing without asking. Buttons you press yourself still work.'}</div>
+          </div>
+          <Button size="sm" variant={s.paused ? 'primary' : 'danger'} busy={busy === 'paused'} onClick={() => save('paused', { paused: !s.paused })}>{s.paused ? 'Resume' : 'Pause'}</Button>
+          <Button size="sm" variant="secondary" busy={busy === 'pauseall'} onClick={() => pauseAll(!s.paused)}>{s.paused ? 'Resume all businesses' : 'Pause all businesses'}</Button>
+        </div>
+      )}
       {!d ? (ap.error ? null : <div className="mt-3"><SkList rows={2} avatar={false} /></div>) : (
         <>
           <div className={`mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 ${s.enabled ? '' : 'opacity-60'}`}>
@@ -71,6 +89,17 @@ function ProfileAutomation({ p, onLoaded }) {
               ))}
               <p className="text-11.5 text-slate-400">Switching it off also stops what was scheduled this way.</p>
             </>}
+          </div>
+          <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">Tell the client what changed</div>
+                <div className="text-11.5 text-slate-500">At most one email a day, listing the changes made on their Google profile.</div></div>
+              <Switch on={s.client_notice} busy={busy === 'client_notice'} disabled={!s.client_notice && !d.client_email} label="Email the client about changes" onChange={(v) => save('client_notice', { client_notice: v })} />
+            </div>
+            <input type="email" key={d.client_email || ''} defaultValue={d.client_email || ''} placeholder="Client's email" aria-label="Client's email"
+              onBlur={e => e.target.value.trim() !== (d.client_email || '') && save('client_email', { client_email: e.target.value.trim() })}
+              className="mt-2 h-8 w-full max-w-sm rounded-lg ring-1 ring-slate-300 bg-white px-2.5 text-12.5" />
+            {!d.mail_ready && <p className="mt-1.5 text-11.5 text-amber-800">Email is not set up on this server, so nothing is sent yet.</p>}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-12 text-slate-500">
             <Clock size={13} />{s.enabled ? (d.next_run ? <>Next automatic run {fmtDateTime(d.next_run)} ({d.timezone})</> : 'Runs daily') : 'Switch automation on to start the daily run'}
@@ -114,7 +143,7 @@ export default function GmbAutomationBoard({ business, onData }) {
       {p && <GmbAutomationFlow p={p} d={auto?.id === p.id ? auto.d : null} />}
       {!business || !port.data ? <Card><SkList rows={4} /></Card>
         : !p?.google?.linked ? <Card><div className="py-8 text-center text-13 text-slate-500"><PlugZap size={22} className="mx-auto mb-2 text-slate-400" /><b className="text-slate-800">{business.name}</b> is not connected to Google, so nothing can be automated for it. <Link to="/gmb-profile/onboarding" className="text-indigo-700 font-semibold hover:underline">Connect it</Link> or pick another profile in the switcher at the top.</div></Card>
-          : <ProfileAutomation key={p.id} p={p} onLoaded={(id, d) => { setAuto({ id, d }); if (id === business?.id) onData?.(d); }} />}
+          : <ProfileAutomation key={p.id} p={p} projects={port.data.projects} onLoaded={(id, d) => { setAuto({ id, d }); if (id === business?.id) onData?.(d); }} />}
     </div>
   );
 }

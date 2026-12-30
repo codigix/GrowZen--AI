@@ -1,3 +1,4 @@
+import { fmtDateTime } from './seoApi';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, MapPin, Star, CheckCircle2, AlertTriangle, XCircle, Info, ExternalLink, Plus, ArrowLeft, Download, ThumbsUp, Bug } from 'lucide-react';
@@ -30,6 +31,7 @@ export function Report({ r, onBack, publicView = false }) {
   return (
     <div className="space-y-4">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-700 hover:underline cursor-pointer"><ArrowLeft size={14} />Audit another business</button>
+      <p className="text-12 text-slate-500">bevisibe's own score, not a Google score. Read from the public Google listing{r.owner_checked ? " and this profile's connected data" : ''}{r.checked_at ? ` on ${fmtDateTime(r.checked_at)}` : ''}.</p>
       <Card>
         <div className="flex flex-wrap items-center gap-5">
           <Ring score={r.score} />

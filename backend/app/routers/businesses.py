@@ -33,7 +33,8 @@ def list_businesses(db: Session = Depends(get_db), user: User = Depends(current_
     out = []
     for b in db.scalars(only_mine(select(Business), user).order_by(Business.name)):
         r = row(b)
-        r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"}
+        live = (r.get("gbp_status") or {}).get("live") or {}
+        r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"} | ({"synced_at": live.get("synced_at"), "sync_errors": list(live.get("errors") or {})} if live.get("synced_at") else {})
         n = nxt.get(b.id)
         out.append(r | {"pending_tasks": pending.get(b.id, 0), "next_run_at": n.isoformat() if n else None, "services_on": project_services.enabled(b)})
     return out

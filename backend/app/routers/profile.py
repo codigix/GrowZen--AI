@@ -23,7 +23,7 @@ router = APIRouter(prefix="/businesses/{business_id}", tags=["profile"])
 @router.get("/posts")
 def list_posts(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     found = list(db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc())))
-    waiting = {str((t.detail or {}).get("post_id")) for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status == "scheduled"))}
+    waiting = {str((t.detail or {}).get("post_id")) for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status.in_(("scheduled", "unknown"))))}
     stale = [p for p in found if p.status == "scheduled" and str(p.id) not in waiting]
     for p in stale:  # "scheduled" with nothing waiting to send it (saved before posts were sent at their time): honestly a draft, so it is never shown as going out when it will not
         p.status, p.scheduled_for = "draft", None
@@ -338,6 +338,97 @@ def make_draft_images(body: DraftImagesIn, request: Request, b: Business = Depen
     log(db, user.name, "post_pictures_made", b.id, count=len(done))
     db.commit()
     return {"made": done, "failed": failed, "left": max(0, len(drafts) - len(done)) if not failed else len(drafts) - len(done)}
+
+
+def _own_upload(url: str, business_id: int) -> str:
+    """Only a picture uploaded to this project is accepted: nothing else is fetched or attached from here."""
+    import re
+    if not re.search(rf"/public/gbp-post-image/upload/{int(business_id)}/[0-9a-f]{{24}}\.jpg$", url):
+        raise HTTPException(422, "Upload the photo first.")
+    return url
+
+
+@router.get("/posts/topics")
+def post_topics(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """What the next post could be about: tracked searches and services, the ones recent posts have not covered first. No AI is used."""
+    from ..services import autopilot
+    recent = [f"{p.title or ''} {p.body[:80]}" for p in db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc()).limit(12))]
+    return {"topics": autopilot._topics(db, b, recent)}
+
+
+class IdeaIn(BaseModel):
+    topic: str = ""
+    image_url: str = ""  # the person's own photo: the post is written about what it shows
+
+
+@router.post("/posts/from-idea", status_code=201)
+def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """One post from a topic or from the person's photo, with its picture, waiting for approval."""
+    from ..services import post_pictures
+    photo = _own_upload(body.image_url, b.id) if body.image_url else ""
+    if not photo and not body.topic.strip():
+        raise HTTPException(422, "Choose a topic or add a photo.")
+    text = compose_post(ComposeIn(topic=body.topic, image_url=photo), b, db)
+    if photo and not text["used_picture"]:
+        raise HTTPException(502, "The photo could not be read just now, so no post was written. Try again.")
+    if len(text["body"]) < 40:
+        raise HTTPException(502, "The AI did not write a usable post. Try again.")
+    p = Post(business_id=b.id, post_type="Update", title=text["title"] or None, body=text["body"], cta_type="LEARN_MORE", cta_url=b.booking_url or b.website,
+             image_url=photo or None, status="draft", ai_generated=True)
+    db.add(p)
+    db.flush()
+    task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
+    log(db, user.name, "post_created", b.id, post_id=p.id)
+    db.commit()
+    note = None
+    if not photo:
+        release_connection(db)
+        try:
+            p.image_url = post_pictures.save(b, post_pictures.draw(b, p), str(request.base_url))
+            db.commit()
+        except Exception as exc:  # noqa: BLE001 - the post is kept; the picture can be drawn again from the list
+            note = f"The post was written, but no picture could be drawn: {str(exc)[:150]}"
+    return {"task_id": task.id, "post_id": p.id, "note": note}
+
+
+class PictureIn(BaseModel):
+    image_url: str = ""       # an uploaded photo; empty = draw a new one from the post's words
+    write_text: bool = False  # rewrite heading and text from the uploaded photo
+
+
+@router.post("/posts/{post_id}/picture")
+def change_picture(post_id: int, body: PictureIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Change the picture of a post that still waits for approval."""
+    from ..services import post_pictures
+    p = db.get(Post, post_id)
+    if not p or p.business_id != b.id:
+        raise HTTPException(404, "Post not found")
+    if p.status in ("published", "scheduled") or p.external_id or _post_task(db, b, p.id, ("scheduled",)):
+        raise HTTPException(409, "This post is already approved or on Google. Unschedule it first.")
+    if body.image_url:
+        photo = _own_upload(body.image_url, b.id)
+        if body.write_text:
+            text = compose_post(ComposeIn(image_url=photo, post_type=p.post_type or "Update"), b, db)
+            if not text["used_picture"] or len(text["body"]) < 40:
+                raise HTTPException(502, "The photo could not be read just now. The post was left as it was.")
+            p.title, p.body = text["title"] or p.title, text["body"]
+            task = _post_task(db, b, p.id, ("pending",))
+            if task:  # the old draft shown in the list belongs to the old text
+                task.detail = {**{k: v for k, v in (task.detail or {}).items() if k != "draft"}, "body": p.body}
+                task.title = f"Post: {p.body[:60]}…"
+        p.image_url = photo
+    else:
+        if not post_pictures.available():
+            raise HTTPException(503, "Picture drawing is not set up on this server (NVIDIA or Cloudflare key).")
+        release_connection(db)
+        try:
+            url = post_pictures.save(b, post_pictures.draw(b, p, card=not p.image_url), str(request.base_url))  # a picture that is there is never swapped for a plain card
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"No picture could be drawn: {str(exc)[:150]}") from exc
+        p.image_url = url
+    log(db, user.name, "post_picture_changed", b.id, post_id=p.id)
+    db.commit()
+    return row(p)
 
 
 @router.delete("/posts/{post_id}", status_code=204)

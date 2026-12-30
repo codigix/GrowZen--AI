@@ -339,7 +339,7 @@ def test_a_post_that_may_have_reached_google_is_not_sent_again_by_itself(project
     db = SessionLocal()
     try:
         t, p, told = _due(db, project, monkeypatch, 500)
-        assert t.status == "failed" and p.status == "failed" and told == 1
+        assert t.status == "unknown" and p.status == "scheduled"  # held until Google is read: see services/reconcile.py
     finally:
         db.close()
 

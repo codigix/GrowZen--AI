@@ -11,6 +11,7 @@ import { BusinessTraffic } from './TrafficPage';
 import AccessGate from './AccessGate';
 import { CategoryEditor, AddressEditor, AttributesEditor, MediaManager, LivePostEditor, isLinked, readBase64 } from './GbpEditors';
 import DataTable from './DataTable';
+import SyncNote from './SyncNote';
 import GbpPortfolio from './GbpPortfolio';
 import { Act } from './TableBits';
 import { MarketCard } from './Market';
@@ -1341,6 +1342,7 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
     <div className="space-y-4">
       {section === 'overview' && <button type="button" onClick={() => navigate('/gmb-profile/overview')} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer inline-flex items-center gap-1">← All projects</button>}
       {!(section === 'profile' && sub === 'edit') && <ClientBar b={b} onConnect={onConnect} onSync={sync} syncing={syncing} version={version} onCreate={isLinked(b) ? onCreate : undefined} />}
+      <SyncNote business={b} />
       {!(b.gbp_location && b.connection_id) && <ListingStatus b={b} toast={toast} onFind={() => { onConnect('email'); setTimeout(() => document.querySelector('input[aria-label="Business email"]')?.focus(), 400); }} />}
       <div className="grid grid-cols-1 gap-5 items-start">
         <div className="min-w-0" key={version}>
