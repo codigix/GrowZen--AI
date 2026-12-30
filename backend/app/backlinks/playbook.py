@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from ..db import utcnow
 from ..models import Business
-from ..services import ai
+# `..services.ai` pulls in the OpenAI SDK (a multi-second import the first time any process touches it): only `advice()` and
+# `suggest_platforms()` below use it, so it is imported there instead of at module load, which otherwise taxes every caller of `plan()`.
 from . import analytics, hub, quality
 from .models import BiOpportunity
 
@@ -97,7 +98,7 @@ def plan(db: Session, b: Business) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------------------------ advice for one place
-SYSTEM = ai.RULES + """
+_SYSTEM_BODY = """
 You advise a small business on whether and how to get a backlink from one specific website, using ONLY the facts given.
 Return JSON: {"what_it_is": "one sentence on what kind of site it is", "what_you_get": ["2-4 concrete benefits for THIS business (visitors, trust, local relevance, ranking value)"],
 "effort": "low|medium|high", "steps": ["3-5 short, concrete steps to get the link"], "message": "a short, honest outreach message the owner can send, with [add ...] placeholders for missing facts",
@@ -116,6 +117,7 @@ def _rule_advice(category: str, follow: str, relevance: int | None) -> dict[str,
 
 
 def advice(db: Session, b: Business, domain: str, force: bool = False) -> dict[str, Any]:
+    from ..services import ai  # noqa: PLC0415
     from ..services import backlink_checker as bc
     domain = domain.lower().strip().removeprefix("www.")
     row = _row(db, b, domain)
@@ -130,7 +132,7 @@ def advice(db: Session, b: Business, domain: str, force: bool = False) -> dict[s
     if ai.is_configured():
         known = f"Competitors that link there: {', '.join(item['competitors'])}; example page {item['sample']['url']}, anchor {item['sample']['anchor']}; follow type {follow}." if item else "Suggested for this business; no competitor link was seen there."
         try:
-            out = ai.complete_json(SYSTEM, f"Business: {_context(b)}\nWebsite to approach: {domain} (kind of site by rules: {category}).\n{known}", max_tokens=900)
+            out = ai.complete_json(ai.RULES + _SYSTEM_BODY, f"Business: {_context(b)}\nWebsite to approach: {domain} (kind of site by rules: {category}).\n{known}", max_tokens=900)
             steps = [str(x)[:220] for x in out.get("steps", []) if str(x).strip()][:5]
             gets = [str(x)[:220] for x in out.get("what_you_get", []) if str(x).strip()][:4]
             msg = str(out.get("message", "")).strip()[:900]
@@ -148,7 +150,7 @@ def advice(db: Session, b: Business, domain: str, force: bool = False) -> dict[s
 
 
 # ------------------------------------------------------------------------------------------------------------------------ AI: where else could this business get links
-PLATFORM_SYSTEM = ai.RULES + """
+_PLATFORM_SYSTEM_BODY = """
 You suggest real, well-known websites where THIS kind of business can legitimately earn a backlink: business and local directories, trade associations, chambers of commerce,
 review or comparison sites, industry blogs and publications, community and event sites, and similar. Prefer sites in the business's country and city.
 Return JSON: {"platforms": [{"domain": "example.com", "name": "Site name", "kind": "directory|blog|news|association|education|forum|social|other",
@@ -157,6 +159,7 @@ Only suggest sites you are confident exist. Do not suggest the business's own si
 
 
 def suggest_platforms(db: Session, b: Business) -> dict[str, Any]:
+    from ..services import ai  # noqa: PLC0415
     if not ai.is_configured():
         return {"state": "no_ai", "message": "AI suggestions need an AI key in the backend settings. Competitor-based opportunities above work without one.", "platforms": []}
     me = hub.own_domain(db, b.id)
@@ -164,7 +167,7 @@ def suggest_platforms(db: Session, b: Business) -> dict[str, Any]:
     have = set(analytics.referring_domains(db, me)) if me else set()
     planned = {r.domain for r in db.scalars(select(BiOpportunity).where(BiOpportunity.business_id == b.id))}
     try:
-        out = ai.complete_json(PLATFORM_SYSTEM, f"Business: {_context(b)}\nCountry/region: {b.country or 'not given'}\nAlready linking to it: {sorted(have)[:30]}\nCompetitors (do not suggest): {comps}", max_tokens=1400)
+        out = ai.complete_json(ai.RULES + _PLATFORM_SYSTEM_BODY, f"Business: {_context(b)}\nCountry/region: {b.country or 'not given'}\nAlready linking to it: {sorted(have)[:30]}\nCompetitors (do not suggest): {comps}", max_tokens=1400)
     except (ai.AiUnavailable, ValueError) as exc:
         return {"state": "error", "message": f"The AI could not answer now: {exc}", "platforms": []}
     skip = have | planned | set(comps) | {me or "", _own_site(b)}

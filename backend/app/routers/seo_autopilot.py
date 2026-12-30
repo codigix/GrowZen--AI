@@ -4,6 +4,7 @@ GET  /businesses/{id}/seo-autopilot            settings, the action list, the la
 PUT  /businesses/{id}/seo-autopilot            {enabled?, policy?: {action: auto|ask|never}}
 POST /businesses/{id}/seo-autopilot/run        do what is due now
 """
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,6 +20,19 @@ from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}/seo-autopilot", tags=["seo-autopilot"])
 
+_JOURNEY: dict[int, tuple[float, dict]] = {}
+_JOURNEY_TTL = 60  # flow.evaluate() matches every tracked keyword against every crawled page (O(keywords x pages)): on a project with a few hundred of each
+                   # that is seconds of CPU, so the root settings view (opened on every dashboard load) keeps it briefly instead of working it out on each request.
+
+
+def _journey(db: Session, b: Business) -> dict[str, Any]:
+    hit = _JOURNEY.get(b.id)
+    if hit and time.monotonic() - hit[0] < _JOURNEY_TTL:
+        return hit[1]
+    j = flow.evaluate(db, b)
+    _JOURNEY[b.id] = (time.monotonic(), j)
+    return j
+
 
 class SettingsIn(BaseModel):
     enabled: bool | None = None
@@ -33,7 +47,7 @@ class SettingsIn(BaseModel):
 def _view(db: Session, b: Business) -> dict[str, Any]:
     st = sa.settings(b)
     return {**st, "actions": [{"key": k, "label": v["label"], "step": v["step"], "modes": list(v["modes"]), "live": v["live"], "why": v["why"]} for k, v in sa.ACTIONS.items()],
-            "journey": flow.evaluate(db, b),
+            "journey": _journey(db, b),
             "phases": [{"key": k, "title": t, "sub": s, "actions": a} for k, t, s, a in sa.PHASES]}
 
 
@@ -165,6 +179,7 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
     sa.save_settings(db, b, body.model_dump(), who=user.name)
     log(db, user.name, "seo_autopilot_settings", b.id, enabled=body.enabled, policy=body.policy)
     db.commit()
+    _JOURNEY.pop(b.id, None)
     return _view(db, b)
 
 

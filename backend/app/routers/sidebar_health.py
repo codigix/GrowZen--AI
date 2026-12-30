@@ -4,6 +4,7 @@ Each page answers {tone: 'bad' | 'warn' | 'good', label: a few words, tip: one s
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -27,6 +28,15 @@ FRESH, STALE = 15.0, 1800.0  # seconds an answer is used as it is, and how long 
 _refreshing: set[int] = set()
 
 router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
+
+
+def warm_imports() -> None:
+    """Pay, once at start-up, the one import this endpoint cannot avoid: `backlink_checker` (link categorizing, used by every live-backlinks
+    reading) pulls in BeautifulSoup, the competitor crawler and an httpx client (whose first SSL context build alone costs ~400ms on Windows).
+    Without this, whichever request first reaches a backlinks reader after a process start pays that cost instead of the user. Every other
+    heavy import this endpoint used to trigger (the OpenAI SDK, the page crawler) was optional for these readers and has been moved to the
+    few functions that actually use it, so it no longer loads here at all."""
+    from ..services import backlink_checker  # noqa: F401,PLC0415
 
 
 def _own_website_audits(b: Business):

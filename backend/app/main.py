@@ -3,8 +3,10 @@
 Run:  uvicorn app.main:app --port 8000
 Docs: http://localhost:8000/docs
 """
+import asyncio
 import logging
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -80,6 +82,16 @@ async def lifespan(_: FastAPI):
     step("interrupted Lighthouse audits", lighthouse_runner.recover_interrupted)
     step("interrupted jobs", lambda db: jobs.recover_stale(db, startup=True))
     scheduler.start()
+
+    t0 = time.perf_counter()
+    try:
+        from .routers.sidebar_health import warm_imports as _warm_sidebar_health_imports
+        await asyncio.to_thread(_warm_sidebar_health_imports)  # a plain import blocks the thread, not the event loop
+        log.info("Sidebar Health import warm-up took %.0f ms", (time.perf_counter() - t0) * 1000)
+    except Exception as exc:  # noqa: BLE001 - the first request would pay this cost instead; never let it block startup
+        log.error("Sidebar Health import warm-up FAILED after %.0f ms: %s", (time.perf_counter() - t0) * 1000, exc)
+        startup_state.record("sidebar-health import warm-up", exc)
+
     def _warm_dashboard() -> None:  # the dashboard's journeys are worked out once, in the background, so the first page load after a start is quick
         from sqlalchemy import select as _select
         from .db import SessionLocal as _S

@@ -356,10 +356,9 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         return {"calls": int(r[0]), "directions": int(r[1]), "website_clicks": int(r[2])}
 
     return {
-        "business": row(b),
         "profile": {"score": gbp_score.score, "factors": gbp_score.factors, "top_fixes": gbp_score.top_fixes, "alerts": gbp_score.alerts},
         "areas": {k: {"score": a.score, "data_source": a.data_source, "finished_at": a.finished_at.isoformat() if a.finished_at else None} for k, a in latest.items()},
-        "overall": audits.overall(db, b),
+        "overall": audits.overall(db, b, latest),
         "seo_score": audits.seo_score(db, b, latest),
         "failed": _latest_failures(db, b),
         "last_audit": __import__("app.services.site_overview", fromlist=["x"]).last_audit(b),
