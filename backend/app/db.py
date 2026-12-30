@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
@@ -38,6 +39,20 @@ def connect_args(url: str, statement_timeout_seconds: int) -> dict:
     return args
 
 
+def _reject_non_local_db_outside_production(url: str, environment: str) -> None:
+    """Outside production, refuse to start against a database that isn't on this machine — a stray
+    DATABASE_URL (e.g. still pointing at a production host/tunnel) must not be used for local dev."""
+    if environment == "production" or url.startswith("sqlite"):
+        return
+    host = make_url(url).host
+    if host not in (None, "localhost", "127.0.0.1", "::1"):
+        raise RuntimeError(
+            f"DATABASE_URL host {host!r} is not localhost but environment={environment!r} (not production). "
+            "Refusing to start: point DATABASE_URL at a local database for non-production use."
+        )
+
+
+_reject_non_local_db_outside_production(_settings.database_url, _settings.environment)
 _connect_args = connect_args(_settings.database_url, _settings.db_statement_timeout_seconds)
 # pool_pre_ping would cost one extra round trip to the database on every request; recycling idle connections after 5 minutes avoids stale ones instead.
 _pool = {} if _settings.database_url.startswith("sqlite") else {"pool_recycle": 300, "pool_size": 10, "max_overflow": 20}

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
 from .db import get_db
-from .services.passwords import is_known_default
+from .services.passwords import is_known_default_for
 
 
 @dataclass
@@ -127,7 +127,7 @@ def _seo_user_fresh(token: str, db: Session, settings: Settings) -> User | None:
         return None
     on = bool(u.totp_enabled)  # the server-wide switch is applied after the cache (see _seo_user)
     return User(id=str(u.id), name=u.name, email=u.email, role=u.role, department="SEO Platform", source="seo", needs_project_code=on, totp_enabled=on,
-                must_change_password=is_known_default(u.password_hash))  # scrypt-verified here, once per cache refresh (SEO_USER_TTL), not on every request
+                must_change_password=is_known_default_for(u.id, u.password_hash))  # per-user cache (services.passwords): scrypt only re-runs when the stored hash changes, not on every cache refresh
 
 
 # ── CRM sessions (optional) ────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ from app.db import SessionLocal
 from app.main import app
 from app.models import AppUser
 from app.routers.auth import seed_admin
+from app.services import passwords as passwords_mod
 from app.services.passwords import KNOWN_DEFAULTS, hash_password, verify_password
 
 
@@ -99,16 +100,18 @@ def test_me_normal_password_no_flag():
 
 
 def test_me_cold_cache_runs_scrypt_once_warm_cache_runs_it_zero_times(monkeypatch):
-    """Cold cache (first /me after login) verifies the password once; every /me within the 20s window must not touch scrypt again."""
+    """Cold cache (first /me after login) verifies the password once, through the per-user cache (is_known_default_for);
+    every /me within the 20s window, and every later cold-cache refresh with the same password hash, must not touch scrypt again."""
     forget_cached_users()
+    passwords_mod._default_cache.clear()  # the per-user cache is process-global: start this test's user ids with no stale entries
     _make_user("scrypt-count@example.in", "another-pass-1")
     calls = []
-    original = auth_mod.is_known_default
-    monkeypatch.setattr(auth_mod, "is_known_default", lambda h: (calls.append(1), original(h))[1])
+    original = passwords_mod.is_known_default
+    monkeypatch.setattr(passwords_mod, "is_known_default", lambda h: (calls.append(1), original(h))[1])
 
     c = TestClient(app)
     c.post("/api/v1/auth/login", json={"email": "scrypt-count@example.in", "password": "another-pass-1"})
-    assert calls == []  # login itself never calls auth.is_known_default (that reference is only used by _seo_user_fresh)
+    assert calls == []  # login itself never calls is_known_default (that reference is only used by _seo_user_fresh)
 
     r1 = c.get("/api/v1/me")  # cold cache: one scrypt verification
     assert len(calls) == 1 and r1.json()["must_change_password"] is False
@@ -118,6 +121,12 @@ def test_me_cold_cache_runs_scrypt_once_warm_cache_runs_it_zero_times(monkeypatc
     assert len(calls) == 1
     assert _db_queries(r2) == 0
     assert r2.json()["must_change_password"] is False
+
+    forget_cached_users()  # expire the seo-session cache (simulates the 20s TTL elapsing): the user row is re-fetched...
+    r3 = c.get("/api/v1/me")  # ...but the password hash is unchanged, so is_known_default_for must still skip scrypt
+    assert len(calls) == 1
+    assert _db_queries(r3) == 1  # the PK lookup still happens; only the scrypt check is skipped
+    assert r3.json()["must_change_password"] is False
 
 
 def test_me_password_change_clears_must_change_password_flag():

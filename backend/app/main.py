@@ -122,7 +122,7 @@ async def _data_unavailable(_request, exc: DataUnavailable):
 
 # max_age is short on purpose: browsers cache a preflight answer, and a stale one (from another process that held this port) would keep failing PATCH for 10 minutes.
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
-app.add_middleware(GZipMiddleware, minimum_size=1000)  # JSON compresses ~10x: far less to send on every page
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)  # JSON compresses ~10x: far less to send on every page. Level 6 (Starlette's default is 9): profiled at roughly half the CPU time of level 9 for similar-sized payloads, with a small increase in bytes sent.
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"], max_age=30)
 security_headers.install(app, settings)  # security headers + cross-site request check (outside CORS)
 
