@@ -1162,3 +1162,18 @@ class SocialPost(TimestampMixin, Base):
 SessionLocal.configure(binds={Audit: audit_engine, LighthouseSiteAudit: audit_engine, LighthouseAudit: audit_engine})  # Lighthouse runs are memory-only too
 for _t in (Audit, LighthouseSiteAudit, LighthouseAudit):
     _t.__table__.create(audit_engine, checkfirst=True)
+
+
+class ReviewRequest(TimestampMixin, Base):
+    """One customer asked by email for a Google review (services/review_requests.py). An opt-out stays, so the address is never written to again."""
+    __tablename__ = "review_requests"
+    __table_args__ = (UniqueConstraint("business_id", "email", name="uq_review_requests_business_email"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str | None] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(254))
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued | sent | reminded | opted_out | failed
+    consent_by: Mapped[str | None] = mapped_column(String(160))  # who confirmed the customer agreed to be written to
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(String(300))

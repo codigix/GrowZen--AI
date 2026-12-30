@@ -14,6 +14,7 @@ from collections import defaultdict, deque
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,9 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
 from ..models import Business
-from ..services import ai, ratelimit
+from ..auth import User, current_user
+from ..services import ai, ratelimit, review_requests
+from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["reviews"])
 public_router = APIRouter(prefix="/public/review", tags=["public-review"])
@@ -156,6 +159,55 @@ def review_link(b: Business = Depends(get_business)):
         "services": _service_names(b),
         "public_site": not any(h in s.site_url for h in ("localhost", "127.0.0.1", "192.168.", "10.", "172.16.")),
     }
+
+
+class Person(BaseModel):
+    name: str = Field(default="", max_length=160)
+    email: str = Field(max_length=300)
+
+
+class RequestsIn(BaseModel):
+    people: list[Person] = Field(min_length=1, max_length=200)
+    consent: bool = False
+
+
+@router.get("/review-requests")
+def list_requests(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return {"not_ready": review_requests.not_ready(), "items": review_requests.rows(db, b)}
+
+
+@router.post("/review-requests", status_code=201)
+def add_requests(body: RequestsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if not body.consent:
+        raise HTTPException(422, "Confirm that these customers agreed to be emailed.")
+    out = review_requests.add(db, b, [p.model_dump() for p in body.people], user.name)
+    log(db, user.name, "review_requests_added", b.id, added=out["added"], skipped=len(out["skipped"]))
+    db.commit()
+    return out
+
+
+def _page(text: str, button: bool = False) -> HTMLResponse:
+    form = '<form method="post"><button style="font:inherit;padding:10px 18px;cursor:pointer">Stop these emails</button></form>' if button else ""
+    return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Email preferences</title>'
+                        f'<body style="font-family:system-ui;max-width:420px;margin:15vh auto;padding:0 20px;text-align:center"><p>{text}</p>{form}')
+
+
+# Opening the link only shows a button: mail scanners open links by themselves, and must not opt anyone out.
+@public_router.get("/stop/{token}")
+def stop_page(token: str, db: Session = Depends(get_db)):
+    if review_requests.from_stop_token(db, token) is None:
+        raise HTTPException(404, "This link is not valid.")
+    return _page("Do you want to stop review emails from this business?", button=True)
+
+
+@public_router.post("/stop/{token}")
+def stop(token: str, db: Session = Depends(get_db)):
+    row = review_requests.from_stop_token(db, token)
+    if row is None:
+        raise HTTPException(404, "This link is not valid.")
+    row.status = "opted_out"
+    db.commit()
+    return _page("Done. You will not get these emails again.")
 
 
 @public_router.get("/{token}")

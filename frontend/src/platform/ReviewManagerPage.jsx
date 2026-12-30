@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ReviewsSection } from './GbpWorkspace';
 import { ReviewLinkCard } from './ReviewLink';
+import ReviewRequestsCard from './ReviewRequests';
 import { AutopilotPanel } from './AutopilotPanels';
 import { Star, Sparkles, Send, MessageCircle, Mail, Smartphone, Copy, ShieldCheck, Check, Pencil, RefreshCw } from 'lucide-react';
 import { SeoShell, Card, Tabs, Stat, Badge, StatusPill, Button, Field, inputCls, areaCls, Meter, ErrorNote, SERIES, useToast, useAction, SkStats, SkList, SkCard } from './SeoUi';
@@ -126,6 +127,7 @@ function Reviews({ b, tab }) {
 
       {tab === 'requests' && (
         <ReviewLinkCard b={b}>
+          <ReviewRequestsCard b={b} />
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           <Card title="Ask for a review" subtitle="Opens WhatsApp, SMS or email with the message ready to send">
             <div className="space-y-3">
