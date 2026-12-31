@@ -12,7 +12,8 @@ Everything is read from what the crawler already stored in this platform (see cr
 from __future__ import annotations
 
 import re
-from collections import Counter
+import threading
+from collections import Counter, namedtuple
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -208,14 +209,30 @@ def judge(follow: str, score: dict | None, metric: dict | None, category: str) -
 
 
 # ------------------------------------------------------------------------------------------------------------------------ our links
+# Lightweight stand-ins for Backlink and BiPage: every attribute downstream code reads off a `_rows()` row (_link_out, links(),
+# domains(), domain_series(), and the other callers in overview.py/fix_agent.py), nothing more. A plain namedtuple hydrates far
+# cheaper than a full ORM instance (no identity map, no instrumented attributes, no relationship machinery) for the thousands
+# of rows a business with a large backlink profile can have.
+_RowBacklink = namedtuple("_RowBacklink", "id rel_attributes anchor_text target_url placement current_status verification_status first_seen_at last_seen_at last_verified_at")
+_RowPage = namedtuple("_RowPage", "id normalized_url title")
+
+
 def _rows(db: Session, domain: str, states: set[str] | frozenset[str] | None = None, limit: int = MAX_LINKS):
     SD, TD = aliased(BiDomain), aliased(BiDomain)
-    q = (select(Backlink, BiPage, SD.registrable_domain).join(BiPage, BiPage.id == Backlink.source_page_id).join(SD, SD.id == Backlink.source_domain_id)
+    q = (select(Backlink.id, Backlink.rel_attributes, Backlink.anchor_text, Backlink.target_url, Backlink.placement, Backlink.current_status, Backlink.verification_status,
+                Backlink.first_seen_at, Backlink.last_seen_at, Backlink.last_verified_at, BiPage.id.label("page_id"), BiPage.normalized_url, BiPage.title, SD.registrable_domain)
+         .select_from(Backlink).join(BiPage, BiPage.id == Backlink.source_page_id).join(SD, SD.id == Backlink.source_domain_id)
          .join(TD, TD.id == Backlink.target_domain_id).where(TD.registrable_domain == domain))
     if states:
         q = q.where(Backlink.current_status.in_(states))
     rows = db.execute(q.order_by(Backlink.last_seen_at.desc().nullslast(), Backlink.id.desc()).limit(limit)).all()
-    return [r for r in rows if not is_noise_page(r[1].normalized_url)]  # likes / follow / tag pages saved by an earlier sync are not backlinks either
+    out = []
+    for r in rows:
+        if is_noise_page(r.normalized_url):  # likes / follow / tag pages saved by an earlier sync are not backlinks either
+            continue
+        bl = _RowBacklink(r.id, r.rel_attributes, r.anchor_text, r.target_url, r.placement, r.current_status, r.verification_status, r.first_seen_at, r.last_seen_at, r.last_verified_at)
+        out.append((bl, _RowPage(r.page_id, r.normalized_url, r.title), r.registrable_domain))
+    return out
 
 
 def _authority_of(metric: dict | None) -> int | None:
@@ -640,24 +657,39 @@ def audit(db: Session, b: Business) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------------------------------------ the summary and where the data is used
 _counted: dict[int, tuple[float, dict[str, int]]] = {}
+_counted_locks: dict[int, threading.Lock] = {}
+_counted_locks_guard = threading.Lock()  # held only to create/fetch a business's own lock, never during the computation itself
+
+
+def _lock_for(business_id: int) -> threading.Lock:
+    with _counted_locks_guard:
+        lock = _counted_locks.get(business_id)
+        if lock is None:
+            lock = _counted_locks[business_id] = threading.Lock()
+        return lock
 
 
 def counts(db: Session, b: Business) -> dict[str, int]:
     """THE backlink figures of the project's own site, the same everywhere (overview, audit, sidebar, dashboard, assistant): live backlinks (a link counted once, noise pages and
     link-directory entries left out), the sites with at least one live link (directory and submission sites count here: they are real referring sites) and the lost links.
-    Kept for a minute because several panels ask for it at once."""
+    Kept for a minute because several panels ask for it at once. A business's own lock means concurrent callers that all miss the cache compute it once and share the result,
+    instead of each redoing the same backlink read (a cache stampede)."""
     import time as _t  # noqa: PLC0415
     hit = _counted.get(b.id)
     if hit and _t.time() - hit[0] < 60:
         return hit[1]
-    got = links(db, b, status="all", limit=MAX_LINKS)
-    if got.get("state") != "ok":
-        return {"backlinks": 0, "referring_domains": 0, "lost": 0, "crawler_verified": 0}
-    live = [x for x in got["links"] if x["is_live"]]
-    doms = {x["source_domain"] for x in live} | {x["source_domain"] for x in got.get("referral_only", []) if x["is_live"]}
-    out = {"backlinks": len(live), "referring_domains": len(doms), "lost": len(got["links"]) - len(live), "crawler_verified": sum(1 for x in live if x["verified"])}
-    _counted[b.id] = (_t.time(), out)
-    return out
+    with _lock_for(b.id):
+        hit = _counted.get(b.id)  # another caller may have just finished computing it while this one waited for the lock
+        if hit and _t.time() - hit[0] < 60:
+            return hit[1]
+        got = links(db, b, status="all", limit=MAX_LINKS)
+        if got.get("state") != "ok":
+            return {"backlinks": 0, "referring_domains": 0, "lost": 0, "crawler_verified": 0}
+        live = [x for x in got["links"] if x["is_live"]]
+        doms = {x["source_domain"] for x in live} | {x["source_domain"] for x in got.get("referral_only", []) if x["is_live"]}
+        out = {"backlinks": len(live), "referring_domains": len(doms), "lost": len(got["links"]) - len(live), "crawler_verified": sum(1 for x in live if x["verified"])}
+        _counted[b.id] = (_t.time(), out)
+        return out
 
 
 def summary(db: Session, b: Business) -> dict[str, Any]:

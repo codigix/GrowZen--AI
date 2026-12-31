@@ -355,12 +355,10 @@ def position_landscape(days: int = 30, b: Business = Depends(get_business), db: 
             "country": market.serp_country(b), "device": "desktop", "tracked_competitors": registered}
 
 
-@router.get("/rank-report")
-def rank_report(b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    """Per tracked keyword: Google position, the page that ranks, who is ahead and what to do to move up
-    (services/rank_report.py). Uses the saved rank checks and the latest on-page crawl."""
+def _rank_report(db: Session, b: Business, tracked: list[Keyword] | None = None) -> dict:
+    """The body of GET /rank-report, usable by a caller (keyword_status.status) that already has the business's tracked keywords, so they are not read from the database twice."""
     me = organic.host(b.website)
-    tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
+    tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))) if tracked is None else tracked
     base = {"domain": me or None, "tracked": len(tracked), "rank_ready": _rank_ready(db, b)}
     if not me:
         return {**base, "state": "no_website", "rows": []}
@@ -376,6 +374,13 @@ def rank_report(b: Business = Depends(get_business), db: Session = Depends(get_d
                                   "noindex": bool(p.get("noindex")), "images_missing_alt": p.get("images_missing_alt"), "schema": p.get("schema_types") or []}
     out = rank_report_svc.report(logs, tracked, me, pages)
     return {**base, "state": "ok" if any(r["checked"] for r in out["rows"]) else "no_data", "crawled": bool(onpage), **out}
+
+
+@router.get("/rank-report")
+def rank_report(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Per tracked keyword: Google position, the page that ranks, who is ahead and what to do to move up
+    (services/rank_report.py). Uses the saved rank checks and the latest on-page crawl."""
+    return _rank_report(db, b)
 
 
 @router.get("/organic-research")

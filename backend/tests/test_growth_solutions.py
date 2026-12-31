@@ -287,3 +287,187 @@ def test_xray_checks_get_tasks_that_close_when_the_next_scan_passes(client, proj
         db.close()
     r = client.post(f"/api/v1/businesses/{project}/growth/xray-fixes", json={"url": url})
     assert r.status_code == 200 and "seo.title" in r.json()["tasks"]
+
+
+# ------------------------------------------------------------------------------------------------------------------- the hand-off brief never waits for AI
+def _wait_until(pred, timeout=5.0):
+    import time
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        if pred():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_handoff_does_not_call_ai_in_the_request_and_fills_in_from_the_background(project, site, monkeypatch):
+    calls = []
+
+    def slow_ai(system, user, **kw):
+        import time
+        calls.append(1)
+        time.sleep(0.2)
+        return {"html": "<p>Written by the background job.</p>"}
+    monkeypatch.setattr(ai, "is_configured", lambda: True)
+    monkeypatch.setattr(ai, "complete_json", slow_ai)
+    monkeypatch.setattr(ai, "profile_text", lambda b: "Rental Co rents designer lehengas in Pune")
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        a = task(db, project, "fix.xray.direct_answer")
+        db.commit()
+        aid = a.id
+
+        import time
+        t0 = time.monotonic()
+        out = gs.handoff(db, b)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.0 and not calls  # the AI was never called inline
+        assert out["count"] == 0 and out["pending"] == ["t"] and "Still being written" in out["markdown"]
+
+        # a second request while the job is in flight must not start a second one
+        gs.handoff(db, b)
+        assert _wait_until(lambda: len(calls) >= 1)
+        time.sleep(0.1)
+        assert len(calls) == 1
+
+        def got_solution():
+            db.expire_all()
+            return (db.get(GrowthAction, aid).evidence or {}).get("solution")
+        assert _wait_until(got_solution)
+        out2 = gs.handoff(db, b)
+        assert out2["count"] == 1 and "Written by the background job" in out2["markdown"] and out2["pending"] == []
+    finally:
+        db.close()
+
+
+def test_handoff_regenerates_only_when_the_evidence_changes(project, site, monkeypatch):
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        a = task(db, project, "fix.security.hsts")
+        a.evidence = {"severity": "serious", "solution": {"title": "Add the Strict-Transport-Security header", "minutes": 10, "summary": "s", "steps": ["x"], "blocks": [{"label": "L", "where": "w", "lang": "nginx", "text": "old"}], "check": "c"}}
+        db.flush()
+        out = gs.handoff(db, b)
+        assert out["count"] == 1 and "old" in out["markdown"]  # the untouched cache is reused, not rebuilt
+        a.evidence = {**a.evidence, "severity": "critical"}  # the evidence changed: rebuild
+        db.flush()
+        out2 = gs.handoff(db, b)
+        assert out2["count"] == 1 and "old" not in out2["markdown"] and "```nginx" in out2["markdown"]
+    finally:
+        db.close()
+
+
+def test_handoff_loads_the_xray_and_crawl_at_most_once_and_shares_it(project, monkeypatch):
+    crawl = {"pages": [{"url": "https://rental.example/", "status": 200, "title": "Rental Co home", "h1": "x"}]}
+    calls = []
+    real_ctx = (REPORT, crawl)
+
+    def counting_context(db, b):
+        calls.append(1)
+        return real_ctx
+    monkeypatch.setattr(gs, "_context", counting_context)
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        task(db, project, "fix.security.hsts")
+        task(db, project, "fix.security.x_frame_options")
+        task(db, project, "fix.chatgpt.jsonld")  # a third, differently-shaped deterministic solution
+        out = gs.handoff(db, b)
+        assert out["count"] == 3 and len(calls) == 1  # one load shared by all three build() calls, not one each
+
+        calls.clear()
+        out2 = gs.handoff(db, b)
+        assert out2["count"] == 3 and not calls  # second request: every solution is cached, so the context is never reloaded
+    finally:
+        db.close()
+
+
+def test_build_without_a_shared_context_still_loads_its_own(project, monkeypatch):
+    crawl = {"pages": []}
+    monkeypatch.setattr(gs, "_context", lambda db, b: (REPORT, crawl))
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        sol = gs.build(db, b, task(db, project, "fix.security.hsts"))  # a standalone caller (no ctx=): unchanged behavior
+        assert sol["blocks"][0]["lang"] == "nginx"
+    finally:
+        db.close()
+
+
+def test_a_daily_sweep_touching_only_bookkeeping_fields_does_not_invalidate_the_cache(project, site):
+    """The issue sweep rewrites last_seen/found_at (and a scan rewrites checked_at/details/passed) on every pass, whether or not the
+    issue itself changed. None of that is read by any solution builder, so it must not force a rebuild (and, for an AI task, a background job)."""
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        a = task(db, project, "fix.security.hsts")
+        a.evidence = {"severity": "serious", "first_seen": "2026-11-01", "last_seen": "2026-11-01", "found_at": "2026-11-01T00:00:00Z",
+                      "solution": {"title": "Add the Strict-Transport-Security header", "minutes": 10, "summary": "s", "steps": ["x"], "blocks": [{"label": "L", "where": "w", "lang": "nginx", "text": "old"}], "check": "c"}}
+        db.flush()
+        out = gs.handoff(db, b)
+        assert out["count"] == 1 and "old" in out["markdown"]  # cached, built from the real stack
+        a.evidence = {**a.evidence, "last_seen": "2026-11-02", "found_at": "2026-11-02T00:00:00Z", "checked_at": "2026-11-02T00:00:00Z", "details": "still failing", "passed": False}  # a day later: same issue, re-swept
+        db.flush()
+        out2 = gs.handoff(db, b)
+        assert out2["count"] == 1 and "old" in out2["markdown"]  # unchanged: the cache survives bookkeeping-only churn
+    finally:
+        db.close()
+
+
+def test_a_failed_generation_retries_a_few_times_then_is_reported_as_given_up(project, site, monkeypatch):
+    monkeypatch.setattr(ai, "is_configured", lambda: True)
+
+    def always_fails(system, user, **kw):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(ai, "complete_json", always_fails)
+    monkeypatch.setattr(ai, "profile_text", lambda b: "profile")
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        a = task(db, project, "fix.xray.direct_answer")
+        db.commit()
+        aid = a.id
+        for attempt in range(1, gs.MAX_SOLUTION_ATTEMPTS + 1):
+            gs._solution_job(db, project, aid, gs._evidence_sig(a))
+            db.expire_all()
+            a = db.get(GrowthAction, aid)
+            assert a.evidence["solution_attempts"] == attempt and a.evidence["solution_error"]
+        out = gs.handoff(db, b)
+        assert out["pending"] == [] and any("gave up" in s for s in out["skipped"])  # exhausted: reported, not retried forever
+
+        # before exhaustion, the same failure is retried (scheduled again), not immediately parked in "skipped"
+        a.evidence = {**a.evidence, "solution_attempts": 1}
+        db.add(a)
+        db.commit()
+        out2 = gs.handoff(db, b)
+        assert out2["pending"] == [a.title] and out2["skipped"] == []
+    finally:
+        db.close()
+
+
+def test_handoff_on_a_business_with_no_open_website_issues_returns_an_empty_but_well_formed_brief(project):
+    db = SessionLocal()
+    try:
+        b = db.get(Business, project)
+        out = gs.handoff(db, b)
+        assert out == {"markdown": f"# Website fixes for {b.name}\nSite: {b.website}\n", "count": 0, "minutes": 0, "skipped": [], "pending": []}
+    finally:
+        db.close()
+
+
+def test_handoff_on_a_business_with_no_website_still_handles_every_task_without_crashing(client):
+    r = client.post("/api/v1/businesses", json={"name": "No Site Co", "city": "Pune", "contact_email": "n@nosite.example"})
+    assert r.status_code == 201, r.text
+    bid = r.json()["id"]
+    db = SessionLocal()
+    try:
+        b = db.get(Business, bid)
+        assert not b.website
+        task(db, bid, "fix.security.hsts")
+        task(db, bid, "fix.xray.ai_crawlers")
+        task(db, bid, "fix.site.sitemap.missing")  # needs a crawl that cannot exist without a website: must be skipped, not crash
+        out = gs.handoff(db, b)
+        assert out["count"] == 2 and len(out["skipped"]) == 1 and "Site Audit" in out["skipped"][0]
+    finally:
+        db.close()

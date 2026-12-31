@@ -26,8 +26,9 @@ def path_of(url: str | None) -> str:
 
 def heavy(db: Session, b: Business) -> dict[str, Any]:
     """The slow figures per keyword: position and Search Console numbers (keyword status), the page the mapping suggests, and whether AI assistants mention the business for it."""
-    st = keyword_status.status(db, b)
-    plan = keyword_mapping.plan(db, b)
+    tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
+    st = keyword_status.status(db, b, tracked=tracked)
+    plan = keyword_mapping.plan(db, b, kws=tracked)
     suggested: dict[str, dict[str, str]] = {}
     for pg in plan["pages"]:
         if pg["primary"]:
