@@ -682,12 +682,13 @@ def counts(db: Session, b: Business) -> dict[str, int]:
         hit = _counted.get(b.id)  # another caller may have just finished computing it while this one waited for the lock
         if hit and _t.time() - hit[0] < 60:
             return hit[1]
-        got = links(db, b, status="all", limit=MAX_LINKS)
-        if got.get("state") != "ok":
+        domain = own_domain(db, b.id)
+        if not domain:
             return {"backlinks": 0, "referring_domains": 0, "lost": 0, "crawler_verified": 0}
-        live = [x for x in got["links"] if x["is_live"]]
-        doms = {x["source_domain"] for x in live} | {x["source_domain"] for x in got.get("referral_only", []) if x["is_live"]}
-        out = {"backlinks": len(live), "referring_domains": len(doms), "lost": len(got["links"]) - len(live), "crawler_verified": sum(1 for x in live if x["verified"])}
+        rows = _rows(db, domain)
+        live = [(bl, pg, dom) for bl, pg, dom in rows if bl.current_status in LIVE_STATES]
+        doms = {dom for _, _, dom in live}
+        out = {"backlinks": len(live), "referring_domains": len(doms), "lost": len(rows) - len(live), "crawler_verified": sum(1 for bl, _, _ in live if bl.verification_status == "CRAWLER_VERIFIED")}
         _counted[b.id] = (_t.time(), out)
         return out
 

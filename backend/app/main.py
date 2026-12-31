@@ -92,6 +92,15 @@ async def lifespan(_: FastAPI):
         log.error("Sidebar Health import warm-up FAILED after %.0f ms: %s", (time.perf_counter() - t0) * 1000, exc)
         startup_state.record("sidebar-health import warm-up", exc)
 
+    t0 = time.perf_counter()
+    try:
+        from .services.flow import warm_imports as _warm_flow_imports
+        await asyncio.to_thread(_warm_flow_imports)
+        log.info("Flow import warm-up took %.0f ms", (time.perf_counter() - t0) * 1000)
+    except Exception as exc:  # noqa: BLE001 - the first request would pay this cost instead; never let it block startup
+        log.error("Flow import warm-up FAILED after %.0f ms: %s", (time.perf_counter() - t0) * 1000, exc)
+        startup_state.record("flow import warm-up", exc)
+
     def _warm_dashboard() -> None:  # the dashboard's journeys are worked out once, in the background, so the first page load after a start is quick
         from sqlalchemy import select as _select
         from .db import SessionLocal as _S

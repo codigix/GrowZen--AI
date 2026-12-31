@@ -120,6 +120,20 @@ def _no_overview_cache(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_flow_cache():
+    """The single-business and dashboard journey both come from one in-memory cache keyed by business id: clear it so a test's second call
+    always reflects the data it just changed, and so no test inherits a journey worked out by the one before it."""
+    from app.routers import flow as flow_router
+    flow_router._journeys.clear()
+    flow_router._refreshing.clear()
+    flow_router._evaluating.clear()
+    yield
+    flow_router._journeys.clear()
+    flow_router._refreshing.clear()
+    flow_router._evaluating.clear()
+
+
+@pytest.fixture(autouse=True)
 def _offline_keyword_metrics(monkeypatch):
     """Tests never call the Google Ads Keyword Planner, even when the developer's .env has its credentials."""
     from app.services import keyword_metrics

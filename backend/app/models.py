@@ -227,6 +227,10 @@ class Competitor(TimestampMixin, Base):
     avg_position: Mapped[float | None] = mapped_column(Float)
     analysis_status: Mapped[str | None] = mapped_column(String(12))  # analyzed | partial
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when these figures were last refreshed
+    site_title: Mapped[str | None] = mapped_column(String(200))
+    site_description: Mapped[str | None] = mapped_column(String(300))
+    site_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    site_scanned_url: Mapped[str | None] = mapped_column(String(500))
 
 
 class ProviderCache(Base):

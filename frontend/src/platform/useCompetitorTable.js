@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api } from './seoApi';
+import { api, cached } from './seoApi';
 import { baseSite, cleanName, hostOf } from './competitorShared';
 
 /** The competitor list of the Find Competitors page.
@@ -21,10 +21,14 @@ export function useCompetitorTable({ b, state, place, doneRun, found, scope, rad
     let on = true;
     setBusy(true);
     // The rows come at once; the distance and match scores (slow the first time) follow and are filled in.
-    api(`/businesses/${b.id}/competitor-table?rate=false&place=${encodeURIComponent(where)}`, { timeout: 60000 })
+    const quickPath = `/businesses/${b.id}/competitor-table?rate=false&place=${encodeURIComponent(where)}`;
+    const hit = cached(quickPath);
+    if (hit) { setTableData(d => (d?.rating?.centre !== undefined ? d : hit)); }
+    else api(quickPath, { timeout: 60000 })
       .then(r => { if (on) setTableData(d => (d?.rating?.centre !== undefined ? d : r)); })
       .catch(() => { if (on) setTableData(d => d || { rows: [], rating: { by_id: {} }, failed: true }); });
-    api(`/businesses/${b.id}/competitor-table?place=${encodeURIComponent(where)}`, { timeout: 180000 })
+    // quiet: non-essential follow-up (ratings/distance); must not hold the global page overlay
+    api(`/businesses/${b.id}/competitor-table?place=${encodeURIComponent(where)}`, { timeout: 180000, quiet: true })
       .then(r => { if (on) setTableData(r); })
       .catch(() => { /* the quick rows stay */ })
       .finally(() => { if (on) setBusy(false); });

@@ -143,11 +143,13 @@ def test_ratings_authority_is_scoped_to_this_businesss_own_competitors(db):
     b = Business(name="Rate Co", primary_category="Clothing rental service", city="Pune", country="IN")
     db.add(b)
     db.commit()
+    # BiDomainMetric has no business_id (one shared cache, per the model's own docstring): a domain other test
+    # files also use as a placeholder ("rival.example" among them) would leak this row's DA into them.
     db.add_all([
-        # a bare domain, not "https://rival.example": ratings() keys its candidates by a plain host (see _host()),
+        # a bare domain, not "https://scoped-rival.example": ratings() keys its candidates by a plain host (see _host()),
         # so this sidesteps a separate, pre-existing bug where a scheme prefix is not stripped before the lookup.
-        Competitor(business_id=b.id, website="rival.example", name="Rival", domain="rival.example", selected=True),
-        BiDomainMetric(domain="rival.example", da=55, fetched_at=datetime.now(timezone.utc)),
+        Competitor(business_id=b.id, website="scoped-rival.example", name="Rival", domain="scoped-rival.example", selected=True),
+        BiDomainMetric(domain="scoped-rival.example", da=55, fetched_at=datetime.now(timezone.utc)),
         BiDomainMetric(domain="unrelated-elsewhere.example", da=99, fetched_at=datetime.now(timezone.utc)),  # belongs to some other business's competitor
     ])
     db.commit()
@@ -191,3 +193,84 @@ def test_authority_url_normalization_current_behavior(db, scheme, website, autho
     out = ca.ratings(db, b, None)
     comp_id = db.scalar(select(Competitor.id).where(Competitor.business_id == b.id))
     assert out["by_id"][str(comp_id)]["relevance"]["authority_known"] is authority_found, website
+
+
+# ------------------------------------------------ cache tests
+
+
+@pytest.fixture(autouse=True)
+def _clear_list_cache():
+    cr._list_cache.clear()
+    yield
+    cr._list_cache.clear()
+
+
+def test_list_cache_hit_skips_queries(client, db):
+    """The second GET within the cache window returns the cached result with zero SQL."""
+    bid = _project(client)
+    db.add(Competitor(business_id=bid, website="https://cached.example", name="Cached", source="manual",
+                       selected=True, domain="cached.example", analysis_status="analyzed",
+                       analyzed_at=cr.datetime.now(cr.timezone.utc), da=50))
+    db.commit()
+    r1 = client.get("/api/v1/competitors", params={"business_id": bid})
+    assert r1.status_code == 200 and len(r1.json()) == 1
+    _, n = _count_queries(lambda: client.get("/api/v1/competitors", params={"business_id": bid}))
+    assert n <= 2  # at most the auth + business lookup; no competitor queries
+
+
+def test_list_cache_invalidated_on_add(client, db):
+    """Adding a competitor via POST /manual clears the cache so the next GET sees the new entry."""
+    bid = _project(client)
+    r1 = client.get("/api/v1/competitors", params={"business_id": bid})
+    assert r1.status_code == 200
+    client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "https://new-rival.example", "name": "New"})
+    r2 = client.get("/api/v1/competitors", params={"business_id": bid})
+    assert any(c["domain"] == "new-rival.example" for c in r2.json())
+
+
+def test_list_cache_invalidated_on_delete(client, db):
+    """Removing a competitor clears the cache so the next GET omits the deleted entry."""
+    bid = _project(client)
+    db.add(Competitor(business_id=bid, website="https://gone.example", name="Gone", source="manual",
+                       selected=True, domain="gone.example"))
+    db.commit()
+    r1 = client.get("/api/v1/competitors", params={"business_id": bid})
+    cid = r1.json()[0]["id"]
+    client.delete(f"/api/v1/competitors/{cid}")
+    r2 = client.get("/api/v1/competitors", params={"business_id": bid})
+    assert len(r2.json()) == 0
+
+
+def test_different_businesses_have_separate_cache(client, db):
+    """Cache is keyed by business_id: data for one business never leaks into another."""
+    bid1 = _project(client)
+    bid2 = _project(client)
+    db.add(Competitor(business_id=bid1, website="https://only-biz1.example", name="Only1", source="manual",
+                       selected=True, domain="only-biz1.example"))
+    db.commit()
+    r1 = client.get("/api/v1/competitors", params={"business_id": bid1})
+    r2 = client.get("/api/v1/competitors", params={"business_id": bid2})
+    assert len(r1.json()) == 1
+    assert len(r2.json()) == 0
+
+
+def test_backfill_n_plus_one_eliminated(client, db):
+    """With many unanalyzed competitors, backfill_snapshots does not query Competitor per domain."""
+    bid = _project(client)
+    for i in range(8):
+        db.add(Competitor(business_id=bid, website=f"https://comp{i}.example", name=f"C{i}",
+                           source="manual", selected=True, domain=f"comp{i}.example"))
+    db.commit()
+    stmts = []
+
+    def listener(conn, cursor, statement, parameters, context, executemany):
+        if "FROM competitors" in statement:
+            stmts.append(statement)
+
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        r = client.get("/api/v1/competitors", params={"business_id": bid})
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    assert r.status_code == 200 and len(r.json()) == 8
+    assert len(stmts) <= 3  # list + adopt check + at most one fallback; never 8+ (N+1)

@@ -38,6 +38,13 @@ STEPS: list[dict[str, Any]] = [
 ]
 
 
+def warm_imports() -> None:
+    """Pay, once at start-up, the lazy import `evaluate()` cannot avoid: `keywords` pulls in `suggest`, whose module-level Google-autocomplete
+    client builds an SSL context (~400ms on Windows), and `discovery` (BeautifulSoup). Without this, whichever request first reaches `evaluate()`
+    after a process start pays that cost instead of the user."""
+    from . import keywords as _kwsvc  # noqa: F401,PLC0415
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

@@ -24,21 +24,29 @@ const COST = (n) => (0.021 + 0.003 * n).toFixed(2);
 /** The figures kept on the competitor itself (saved by its last analysis): used for whatever the live request did not bring, so a row is never empty while the database holds its figures. */
 export const recordMetrics = (reg) => (reg && reg.analysis_status ? { da: reg.da, pa: reg.pa, spam: reg.spam_score, rd: reg.ref_domains, keywords: reg.kw_count, traffic: reg.traffic_est, top3: reg.top3, top10: reg.top10, avg_position: reg.avg_position, status: reg.analysis_status, site_read_at: reg.analyzed_at, kw_read_at: reg.analyzed_at, from_record: true } : null);
 
-export function useAnalysis(b, domains) {
+export function useAnalysis(b, domains, { ready = true } = {}) {
   const [data, setData] = useState({ metrics: {}, own: null });
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
-  const key = domains.slice().sort().join('|');
-  const load = useCallback(async () => {
+  const [tick, setTick] = useState(0);
+  const sorted = [...new Set(domains)].sort();
+  const key = sorted.join('|');
+  const skip = !ready || !sorted.length;
+  const gen = useRef(0);
+  useEffect(() => {
+    if (skip) return;
+    const id = ++gen.current;
+    const stale = () => gen.current !== id;
     setLoading(true);
-    const ask = () => api(`/businesses/${b.id}/keyword-workspace/competitor-analysis`, { method: 'POST', body: { domains } });
-    try { setData(await ask()); setError(false); }
-    catch { try { await new Promise(r => setTimeout(r, 2500)); setData(await ask()); setError(false); } catch { setError(true); } } // asked once more after a short wait (the server may have been busy or restarting); the saved record of each competitor fills the table meanwhile
-    finally { setLoading(false); setLoaded(true); }
-  }, [b.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [load]);
-  return { ...data, loading, loaded, error, reload: load };
+    const ask = () => api(`/businesses/${b.id}/keyword-workspace/competitor-analysis`, { method: 'POST', body: { domains: sorted }, quiet: true });
+    (async () => {
+      try { const r = await ask(); if (!stale()) { setData(r); setError(false); } }
+      catch { try { await new Promise(r => setTimeout(r, 2500)); const r = await ask(); if (!stale()) { setData(r); setError(false); } } catch { if (!stale()) setError(true); } }
+      finally { if (!stale()) { setLoading(false); setLoaded(true); } }
+    })();
+  }, [b.id, key, skip, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...data, loading, loaded, error, reload: () => setTick(t => t + 1) };
 }
 
 /** Distance from the chosen place and the match score of every saved competitor, worked out from the saved list (no research run needed). Read again when the place or the list changes. */
@@ -70,10 +78,10 @@ export function useAutoAnalysis(b, analysis, pending) {
   const key = pending.join('|');
   const base = `/businesses/${b.id}/keyword-workspace/competitor-analysis`;
   const toggle = (v) => { setOn(v); try { localStorage.setItem(AUTO_KEY, v ? 'on' : 'off'); } catch { /* not remembered */ } api(`${base}/config`, { method: 'PUT', body: { auto_analyze: v } }).catch(() => { }); };
-  useEffect(() => { api(`${base}/config`).then(c => setOn(c.auto_analyze !== false)).catch(() => { }); }, [base]);
+  useEffect(() => { api(`${base}/config`, { quiet: true }).then(c => setOn(c.auto_analyze !== false)).catch(() => { }); }, [base]);
 
   // pick up a run that is already going (another visit, another tab)
-  useEffect(() => { api(`${base}/progress`).then(setProg).catch(() => { }); }, [base]);
+  useEffect(() => { api(`${base}/progress`, { quiet: true }).then(setProg).catch(() => { }); }, [base]);
   // start one when something is pending
   useEffect(() => {
     if (!on || !analysis.loaded || !pending.length || prog.running) return;
@@ -86,7 +94,7 @@ export function useAutoAnalysis(b, analysis, pending) {
   useEffect(() => {
     if (!prog.running) { if (done.current) { done.current = 0; analysis.reload(); } return undefined; }
     const t = setInterval(async () => {
-      const p = await api(`${base}/progress`).catch(() => null);
+      const p = await api(`${base}/progress`, { quiet: true }).catch(() => null);
       if (!p) return;
       if (p.done !== done.current) { done.current = p.done; analysis.reload(); }
       setProg(p);

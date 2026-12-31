@@ -334,8 +334,16 @@ class AnalyzeIn(BaseModel):
 @router.post("/competitor-analysis")
 def competitor_analysis(body: AnalysisIn, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """What was last read for each competitor domain (and for your own site): Domain Authority, referring domains, keywords, organic traffic, status. Nothing is read from Google or Apify here."""
+    if not body.domains:
+        return {"metrics": {}, "own": None}
     from ..services import competitor_analysis as ca  # noqa: PLC0415
-    return {"metrics": ca.metrics(db, b, body.domains), "own": ca.own(db, b)}
+    from ..services import google_rank  # noqa: PLC0415
+    own_host = ca._host(google_rank.host_of(b.website) or "")
+    asked = {ca._host(d) for d in body.domains if d}
+    domains_plus = list(dict.fromkeys([ca._host(d) for d in body.domains if d] + ([own_host] if own_host else [])))
+    all_metrics = ca.metrics(db, b, domains_plus)
+    comp_metrics = {d: v for d, v in all_metrics.items() if d in asked}
+    return {"metrics": comp_metrics, "own": ca.own(db, b, precomputed=all_metrics.get(own_host))}
 
 
 @router.post("/competitor-analysis/analyze")

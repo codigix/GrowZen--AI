@@ -63,13 +63,14 @@ function Research({ b }) {
   };
   const loadOurAudit = async () => {
     if (!b.website) return;
-    const [latest] = await api(`/website-audits?url=${encodeURIComponent(b.website)}&limit=1&slim=true`).catch(() => []);
+    const [latest] = await api(`/website-audits?url=${encodeURIComponent(b.website)}&limit=1&slim=true`, { quiet: true }).catch(() => []);
     if (latest) setOurAudit({ id: latest.id, status: latest.status });
   };
   useEffect(() => { load(); loadRegistered(); loadOurAudit(); }, [b.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // A finished research run saves every competitor it found, so the saved list is read again then (not only when the page opens).
   const doneRun = state?.run?.status === 'done' ? state.run.id : state?.last_done?.id;
-  useEffect(() => { if (doneRun) loadRegistered(); }, [doneRun]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prevDoneRun = useRef(undefined);
+  useEffect(() => { if (prevDoneRun.current !== undefined && doneRun && doneRun !== prevDoneRun.current) loadRegistered(); prevDoneRun.current = doneRun; }, [doneRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const current = state?.run;
   usePoll(async () => {
@@ -270,7 +271,7 @@ function Research({ b }) {
     : result ? { keywords: result.keywords, location: result.location || state?.defaults?.location } : state?.defaults || { keywords: [], location: '' }), [current, result, state?.defaults]);
 
   const { tableData, rating, tableRows, isChosenRow, radius, nearRows, poolRows, chosenPool, refreshTable } = useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm });
-  const live = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean));
+  const live = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean), { ready: tableData != null });
   const analysis = useMemo(() => { // what the request brought, else the figures kept on the competitor itself
     const metrics = { ...live.metrics };
     for (const c of tableRows) { const kept = recordMetrics(c.reg); if (c.host && kept && (!metrics[c.host] || metrics[c.host].status === 'pending')) metrics[c.host] = { ...(metrics[c.host] || {}), ...kept }; }
