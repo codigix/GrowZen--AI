@@ -1,10 +1,11 @@
 """Database engine and session. PostgreSQL in production; any SQLAlchemy URL works for tests."""
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, create_engine, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
@@ -58,6 +59,21 @@ _connect_args = connect_args(_settings.database_url, _settings.db_statement_time
 _pool = {} if _settings.database_url.startswith("sqlite") else {"pool_recycle": 300, "pool_size": 10, "max_overflow": 20}
 engine = create_engine(_settings.database_url, pool_pre_ping=False, connect_args=_connect_args, **_pool)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+# Async engine, for routes migrated one at a time to AsyncSession (see get_async_db below): a separate, smaller pool,
+# not yet used by any route. SQLAlchemy's psycopg dialect serves both create_engine and create_async_engine from the
+# same postgresql+psycopg:// URL, so no URL change or asyncpg is needed. None for the sqlite test database: sqlite has
+# no async driver installed here (would need aiosqlite).
+async_engine = (
+    create_async_engine(_settings.database_url, pool_size=5, max_overflow=5, pool_timeout=10, pool_pre_ping=True, connect_args=_connect_args)
+    if not _settings.database_url.startswith("sqlite")
+    else None
+)
+AsyncSessionLocal = (
+    async_sessionmaker(bind=async_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False)
+    if async_engine is not None
+    else None
+)
 
 # Website audits are never written to the database: the `audits` table is bound (in models.py) to this private in-memory SQLite, so every existing query keeps working
 # but a result lives only inside this running server and is gone on restart. What is kept for other operations is the small business overview (services/site_overview.py).
@@ -181,6 +197,12 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+async def get_async_db() -> AsyncIterator[AsyncSession]:
+    """Not wired into any route yet; a route opts in by depending on this instead of get_db."""
+    async with AsyncSessionLocal() as session:
+        yield session
 
 
 def release_connection(db: Session) -> None:

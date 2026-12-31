@@ -44,10 +44,11 @@ def clean_name(s: str | None) -> str:
     return (first if len(first) >= 2 else n)[:90]
 
 
-def registered_rows(db: Session, b: Business) -> list[dict[str, Any]]:
+def registered_rows(db: Session, b: Business, comps: list[Competitor] | None = None) -> list[dict[str, Any]]:
     """The competitors saved for a project, as the list endpoint returns them."""
     out = []
-    for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.name)):
+    rows_src = sorted(comps, key=lambda c: c.name or "") if comps is not None else db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.name))
+    for c in rows_src:
         r = row(c, {"listing"})
         r["name"] = hygiene.clean_name(c.name) or c.name  # saved names that carry a business's keywords are shown as the business name only
         r["listing_done"] = bool(c.listing)
@@ -65,9 +66,10 @@ def latest_result(db: Session, b: Business) -> tuple[dict[str, Any], dict[str, A
 def build(db: Session, b: Business, place: str | None = None, rate: bool = True) -> dict[str, Any]:
     from ..services import competitor_analysis as ca  # noqa: PLC0415 (it imports this package)
     result, _run = latest_result(db, b)
-    registered = registered_rows(db, b)
+    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
+    registered = registered_rows(db, b, comps)
     try:
-        rating = ca.ratings(db, b, (place or "").strip() or None) if rate else {"by_id": {}}
+        rating = ca.ratings(db, b, (place or "").strip() or None, comps) if rate else {"by_id": {}}
     except Exception:  # noqa: BLE001 -- the table still opens, without distances and match scores
         rating = {"by_id": {}}
     by_id = rating.get("by_id") or {}

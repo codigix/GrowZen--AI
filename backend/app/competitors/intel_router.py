@@ -120,16 +120,17 @@ def _context(db: Session, b: Business, own: dict) -> dict[str, dict[str, int]]:
     import math  # noqa: PLC0415
 
     from ..models import CompetitorKeyword, Keyword  # noqa: PLC0415
-    ranked = {k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id)) if k.rank} | set(own)
-    by: dict[str, list[Any]] = {}
-    for r in db.scalars(select(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id)):
-        by.setdefault(r.domain.replace("www.", ""), []).append(r)
+    ranked = {kw for kw, rank in db.execute(select(Keyword.keyword, Keyword.rank).where(Keyword.business_id == b.id)) if rank} | set(own)
+    by: dict[str, list[tuple[str, int | None, float | None]]] = {}
+    q = select(CompetitorKeyword.domain, CompetitorKeyword.keyword, CompetitorKeyword.position, CompetitorKeyword.traffic).where(CompetitorKeyword.business_id == b.id)
+    for domain, keyword, position, traffic in db.execute(q):  # only the 4 columns used below, not the whole row
+        by.setdefault(domain.replace("www.", ""), []).append((keyword, position, traffic))
     out: dict[str, dict[str, int]] = {"opportunity": {}, "traffic": {}}
     for dom, rows in by.items():
         if len(rows) >= 5:
-            gap = sum(1 for r in rows if r.keyword not in ranked and r.position and r.position <= 50)
+            gap = sum(1 for keyword, position, _traffic in rows if keyword not in ranked and position and position <= 50)
             out["opportunity"][dom] = min(100, round(100 * gap / len(rows)))
-        out["traffic"][dom] = min(100, round(25 * math.log10(1 + sum(r.traffic or 0 for r in rows))))
+        out["traffic"][dom] = min(100, round(25 * math.log10(1 + sum(traffic or 0 for _keyword, _position, traffic in rows))))
     return out
 
 

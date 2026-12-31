@@ -54,7 +54,7 @@ def metrics(db: Session, b: Business, domains: list[str]) -> dict[str, dict[str,
     for run in db.scalars(select(CompetitorAnalysisRun).where(CompetitorAnalysisRun.business_id == b.id, CompetitorAnalysisRun.domain.in_(domains or [""])).order_by(CompetitorAnalysisRun.id)):
         last[run.domain] = run  # the newest run of each domain wins
     from ..models import Competitor  # noqa: PLC0415
-    kept_record = {_site_host(c.website): c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and c.analysis_status}
+    kept_record: dict[str, Any] | None = None  # only queried if a domain actually needs the fallback (status pending)
     out: dict[str, dict[str, Any]] = {}
     for d in domains:
         rows = by.get(d, [])
@@ -70,6 +70,8 @@ def metrics(db: Session, b: Business, domains: list[str]) -> dict[str, dict[str,
         if run and out[d]["status"] == "pending" and run.status in ("failed", "retry"):
             out[d]["status"] = run.status  # tried and nothing could be read: say so instead of Pending
         if out[d]["status"] == "pending":  # nothing detailed is kept, but the competitor's own record may hold what an earlier analysis found
+            if kept_record is None:
+                kept_record = {_site_host(c.website): c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and c.analysis_status}
             kept = kept_record.get(d)
             if kept is not None and kept.analysis_status:
                 out[d].update({k: getattr(kept, col) for k, col in SNAPSHOT.items() if getattr(kept, col) is not None}, status=kept.analysis_status, site_read_at=kept.analyzed_at.isoformat() if kept.analyzed_at else None)
@@ -264,10 +266,12 @@ def save_snapshot(db: Session, b: Business, domain: str, m: dict[str, Any] | Non
     return changed
 
 
-def backfill_snapshots(db: Session, b: Business) -> int:
+def backfill_snapshots(db: Session, b: Business, comps: list[Any] | None = None) -> int:
     """Competitors analyzed before the record was kept on the competitor: their kept figures are copied there once (no provider is asked), and a missing domain is filled."""
     from ..models import Competitor  # noqa: PLC0415
-    todo = [c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and (c.analyzed_at is None or not c.domain)]
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    todo = [c for c in comps if c.website and (c.analyzed_at is None or not c.domain)]
     if not todo:
         return 0
     hosts = [_site_host(c.website) for c in todo]
@@ -571,13 +575,14 @@ def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 6371.0 * 2 * math.asin(math.sqrt(d))
 
 
-def ratings(db: Session, b: Business, location: str | None) -> dict[str, Any]:
+def ratings(db: Session, b: Business, location: str | None, comps: list[Any] | None = None) -> dict[str, Any]:
     """For every saved competitor: its address, how far it is from the place searched, and how well it matches the business (the nine factors). Works from the saved list, so it does not
     need a research run. A competitor's map point is found once from its address and kept. Cached for six hours."""
     from ..competitors import intel, intel_router, relevance  # noqa: PLC0415
     from ..models import Audit, Competitor  # noqa: PLC0415
     from ..services import keyword_locations, market  # noqa: PLC0415
-    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
     key = (b.id, (location or "").lower(), tuple((c.id, c.lat, c.lng) for c in comps))  # a competitor's point changing (a new Find) must not show the old distances
     hit = _rated.get(key)
     if hit and time.time() - hit[0] < 6 * 3600:
@@ -608,9 +613,11 @@ def ratings(db: Session, b: Business, location: str | None) -> dict[str, Any]:
                       "distance_m": round(_km(centre, (c.lat, c.lng)) * 1000) if centre and c.lat is not None else None,
                       "appearances": e.get("appearances"), "best": e.get("best"), "avg_position": e.get("avg_position"), "mine": False})
     authority: dict[str, int] = {}
+    wanted_doms = {x["domain"] for x in cands if x["domain"]}
     try:
         from ..backlinks.models import BiDomainMetric  # noqa: PLC0415
-        authority = {d.lower().removeprefix("www."): da for d, da in db.execute(select(BiDomainMetric.domain, BiDomainMetric.da).where(BiDomainMetric.da.is_not(None))) if d}  # two columns, not every full row
+        want = (wanted_doms | {f"www.{d}" for d in wanted_doms}) or {""}  # only the ratings of this business's own candidates are ever looked up (rate() keys by dom)
+        authority = {d.lower().removeprefix("www."): da for d, da in db.execute(select(BiDomainMetric.domain, BiDomainMetric.da).where(BiDomainMetric.da.is_not(None), BiDomainMetric.domain.in_(want))) if d}
     except Exception:  # noqa: BLE001
         pass
     try:

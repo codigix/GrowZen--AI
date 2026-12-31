@@ -20,7 +20,7 @@ def _old_list_businesses(db, user):
     nxt = dict(db.execute(select(Schedule.business_id, func.min(Schedule.next_run_at)).where(Schedule.every != "off").group_by(Schedule.business_id)).all())
     out = []
     for b in db.scalars(only_mine(select(Business), user).order_by(Business.name)):
-        r = row(b)
+        r = row(b, exclude={"business_brief", "seo_autopilot", "autopilot", "gmb_fix_state", "google_watch"})
         r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"}
         n = nxt.get(b.id)
         out.append(r | {"pending_tasks": pending.get(b.id, 0), "next_run_at": n.isoformat() if n else None, "services_on": project_services.enabled(b)})

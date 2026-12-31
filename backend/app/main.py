@@ -31,7 +31,7 @@ from .routers.fix_plan import router as fix_plan_router
 from .routers.sidebar_health import router as sidebar_health_router
 from .backlinks.router import lookup_router, outcomes_router, watch_router
 from .config import get_settings
-from .db import SessionLocal, engine
+from .db import SessionLocal, async_engine, engine
 from .routers import agent, articles, assistant, auth, businesses, connections, copilot, discover, growth, html_site, intake, keyword_planner, keyword_trends, leads, gbp_manage, lighthouse, profile, react_site, seo, site_integration, system, website, workplan, tools, project_access
 from . import startup_state
 from .services import jobs, lighthouse_runner, schema, scheduler
@@ -118,6 +118,8 @@ async def lifespan(_: FastAPI):
     _durable.stop()  # the heartbeat thread: jobs still running go quiet and another process takes them over
     from .services import inflight as _inflight
     _inflight.stop()
+    if async_engine is not None:
+        await async_engine.dispose()
 
 
 app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan, **security_headers.docs_kwargs(settings))

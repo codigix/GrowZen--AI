@@ -6,10 +6,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from ..auth import User, current_user, require_admin
-from ..db import get_db
+from ..db import get_async_db, get_db
 from .. import access
 from ..deps import get_business, my_business_ids, only_mine, owned_business
 from ..services.durable import durable
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/businesses", tags=["businesses"])
 
 
 @router.get("")
-def list_businesses(db: Session = Depends(get_db), user: User = Depends(current_user)) -> list[dict[str, Any]]:
+async def list_businesses(db: AsyncSession = Depends(get_async_db), user: User = Depends(current_user)) -> list[dict[str, Any]]:
     # One query instead of three: each round trip to this hosted database costs far more than running it (profiled: ~2.5ms
     # of actual SQL execution vs ~100ms+ of network latency per round trip), so the two aggregates are joined onto the
     # same statement as the business list instead of being fetched as separate round trips.
@@ -37,9 +38,13 @@ def list_businesses(db: Session = Depends(get_db), user: User = Depends(current_
             .outerjoin(pending_sq, pending_sq.c.business_id == Business.id)
             .outerjoin(next_sq, next_sq.c.business_id == Business.id)
             .order_by(Business.name))
+    # business_brief, seo_autopilot, autopilot, gmb_fix_state and google_watch are large JSON blobs the
+    # list view never reads (each business's own page fetches them from its own endpoint); dropping them
+    # here is most of this endpoint's response size.
+    LIST_EXCLUDE = {"business_brief", "seo_autopilot", "autopilot", "gmb_fix_state", "google_watch"}
     out = []
-    for b, cnt, next_run in db.execute(stmt).all():
-        r = row(b)
+    for b, cnt, next_run in (await db.execute(stmt)).all():
+        r = row(b, exclude=LIST_EXCLUDE)
         r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"}
         out.append(r | {"pending_tasks": cnt or 0, "next_run_at": next_run.isoformat() if next_run else None, "services_on": project_services.enabled(b)})
     return out

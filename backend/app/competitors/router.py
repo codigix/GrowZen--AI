@@ -447,10 +447,13 @@ def remove(competitor_id: int, db: Session = Depends(get_db), user: User = Depen
     db.commit()
 
 
-def _adopt_backlink_competitors(db: Session, b: Business) -> None:
-    """A competitor added directly in Backlink Intelligence is already watched and compared everywhere, so it is listed here too (chosen, found by "backlinks"), not only there."""
+def _adopt_backlink_competitors(db: Session, b: Business, comps: list[Competitor] | None = None) -> bool:
+    """A competitor added directly in Backlink Intelligence is already watched and compared everywhere, so it is listed here too (chosen, found by "backlinks"), not only there).
+    Returns whether any competitor was added, so the caller knows its own list of competitors is stale."""
     from ..backlinks.models import BiTrackedTarget  # noqa: PLC0415
-    have = {_host(c.website or "") for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id))}
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    have = {_host(c.website or "") for c in comps}
     added = False
     for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id == b.id, BiTrackedTarget.is_competitor.is_(True)).order_by(BiTrackedTarget.id)):
         host = _host((t.domain or "") if "//" in (t.domain or "") else "//" + (t.domain or ""))
@@ -461,16 +464,19 @@ def _adopt_backlink_competitors(db: Session, b: Business) -> None:
         added = True
     if added:
         db.commit()
+    return added
 
 
 @router.get("")
 def list_for_business(business_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Competitors already registered against a business, for picking one to audit or compare."""
     b = owned_business(db, user, business_id)
-    _adopt_backlink_competitors(db, b)
+    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    if _adopt_backlink_competitors(db, b, comps):
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))  # new rows were added: read them back
     try:  # copies what was already read onto each competitor once; asks no provider
         from ..services import competitor_analysis as _ca  # noqa: PLC0415
-        _ca.backfill_snapshots(db, b)
+        _ca.backfill_snapshots(db, b, comps)
     except Exception:  # noqa: BLE001 -- the list must open
         db.rollback()
-    return table.registered_rows(db, b)
+    return table.registered_rows(db, b, comps)
