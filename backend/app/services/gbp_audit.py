@@ -26,6 +26,8 @@ STUFFING = re.compile(r"\b(best|top|cheap|cheapest|affordable|no\.?\s?1|number\s
 PROMO = re.compile(r"\b(best|cheapest|#1|no\.?\s?1|guarantee[d]?|100%|discount|free|offer)\b", re.I)
 URL = re.compile(r"(https?://|www\.|\b[a-z0-9-]+\.(com|in|co|net|org)\b)", re.I)
 PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
+_END = r"[^\s<>\"')\]]*[^\s<>\"')\].,;:!?]"  # up to the end of the address, without the full stop of the sentence
+ADDRESS = re.compile(rf"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?:https?://|\bwww\.){_END}|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|co|net|org)\b(?:/{_END})?", re.I)  # whole email and web addresses
 OK, WARN, BAD, NA = "ok", "warn", "bad", "unknown"
 
 
@@ -215,8 +217,9 @@ def categories(b: Any, p: dict[str, Any] | None, comps: list[Any]) -> dict[str, 
     if theirs and primary:
         top, cnt = max(theirs.items(), key=lambda kv: kv[1])
         same = _plain(top) == _plain(primary)
-        checks.append(_chk("Same main category as nearby competitors", OK if same or cnt < 2 else WARN, f"{cnt} of {len(comps)} competitors use “{top}”."))
-        if not same and cnt >= 2:
+        fits = connected and any(_stems(primary) & _stems(s) for s in services)  # Google Maps shows only a short public name for many categories, so a real one that says what you do is kept
+        checks.append(_chk("Same main category as nearby competitors", OK if same or cnt < 2 or fits else WARN, f"{cnt} of {len(comps)} competitors show as “{top}”." + (" Yours says what you do, so keep it." if fits and not same else "")))
+        if not same and cnt >= 2 and not fits:
             fixes.append(_fix(f"Compare your primary category with “{top}”, which {cnt} competitors use. If it describes you, use it.", "Google matches searchers to the category most businesses like you use.", "medium"))
     tips: list[str] = []
     if primary and secondary and len(secondary) < 5:
@@ -377,7 +380,7 @@ def reviews(b: Any, p: dict[str, Any] | None, rows: list[Any], comps: list[Any])
     checks.append(_chk("Average rating (4.5 or more is strong)", OK if (rating or 0) >= 4.5 else WARN if (rating or 0) >= 4.0 else BAD, f"{rating} stars." if rating else "No rating."))
     checks.append(_chk("Number of reviews", OK if (count or 0) >= 100 else WARN if (count or 0) >= 25 else BAD, f"{count or 0} reviews."))
     if (count or 0) < 100:
-        fixes.append(_fix("Ask every happy customer for a review: put the review link on the bill and send it by WhatsApp after each job.", "Reviews are the strongest local signal you control.", "high",
+        fixes.append(_fix("Ask every customer for a review: put the review link on the bill and send it by WhatsApp after each job.", "Reviews are the strongest local signal you control.", "high",
                           "“Thank you for visiting us! If you were happy with the service, a quick review helps others find us: <your review link>”"))
     today = datetime.now(timezone.utc).date()
 
@@ -473,7 +476,7 @@ def visibility(db: Session, b: Any, p: dict[str, Any] | None, kws: list[Any]) ->
             top10 = sum(1 for k in ranked if k.rank <= 10)
             checks.append(_chk("Tracked keywords on page one", OK if top10 / len(ranked) >= 0.5 else WARN if top10 else BAD, f"{top10} of {len(ranked)} tracked keywords rank in the top 10."))
             if top10 / len(ranked) < 0.5:
-                fixes.append(_fix("For each keyword that is not on page one, put it in your services and description, and ask happy customers to mention that service in their review.", "Google matches the profile to a search from its services, description and reviews.", "high", go="services"))
+                fixes.append(_fix("For each keyword that is not on page one, put it in your services and description where it is true.", "Google matches the profile to a search from its services, description and reviews.", "high", go="services"))
     else:
         checks.append(_chk("A target keyword is chosen", BAD, "No keywords are tracked for this project."))
         fixes.append(_fix("Choose your target keywords in My Keywords (the service plus your city, for example).", "Every other check depends on knowing which searches matter.", "high"))
@@ -560,6 +563,14 @@ def _map_of(s: Any, tracked: set[str] | None = None) -> dict[str, Any]:
 _DAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
 
 
+def open_all_day(b: Any) -> bool:
+    """The profile says open 24 hours on all seven days. Often a leftover: Google then calls the business open when nobody is there."""
+    def whole(p: dict[str, Any]) -> bool:
+        start, end = p.get("openTime") or {}, p.get("closeTime") or {}
+        return not start.get("hours") and not start.get("minutes") and end.get("hours") == 24
+    return {p.get("openDay") for p in (b.hours or {}).get("periods") or [] if isinstance(p, dict) and whole(p)} >= set(_DAYS)
+
+
 def hours(b: Any) -> dict[str, Any]:
     if not b.gbp_location:
         return _section("hours", [], [], [], "", False, "Connect the Google profile to read its hours.")
@@ -576,6 +587,11 @@ def hours(b: Any) -> dict[str, Any]:
         checks.append(_chk("Hours for all 7 days (a closed day is simply left out)", OK if n == 7 else WARN, f"Hours on {n} of 7 days." + ("" if n == 7 else " The other days show as closed.")))
         if n < 7:
             fixes.append(_fix("Check the days with no hours: they show as closed.", "If you are open on those days, customers are told you are closed.", "medium", go="hours", check=len(checks) - 1))
+        if open_all_day(b):
+            sure = "open24" in ((getattr(b, "track_config", None) or {}).get("confirmed") or [])
+            checks.append(_chk("Real opening hours", OK if sure else WARN, "Open 24 hours, every day. You confirmed this." if sure else "The profile says open 24 hours, every day."))
+            if not sure:
+                fixes.append(_fix("Set the hours when somebody really answers, or confirm that you are open day and night.", "Being open when people search helps your place on Maps, but a customer who calls or comes at night and finds nobody leaves a bad review, and wrong hours can be reported.", "high", go="hours", check=len(checks) - 1))
     checks.append(_chk("Special hours for holidays", OK if special else WARN, f"{len(special)} special day{'s' if len(special) != 1 else ''} set." if special else "No special hours set."))
     if not special:
         fixes.append(_fix("Add special hours for the next festivals and public holidays you close or change time.", "Otherwise Google shows the normal hours and customers arrive to a closed door.", "medium", go="hours"))
@@ -700,7 +716,7 @@ def audit(db: Session, b: Any, fresh: bool = False) -> dict[str, Any]:
 # ---------------------------------------------------------------------------------------------------------------- AI drafts
 def _clean(text: Any, limit: int) -> str:
     t = re.sub(r"\s+", " ", str(text or "")).strip()
-    t = URL.sub("", t)
+    t = ADDRESS.sub("", t)
     t = PHONE.sub("", t)
     return re.sub(r"\s{2,}", " ", t)[:limit].strip()
 
@@ -727,7 +743,7 @@ def suggest(db: Session, b: Any) -> dict[str, Any]:
             "\"secondary_categories\": up to 5 real Google Business categories that fit the services, not repeating the primary one;\n"
             "\"service_descriptions\": [{\"name\": exact service name, \"description\": 1 to 2 sentences, max 280 characters}] for services that lack one;\n"
             "\"photo_ideas\": 8 short photo ideas specific to this business;\n"
-            "\"review_request\": a short WhatsApp message asking a happy customer for a review (use the placeholder <review link>);\n"
+            "\"review_request\": a short WhatsApp message asking a customer for an honest review, without asking for a certain rating (use the placeholder <review link>);\n"
             "\"reply_to_positive\" and \"reply_to_negative\": two short reply templates using the placeholders {name} and {phone};\n"
             "\"geo_keywords\": 8 phrases a real customer would type into Google Maps to find this business (service plus the city or a nearby area people actually search, no tiny neighbourhood names few people use), each as {\"keyword\": phrase, \"why\": one short reason}, not repeating the tracked or scanned keywords;\n"
             "\"keyword_placement\": [{\"keyword\": one target keyword, \"where\": where on the profile to use it}].")

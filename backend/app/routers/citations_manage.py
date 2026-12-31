@@ -35,13 +35,15 @@ def _nap(b: Business) -> dict[str, Any]:
 @router.get("/overview")
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     audit = audits.latest(db, b).get("citations")
+    if audit and audit.data_source == "sample":  # sample rows are never mixed with real listings
+        audit = None
     auto = {sites.key_of(r.get("directory")): r for r in ((audit.result or {}).get("directories") if audit else None) or []}
     manual: dict[str, dict[str, Any]] = b.citation_listings or {}
     rows: list[dict[str, Any]] = []
     for d in sites.catalog_for(b.country, list(auto.values())):
         key = d["key"]
         a, m = auto.get(key), manual.get(key)
-        row = {**d, "kind_label": sites.KINDS.get(d["kind"], "Directory"), "status": "missing", "source": None, "url": None, "found": None, "note": None, "checked_at": None, "managed": False,
+        row = {**d, "kind_label": sites.KINDS.get(d["kind"], "Directory"), "status": "missing", "source": None, "url": None, "found": None, "note": None, "checked_at": None, "managed": False, "account_page": False,
                "confidence": "unchecked", "evidence": "Not checked yet."}
         if key == "google":
             linked = bool(b.gbp_location)
@@ -60,8 +62,14 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
                         "evidence": "We opened the listing page and compared its name and phone with the profile." if verified else "Entered by a person; not checked against the page yet. Press Check."}
                 if m.get("status") in sites.STATUSES:
                     row["status"] = m["status"]
+                elif m.get("url") and row["status"] == "missing":
+                    row["status"] = "unchecked"
                 if m.get("found"):
                     row["found"] = m["found"]
+                if row["url"] and sites.link_problem(key, row["url"]):  # a private or wrong page proves nothing about the public listing, whatever was read there before
+                    row |= {"account_page": True, "found": None, "confidence": "self_reported", "note": sites.link_problem(key, row["url"]), "evidence": "The saved link is not the public listing."}
+                    if row["status"] != "pending":
+                        row["status"] = "unchecked"  # marked as correct or not, nobody has seen the public listing yet
         rows.append(row)
     for r in rows:
         r["issues"] = _issues(r)
@@ -70,8 +78,9 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     return {
         "nap": _nap(b),
         "directories": rows,
-        "summary": {"total": len(rows), "listed": listed, "verified": verified, "inconsistent": sum(1 for r in rows if r["status"] == "inconsistent"),
+        "summary": {"total": len(rows), "listed": listed, "verified": verified, "told": sum(1 for r in rows if r["status"] == "listed" and r["confidence"] == "self_reported"), "inconsistent": sum(1 for r in rows if r["status"] == "inconsistent"),
                     "missing": sum(1 for r in rows if r["status"] == "missing"), "pending": sum(1 for r in rows if r["status"] == "pending"),
+                    "unchecked": sum(1 for r in rows if r["status"] == "unchecked"),
                     "score": round(listed / len(rows) * 100) if rows else 0},
         "finished_at": audit.finished_at.isoformat() if audit and audit.finished_at else None,
         "data_source": audit.data_source if audit else None,
@@ -81,6 +90,8 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
 def _issues(r: dict[str, Any]) -> list[str]:
     """What is wrong with a listing, in the words of a listing report: Not Present, Wrong Phone Number, No Phone Number, Wrong Address, Unknown."""
     f = r.get("found") or {}
+    if r["status"] == "unchecked":
+        return []
     if r["status"] == "listed" and r["confidence"] != "unchecked" and f.get("address_ok") is not False:
         return []
     if r["status"] == "missing":
@@ -111,6 +122,17 @@ class ListingIn(BaseModel):
     note: str | None = Field(default=None, max_length=300)
 
 
+def _apply(entry: dict[str, Any], url: str, result: dict[str, Any]) -> dict[str, Any]:
+    """The saved entry after a check. A page that could not be read does not undo what is already known about this link."""
+    entry = entry | {"note": result["note"], "checked_at": _now()}
+    if result["status"] != "unchecked":
+        return entry | {"status": result["status"], "found": result["found"], "verified_url": url}
+    if entry.get("status") not in ("listed", "inconsistent"):
+        entry |= {"status": "unchecked", "found": None}
+        entry.pop("verified_url", None)
+    return entry
+
+
 def _save(db: Session, b: Business, key: str, entry: dict[str, Any] | None) -> None:
     data = dict(b.citation_listings or {})
     if entry is None:
@@ -133,9 +155,13 @@ def set_listing(key: str, body: ListingIn, b: Business = Depends(get_business), 
                 validate_url_shape(url)
             except Exception as exc:  # noqa: BLE001 - the shape check raises its own readable error
                 raise HTTPException(422, str(exc)) from exc
+            problem = sites.link_problem(key, url)
+            if problem and url != entry.get("url"):
+                raise HTTPException(422, problem)
+        if url != (entry.get("url") or ""):  # what was known belongs to the old link
+            for k in ("status", "found", "verified_url"):
+                entry.pop(k, None)
         entry["url"] = url or None
-        if url != (entry.get("verified_url") or ""):
-            entry.pop("found", None)
     if body.status is not None:
         if body.status not in ("listed", "pending", "missing", "inconsistent"):
             raise HTTPException(422, "Status must be listed, pending, missing or inconsistent.")
@@ -162,8 +188,7 @@ def verify_listing(key: str, b: Business = Depends(get_business), db: Session = 
         raise
     except Exception as exc:  # noqa: BLE001 - network errors and blocked addresses both mean "could not open it"
         raise HTTPException(502, f"Could not open that page: {str(exc)[:160]}") from exc
-    entry |= {"status": result["status"], "found": result["found"], "note": result["note"], "checked_at": _now(), "verified_url": url}
-    _save(db, b, key, entry)
+    _save(db, b, key, _apply(entry, url, result))
     log(db, user.name, "citation_verified", b.id, site=key, status=result["status"])
     db.commit()
     return {"status": result["status"], "found": result["found"], "note": result["note"]}
@@ -189,8 +214,7 @@ def scan_all(b: Business = Depends(get_business), db: Session = Depends(get_db),
             failed += 1
             continue
         entry = dict((b.citation_listings or {}).get(key) or {})
-        entry |= {"status": res["status"], "found": res["found"], "note": res["note"], "checked_at": _now(), "verified_url": url}
-        _save(db, b, key, entry)
+        _save(db, b, key, _apply(entry, url, res))
         checked += 1
     log(db, user.name, "citation_scan", b.id, checked=checked)
     db.commit()

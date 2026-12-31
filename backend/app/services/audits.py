@@ -28,9 +28,11 @@ def _now() -> datetime:
 
 
 def profile_stats(db: Session, b: Business) -> ProfileStats:
-    n, avg, replied = db.execute(select(func.count(Review.id), func.avg(Review.rating), func.sum(case((Review.reply_status == "posted", 1), else_=0))).where(Review.business_id == b.id)).one()
+    n, avg, replied = db.execute(select(func.count(Review.id), func.avg(Review.rating), func.sum(case((Review.reply_status == "posted", 1), else_=0))).where(Review.business_id == b.id, Review.gone_at.is_(None))).one()  # a review Google no longer lists is not counted
     since = _now() - timedelta(days=30)
     posts = db.scalar(select(func.count(Post.id)).where(Post.business_id == b.id, Post.status == "published", Post.published_at >= since)) or 0
+    on_google = ((b.gbp_status or {}).get("live") or {}).get("posts") or []  # read from the profile at the last sync: posts made outside this app count too
+    posts = max(posts, sum(1 for p in on_google if str(p.get("created") or "")[:10] >= since.date().isoformat()))
     review_count = n or b.review_count or 0
     rating = float(avg) if avg else (b.rating or 0.0)
     return ProfileStats(review_count=review_count, rating=rating, reply_rate=(replied or 0) / n if n else 0.0, photos=b.photo_count or 0, posts_last_30=posts)

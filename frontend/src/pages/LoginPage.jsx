@@ -276,6 +276,7 @@ export default function LoginPage({ onSignedIn }) {
                     )}
                   </button>
                 </form>
+                <p className="mt-4 text-center text-13 text-slate-500">New to bevisibe? <a href="/get-started" className="font-semibold text-indigo-600 hover:underline">Create your account</a></p>
 
                 {import.meta.env.DEV && (
                 <div className="mt-6 pt-5 border-t border-slate-200">

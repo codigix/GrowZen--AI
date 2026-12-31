@@ -4,6 +4,7 @@ organic traffic they bring (a ranked-keywords read), and the pages that bring it
 Everything is kept: a competitor shows what was last read and when. "Analyze" reads it again."""
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -13,6 +14,8 @@ from sqlalchemy.orm import Session
 from ..models import Business, CompetitorKeyword
 from . import apify_metrics
 from . import competitor_keyword_report as ck
+
+log = logging.getLogger("seo.competitor_analysis")
 
 
 def _host(d: str) -> str:
@@ -575,16 +578,54 @@ def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 6371.0 * 2 * math.asin(math.sqrt(d))
 
 
+def _as_found(c: Any) -> dict[str, Any]:
+    return {"name": c.name, "address": c.address, "website": c.website, "place_id": c.place_id}
+
+
+def judge_found(business_id: int, found: list[dict[str, Any]], keywords: list[str]) -> int:
+    """After a search for competitors: the AI judges the businesses it found, and the saved ones it never judged, once each. The page then only reads the answers. Never raises."""
+    from ..competitors import intel, relevance  # noqa: PLC0415
+    from ..db import SessionLocal, release_connection  # noqa: PLC0415
+    from ..models import Competitor  # noqa: PLC0415
+    from . import ai  # noqa: PLC0415
+    if not ai.is_configured():
+        return 0
+    try:
+        with SessionLocal() as db:
+            b = db.get(Business, business_id)
+            if b is None:
+                return 0
+            saved = [_as_found(c) for c in db.scalars(select(Competitor).where(Competitor.business_id == business_id))]
+            known = relevance.kept_fit(b, saved)
+            cands = [dict(x) for x in found] + [c for i, c in enumerate(saved) if i not in known]
+            seen: set[str] = set()
+            todo = []
+            for c in cands:  # a found business that is saved too is asked about once
+                ids = relevance._ids(b, c)
+                if ids and not seen & set(ids):
+                    todo.append(c)
+                seen |= set(ids)
+            release_connection(db)  # reading the websites and the AI take seconds
+            return len(relevance.judge(b, todo, keywords, lambda u: intel.scan_site(u, max_pages=0, timeout=6)))
+    except Exception:  # noqa: BLE001 -- the list still shows, scored from the words
+        log.warning("The found competitors were not judged", exc_info=True)
+        return 0
+
+
 def ratings(db: Session, b: Business, location: str | None, comps: list[Any] | None = None) -> dict[str, Any]:
     """For every saved competitor: its address, how far it is from the place searched, and how well it matches the business (the nine factors). Works from the saved list, so it does not
-    need a research run. A competitor's map point is found once from its address and kept. Cached for six hours."""
+    need a research run. A competitor's map point is found once from its address and kept. Cached for six hours.
+    The page asks for this each time it opens, so the AI is never called here: its verdicts come from the last searches (judge_found)."""
     from ..competitors import intel, intel_router, relevance  # noqa: PLC0415
     from ..models import Audit, Competitor  # noqa: PLC0415
     from ..services import keyword_locations, market  # noqa: PLC0415
     if comps is None:
         comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
-    key = (b.id, (location or "").lower(), tuple((c.id, c.lat, c.lng) for c in comps))  # a competitor's point changing (a new Find) must not show the old distances
-    hit = _rated.get(key)
+    verdicts = relevance.kept_fit(b, [_as_found(c) for c in comps])
+
+    def key_now() -> tuple:  # a competitor's point or verdict changing (a new Find) must not show the old distances and scores
+        return (b.id, (location or "").lower(), tuple((c.id, c.lat, c.lng) for c in comps), repr(sorted(verdicts.items())))
+    hit = _rated.get(key_now())
     if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]
     centre = intel_router._centre(b, location) or ((b.lat, b.lng) if getattr(b, "lat", None) is not None and getattr(b, "lng", None) is not None else None)
@@ -626,11 +667,11 @@ def ratings(db: Session, b: Business, location: str | None, comps: list[Any] | N
         extra = {}
     from ..services import categories as _categories  # noqa: PLC0415
     own_rental = bool(_categories.rental_seeds(getattr(b, "name", None), getattr(b, "primary_category", None), [s.get("name") for s in (getattr(b, "services", None) or [])], getattr(b, "description", None)))
-    relevance.rate(b, cands, keywords, authority, lambda u: intel.scan_site(u, max_pages=0, timeout=6), own_rental, extra)
+    relevance.rate(b, cands, keywords, authority, lambda u: intel.scan_site(u, max_pages=0, timeout=6), own_rental, extra, ask_ai=False)
     out: dict[str, Any] = {"centre": {"lat": centre[0], "lng": centre[1]} if centre else None, "keywords": keywords, "by_id": {}, "weights": relevance.WEIGHTS, "labels": relevance.LABELS, "direct_at": relevance.DIRECT_AT, "related_at": relevance.RELATED_AT}
     for x in cands:
         out["by_id"][str(x["_id"])] = {"address": x.get("address"), "distance_m": x.get("distance_m"), "relevance": x.get("relevance")}
-    _rated[key] = (time.time(), out)
+    _rated[key_now()] = (time.time(), out)  # with the points found above
     return out
 
 

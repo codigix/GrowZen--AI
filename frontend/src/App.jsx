@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import { Sk, SkPage, resetBusinessesStore } from './platform/SeoUi';
+import { Sk, SkPage, resetBusinessesStore, useBusinesses } from './platform/SeoUi';
 import { api, clearApiCache } from './platform/seoApi';
 import ProjectCodeHost from './platform/ProjectCodeModal';
 import { resetProjectCode } from './platform/projectCode';
@@ -21,6 +21,7 @@ import Layout from './components/Layout';
 import PasswordGate from './components/PasswordGate';
 const LandingPage = lazy(() => import('./public/LandingPage'));
 const LegalPage = lazy(() => import('./public/LegalPage'));
+const FreeAuditPage = lazy(() => import('./public/FreeAudit'));
 const ClientReportPage = lazy(() => import('./platform/ClientReportPage'));
 const DevAuditPage = lazy(() => import('./platform/DevAuditPage'));
 const GmbDevAuditPage = lazy(() => import('./platform/GmbDevAuditPage'));
@@ -31,10 +32,18 @@ const SeoAutopilotPage = lazy(() => import('./platform/SeoAutopilotPage'));
 const ProjectSettingsPage = lazy(() => import('./platform/ProjectSettingsPage'));
 const DataSourcesPage = lazy(() => import('./platform/DataSourcesPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
+const GetStartedPage = lazy(() => import('./pages/GetStartedPage'));
+
+
+/** A self-signed-up account with no business yet is taken to the set-up steps. */
+function FirstRun() {
+  const { list } = useBusinesses();
+  const { pathname } = useLocation();
+  return list && list.length === 0 && pathname !== '/connect-result' ? <Navigate to="/get-started" replace /> : null;
+}
 const SeoOverviewPage = lazy(() => import('./platform/SeoOverviewPage'));
 const AutomationPipelinePage = lazy(() => import('./platform/AutomationPipelinePage'));
 const GbpManagerPage = lazy(() => import('./platform/GbpManagerPage'));
-const GmbOnboardingPage = lazy(() => import('./platform/GmbOnboardingPage'));
 const ReviewManagerPage = lazy(() => import('./platform/ReviewManagerPage'));
 const LocalRankTrackerPage = lazy(() => import('./platform/LocalRankTrackerPage'));
 const KeywordResearchPage = lazy(() => import('./platform/KeywordResearchPage'));
@@ -158,12 +167,15 @@ export default function App() {
   // A trailing slash (/privacy/) must not turn a public page into the login screen.
   const publicPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (publicPath === '/') return <Suspense fallback={<PageLoading />}><LandingPage user={user} /></Suspense>;
+  if (publicPath === '/get-started') return user === undefined ? <PageLoading /> : user && !user.self_signup && String(user.role || '').toLowerCase() !== 'free' ? <Navigate to="/gmb-profile/onboarding" replace /> : <Suspense fallback={<PageLoading />}><GetStartedPage user={user} onSignedIn={loadMe} onLogout={logout} /></Suspense>; // sign-up and first set-up
+  if (publicPath === '/reset-password') return <LoginPage onSignedIn={async () => { await loadMe(); window.location.assign('/dashboard'); }} />; // the link in the password email
   if (publicPath === '/privacy') return <Suspense fallback={<PageLoading />}><LegalPage kind="privacy" /></Suspense>;
   if (/^\/report\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><ClientReportPage token={decodeURIComponent(publicPath.slice(8))} /></Suspense>; // a client's live report: no sign-in
   if (/^\/dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><DevAuditPage token={decodeURIComponent(publicPath.slice(11))} /></Suspense>; // the developer's audit page: no sign-in
   if (/^\/gmb-dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><GmbDevAuditPage token={decodeURIComponent(publicPath.slice(15))} /></Suspense>; // the profile developer's fix list: no sign-in
   if (/^\/r\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><PublicReviewPage token={decodeURIComponent(publicPath.slice(3))} /></Suspense>; // a customer's review page: no sign-in
   if (publicPath === '/terms') return <Suspense fallback={<PageLoading />}><LegalPage kind="terms" /></Suspense>;
+  if (/^\/free-audit\/(seo|gmb)$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><FreeAuditPage tool={publicPath.slice(12)} user={user || null} /></Suspense>; // the free audits: no sign-in to run them
 
   if (user === undefined) {
     // Keep the sidebar on screen while the session is checked; the page area is a neutral skeleton laid out like a real page.
@@ -176,10 +188,13 @@ export default function App() {
     );
   }
   if (!user) return <LoginPage onSignedIn={loadMe} />;
+  // An account made by "Continue with Google" on the free audit pages can use those pages only: the server refuses everything else, so the app is never shown to it.
+  if (String(user.role || '').toLowerCase() === 'free') return <Suspense fallback={<PageLoading />}><FreeAuditPage tool="seo" user={user} onLogout={logout} /></Suspense>;
 
   return (
     <>
     <ProjectCodeHost />
+    {user.self_signup && <FirstRun />}
     {showChangePassword && (
       <PasswordGate
         user={user}
@@ -203,7 +218,8 @@ export default function App() {
         <Route path="automation-pipeline" element={<Navigate to="/seo-automation" replace />} />
         <Route path="gmb-profile" element={<GbpManagerPage />} />
         <Route path="gmb-profile/reviews" element={<Navigate to="/reviews?tab=google" replace />} />
-        <Route path="gmb-profile/onboarding" element={<GmbOnboardingPage />} />
+        <Route path="gmb-profile/onboarding" element={<GetStartedPage embedded user={user} />} />
+        <Route path="gmb-profile/onboarding/accounts" element={<Navigate to="/gmb-profile/onboarding" replace />} />
         <Route path="gmb-profile/:tab" element={<GbpManagerPage />} />
         <Route path="google-posts" element={<GbpManagerPage initialTab="posts" />} />
         <Route path="media-management" element={<GbpManagerPage initialTab="photos" />} />

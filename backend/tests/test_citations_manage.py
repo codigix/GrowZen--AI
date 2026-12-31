@@ -92,3 +92,82 @@ def test_a_social_profile_with_only_the_brand_name_is_listed_with_a_warning_and_
     assert r["status"] == "listed" and r["found"]["phone"] is None and "make sure this profile is yours" in r["note"]
     # the same page on a directory is still not accepted
     assert sites.check_listing(B, "https://www.justdial.com/x", page)["status"] == "missing"
+
+
+def test_a_page_that_cannot_be_read_is_not_reported_missing(client, monkeypatch):
+    bid = _project(client)
+    base = f"/api/v1/businesses/{bid}/citations"
+    link = f"{base}/listings/instagram"
+    row = lambda: next(d for d in client.get(f"{base}/overview").json()["directories"] if d["key"] == "instagram")
+    client.put(link, json={"url": "https://www.instagram.com/asharentals"})
+    for code in (429, 999, 403):
+        monkeypatch.setattr(sites, "fetch_page", lambda url, code=code: (code, ""))
+        assert client.post(f"{link}/verify").json()["status"] == "unchecked"
+    assert row()["status"] == "unchecked" and row()["issues"] == [] and row()["confidence"] == "self_reported"
+    # a person confirms it: a later blocked check keeps that
+    client.put(link, json={"status": "listed"})
+    client.post(f"{link}/verify")
+    assert row()["status"] == "listed"
+    # a new link starts again
+    client.put(link, json={"url": "https://www.instagram.com/other"})
+    assert row()["status"] == "unchecked"
+
+
+def test_dashboard_links_and_sign_in_pages_are_not_judged():
+    class B:
+        name, phone, country = "Asha Rentals", "+91 98765 43210", "IN"
+    assert sites.check_listing(B, "https://www.bing.com/forbusiness/singleEntity?bizid=1", (200, "Search"))["status"] == "unchecked"
+    assert sites.check_listing(B, "https://www.instagram.com/x", (200, "<title>Login &bull; Instagram</title>"))["status"] == "unchecked"
+    login = (200, "<title>Sign in | IndiaMART Member Login</title><body>+91-96-9696-9696</body>")
+    for url in ("https://buyer.indiamart.com/?tabname=profile", "https://www.indiamart.com/login"):
+        assert sites.check_listing(B, url, login)["status"] == "unchecked"
+
+
+def test_account_pages_and_links_of_other_sites_are_never_saved_or_judged(client, monkeypatch):
+    bid = _project(client)
+    base = f"/api/v1/businesses/{bid}/citations"
+    for key, url in (("justdial", "https://www.justdial.com/jd-business?source=77"), ("justdial", "https://www.justdial.com/Free-Listing"), ("apple", "https://business.apple.com/main/preferences/organization"),
+                     ("sulekha", "https://www.justdial.com/Pune/Asha-Rentals"), ("facebook", "https://notfacebook.com/asha")):
+        assert client.put(f"{base}/listings/{key}", json={"url": url}).status_code == 422, url
+    for key, url in (("facebook", "https://m.facebook.com/asha"), ("apple", "https://maps.apple.com/place?auid=1"), ("justdial", "https://jsdl.in/DT-1")):
+        assert client.put(f"{base}/listings/{key}", json={"url": url}).status_code == 200, url
+    # a link saved before this rule, with an old wrong verdict, is shown as not checked
+    from app.db import SessionLocal
+    from app.models import Business
+    with SessionLocal() as db:
+        db.get(Business, bid).citation_listings = {"apple": {"url": "https://business.apple.com/main", "status": "missing", "verified_url": "https://business.apple.com/main", "found": {"phone": "2026-08-21"}}}
+        db.commit()
+    row = next(d for d in client.get(f"{base}/overview").json()["directories"] if d["key"] == "apple")
+    assert row["status"] == "unchecked" and row["account_page"] and row["found"] is None and row["issues"] == []
+
+
+def test_a_date_on_the_page_is_not_a_phone():
+    class B:
+        name, phone, country = "Asha Rentals", "+91 98765 43210", "IN"
+    r = sites.check_listing(B, "https://x.test", (200, "<title>Asha Rentals</title><body>Asha Rentals, updated 2026-08-21</body>"))
+    assert r["status"] == "inconsistent" and r["found"]["phone"] is None
+
+
+def test_our_own_browser_name_in_the_page_is_not_evidence():
+    class Rental:
+        name, phone, country, website, address = "Vastra Rental", "9112706604", "IN", "https://vastra.example", None
+
+    class Agency:
+        name, phone, country, website, address = "Codigix Infotech", "7066556768", "IN", "https://codigixinfotech.com", None
+    page = (200, '<html><head><title>Vastra Rentals</title></head><script>{"user_agent":"Mozilla\\/5.0 (compatible; CodigixSEOAuditBot\\/1.0; +https:\\/\\/codigixinfotech.com)","x":1}</script></html>')
+    url = "https://www.facebook.com/profile.php?id=1"
+    assert sites.check_listing(Rental, url, page, others=["codigixinfotech.com"])["status"] == "listed"
+    assert sites.check_listing(Agency, url, page)["status"] == "missing"
+
+
+def test_an_account_page_marked_as_correct_is_not_counted_as_a_listing(client):
+    from app.db import SessionLocal
+    from app.models import Business
+    bid = client.post("/api/v1/businesses", json={"name": "Asha Rentals", "city": "Pune"}).json()["id"]
+    with SessionLocal() as db:
+        db.get(Business, bid).citation_listings = {"apple": {"url": "https://business.apple.com/main/preferences/organization", "status": "listed"}, "linkedin": {"url": "https://www.linkedin.com/in/asha", "status": "listed"}}
+        db.commit()
+    s = client.get(f"/api/v1/businesses/{bid}/citations/overview").json()["summary"]
+    assert (s["listed"], s["verified"], s["told"], s["unchecked"]) == (1, 0, 1, 1)
+    part = client.get(f"/api/v1/businesses/{bid}/gbp/local-seo").json()["parts"]["citations"]
+    assert part["detail"] == f"0 of {s['total']} listings confirmed, 1 marked correct by you, 1 to check"

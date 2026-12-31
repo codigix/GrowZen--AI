@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.db import SessionLocal
 from app.main import app
-from app.models import AppUser
+from app.models import AppUser, Business
 from app.routers import auth as auth_router
 from app.services.passwords import KNOWN_DEFAULTS, hash_password
 
@@ -14,7 +14,10 @@ from app.services.passwords import KNOWN_DEFAULTS, hash_password
 def user(email, role, password="a-long-enough-password"):
     db = SessionLocal()
     db.query(AppUser).filter_by(email=email).delete()
-    db.add(AppUser(email=email, name=email.split("@")[0], role=role, password_hash=hash_password(password)))
+    new = AppUser(email=email, name=email.split("@")[0], role=role, password_hash=hash_password(password))
+    db.add(new)
+    db.flush()
+    db.query(Business).filter_by(owner_id=str(new.id)).update({"owner_id": None})  # SQLite gives a deleted user's id out again (PostgreSQL never does): a new user starts with no projects
     db.commit()
     db.close()
 

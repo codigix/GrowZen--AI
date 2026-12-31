@@ -105,18 +105,26 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""  # Cloudflare Workers AI (FLUX.1 schnell): free daily allowance, draws the blog pictures
     cloudflare_api_token: str = ""
     openai_api_key: str = ""
+    openai_image_api_key: str = ""  # OpenAI, only for drawing the Google post and blog pictures (services/openai_image.py); text features never use it
+    openai_image_model: str = "gpt-image-2.6-sunburst"
+    openai_image_quality: str = "high"  # low | medium | high | xhigh | max
     gemini_api_key: str = ""
-    # More Gemini keys (GEMINI_API_KEY_1 ... _5): used one after another, the next one when a key's quota is used up.
+    # More Gemini keys (GEMINI_API_KEY_1 ... _10): used one after another, the next one when a key's quota is used up.
     gemini_api_key_1: str = ""
     gemini_api_key_2: str = ""
     gemini_api_key_3: str = ""
     gemini_api_key_4: str = ""
     gemini_api_key_5: str = ""
+    gemini_api_key_6: str = ""
+    gemini_api_key_7: str = ""
+    gemini_api_key_8: str = ""
+    gemini_api_key_9: str = ""
+    gemini_api_key_10: str = ""
 
     @property
     def gemini_keys(self) -> list[str]:
         out: list[str] = []
-        for k in (self.gemini_api_key, self.gemini_api_key_1, self.gemini_api_key_2, self.gemini_api_key_3, self.gemini_api_key_4, self.gemini_api_key_5):
+        for k in (self.gemini_api_key, *(getattr(self, f"gemini_api_key_{n}") for n in range(1, 11))):
             k = (k or "").strip().strip("\"'")
             if k and k not in out:
                 out.append(k)
@@ -174,7 +182,12 @@ class Settings(BaseSettings):
     apify_key_7: str = ""
     apify_key_8: str = ""
     apify_key_9: str = ""
-    apify_key_10: str = ""  # APIFY_KEY_1 .. APIFY_KEY_10: more accounts; when one is out of credit or limit the next is used
+    apify_key_10: str = ""
+    apify_key_11: str = ""
+    apify_key_12: str = ""
+    apify_key_13: str = ""
+    apify_key_14: str = ""
+    apify_key_15: str = ""  # APIFY_KEY_1 .. APIFY_KEY_15: more accounts; when one is out of credit or limit the next is used
 
     competitor_watch_max: int = 8  # most competitors a project can choose for the weekly watch (COMPETITOR_WATCH_MAX): each one is visited every week
 
@@ -217,6 +230,9 @@ class Settings(BaseSettings):
     login_lockout_minutes: int = 15
     login_ip_max_failures: int = 20  # wrong passwords from one address, across all accounts, before it is locked out
     login_account_max_failures: int = 10  # wrong passwords for one account, from anywhere
+    signup_enabled: bool = True  # anyone may create an account (email link or Google); it is limited to one business and capped daily use
+    signup_daily_writes: int = 200  # changes a self-signed-up account may make in a day
+    signup_daily_costly: int = 40  # of which: the ones that call paid services (audits, research, writing)
     trust_proxy_headers: bool = False  # take the client address from X-Forwarded-For (only behind a proxy you control: otherwise anyone can fake it)
     csrf_origin_check: bool = True  # refuse cross-site POST/PUT/PATCH/DELETE (see security_headers.py)
     allow_insecure_dev: bool = False  # lets the server start with a weak SECRET_KEY: only for a throw-away development machine

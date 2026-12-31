@@ -21,8 +21,8 @@ from ..auth import User, current_user
 from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
-from ..models import ActivityLog, Business, Keyword, Lead, Post, Review
-from ..services import parallel_db, reports
+from ..models import Business, InsightDay, Keyword, Lead, Review
+from ..services import gbp_report, parallel_db, reports
 from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}/gbp/reports/share", tags=["client-report"])
@@ -31,8 +31,6 @@ public_router = APIRouter(prefix="/public/client-report", tags=["public-client-r
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 MONTHS = 12
 MAX_MONTHS = 60  # the longest history one request reads: five years
-
-AREAS = (("post", r"post"), ("review", r"review|reply"), ("photo", r"media|photo|logo"), ("profile", r"business_updated|profile|category|address|hours|attribute|special"), ("sync", r"gbp_synced"))
 
 
 def _url(b: Business) -> str | None:
@@ -51,6 +49,7 @@ def growth(db: Session, b: Business, month: str, n: int = MONTHS) -> list[dict]:
     """The last `n` months up to `month`, oldest first: what customers did, reviews, posts and leads, each with its change against the month before."""
     first = _shift(month, n)  # one extra month at the start, only to measure the first change
     bid = b.id
+    b.gbp_status  # read here, not in the threads: Google's own list of posts is counted for every month
 
     def one_month(m: str):
         def read(sess: Session) -> dict:  # each month reads on a session of its own: the months do not depend on each other, so they are read together (every query costs a round trip)
@@ -58,9 +57,7 @@ def growth(db: Session, b: Business, month: str, n: int = MONTHS) -> list[dict]:
             s = reports._sums(sess, b, start, end)
             rev = sess.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == bid, Review.gone_at.is_(None), Review.review_date.between(start, end))).one()
             total = sess.execute(select(func.count(Review.id), func.coalesce(func.avg(Review.rating), 0)).where(Review.business_id == bid, Review.gone_at.is_(None), Review.review_date <= end)).one()
-            posts = sess.scalar(select(func.count(Post.id)).where(Post.business_id == bid, Post.status == "published",
-                                                                 Post.published_at >= datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc),
-                                                                 Post.published_at < datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc))) or 0
+            posts = gbp_report.posts_between(sess, b, start, end)
             leads = sess.scalar(select(func.count(Lead.id)).where(Lead.business_id == bid, Lead.lead_date.between(start, end))) or 0
             actions = s["calls"] + s["directions"] + s["website_clicks"]
             return {"month": m, **s, "actions": actions, "new_reviews": int(rev[0]), "reviews_total": int(total[0]), "rating": round(float(total[1]), 2) if total[0] else None, "posts": posts, "leads": leads}
@@ -77,22 +74,17 @@ def growth(db: Session, b: Business, month: str, n: int = MONTHS) -> list[dict]:
     return rows
 
 
-def _did(db: Session, b: Business, month: str) -> dict[str, int]:
-    start, end, _, _ = reports._month_range(month)
-    a = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc)
-    z = datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc)
-    acts = [str(x) for x in db.scalars(select(ActivityLog.action).where(ActivityLog.business_id == b.id, ActivityLog.created_at.between(a, z)))]
-    out = {k: sum(1 for x in acts if re.search(p, x)) for k, p in AREAS}
-    return {k: v for k, v in out.items() if v}
-
-
 def build(db: Session, b: Business, month: str, n: int = MONTHS) -> dict:
-    s = reports.monthly_summary(db, b, month, ai_words=False)
+    r = gbp_report.build(db, b, month)
     months = growth(db, b, month, n)
+    first = db.scalar(select(func.min(InsightDay.day)).where(InsightDay.business_id == b.id))
+    for x in months:  # a change is shown only between two whole months on record: not into the first one, and not for a month that is still running
+        if first is None or x["month"] <= first.strftime("%Y-%m") or (r["running"] and x["month"] == month):
+            x["change"] = None
     kws = [{"keyword": k.keyword, "rank": k.rank, "prev_rank": k.prev_rank} for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.rank.is_not(None)).order_by(Keyword.rank).limit(12))]
     return {"business": {"name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city, "website": b.website},
             "month": month, "months": months, "current": months[-1] if months else None, "previous": months[-2] if len(months) > 1 else None,
-            "plain_words": s["plain_words"], "keywords": kws, "did": _did(db, b, month), "generated_at": datetime.now(timezone.utc).isoformat()}
+            "plain_words": r["words"], "keywords": kws, "searches": r["searches"], "areas": r["areas"], "search_months": r["search_months"], "running": r["running"], "dates": r["dates"], "metrics": r["metrics"], "done": r["done"], "generated_at": datetime.now(timezone.utc).isoformat()}
 
 
 @growth_router.get("/growth")

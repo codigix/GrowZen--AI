@@ -18,7 +18,7 @@ from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review
 from ..schemas import POST_CTA_TYPES, check_post_dates, clean_url
 from ..serialize import row
-from ..services import agent, gbp, google_changes
+from ..services import agent, gbp, google_changes, preflight
 from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}/gbp", tags=["gbp-manage"])
@@ -133,6 +133,7 @@ def post_product(index: int, b: Business = Depends(get_business), db: Session = 
     text = it["name"] + (f" - {it['price']}" if it.get("price") else "") + ("\n\n" + desc if desc else "")
     p = Post(business_id=b.id, post_type="Update", title=it["name"][:255], body=text[:1500], cta_type="LEARN_MORE" if it.get("url") else None,
              cta_url=it.get("url"), image_url=it.get("image_url"), status="draft")
+    preflight.require(preflight.Guard(db, b).post(p))
     db.add(p)
     db.commit()
     return publish_now(p.id, b, db, user)
@@ -169,10 +170,11 @@ class CategoriesIn(BaseModel):
 @router.put("/categories")
 def set_categories(body: CategoriesIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = _client(b)
+    old = {"primary_category": b.primary_category, "secondary_categories": b.secondary_categories or []}
     _google(c.update_location, b.gbp_location, {"categories": {"primaryCategory": {"name": body.primary.name}, "additionalCategories": [{"name": x.name} for x in body.additional if x.name != body.primary.name]}})
     b.primary_category, b.secondary_categories = body.primary.displayName or b.primary_category, [x.displayName for x in body.additional if x.displayName]
     _refresh(b, c)
-    log(db, user.name, "gbp_categories_updated", b.id)
+    log(db, user.name, "gbp_categories_updated", b.id, changes={k: {"before": v, "after": getattr(b, k)} for k, v in old.items() if v != (getattr(b, k) or [])})
     google_changes.record(b, ["categories"])
     db.commit()
     return {"primary_category": b.primary_category, "secondary_categories": b.secondary_categories}
@@ -208,9 +210,10 @@ def set_address(body: AddressIn, b: Business = Depends(get_business), db: Sessio
         new = gbp.address_body(cur, body.model_dump())
     except gbp.GbpError as exc:
         raise HTTPException(400, str(exc)) from exc
+    old = b.address
     _google(c.update_location, b.gbp_location, {"storefrontAddress": new})
     _refresh(b, c)
-    log(db, user.name, "gbp_address_updated", b.id)
+    log(db, user.name, "gbp_address_updated", b.id, changes={"address": {"before": old, "after": b.address}})
     google_changes.record(b, ["storefrontAddress"])
     db.commit()
     return {"address": b.address, "city": b.city}
@@ -385,12 +388,12 @@ def publish_now(post_id: int, b: Business = Depends(get_business), db: Session =
     if not task:
         task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
         db.flush()
-    elif task.status == "scheduled":  # posting now replaces the scheduled time: the same item is sent once, now, and the scheduler has nothing left to send
+    else:  # posting now replaces the planned time: the same item is sent once, now, and the scheduler has nothing left to send
         task.detail = {k: v for k, v in (task.detail or {}).items() if k != "publish_at"}
     agent.decide(db, task, True, user.name)
     db.refresh(p)
     if p.status != "published":
-        raise HTTPException(502, f"Google did not publish the post: {(task.result or {}).get('error') or 'unknown error'}")
+        raise HTTPException(502, f"Google did not publish the post: {(task.result or {}).get('error') or (task.result or {}).get('note') or 'unknown error'}")
     return row(p)
 
 
@@ -398,10 +401,12 @@ def publish_now(post_id: int, b: Business = Depends(get_business), db: Session =
 def edit_live_post(post_id: int, body: PostEditIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     p = _post(db, b, post_id)
     cta_type, cta_url = body.cta_type or p.cta_type, body.cta_url or p.cta_url
+    preflight.require(preflight.Guard(db, b).post({"title": p.title, "body": body.body, "cta_url": cta_url}))
+    old = p.body
     if p.external_id:
         _google(_client(b).update_post, p.external_id, {"body": body.body, "cta_type": cta_type, "cta_url": cta_url})
     p.body, p.cta_type, p.cta_url = body.body, cta_type, cta_url
-    log(db, user.name, "gbp_post_edited", b.id, post_id=p.id)
+    log(db, user.name, "gbp_post_edited", b.id, post_id=p.id, **({"changes": {"post": {"before": old, "after": p.body}}} if old != p.body else {}))
     db.commit()
     return row(p)
 
@@ -474,6 +479,8 @@ def edit_google_post(body: LivePostEditIn, b: Business = Depends(get_business), 
     """Change a post that is already on the profile (text, button, and the dates of an offer or event), including ones made outside this software."""
     if not body.name.startswith(f"{b.gbp_account}/{b.gbp_location}/localPosts/"):
         raise HTTPException(400, "That post does not belong to this client's profile.")
+    preflight.require(preflight.Guard(db, b).post({"title": body.title, "body": body.summary, "cta_url": body.cta_url, "image_url": body.image_url}))
+    old = next((x.get("summary") for x in ((b.gbp_status or {}).get("live") or {}).get("posts") or [] if x.get("id") == body.name), None)
     image = body.image_url
     if image:
         from ..services import post_image_host as ph
@@ -503,7 +510,7 @@ def edit_google_post(body: LivePostEditIn, b: Business = Depends(get_business), 
     _patch_snapshot(b, "posts", body.name, fields)
     for p in db.scalars(select(Post).where(Post.business_id == b.id, Post.external_id == body.name)):
         p.body, p.cta_type, p.cta_url = body.summary, body.cta_type, body.cta_url
-    log(db, user.name, "gbp_post_edited", b.id)
+    log(db, user.name, "gbp_post_edited", b.id, **({"changes": {"post": {"before": old, "after": body.summary}}} if old != body.summary else {}))
     db.commit()
     return {"id": body.name, **fields, **({"picture_error": picture_error} if picture_error else {})}
 

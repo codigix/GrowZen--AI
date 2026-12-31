@@ -151,8 +151,8 @@ def _gmb(db: Session, b: Business, o: _Out) -> dict[str, Any]:
 
     if not linked:
         return {"score": None, "state": "blocked", "blockers": [need]}
-    from ..routers.gbp_local_seo import _reviews_score
-    reviews = _reviews_score(b.rating, int(b.review_count or 0))
+    from ..routers.gbp_local_seo import _reviews_score, review_target
+    reviews = _reviews_score(b.rating, int(b.review_count or 0), review_target(b, db))
     return {"score": round((result.score + reviews) / 2), "state": "measured", "blockers": []}
 
 

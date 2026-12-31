@@ -2,7 +2,7 @@
 
 
 FORM = {
-    "name": "Codigix Infotech Pvt. Ltd. - IT Solutions", "phone": "+91 90000 00000", "website": "https://codigixinfotech.com", "address": "Pimpri Colony, Pimpri-Chinchwad", "area": "Pimpri Colony",
+    "name": "Codigix Infotech Pvt. Ltd. - IT Solutions", "phone": "+91 90000 00017", "website": "https://codigixinfotech.com", "address": "Pimpri Colony, Pimpri-Chinchwad", "area": "Pimpri Colony",
     "city": "Pimpri-Chinchwad", "country": "IN", "primary_category": "Software company", "description": "IT solutions", "contact_name": "Admin", "contact_email": "a@codigixinfotech.com",
     "booking_url": "https://codigixinfotech.com/contact", "plan": "Growth", "services": [{"name": "SEO"}, {"name": "Web design"}], "attributes": ["wheelchair accessible"], "lat": 18.6279, "lng": 73.8009,
     "target_scope": "local", "target_countries": [], "target_areas": ["Pimpri Colony, Pimpri-Chinchwad"],

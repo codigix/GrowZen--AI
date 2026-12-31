@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
 from .db import get_db
+from .services import ratelimit
 from .services.passwords import is_known_default_for
 
 
@@ -31,6 +32,7 @@ class User:
     totp_enabled: bool = False
     verified_project: int | None = None  # the one project the last accepted code opened (cookie seo_project)
     must_change_password: bool = False  # the stored hash matches a password published in this project's source (services.passwords.is_known_default)
+    self_signup: bool = False  # signed up on the public page: one business, capped use
 
     @property
     def is_admin(self) -> bool:
@@ -127,7 +129,8 @@ def _seo_user_fresh(token: str, db: Session, settings: Settings) -> User | None:
         return None
     on = bool(u.totp_enabled)  # the server-wide switch is applied after the cache (see _seo_user)
     return User(id=str(u.id), name=u.name, email=u.email, role=u.role, department="SEO Platform", source="seo", needs_project_code=on, totp_enabled=on,
-                must_change_password=is_known_default_for(u.id, u.password_hash))  # per-user cache (services.passwords): scrypt only re-runs when the stored hash changes, not on every cache refresh
+                must_change_password=is_known_default_for(u.id, u.password_hash),  # per-user cache (services.passwords): scrypt only re-runs when the stored hash changes, not on every cache refresh
+                self_signup=bool(u.self_signup))
 
 
 # ── CRM sessions (optional) ────────────────────────────────────────────────────
@@ -179,9 +182,37 @@ READ_ONLY_POSTS = ("/assistant", "/seo/keyword-overview", "/seo/ai-keyword-plan"
 OPERATOR_POSTS = ("/approve", "/reject", "/apply", "/verify", "/revert", "/retry", "/unschedule", "/seo-autopilot/run", "/approve-posts", "/review/email")
 
 
+# What a self-signed-up account cannot open at all: the shared mailbox and the platform's own key usage.
+SIGNUP_CLOSED = ("/intake", "/apify")
+# Calls that spend money with an outside service (matched anywhere in the path).
+COSTLY = ("audit", "research", "generate", "discover", "gmb-quick", "copilot", "assistant", "keyword", "competitor", "backlink", "from-idea", "topics", "website/quick", "/ai/", "preview", "/run", "start")
+_signup_writes = ratelimit.Hits("signup_writes")
+_signup_costly = ratelimit.Hits("signup_costly")
+
+
+def _enforce_signup_limits(request: Request, user: User) -> None:
+    settings = get_settings()
+    path = request.url.path
+    rel = path[len(settings.api_prefix):] if path.startswith(settings.api_prefix) else path
+    if rel.startswith(SIGNUP_CLOSED):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This is not available on your account.")
+    writes = request.method not in ("GET", "HEAD", "OPTIONS")
+    if rel.startswith("/auth/") or not (writes or rel.startswith("/gmb-quick")):
+        return
+    if writes and not _signup_writes.hit(user.id, settings.signup_daily_writes, 86400):
+        raise HTTPException(429, "You have reached today's limit for changes. It resets tomorrow.")
+    if any(w in rel for w in COSTLY) and not _signup_costly.hit(user.id, settings.signup_daily_costly, 86400):
+        raise HTTPException(429, "You have reached today's limit for audits, research and writing. It resets tomorrow.")
+
+
 def _enforce_role(request: Request, user: User) -> User:
     """A viewer can read everything and change nothing. An operator can also decide what waits for approval (approve, reject, apply, check, undo) and run the autopilot, but cannot change settings,
     connect or disconnect anything, or delete."""
+    if user.source == "seo" and (user.role or "").lower() == "free":
+        # A free account (made by "Sign in with Google" on the public audit pages) reaches the free audits and its own session, nothing else.
+        rel = request.url.path[len(get_settings().api_prefix):].rstrip("/") if request.url.path.startswith(get_settings().api_prefix) else request.url.path
+        if not (rel == "/me" or rel.startswith(("/free-audit", "/auth/"))):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This account can run the free audits only.")
     if user.source == "seo" and (user.role or "").lower() == "operator" and request.method not in ("GET", "HEAD", "OPTIONS"):
         path = request.url.path.rstrip("/")
         if not (any(path.endswith(p) for p in READ_ONLY_POSTS + OPERATOR_POSTS) or (request.method == "PATCH" and ("/social/posts/" in path or "/autopilot/items/" in path))):
@@ -190,6 +221,8 @@ def _enforce_role(request: Request, user: User) -> User:
         path = request.url.path.rstrip("/")
         if not any(path.endswith(p) for p in READ_ONLY_POSTS):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is read-only (viewer). Ask an admin for editor access to change things.")
+    if user.source == "seo" and user.self_signup and not user.is_admin:
+        _enforce_signup_limits(request, user)
     return user
 
 

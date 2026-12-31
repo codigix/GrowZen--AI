@@ -65,6 +65,8 @@ def _trim(text: str, limit: int) -> str:
 
 LAYOUTS_PHOTO = ("left", "right", "bottom", "split", "center")  # where the words sit on a photo
 LAYOUTS_CARD = ("left", "center")
+# Chosen by itself on a photo: the photo is asked for with its subject on the right, so the words go left or below. "right" would flip people and clothes, "center" covers the subject.
+AUTO_PHOTO = ("left", "split", "bottom")
 
 
 def pick_layout(layout: str | None, has_photo: bool, avoid: str | None = None) -> str:
@@ -73,7 +75,28 @@ def pick_layout(layout: str | None, has_photo: bool, avoid: str | None = None) -
     if layout in pool:
         return layout
     import random
+    pool = AUTO_PHOTO if has_photo else pool
     return random.choice([x for x in pool if x != avoid] or list(pool))
+
+
+def looks_like_photo(im: Image.Image) -> bool:
+    """A profile's "logo" is often a photo of a person or the shop: as a small stamp on another photo it only disturbs. A drawn mark has few colours, or an empty background."""
+    small = im.convert("RGBA").resize((64, 64), Image.BILINEAR)
+    px = list(small.getdata())
+    if sum(1 for p in px if p[3] < 30 or min(p[:3]) >= 235) > len(px) * 0.35:
+        return False
+    return len({(p[0] >> 4, p[1] >> 4, p[2] >> 4) for p in px}) > 420
+
+
+def _fit_line(draw: ImageDraw.ImageDraw, text: str, paths: tuple[str, ...], size: int, smallest: int, width: int) -> tuple[str, Any]:
+    """One line that always stays inside `width`: a smaller letter first, then fewer words."""
+    for s in range(size, smallest - 1, -2):
+        f = _font(paths, s)
+        if draw.textlength(text, font=f) <= width:
+            return text, f
+    while " " in text and draw.textlength(text + "…", font=f) > width:
+        text = text.rsplit(" ", 1)[0].rstrip(",;:.-– ")
+    return text + "…", f
 
 
 def random_style(avoid: str | None = None) -> str:
@@ -188,7 +211,8 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
             img = Image.composite(Image.new("RGBA", (W, H), (8, 12, 24, 255)), img, m).convert("RGB")
         elif layout == "split":
             img = gradient(top, bottom, W, H)
-            img.paste(cover(photo_img, W - 560, H), (560, 0))
+            full = cover(photo_img, W, H)
+            img.paste(full.crop((W - 640 - 90, 0, W - 90, H)), (560, 0))  # the subject stands right of the middle
             ImageDraw.Draw(img).rectangle((552, 0, 560, H), fill=accent)
             width, margin = 440, 60
         elif layout == "center":
@@ -202,22 +226,31 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
     anchor = "ma" if align == "c" else "la"
     tx = cx if align == "c" else margin
 
-    label = {"Offer": "SPECIAL OFFER", "Event": "EVENT"}.get(post_type, "NEWS")
+    label = {"Offer": "SPECIAL OFFER", "Event": "EVENT"}.get(post_type)  # an ordinary post needs no label
+    mark = None
+    if photo_img is not None and logo:
+        try:
+            mark = Image.open(io.BytesIO(logo)).convert("RGBA")
+            if looks_like_photo(mark):
+                mark = None
+        except Exception:  # noqa: BLE001 - a logo that cannot be read is simply left off
+            mark = None
     lf = _font(FONTS_BOLD, 30)
-    tw = int(d.textlength(label, font=lf))
+    tw = int(d.textlength(label, font=lf)) if label else -76  # no label: what follows it starts at the margin
     bx = cx - (tw + 48) // 2 if align == "c" else margin
-    d.rounded_rectangle((bx, 80, bx + tw + 48, 80 + 58), radius=29, fill=accent)
-    d.text((bx + 24, 80 + 29), label, font=lf, fill=(17, 24, 39) if accent != (79, 70, 229) else (255, 255, 255), anchor="lm")
+    if label:
+        d.rounded_rectangle((bx, 80, bx + tw + 48, 80 + 58), radius=29, fill=accent)
+        d.text((bx + 24, 80 + 29), label, font=lf, fill=(17, 24, 39) if accent != (79, 70, 229) else (255, 255, 255), anchor="lm")
 
     max_lines = 2 if layout == "bottom" else 3 if photo_img is not None else 4
     lines, hf = _fit_headline(d, headline, width, max_lines=max_lines)
     size = getattr(hf, "size", 60)
     lh = int(size * 1.18)
     sf = _font(FONTS_REG, 40 if layout != "split" else 34)
-    sub_lines = _wrap(d, sub, sf, width)[:2 if photo_img is not None else 3] if sub else []
+    sub_lines = _wrap(d, sub, sf, width)[:2 if photo_img is not None and layout != "split" else 3] if sub else []
     use_points = bool(photo_img is not None and points and layout in ("left", "right", "split"))
     block = len(lines) * lh + 26 + (len(sub_lines) * 52 + 4 if sub_lines else 0)
-    y = 190
+    y = 190 if label or mark else 120
     if layout == "bottom":
         y = max(170, H - 90 - block)
     elif layout == "center":
@@ -241,30 +274,41 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
             d.line((margin + 8, py + 22, margin + 15, py + 29, margin + 27, py + 13), fill=(17, 24, 39), width=5)
             d.text((margin + 50, py + 21), _trim(pt, 22 if layout == "split" else 40), font=pf, fill=ink, anchor="lm")
             py += 52
-    if photo_img is not None and logo:  # the business's logo with a transparent background, in the corner away from the words
+    if mark is not None:  # the business's logo with a transparent background, above the words so it never covers the photo's subject
         try:
-            lg = Image.open(io.BytesIO(logo)).convert("RGBA")
+            lg = mark
             # A logo saved with a white backdrop: clear the white connected to the edges so only the mark shows (white inside the mark stays).
             w0, h0 = lg.size
             for corner in ((0, 0), (w0 - 1, 0), (0, h0 - 1), (w0 - 1, h0 - 1)):
                 r, g, bl, a = lg.getpixel(corner)
                 if a > 0 and min(r, g, bl) >= 235:
                     ImageDraw.floodfill(lg, corner, (255, 255, 255, 0), thresh=40)
-            ls = 112
-            lg.thumbnail((ls, ls), Image.LANCZOS)
-            lx = 70 if layout == "right" else W - 90 - ls + 20
-            img.paste(lg, (lx + (ls - lg.width) // 2, 60 + (ls - lg.height) // 2), lg)
+            lg = lg.crop(lg.getchannel("A").getbbox())  # without the empty border a small mark would be unreadable
+            lg.thumbnail((230, 84), Image.LANCZOS)
+            lx = margin + (tw + 76 if label else 0) if layout in ("left", "right", "split") else W - 90 - lg.width
+            ly = 60 + (84 - lg.height) // 2
+            seen = [p for p in lg.resize((32, 32)).getdata() if p[3] > 120]
+            if seen and sum(sum(p[:3]) for p in seen) / len(seen) / 3 < 150:  # a dark mark needs a light plate
+                d.rounded_rectangle((lx, ly - 12, lx + lg.width + 32, ly + lg.height + 12), radius=14, fill=(255, 255, 255))
+                lx += 16
+            img.paste(lg, (lx, ly), lg)
         except Exception:  # noqa: BLE001 - a logo that cannot be read is simply left off
             pass
     ff = _font(FONTS_BOLD, 36 if layout != "split" else 30)
     sfont = _font(FONTS_REG, 30 if layout != "split" else 26)
     name = _trim(clean_text(business_name), 48 if layout != "split" else 26)
     if layout == "bottom":
-        d.text((bx + tw + 48 + 28, 80 + 29), name, font=ff, fill=ink, anchor="lm")
+        nx = bx + tw + 48 + 28
+        if photo_img is not None:  # the photo can be light here
+            d.rounded_rectangle((nx - 4, 80, nx + d.textlength(name, font=ff) + 44, 138), radius=29, fill=(8, 12, 24))
+            nx += 20
+        d.text((nx, 80 + 29), name, font=ff, fill=ink, anchor="lm")
     else:
+        name, ff = _fit_line(d, name, FONTS_BOLD, getattr(ff, "size", 30), 24, width)
         d.text((tx, H - 120), name, font=ff, fill=ink, anchor=anchor)
         if place:
-            d.text((tx, H - 70), _trim(clean_text(place), 60 if layout != "split" else 30), font=sfont, fill=ink, anchor=anchor)
+            where, sfont = _fit_line(d, " ".join(w[:1].upper() + w[1:] for w in clean_text(place).split()), FONTS_REG, getattr(sfont, "size", 26), 22, width)
+            d.text((tx, H - 70), where, font=sfont, fill=ink, anchor=anchor)
 
     out = io.BytesIO()
     img.save(out, "JPEG", quality=90, optimize=True)
@@ -280,19 +324,27 @@ def card_place(b: Any) -> str:
     """The address line printed on a post picture: the business's current street address (without the postcode), else its area and city."""
     addr = re.sub(r"[,\s]*\b\d{5,6}\b\s*$", "", str(getattr(b, "address", None) or "")).strip(" ,")
     city = getattr(b, "city", None)
+    addr = re.sub(r"\b(\w+)([,\s]+\1)+$", r"\1", addr, flags=re.I)  # "Wagholi Pune, Pune"
     if addr:
         return addr if not city or city.lower() in addr.lower() else f"{addr}, {city}"
     return ", ".join(x for x in (getattr(b, "area", None), city) if x)
 
 
 def for_business(b: Any, *, title: str | None, body: str | None, post_type: str = "Update", style: str | None = None, **extra: Any) -> bytes:
+    if extra.get("background"):  # a photo: the designed template with the logo, the services and the area
+        from . import post_template
+        keep = {k: extra.get(k) for k in ("coupon", "starts_on", "ends_on", "start_time", "points", "logo")}
+        return post_template.render(b, photo=extra["background"], title=title, body=body, post_type=post_type, layout=extra.get("layout") or "split", **keep)
     place = card_place(b)
     return render(business_name=b.name or "", place=place or None, title=title, body=body, post_type=post_type, style=style, **extra)
 
 
 def logo_bytes(b: Any) -> bytes | None:
-    """The business's logo for the corner of a picture, or None."""
+    """The business's logo for its pictures: the one on its own website, else the profile's (often a photo there, which is left off when drawn). None without either."""
     import httpx
+    from . import post_template
+    if own := post_template.site_logo(getattr(b, "website", None)):
+        return own
     url = getattr(b, "logo", None)
     if not url:
         return None

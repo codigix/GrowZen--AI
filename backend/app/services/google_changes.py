@@ -4,6 +4,7 @@ A profile edit sent to Google is reviewed before it goes live on Search and Maps
 values, so the only reliable signal is Google's own flag on the profile: metadata.hasPendingEdits. When an edit reaches Google, `record` keeps what was sent on the project
 (google_watch); the scheduler calls `run_due`, which asks Google now and then, and when the flag is gone the person gets a notification (bell) and an email."""
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Business, Notification
-from . import gbp
+from . import activity, gbp
 
 log = logging.getLogger("seo.google_changes")
 
@@ -48,6 +49,58 @@ def held_fields(b: Business) -> set[str]:
     except Exception:  # noqa: BLE001
         return set()
     return {f for k in (w.get("fields") or []) for f in HELD.get(k, ())}
+
+
+# The details a customer relies on: a sync that replaces one of them says so.
+WATCHED = {"name": "name", "primary_category": "main category", "phone": "phone number", "website": "website", "address": "address", "hours": "opening hours"}
+
+
+def snapshot(b: Business) -> dict:
+    return {f: getattr(b, f) for f in WATCHED}
+
+
+def _same(field: str, old, new) -> bool:
+    """Equal apart from how it is written (spaces, capitals, +91, https://www.)."""
+    if field == "hours":
+        def periods(v):
+            return sorted(tuple(str(p.get(k) or "") for k in ("openDay", "openTime", "closeDay", "closeTime")) for p in v.get("periods") or [])
+        if not (isinstance(old, dict) and isinstance(new, dict) and old.get("periods")):
+            return True  # hours saved in another form (read from Maps) cannot be compared
+        return periods(old) == periods(new)
+    a, z = str(old).lower(), str(new).lower()
+    if field == "website":
+        a, z = (re.sub(r"^https?://(www\.)?", "", x).rstrip("/") for x in (a, z))
+    elif field == "phone":
+        a, z = (re.sub(r"\D", "", x)[-10:] for x in (a, z))
+    else:
+        a, z = (re.sub(r"[\W_]+", "", x) for x in (a, z))
+    return a == z
+
+
+def report_overwritten(db: Session, b: Business, before: dict) -> list[str]:
+    """Tell the owner which saved details Google's copy has just replaced. The caller commits."""
+    changed = [f for f, old in before.items() if old not in (None, "", {}) and not _same(f, old, getattr(b, f))]
+    if changed:
+        from . import change_log
+        activity.log(db, "Google", "google_replaced", b.id, **change_log.detail({f: {"before": before[f], "after": getattr(b, f)} for f in changed}))
+        what = "; ".join(WATCHED[f] if f == "hours" else f"{WATCHED[f]}: \"{before[f]}\" is now \"{getattr(b, f)}\"" for f in changed)
+        _notify(db, b, f"Google shows different details: {b.name}", f"The profile on Google differs from what was saved here, and Google's version has been taken ({what}). If you did not make this change, open the profile and correct it.")
+    return changed
+
+
+STATES = {"suspended": "Google suspended the profile", "disabled": "Google disabled the profile", "conflict": "Someone else verified the profile", "unverified": "The profile is no longer verified"}
+
+
+def report_state(db: Session, b: Business, old: dict, new: dict) -> None:
+    """Tell the owner when the profile lost its verification, or when Google shows the business as closed. Compared with the last sync; nothing on the first one. The caller commits."""
+    was, now = old.get("verification"), new.get("verification")
+    if was and was != now and now in STATES and (now != "unverified" or was == "verified"):
+        activity.log(db, "Google", "gbp_state_changed", b.id, what="verification", before=was, after=now)
+        _notify(db, b, f"{STATES[now]}: {b.name}", gbp.VERIFICATION_TEXT[now])
+    was, now = old.get("open_status"), new.get("open_status")
+    if was and was != now and now in ("closed_temporarily", "closed_permanently"):
+        activity.log(db, "Google", "gbp_state_changed", b.id, what="open_status", before=was, after=now)
+        _notify(db, b, f"Google shows {b.name} as {now.replace('_', ' ')}", "Customers now see the business as closed. If that is wrong, change the opening status on the profile.")
 
 
 def record(b: Business, pushed: list[str], sent: dict | None = None) -> None:

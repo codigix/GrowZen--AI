@@ -28,7 +28,12 @@ CATALOG: list[tuple[str, str, str, str, str, list[str] | None]] = [
 ]
 BY_KEY = {c[0]: c for c in CATALOG}
 KINDS = {"core": "Core listing", "social": "Social profile", "directory": "Directory"}
-STATUSES = ("listed", "inconsistent", "missing", "pending")
+STATUSES = ("listed", "inconsistent", "missing", "pending", "unchecked")  # unchecked: the page could not be read, so nothing is known either way
+OWNER_HOSTS = ("bingplaces.com", "business.google.com", "businessconnect.apple.com", "biz.yelp.com", "buyer.indiamart.com", "seller.indiamart.com",
+               "business.apple.com", "business.facebook.com", "business.instagram.com")
+OWNER_PATHS = (("bing.com", "/forbusiness"), ("justdial.com", "/jd-business"))  # account pages that live on the public site's own address
+ALIASES = {"facebook": ("fb.com", "fb.me"), "instagram": ("instagr.am",), "linkedin": ("lnkd.in",), "justdial": ("jsdl.in",), "foursquare": ("4sq.com",), "yelp": ("yelp.co.uk", "yelp.ca", "yelp.com.au")}  # other addresses of the same site
+GONE = (404, 410)  # the only error codes that say the page is not there; others (429, 999, 403, 5xx) mean the site would not show it to us
 
 
 def key_of(label: str) -> str:
@@ -46,6 +51,9 @@ def catalog_for(country: str | None, audit_rows: list[dict[str, Any]]) -> list[d
             known.add(k)
             out.append({"key": k, "label": r.get("directory"), "domain": "", "submit_url": None, "kind": "directory"})
     return out
+
+
+OWN_AGENT = re.compile(r"CodigixSEOAuditBot[^)\"'<]*\)?", re.I)
 
 
 def fetch_page(url: str) -> tuple[int, str]:
@@ -80,17 +88,56 @@ def _address_ok(address: str | None, text: str, flat: str) -> bool | None:
     return bool(words) and all(w in flat for w in words)
 
 
+def _unchecked(note: str) -> dict[str, Any]:
+    return {"status": "unchecked", "found": None, "note": note}
+
+
+def _owner_dashboard(url: str) -> bool:
+    """An account or management page: it needs the owner's sign-in and is not the public listing."""
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host = (u.hostname or "").removeprefix("www.")
+    path = u.path.lower().rstrip("/")
+    if host in OWNER_HOSTS or any(host == h and path.startswith(p) for h, p in OWNER_PATHS):
+        return True
+    for c in CATALOG:  # the page where a business is added is not a listing either
+        s = urlsplit(c[3])
+        if host == (s.hostname or "").removeprefix("www.") and path and path == s.path.lower().rstrip("/"):
+            return True
+    return False
+
+
+ACCOUNT_NOTE = "This is your account page on this site, which only you can open. Paste the link of the public listing that customers see."
+
+
+def link_problem(key: str, url: str) -> str | None:
+    """Why this address cannot be the public listing on this site, or None when it can be."""
+    from urllib.parse import urlsplit
+    if _owner_dashboard(url):
+        return ACCOUNT_NOTE
+    site = BY_KEY.get(key)
+    host = (urlsplit(url).hostname or "").lower()
+    if site and not any(host == d or host.endswith("." + d) for d in (site[2], *ALIASES.get(key, ()))):
+        return f"This link is not on {site[2]}. Paste the link of your listing on {site[1]}."
+    return None
+
+
 def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, others: tuple[str, ...] | list[str] = ()) -> dict[str, Any]:
     """Open the listing page and compare it with the business.
     Evidence: the business's name (as written in full, or as its short brand name), its website address, and its phone number. Page text and the page's own
     title and description are read, with entities decoded. A directory must also show the phone; a social profile needs only the name or the website
     (a profile's bio does not have to carry a number).
-    Returns {status, found: {name, phone}, note}. status: listed, inconsistent (page found but the phone is not what the profile says), missing (the page does not mention the business)."""
+    Returns {status, found: {name, phone}, note}. status: unchecked (the page could not be read), listed, inconsistent (page found but the phone is not what the profile says), missing (the page does not mention the business)."""
     from html import unescape
     from urllib.parse import urlsplit
+    if _owner_dashboard(url):
+        return _unchecked(ACCOUNT_NOTE)
     code, html = page if page is not None else fetch_page(url)
-    if code >= 400:
+    html = OWN_AGENT.sub(" ", html)  # Facebook and Instagram write the visitor's browser name into the page: ours carries a website and a brand that are not the page's
+    if code in GONE:
         return {"status": "missing", "found": None, "note": f"The page answered with an error ({code}). Check the link."}
+    if code >= 400:
+        return _unchecked(f"The site did not let us read this page (error {code}), so we cannot tell. Open the link and compare it yourself.")
     meta = " ".join(re.findall(r"""<meta[^>]+(?:name|property)=["'](?:description|og:description|og:title|twitter:description)["'][^>]+content=["']([^"']*)["']""", html, re.I))
     text = unescape(re.sub(r"<[^>]+>", " ", html) + " " + meta)
     flat = re.sub(r"[^a-z0-9]", "", text.lower())
@@ -104,7 +151,7 @@ def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, 
     country = getattr(business, "country", None)
     mine = countries.national(getattr(business, "phone", None), country)
     runs = re.findall(r"(?<!\d)\+?\d[\d\s().-]{6,17}\d(?!\d)", text)
-    phones = [m.strip() for m in runs if 7 <= len(re.sub(r"\D", "", m)) <= 15]  # an 18-digit number is an id, not a phone
+    phones = [m.strip() for m in runs if 7 <= len(re.sub(r"\D", "", m)) <= 15 and not re.match(r"(19|20)\d\d[-.]\d\d?[-.]\d\d?(?!\d)", m)]  # an 18-digit number is an id, not a phone
     phone_hit = bool(mine) and any(countries.same_phone(mine, p, country) for p in phones)
     name_hit = bool(full) and full in flat
     brand_hit = any(f in flat for f in short)  # the short brand name counts when the website or the phone confirms it is the same business
@@ -115,11 +162,13 @@ def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, 
     if is_social:
         found["phone"] = next((p for p in phones if countries.same_phone(mine, p, country)), None) if mine else None  # a social page's stray numbers are ids, not its phone
     if not (name_hit or (brand_hit and (site_hit or phone_hit or is_social)) or (site_hit and is_social)):
+        if re.search(r"\b(log ?in|sign ?(in|up))\b", found["name"] or "", re.I):
+            return _unchecked("This link opened a sign-in page, not the listing. Paste the link of the public listing that customers see.")
         return {"status": "missing", "found": found, "note": "The business name is not on this page. Check it is the right listing."}
     how = "name" if name_hit else "brand name" + (" and website" if site_hit else " and phone" if phone_hit else "")
     if is_social:
         proof = name_hit or site_hit or phone_hit
-        return {"status": "listed", "found": found, "note": f"The {how} match the profile."
+        return {"status": "listed", "found": found, "note": f"The {how} {'match' if ' and ' in how else 'matches'} the profile."
                 + ("" if proof else " Instagram, Facebook and LinkedIn do not show a website or phone to automatic checks, so make sure this profile is yours.")}
     if mine and not phone_hit:
         return {"status": "inconsistent", "found": found, "note": "The page does not show the profile's phone number. Correct the listing."}

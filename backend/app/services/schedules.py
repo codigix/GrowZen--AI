@@ -84,8 +84,8 @@ def run_job(db: Session, s: Schedule) -> None:
         from . import weekly_review
         weekly_review.send_digest(db, b)  # only to the addresses chosen on the SEO Autopilot page
     elif s.job == "autopilot":
-        from . import autopilot
-        autopilot.run_job(db, b)  # prepares drafts only (and only when Autopilot is on); never publishes
+        from . import gmb_engine
+        gmb_engine.run(db, b)  # reads Google, checks and drafts, each step at its own pace (only when automation is on); never publishes
     elif s.job == "full_audit":
         found = audits.run_all(db, b)
         agent.plan_from_audits(db, b, [i for a in found if a.status == "done" for i in a.issues], audited=[a.kind for a in found if a.status == "done"])
@@ -108,8 +108,21 @@ def run_job(db: Session, s: Schedule) -> None:
         audits.run(db, b, "technical")
     elif s.job == "reviews":
         if b.connection and b.gbp_location:
-            gbp.sync_business(db, b, days=7)
-        agent.draft_review_replies(db, b)
+            try:
+                out = gbp.sync_business(db, b, days=7)
+            except Exception as exc:
+                db.rollback()
+                from . import failures
+                failures.sync_failed(db, b, "automatic", exc)
+                raise
+            log(db, "automatic", "gbp_synced", b.id, **out)
+        from . import autopilot
+        st = autopilot.settings(b)
+        if st["replies"]:  # "Review replies" switched off stops this job too
+            from . import auto_publish
+            before = auto_publish.mark(db)
+            agent.draft_review_replies(db, b, st["language"])
+            auto_publish.run(db, b, before)
     elif s.job == "posts":
         from . import autopilot
         if not autopilot.settings(b)["enabled"]:  # Autopilot plans the week itself when it is on

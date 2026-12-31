@@ -25,7 +25,7 @@ os.environ.update({"DATABASE_URL": url, "SECRET_KEY": "load-test-secret-01234567
                    "SITE_AUTODETECT": "false", "ALLOW_SAMPLE_DATA": "true", "ADMIN_EMAIL": "", "ADMIN_PASSWORD": "", "SCHEMA_AUTO_SYNC": "false", "LIGHTHOUSE_RATE_LIMIT_PER_MINUTE": "100000",
                    "TOKEN_ENCRYPTION_KEY": "aGol6LzAESrBGxyWgYQb0ObDl04ajkjTg_snnQRslJ4=", "COOKIE_SECURE": "false", "CSRF_ORIGIN_CHECK": "false"})
 os.environ.update({k: "" for k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "PERPLEXITY_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_PLACES_API_KEY", "GOOGLE_API_KEY", "PAGESPEED_API_KEY",
-                                  "APIFY_KEY", *[f"APIFY_KEY_{n}" for n in range(1, 11)], "MOZ_ACCESS_ID", "MOZ_SECRET_KEY", "DATAFORSEO_AUTH", "SMTP_HOST", "CRAWLER_API_KEY", "CRM_API_URL")})  # nothing real can be reached
+                                  "APIFY_KEY", *[f"APIFY_KEY_{n}" for n in range(1, 16)], *[f"GEMINI_API_KEY_{n}" for n in range(1, 11)], "MOZ_ACCESS_ID", "MOZ_SECRET_KEY", "DATAFORSEO_AUTH", "SMTP_HOST", "CRAWLER_API_KEY", "CRM_API_URL")})  # nothing real can be reached
 AI, ADS, XRAY, LH = (float(os.environ.get(k, d)) for k, d in (("FAKE_AI_SECONDS", "1.5"), ("FAKE_ADS_SECONDS", "0.5"), ("FAKE_XRAY_SECONDS", "1.5"), ("FAKE_LH_SECONDS", "3")))
 
 

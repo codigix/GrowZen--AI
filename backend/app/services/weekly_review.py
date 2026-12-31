@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..db import release_connection
 from ..models import AgentTask, Business, IndexPage, Keyword, Schedule, SiteChange, SocialPost
+from .task_kinds import DECISION
 
 logger = logging.getLogger("seo.weekly_review")
 SNAP_EVERY_DAYS = 6
@@ -89,7 +90,7 @@ def project(db: Session, b: Business) -> dict[str, Any]:
     cnt = lambda q: q.scalar_subquery()  # noqa: E731
     row = db.execute(select(
         cnt(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add", AgentTask.status == "pending")),
-        cnt(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo")), AgentTask.status == "pending")),
+        cnt(select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo")), AgentTask.status == "pending", DECISION)),
         cnt(select(func.count(SiteChange.id)).where(SiteChange.business_id == b.id, SiteChange.status.in_(("pending", "manual")))),
         cnt(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "draft")),
         cnt(select(func.count(SocialPost.id)).where(SocialPost.business_id == b.id, SocialPost.status == "posted", SocialPost.posted_at >= week_ago)),

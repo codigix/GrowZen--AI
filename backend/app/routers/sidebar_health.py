@@ -17,6 +17,7 @@ from ..db import get_db
 from ..deps import get_business
 from ..db import utcnow
 from ..models import Post, Review, GeoPrompt, GeoResult, Lead, PageXRayRun, SearchSnapshot, Article, Audit, BacklinkCheck, Business, Competitor, CompetitorKeyword, IndexPage, Keyword, KeywordCandidate, WorkItem
+from ..services.review_counts import UNANSWERED
 
 import threading
 import time
@@ -355,15 +356,18 @@ def _gbp_audit(db: Session, b: Business) -> dict[str, Any] | None:
 
 
 def _citations_audit(db: Session, b: Business) -> dict[str, Any] | None:
-    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "citations", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
-    return _score("Score", a.score if a else None, "The listings check has not been run yet.")
+    from .citations_manage import overview  # noqa: PLC0415
+    s = overview(b, db)["summary"]
+    if s["inconsistent"]:
+        return {"tone": "bad", "label": f"{s['inconsistent']} to fix", "tip": f"{s['inconsistent']} listing{'' if s['inconsistent'] == 1 else 's'} with details that differ from the profile."}
+    return {"tone": "good" if s["verified"] == s["total"] else "warn", "label": f"{s['verified']}/{s['total']}", "tip": f"{s['verified']} of {s['total']} listing sites confirmed on the listing page."}
 
 
 def _reviews(db: Session, b: Business) -> dict[str, Any] | None:
     total = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None))
     if not total:
         return {"tone": "warn", "label": "No reviews", "tip": "No review has been read for this profile yet."}
-    open_n = _count(db, Review, Review.business_id == b.id, Review.gone_at.is_(None), Review.reply_status.in_(("none", "draft")))
+    open_n = _count(db, Review, Review.business_id == b.id, *UNANSWERED)
     if open_n:
         return {"tone": "bad" if open_n >= 5 else "warn", "label": f"{open_n} to reply", "tip": f"{open_n} of {total} reviews have no reply yet."}
     return {"tone": "good", "label": "All replied", "tip": f"All {total} reviews have a reply."}

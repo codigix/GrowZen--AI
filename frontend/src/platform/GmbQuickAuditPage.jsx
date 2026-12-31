@@ -1,3 +1,4 @@
+import { fmtDateTime } from './seoApi';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, MapPin, Star, CheckCircle2, AlertTriangle, XCircle, Info, ExternalLink, Plus, ArrowLeft, Download, ThumbsUp, Bug } from 'lucide-react';
@@ -21,7 +22,7 @@ function Ring({ score, size = 104 }) {
 
 const byArea = (list) => { const m = new Map(); list.forEach(x => { const a = x.area || 'Profile'; if (!m.has(a)) m.set(a, []); m.get(a).push(x); }); return [...m.entries()]; };
 
-function Report({ r, onBack }) {
+export function Report({ r, onBack, publicView = false }) {
   const [pdf, setPdf] = useState(false);
   const download = async () => { setPdf(true); try { await (await import('./gmbQuickPdf')).downloadGmbQuickPdf(r); } finally { setPdf(false); } };
   const col = COL[tone(r.score)];
@@ -30,6 +31,7 @@ function Report({ r, onBack }) {
   return (
     <div className="space-y-4">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-13 font-semibold text-indigo-700 hover:underline cursor-pointer"><ArrowLeft size={14} />Audit another business</button>
+      <p className="text-12 text-slate-500">bevisibe's own score, not a Google score. Read from the public Google listing{r.owner_checked ? " and this profile's connected data" : ''}{r.checked_at ? ` on ${fmtDateTime(r.checked_at)}` : ''}.</p>
       <Card>
         <div className="flex flex-wrap items-center gap-5">
           <Ring score={r.score} />
@@ -41,7 +43,7 @@ function Report({ r, onBack }) {
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" icon={Download} busy={pdf} onClick={download}>Download report (PDF)</Button>
             {r.maps_url && <a href={r.maps_url} target="_blank" rel="noreferrer"><Button icon={ExternalLink}>Open on Google Maps</Button></a>}
-            <Link to="/gmb-profile/onboarding"><Button icon={Plus}>Onboard this business</Button></Link>
+            {!publicView && <Link to="/gmb-profile/onboarding"><Button icon={Plus}>Onboard this business</Button></Link>}
           </div>
         </div>
       </Card>

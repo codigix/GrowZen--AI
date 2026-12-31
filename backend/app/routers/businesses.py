@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,7 +46,8 @@ async def list_businesses(db: AsyncSession = Depends(get_async_db), user: User =
     out = []
     for b, cnt, next_run in (await db.execute(stmt)).all():
         r = row(b, exclude=LIST_EXCLUDE)
-        r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"}
+        live = (r.get("gbp_status") or {}).get("live") or {}
+        r["gbp_status"] = {k: v for k, v in (r.get("gbp_status") or {}).items() if k != "live"} | ({"synced_at": live.get("synced_at"), "sync_errors": list(live.get("errors") or {})} if live.get("synced_at") else {})
         out.append(r | {"pending_tasks": cnt or 0, "next_run_at": next_run.isoformat() if next_run else None, "services_on": project_services.enabled(b)})
     return out
 
@@ -260,14 +262,17 @@ def update(body: BusinessPatch, background: BackgroundTasks, b: Business = Depen
         main = changes["phone"] if "phone" in changes else b.phone
         if main and main in (changes.get("additional_phones") or []):
             raise HTTPException(422, "An extra number is the same as the main number.")
+    from ..services import change_log, preflight
+    preflight.require(preflight.Guard(db, b).fields(changed))  # another project's website or number is refused before Google is asked
+    replaced = change_log.diff(b, changed)
     patch = gbp.fields_to_location(changed, b)
     if "services" in changed and b.connection and b.gbp_location:
         try:  # services are filed under the profile's primary category, which Google reports
-            primary = ((gbp.GbpClient(b.connection).location(b.gbp_location).get("categories") or {}).get("primaryCategory") or {}).get("name")
+            now = gbp.GbpClient(b.connection).location(b.gbp_location)
         except gbp.GbpError as exc:
             raise HTTPException(502, f"Google did not accept the change, so nothing was saved: {exc}") from exc
-        if primary:
-            patch |= gbp.service_items_body(changed["services"] or [], primary)
+        if primary := ((now.get("categories") or {}).get("primaryCategory") or {}).get("name"):
+            patch |= gbp.service_items_body(changed["services"] or [], primary, now.get("serviceItems"))
     if patch and b.connection and b.gbp_location:
         # A profile linked to Google is edited on Google first; if Google refuses, nothing is saved here either,
         # so the app never shows something the live profile does not have (and a sync cannot silently undo it).
@@ -314,7 +319,7 @@ def update(body: BusinessPatch, background: BackgroundTasks, b: Business = Depen
         google_changes.record(b, pushed, sent=patch)  # we will say when Google shows it, and whether it kept what was sent
     if changes.get("modules") is not None:
         schedules.ensure_jobs(db, b)  # a service switched on gets its recurring jobs, one switched off stops getting them
-    log(db, user.name, "business_updated", b.id, fields=list(changes), pushed_to_google=pushed)
+    log(db, user.name, "business_updated", b.id, fields=list(changes), pushed_to_google=pushed, **change_log.detail(replaced))
     db.commit()
     if b.website and b.website != old_site and site_onboarding.autodetect_enabled():
         background.add_task(durable(workplan.refresh_research_in_background, b.id))  # a new address means a possibly different technology, metadata and plan
@@ -366,7 +371,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
         "overall": audits.overall(db, b, latest),
         "seo_score": audits.seo_score(db, b, latest),
         "failed": _latest_failures(db, b),
-        "last_audit": __import__("app.services.site_overview", fromlist=["x"]).last_audit(b),
+        "last_audit": __import__("app.seo_autopilot.site_overview", fromlist=["x"]).last_audit(b),
         "insights": {"last_30": sums(since, date.today()), "previous_30": sums(prev, since)},
         "daily": rows(db.scalars(select(InsightDay).where(InsightDay.business_id == b.id, InsightDay.day > since).order_by(InsightDay.day))),
         "leads_30": db.scalar(select(func.count(Lead.id)).where(Lead.business_id == b.id, Lead.lead_date > since)) or 0,
@@ -552,8 +557,15 @@ def sync(b: Business = Depends(get_business), db: Session = Depends(get_db), use
     access.require(db, user, b, "gmb")
     try:
         out = gbp.sync_business(db, b)
-    except gbp.GbpError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # Google refused, did not answer, or the reading broke: never silent
+        db.rollback()
+        from ..services import failures
+        failures.sync_failed(db, b, user.name, exc)  # the Sync History page says so, and the owner is told
+        if isinstance(exc, gbp.GbpError):
+            raise HTTPException(400, str(exc)) from exc
+        if isinstance(exc, httpx.HTTPError):
+            raise HTTPException(502, "Google did not answer. Try again in a few minutes.") from exc
+        raise
     log(db, user.name, "gbp_synced", b.id, **out)
     db.commit()
     return out

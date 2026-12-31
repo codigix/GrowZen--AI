@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Business, CatalogItem, ChatGPTBusiness, GrowthAction
+from .review_counts import UNANSWERED
 from . import ai, durable
 
 HEADER_VALUES = {
@@ -308,7 +309,7 @@ def reviews_solution(db: Session, b: Business, a: GrowthAction) -> dict[str, Any
     from ..models import Review
     from ..routers import review_link as rl
     share = f"{get_settings().site_url}/r/{rl.token_for(b.id)}"
-    waiting = db.query(Review).filter(Review.business_id == b.id, Review.reply_status != "posted").count()
+    waiting = db.query(Review).filter(Review.business_id == b.id, *UNANSWERED).count()
     name = b.name
     msgs = [f"Hi! Thank you for choosing {name}. We would love your honest feedback: a short Google review helps us improve and helps other customers decide. It takes a minute: {share}",
             f"Hello, this is {name}. We would love to hear how your experience was, good or bad. You can write it here: {share}  Thank you!",

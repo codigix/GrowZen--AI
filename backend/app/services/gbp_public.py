@@ -136,7 +136,7 @@ WHY = {
     "search_ctr": "Showing up is half the work: a better title and description turn views into visits.",
 }
 HELP = {
-    "reputation": ("Review Manager", "We send your review link to happy customers and draft a reply to every review for your approval."),
+    "reputation": ("Review Manager", "We send your review link to your customers and draft a reply to every review for your approval."),
     "profile": ("Profile Optimizer", "We write and publish the category, description, services, hours and attributes to your Google profile."),
     "activity": ("Autopilot posts and photos", "We prepare weekly posts and a photo plan. Nothing goes live without your approval."),
     "search": ("SEO and content", "We build service and area pages, track your searches in Search Console and report progress every month."),
@@ -210,7 +210,7 @@ def analyse(p: dict[str, Any], b: Any, post_list: list[dict[str, Any]] | None = 
         add(_row("photos", "Photos", "ok" if ph >= 100 else "warn" if ph >= 25 else "bad", f"{ph} photos on the profile.", 8, "Add real photos of your work, team and place every week. Aim for 100 or more.", "30"))
     votes, rating = p.get("votes") or 0, p.get("rating") or 0
     add(_row("reviews", "Number of reviews", "ok" if votes >= 100 else "warn" if votes >= 25 else "bad", f"{votes} reviews.", 12,
-             "Ask every happy customer for a review with your review link: print it on the bill and send it by WhatsApp after each job.", "7"))
+             "Ask every customer for a review with your review link: print it on the bill and send it by WhatsApp after each job.", "7"))
     add(_row("rating", "Average rating", "ok" if rating >= 4.5 else "warn" if rating >= 4.0 else "bad", f"{rating} stars." if rating else "No rating yet.", 10,
              "Reply to every review and fix what unhappy customers name.", "30"))
     dist = p.get("distribution") or {}

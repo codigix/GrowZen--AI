@@ -50,3 +50,15 @@ def test_an_area_can_be_added_once_removed_with_its_records_and_the_scan_needs_p
     assert client.delete(f"{base}/areas/{a['id']}").status_code == 204
     o = client.get(base).json()
     assert all(x["id"] != a["id"] for x in o["areas"]) and o["cells"] == []
+
+
+def test_real_google_searches_come_before_ideas_and_the_own_name_is_marked():
+    from app.routers.area_ranks import google_searches, profile_searches
+    b = SimpleNamespace(name="Vastrbhushan Rental", city="Pune", area="", services=[{"name": "Lehenga Rental"}, {"name": "Rental Clothes in Wagholi"}], primary_category="Dress rental service", secondary_categories=[],
+                        gbp_status={"live": {"search_keywords": [{"keyword": "Rental Clothes  near me", "impressions": None, "below": 15}, {"keyword": "vastrbhushan", "impressions": 90}, {"keyword": "lehenga on rent", "impressions": 40}]}},
+                        business_brief=None, target_scope="local", country="IN", target_countries=None)
+    assert [(k["keyword"], k["brand"]) for k in google_searches(b)] == [("lehenga on rent", False), ("rental clothes near me", False), ("vastrbhushan", True)]
+    assert google_searches(b)[1]["below"] == 15 and google_searches(b)[1]["impressions"] is None  # never turned into a number
+    ideas = profile_searches(b)
+    assert "lehenga rental in pune" in ideas and "rental clothes in wagholi" in ideas
+    assert google_searches(SimpleNamespace(name="X", gbp_status=None)) == []

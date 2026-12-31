@@ -13,7 +13,7 @@ from ..deps import get_business
 from ..models import AgentTask, Business, Post, Review
 from ..schemas import PostIn, ReplyIn
 from ..serialize import row, rows
-from ..services import agent, ai, gbp
+from ..services import agent, ai, gbp, preflight
 from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["profile"])
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/businesses/{business_id}", tags=["profile"])
 @router.get("/posts")
 def list_posts(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     found = list(db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc())))
-    waiting = {str((t.detail or {}).get("post_id")) for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status == "scheduled"))}
+    waiting = {str((t.detail or {}).get("post_id")) for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status.in_(("scheduled", "unknown"))))}
     stale = [p for p in found if p.status == "scheduled" and str(p.id) not in waiting]
     for p in stale:  # "scheduled" with nothing waiting to send it (saved before posts were sent at their time): honestly a draft, so it is never shown as going out when it will not
         p.status, p.scheduled_for = "draft", None
@@ -50,6 +50,7 @@ def create_post(body: PostIn, b: Business = Depends(get_business), db: Session =
         if (why := post_image_host.hosting_problem(db, b, data.get("image_url"))):
             raise HTTPException(409, why)
     p = Post(business_id=b.id, **data, status="draft")
+    preflight.require(preflight.Guard(db, b).post(p))  # before it is saved or queued
     db.add(p)
     db.flush()
     task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
@@ -106,6 +107,7 @@ def edit_draft_post(post_id: int, body: PostIn, b: Business = Depends(get_busine
         raise HTTPException(409, "This post is already scheduled or on Google. Take it back to a draft first, or edit the live post.")
     data = body.model_dump()
     data.pop("scheduled_for", None)
+    preflight.require(preflight.Guard(db, b).post(data))
     for k, v in data.items():
         setattr(p, k, v)
     for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status == "pending")):
@@ -227,7 +229,8 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
     """AI heading, text and hashtags for one post, grounded in the profile and in what the person already gave: a heading, a picture or a topic. Nothing is saved: the editor shows it for a person to check."""
     if not ai.is_configured():
         raise HTTPException(503, "AI is not set up on the SEO platform.")
-    profile = ai.profile_text(b)
+    from ..services import lessons
+    profile, learnt = ai.profile_text(b), lessons.for_prompt(db, b.id, "gbp_post")
     bid = b.id
     b_address = (b.address or "").strip()
     release_connection(db)  # nothing more is read from the database: no connection is held while the AI writes
@@ -246,7 +249,7 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
     if not given:
         given.append("The post is about one main service.")
     system = f"You write Google Business Profile posts.\n{ai.RULES}\n- Do not put hashtags inside the text; return them separately."
-    user = (f"Business profile:\n{profile}\n\nWrite one {kind} post. " + " ".join(given) + " "
+    user = (f"Business profile:\n{profile}{learnt}\n\nWrite one {kind} post. " + " ".join(given) + " "
             "Friendly, specific, 400 to 900 characters, short paragraphs, end with a clear next step. The heading is short (under 58 characters). "
             "Also give 5 to 8 relevant hashtags (local area, service, category), no spaces inside a hashtag. "
             'Return JSON {"title": string, "body": string, "hashtags": [string]}.')
@@ -338,6 +341,111 @@ def make_draft_images(body: DraftImagesIn, request: Request, b: Business = Depen
     log(db, user.name, "post_pictures_made", b.id, count=len(done))
     db.commit()
     return {"made": done, "failed": failed, "left": max(0, len(drafts) - len(done)) if not failed else len(drafts) - len(done)}
+
+
+def _own_upload(url: str, business_id: int) -> str:
+    """Only a picture uploaded to this project is accepted: nothing else is fetched or attached from here."""
+    import re
+    if not re.search(rf"/public/gbp-post-image/upload/{int(business_id)}/[0-9a-f]{{24}}\.jpg$", url):
+        raise HTTPException(422, "Upload the photo first.")
+    return url
+
+
+@router.get("/posts/topics")
+def post_topics(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """What the next post could be about: tracked searches and services, the ones recent posts have not covered first. No AI is used."""
+    from ..services import autopilot
+    recent = [f"{p.title or ''} {p.body[:80]}" for p in db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc()).limit(12))]
+    return {"topics": autopilot._topics(db, b, recent)}
+
+
+class IdeaIn(BaseModel):
+    topic: str = ""
+    image_url: str = ""  # the person's own photo: the post is written about what it shows
+
+
+@router.post("/posts/from-idea", status_code=201)
+def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """One post from a topic or from the person's photo, with its picture, waiting for approval."""
+    from ..services import post_pictures
+    photo = _own_upload(body.image_url, b.id) if body.image_url else ""
+    if not photo and not body.topic.strip():
+        raise HTTPException(422, "Choose a topic or add a photo.")
+    text = compose_post(ComposeIn(topic=body.topic, image_url=photo), b, db)
+    if photo and not text["used_picture"]:
+        raise HTTPException(502, "The photo could not be read just now, so no post was written. Try again.")
+    if len(text["body"]) < 40:
+        raise HTTPException(502, "The AI did not write a usable post. Try again.")
+    p = Post(business_id=b.id, post_type="Update", title=text["title"] or None, body=text["body"], cta_type="LEARN_MORE", cta_url=b.booking_url or b.website,
+             image_url=photo or None, status="draft", ai_generated=True)
+    db.add(p)
+    db.flush()
+    task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
+    if not photo:
+        post_pictures.hold(task)
+    log(db, user.name, "post_created", b.id, post_id=p.id)
+    db.commit()
+    note = None
+    if not photo:
+        release_connection(db)
+        try:
+            url = post_pictures.save(b, post_pictures.draw(b, p), str(request.base_url))
+            if post_pictures.still_draft(db, p):
+                p.image_url = url
+                db.commit()
+        except Exception as exc:  # noqa: BLE001 - the post is kept; the picture can be drawn again from the list
+            note = f"The post was written, but no picture could be drawn: {str(exc)[:150]}"
+        post_pictures.release(db, task)
+    return {"task_id": task.id, "post_id": p.id, "note": note}
+
+
+class PictureIn(BaseModel):
+    image_url: str = ""       # an uploaded photo; empty = draw a new one from the post's words
+    write_text: bool = False  # rewrite heading and text from the uploaded photo
+
+
+@router.post("/posts/{post_id}/picture")
+def change_picture(post_id: int, body: PictureIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Change the picture of a post that still waits for approval."""
+    from ..services import post_pictures
+    p = db.get(Post, post_id)
+    if not p or p.business_id != b.id:
+        raise HTTPException(404, "Post not found")
+    if p.status in ("published", "scheduled") or p.external_id or _post_task(db, b, p.id, ("scheduled",)):
+        raise HTTPException(409, "This post is already approved or on Google. Unschedule it first.")
+    photo = _own_upload(body.image_url, b.id) if body.image_url else None
+    if photo is None and not post_pictures.available():
+        raise HTTPException(503, "Picture drawing is not set up on this server (OpenAI, NVIDIA or Cloudflare key).")
+    task = _post_task(db, b, p.id, ("pending",))
+    if task and (photo is None or body.write_text):  # this takes a while: it cannot be approved meanwhile, here or in another window
+        post_pictures.hold(task)
+        db.commit()
+    text = None
+    try:
+        if photo is None:
+            release_connection(db)
+            try:
+                photo = post_pictures.save(b, post_pictures.draw(b, p, card=not p.image_url), str(request.base_url))  # a picture that is there is never swapped for a plain card
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(502, f"No picture could be drawn: {str(exc)[:150]}") from exc
+        elif body.write_text:
+            text = compose_post(ComposeIn(image_url=photo, post_type=p.post_type or "Update"), b, db)
+            if not text["used_picture"] or len(text["body"]) < 40:
+                raise HTTPException(502, "The photo could not be read just now. The post was left as it was.")
+        if not post_pictures.still_draft(db, p):
+            raise HTTPException(409, "This post was approved or deleted meanwhile, so it was left as it was.")
+        p.image_url = photo
+        if text:
+            p.title, p.body = text["title"] or p.title, text["body"]
+            card = db.get(AgentTask, task.id, populate_existing=True) if task else None
+            if card:  # the old draft shown in the list belongs to the old text
+                card.detail = {**{k: v for k, v in (card.detail or {}).items() if k != "draft"}, "body": p.body}
+                card.title = f"Post: {p.body[:60]}…"
+        log(db, user.name, "post_picture_changed", b.id, post_id=p.id)
+        db.commit()
+    finally:
+        post_pictures.release(db, task)
+    return row(p)
 
 
 @router.delete("/posts/{post_id}", status_code=204)
@@ -448,11 +556,16 @@ def draft_reply(review_id: int, body: ReplyIn, b: Business = Depends(get_busines
         raise HTTPException(404, "Review not found")
     if not ai.is_configured():
         raise HTTPException(503, "AI is not set up on the SEO platform.")
+    from ..services import lessons
+    learnt = lessons.for_prompt(db, b.id, "review_reply")
     release_connection(db)  # the review is read: no connection is held while the AI writes the reply (it is saved below)
     text = ai.complete(f"You reply to Google reviews for the owner.\n{ai.RULES}\n- Never offer anything for reviews.",
-                       f"Business profile:\n{ai.profile_text(b)}\n\nReview ({r.rating} stars) by {r.author or 'a customer'}:\n\"{r.body or '(rating only)'}\"\n\nReply in {body.language}, 40-90 words. Only the reply.",
+                       f"Business profile:\n{ai.profile_text(b)}\n\nReview ({r.rating} stars) by {r.author or 'a customer'}:\n\"{r.body or '(rating only)'}\"\n\nReply in {body.language}, 40-90 words. Only the reply.{learnt}",
                        max_tokens=400)
     r.reply_text, r.reply_status, r.reply_language = text, "draft", body.language
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "review_reply", AgentTask.status == "pending")):
+        if (t.detail or {}).get("review_id") == r.id:  # its approval card shows and sends the same text
+            t.detail = {**{k: v for k, v in t.detail.items() if k != "draft"}, "text": text}
     db.commit()
     return row(r)
 
@@ -466,6 +579,8 @@ def approve_reply(review_id: int, body: ReplyIn, b: Business = Depends(get_busin
     text = body.text or r.reply_text
     if not text:
         raise HTTPException(400, "No reply text to approve")
+    guard = preflight.Guard(db, b)
+    preflight.require(guard.foreign(text) or guard.private(text))
     r.reply_text = text
     task = agent._task(db, b, "review", "review_reply", f"Reply to {r.rating}★ review by {r.author or 'a customer'}", "Medium", review_id=r.id, rating=r.rating, text=text)
     db.commit()
@@ -473,4 +588,6 @@ def approve_reply(review_id: int, body: ReplyIn, b: Business = Depends(get_busin
     if task.status == "failed":  # Google refused it: say so instead of reporting a posted reply
         err = (task.result or {}).get("error") or "unknown error"
         raise HTTPException(502, err if err.startswith("This review") else f"Google did not accept the reply, so it was not posted: {err}")
+    if task.status in ("pending", "unknown"):  # held back, or Google gave no answer
+        raise HTTPException(409, (task.result or {}).get("note") or "The reply was not posted.")
     return row(r) | {"task": row(task)}

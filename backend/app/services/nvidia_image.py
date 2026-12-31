@@ -7,12 +7,14 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import re
 from typing import Any
 
 import httpx
 from PIL import Image
 
 from ..config import get_settings
+from . import openai_image
 
 log = logging.getLogger("nvidia_image")
 BASE = "https://ai.api.nvidia.com/v1/genai"
@@ -27,7 +29,7 @@ class NvidiaImageError(Exception):
 
 
 def available() -> bool:
-    return bool(get_settings().nvidia_api_key)
+    return bool(get_settings().nvidia_api_key) or openai_image.available()
 
 
 def prompt_for(category: str | None, topic: str, place: str | None, post_type: str = "Update") -> str:
@@ -92,6 +94,13 @@ def _draw(prompt: str) -> bytes:
 HEALTH = ("doctor", "clinic", "hospital", "dentist", "medical", "surgeon", "oncolog", "physician", "health", "therapist", "pharmacy")
 
 
+def real_points(points: Any, said: str) -> list[str]:
+    """Only the lines whose every word is in the post or the business's services: the AI once printed a "Free Fitting Session" nobody promised."""
+    known = {w[:5] for w in re.findall(r"[^\W_]+", said.lower())}
+    out = [str(x).strip()[:32] for x in (points if isinstance(points, list) else []) if str(x).strip()]
+    return [x for x in out if all(len(w) < 3 or w[:5] in known for w in re.findall(r"[^\W_]+", x.lower()))][:3]
+
+
 def plan_for(b: Any, title: str | None, body: str | None, post_type: str = "Update") -> dict[str, Any]:
     """What the picture shows and says, worked out from THIS post and the business's own services: {"scene": photo prompt, "points": up to 3 short service lines}.
     The points come only from the post's words and the services the business lists, never invented."""
@@ -111,7 +120,7 @@ def plan_for(b: Any, title: str | None, body: str | None, post_type: str = "Upda
                                f"Business: {getattr(b, 'name', '')} ({cat or 'local business'}{', ' + place if place else ''}). Listed services: {services or 'not listed'}.\n"
                                f"Post type: {post_type}. Post title: {title or '-'}\nPost text: {(body or '')[:900]}", max_tokens=300)
         scene = str(out.get("scene") or "").strip()
-        points = [str(x).strip()[:32] for x in (out.get("points") or []) if str(x).strip()][:3]
+        points = real_points(out.get("points"), " ".join([title or "", body or "", services]))
     except Exception:  # noqa: BLE001 - the plain prompt below is used instead
         pass
     if not scene:
@@ -123,5 +132,12 @@ def plan_for(b: Any, title: str | None, body: str | None, post_type: str = "Upda
 
 
 def draw(prompt: str) -> bytes:
-    """Draw the photo for an already written prompt."""
+    """Draw the photo for an already written prompt: OpenAI first when it is set up, NVIDIA when it is not or could not."""
+    if openai_image.available():
+        try:
+            return openai_image.draw(prompt)
+        except openai_image.OpenAIImageError as exc:
+            if not get_settings().nvidia_api_key:
+                raise NvidiaImageError(str(exc)) from exc
+            log.warning("%s NVIDIA is tried next.", exc)
     return _draw(prompt)

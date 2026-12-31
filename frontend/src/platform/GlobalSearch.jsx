@@ -80,7 +80,7 @@ export default function GlobalSearch() {
       <div className="relative w-[min(420px,52vw)]" ref={box}>
         <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
         <input ref={input} value={q} onChange={e => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey} role="combobox" aria-expanded={open && hits.length > 0} aria-label="Search pages"
-          placeholder="Search any page…" className="h-10 w-full rounded-xl bg-slate-50 pl-9 pr-16 text-13.5 text-slate-900 outline-none ring-1 ring-inset ring-slate-200 transition placeholder:text-slate-400 hover:ring-slate-300 focus:bg-white focus:ring-2 focus:ring-indigo-500" />
+          placeholder="Search any page…" className="h-10 w-full rounded-xl bg-slate-50 pl-9 pr-8 text-13.5 sm:pr-16 text-slate-900 outline-none ring-1 ring-inset ring-slate-200 transition placeholder:text-slate-400 hover:ring-slate-300 focus:bg-white focus:ring-2 focus:ring-indigo-500" />
         {q ? <button type="button" onClick={() => { setQ(''); input.current?.focus(); }} aria-label="Clear" className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-700"><X size={14} /></button>
           : <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded-md bg-white px-1.5 py-0.5 text-11 font-semibold text-slate-400 ring-1 ring-slate-200 sm:block">Ctrl K</kbd>}
         {open && q.trim() && (
@@ -93,7 +93,7 @@ export default function GlobalSearch() {
           </div>)}
       </div>
       <div className="relative" ref={qbox}>
-        <button type="button" aria-haspopup="menu" aria-expanded={quick} onClick={() => setQuick(v => !v)} className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-13 font-semibold text-white shadow-sm hover:bg-indigo-700"><Plus size={16} />Quick actions</button>
+        <button type="button" aria-haspopup="menu" aria-expanded={quick} aria-label="Quick actions" onClick={() => setQuick(v => !v)} className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-13 font-semibold text-white shadow-sm hover:bg-indigo-700"><Plus size={16} /><span className="hidden sm:inline">Quick actions</span></button>
         {quick && (
           <div role="menu" className="absolute left-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-xl bg-white py-1.5 text-slate-800 shadow-2xl ring-1 ring-slate-200">
             {QUICK.map(([label, to, Icon, hint]) => <button key={to} type="button" role="menuitem" onClick={() => go(to)} className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2 text-left hover:bg-indigo-50"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><Icon size={15} /></span><span className="min-w-0"><span className="block text-13 font-semibold text-slate-900">{label}</span><span className="block text-11.5 text-slate-500">{hint}</span></span></button>)}

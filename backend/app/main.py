@@ -32,7 +32,7 @@ from .routers.sidebar_health import router as sidebar_health_router
 from .backlinks.router import lookup_router, outcomes_router, watch_router
 from .config import get_settings
 from .db import SessionLocal, async_engine, engine
-from .routers import agent, articles, assistant, auth, businesses, connections, copilot, discover, growth, html_site, intake, keyword_planner, keyword_trends, leads, gbp_manage, lighthouse, profile, react_site, seo, site_integration, system, website, workplan, tools, project_access
+from .routers import signup, agent, articles, assistant, auth, businesses, connections, copilot, discover, growth, html_site, intake, keyword_planner, keyword_trends, leads, gbp_manage, lighthouse, profile, react_site, seo, site_integration, system, website, workplan, tools, project_access
 from . import startup_state
 from .services import jobs, lighthouse_runner, schema, scheduler
 
@@ -129,6 +129,15 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from .errors import DataUnavailable  # noqa: E402
 
 
+from .services.preflight import PreflightError  # noqa: E402
+
+
+@app.exception_handler(PreflightError)
+async def _preflight(_request, exc: PreflightError):
+    """The text, link or number belongs to another project (or may not be public): refused before it is queued or sent."""
+    return JSONResponse(status_code=422, content={"detail": str(exc), "code": "preflight"})
+
+
 @app.exception_handler(DataUnavailable)
 async def _data_unavailable(_request, exc: DataUnavailable):
     """A real data source is not set up: say what to set up (503), never answer with invented numbers."""
@@ -165,7 +174,7 @@ app.add_middleware(_ReportFilterMiddleware)
 from .request_timing import TimingMiddleware  # noqa: E402
 app.add_middleware(TimingMiddleware)
 
-for r in (system, auth, businesses, profile, gbp_manage, growth, seo, assistant, leads, intake, connections, discover, agent, copilot, website, lighthouse, keyword_trends, keyword_planner, articles, site_integration, react_site, html_site, competitors, competitor_audits, competitor_research, backlinks, workplan, tools, project_access):
+for r in (system, auth, signup, businesses, profile, gbp_manage, growth, seo, assistant, leads, intake, connections, discover, agent, copilot, website, lighthouse, keyword_trends, keyword_planner, articles, site_integration, react_site, html_site, competitors, competitor_audits, competitor_research, backlinks, workplan, tools, project_access):
     app.include_router(r.router, prefix=settings.api_prefix)
 
 app.include_router(lookup_router, prefix=settings.api_prefix)
@@ -193,7 +202,7 @@ from .routers import indexing as indexing_router  # noqa: E402
 from .routers import search_insights as search_insights_router  # noqa: E402
 from .routers import growth_plan as growth_plan_router  # noqa: E402
 from .routers import autopilot as autopilot_router  # noqa: E402
-from .routers import seo_autopilot as seo_autopilot_router  # noqa: E402
+from .seo_autopilot import router as seo_autopilot_router  # noqa: E402
 from .routers import site_changes as site_changes_router  # noqa: E402
 from .routers import project_setup as project_setup_router  # noqa: E402
 from .routers import blog_publishing_settings as blog_publishing_router  # noqa: E402
@@ -233,8 +242,20 @@ from .routers import gbp_reports  # noqa: E402
 app.include_router(gbp_reports.router, prefix=settings.api_prefix)
 from .routers import gbp_local_seo  # noqa: E402
 app.include_router(gbp_local_seo.router, prefix=settings.api_prefix)
+from .routers import gbp_ai  # noqa: E402
+app.include_router(gbp_ai.router, prefix=settings.api_prefix)
+from .routers import gbp_tasks  # noqa: E402
+app.include_router(gbp_tasks.router, prefix=settings.api_prefix)
+from .routers import gbp_sync  # noqa: E402
+app.include_router(gbp_sync.router, prefix=settings.api_prefix)
+from .routers import gmb_engine  # noqa: E402
+app.include_router(gmb_engine.router, prefix=settings.api_prefix)
 from .routers import gmb_quick  # noqa: E402
 app.include_router(gmb_quick.router, prefix=settings.api_prefix)
+from .routers import free_audit as free_audit_router  # noqa: E402
+app.include_router(free_audit_router.router, prefix=settings.api_prefix)
+from .routers import public_growth as public_growth_router  # noqa: E402
+app.include_router(public_growth_router.router, prefix=settings.api_prefix)
 from .routers import gbp_competitors  # noqa: E402
 app.include_router(gbp_competitors.router, prefix=settings.api_prefix)
 from .routers import citations_manage  # noqa: E402

@@ -7,7 +7,8 @@ of any URL stand on their own (no business needed).
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from fastapi import HTTPException
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, event, func, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, SessionLocal, TimestampMixin, UTCDateTime, audit_engine, utcnow
@@ -27,6 +28,7 @@ class AppUser(TimestampMixin, Base):
     totp_secret: Mapped[str | None] = mapped_column(Text)
     totp_enabled: Mapped[bool | None] = mapped_column(Boolean, default=False)
     totp_last_step: Mapped[int | None] = mapped_column(Integer)  # the last accepted 30-second step: a code works once
+    self_signup: Mapped[bool | None] = mapped_column(Boolean, default=False)  # made on the public sign-up page: one business and capped use until an admin lifts it
 
 
 class GoogleConnection(TimestampMixin, Base):
@@ -103,7 +105,7 @@ class Business(TimestampMixin, Base):
     cover_photo: Mapped[str | None] = mapped_column(String(500))
     logo: Mapped[str | None] = mapped_column(String(500))
     autopilot: Mapped[dict | None] = mapped_column(JSON)  # Autopilot settings (services/autopilot.py): what is prepared and when; approval is always required
-    seo_autopilot: Mapped[dict | None] = mapped_column(JSON)  # SEO autopilot (services/seo_autopilot.py): the policy per action and the last runs
+    seo_autopilot: Mapped[dict | None] = mapped_column(JSON)  # SEO autopilot (app/seo_autopilot/engine.py): the policy per action and the last runs
     growth_notify: Mapped[dict | None] = mapped_column(JSON)  # Growth Plan emails: {email, weekly, monthly, alerts, to, last_alert}: who is told, and about what
     local_competitors: Mapped[dict | None] = mapped_column(JSON)  # GBP competitor analysis: {at, keyword, items: [{id, name, rating, reviews, website, maps_link, source}]}
     citation_listings: Mapped[dict | None] = mapped_column(JSON)  # listing management: {site key: {url, status, note, found, checked_at}} entered or checked by a person
@@ -1162,3 +1164,47 @@ class SocialPost(TimestampMixin, Base):
 SessionLocal.configure(binds={Audit: audit_engine, LighthouseSiteAudit: audit_engine, LighthouseAudit: audit_engine})  # Lighthouse runs are memory-only too
 for _t in (Audit, LighthouseSiteAudit, LighthouseAudit):
     _t.__table__.create(audit_engine, checkfirst=True)
+
+
+class ReviewRequest(TimestampMixin, Base):
+    """One customer asked by email for a Google review (services/review_requests.py). An opt-out stays, so the address is never written to again."""
+    __tablename__ = "review_requests"
+    __table_args__ = (UniqueConstraint("business_id", "email", name="uq_review_requests_business_email"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str | None] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(254))
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued | sent | reminded | opted_out | failed
+    consent_by: Mapped[str | None] = mapped_column(String(160))  # who confirmed the customer agreed to be written to
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(String(300))
+
+
+class Approval(Base):
+    """One approval of something that goes to Google, with the content as it was approved (services/approvals.py). Rows are only added."""
+    __tablename__ = "approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    approved_by: Mapped[str] = mapped_column(String(160))
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consent: Mapped[str] = mapped_column(String(200))
+
+
+SIGNUP_BUSINESS_LIMIT = 1
+
+
+@event.listens_for(Business, "before_insert")
+def _limit_businesses(_mapper, connection, target) -> None:
+    """A self-signed-up account holds one business. Checked here so that every way of making a business obeys it."""
+    owner = str(target.owner_id or "")
+    if not owner.isdigit() or not connection.scalar(select(AppUser.self_signup).where(AppUser.id == int(owner))):
+        return
+    if connection.scalar(select(func.count()).select_from(Business).where(Business.owner_id == owner)) >= SIGNUP_BUSINESS_LIMIT:
+        raise HTTPException(403, "Your account includes one business. Contact us to add more.")

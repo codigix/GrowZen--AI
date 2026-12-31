@@ -48,10 +48,14 @@ export const cached = (path) => { const a = answers.get(path); return a && Date.
 
 export function api(path, opts = {}) {
   const { method = 'GET', raw = false } = opts;
-  if (method !== 'GET' && method !== 'HEAD') answers.clear(); // a change may alter anything that was read before
+  if (method !== 'GET' && method !== 'HEAD') { // a change may alter anything that was read before, and a read still under way may have missed it: neither is handed out again
+    const forget = () => { answers.clear(); inflight.clear(); };
+    forget();
+    return request(path, opts).finally(forget);
+  }
   if (method !== 'GET' || raw) return request(path, opts);
   if (inflight.has(path)) return inflight.get(path);
-  const p = request(path, opts).then(data => { answers.set(path, { data, at: Date.now() }); return data; }).finally(() => inflight.delete(path));
+  const p = request(path, opts).then(data => { if (inflight.get(path) === p) answers.set(path, { data, at: Date.now() }); return data; }).finally(() => { if (inflight.get(path) === p) inflight.delete(path); });
   inflight.set(path, p);
   return p;
 }
@@ -71,7 +75,7 @@ const CRAWLER_PATH = /\/backlink-intel\/(crawler\/|lookup)/;
 const SLOW_MESSAGE = 'The server is taking too long to answer. It may be busy: wait a moment and try again.';
 
 async function request(path, opts = {}) {
-  const track = (opts.method || 'GET') === 'GET';
+  const track = (opts.method || 'GET') === 'GET' && !opts.quiet; // quiet: a page asking again and again in the background never brings the page loader back
   if (track) loaderBegin();
   try { return await requestInner(path, opts); } finally { if (track) loaderEnd(); }
 }

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useReducer, useRef, useState } from 'rea
 import Tip from './Tip';
 import ReportFilterBar from './ReportFilterBar';
 import GlobalSearch from './GlobalSearch';
-import { StepBar } from './JourneyBar';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import KeywordSteps from './KeywordSteps';
@@ -67,6 +66,8 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/** The project remembered as chosen, readable before the list of projects has loaded. */
+export const chosenProjectId = () => { try { return Number(localStorage.getItem(KEY)) || null; } catch (e) { return null; } };
 export const useSeoBusiness = () => {
   const { list } = useBusinesses();
   const read = () => { try { return Number(localStorage.getItem(KEY)) || null; } catch (e) { return null; } };
@@ -130,7 +131,7 @@ const BusinessSwitcher = ({ business, onChange, list }) => {
         <span className="w-7 h-7 rounded-full bg-blue-600 text-white text-12 font-bold flex items-center justify-center shrink-0 shadow-sm">
           {business.name.slice(0, 1).toUpperCase()}
         </span>
-        <div className="min-w-0 pr-1">
+        <div className="min-w-0 max-w-[88px] pr-1 sm:max-w-none">
           <div className="text-12 font-bold text-slate-900 truncate max-w-[150px] leading-tight group-hover:text-blue-700 transition-colors">
             {business.name}
           </div>
@@ -326,28 +327,36 @@ const hostOf = (u) => { if (!u) return ''; try { return new URL(/^https?:\/\//.t
 const stamp = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
 
 /** The heading every page shares: the page name, then the active project's site (a link to open it), the health of this page's data, and when that data was last updated. */
-const PageHeading = ({ title, business, here }) => {
+const PageHeading = ({ title, subtitle, business, here }) => {
+  const { pathname } = useLocation();
   const host = hostOf(business?.website);
   const [cls, Icon] = HEALTH_LOOK[here?.tone] || HEALTH_LOOK.warn;
   const at = stamp(here?.updated);
   return (
-    <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-18 font-semibold tracking-tight text-slate-900">
-      <span>{title}</span>
-      {host && (
-        <>
-          <span className="h-5 w-px bg-slate-300" aria-hidden="true" />
-          <a href={`https://${host}`} target="_blank" rel="noreferrer" title={`Open ${host}. This page shows the data of this project.`} className="inline-flex items-center gap-1.5 text-16 font-bold text-sky-700 hover:underline">
-            {host}<ExternalLink size={14} className="text-slate-400" />
-          </a>
-        </>
-      )}
-      {here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1.5 text-13 font-semibold ${cls}`}><Icon size={14} />{here.label}</span>}
-      {at && <span className="text-12.5 font-normal text-slate-500" title="When the data of this page was last read">Updated {at}</span>}
-    </h1>
+    <>
+      <h1 className={pathname === '/dashboard' ? 'text-16 font-semibold text-slate-900' : 'sr-only'}>{title}</h1>
+      {subtitle && (
+        <Tip text={subtitle} wide align="left"><span tabIndex={0} aria-label={`About this page: ${subtitle}`} className="inline-flex cursor-help text-slate-400 hover:text-slate-600"><Info size={14} /></span></Tip>)}
+      {business && <span className="h-4 w-px bg-slate-300" aria-hidden="true" />}
+      {host ? (
+        <a href={`https://${host}`} target="_blank" rel="noreferrer" title={`Open ${host}. This page shows the data of ${business.name}.`} className="inline-flex items-center gap-1 text-14 font-semibold text-sky-700 hover:underline">
+          {host}<ExternalLink size={13} className="text-slate-400" />
+        </a>
+      ) : business && <span className="text-14 font-semibold text-slate-700">{business.name}</span>}
+      {here && <span data-testid="page-health" title={here.tip} className={`inline-flex items-center gap-1 text-12.5 font-semibold ${cls}`}><Icon size={13} />{here.label}</span>}
+      {at && <span className="text-12 text-slate-500" title="When the data of this page was last read">Updated {at}</span>}
+    </>
   );
 };
 
-export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, step = null, hideTitle = false, portfolio = false }) => {
+/** Puts a page's own small controls (sync, back link) on the heading line, so they do not take a line of the page. */
+export const PageTools = ({ children }) => {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => { setSlot(document.getElementById('page-tools')); }, []);
+  return slot ? createPortal(children, slot) : null;
+};
+
+export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = false, needsBusiness = true, hideTitle = false, portfolio = false }) => {
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
   const { pathname, search } = useLocation();
@@ -365,9 +374,9 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
     <div className="min-h-screen text-slate-700 bg-body">
       {/* Topbar (Ubold: dark bar, light icons) */}
       <header className="bg-topbar sticky top-0 z-30 h-[70px] border-b border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="h-full px-6 flex items-center justify-between gap-4">
+        <div className="h-full px-4 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <GlobalSearch />
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <NotificationBell />
             {actions}
             {!hideSwitcher && !portfolio && business && list?.length > 0 && (
@@ -378,15 +387,14 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
       </header>
 
       <div className="max-w-[1520px] mx-auto px-6 pb-6 animate-in fade-in duration-200">
-        {/* Page title with breadcrumb */}
-        <div className="pt-3 pb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <Breadcrumbs title={title} />
-            {!hideTitle && <PageHeading title={title} business={portfolio ? null : business} here={portfolio ? null : here} />}
-            {subtitle && !hideTitle && <p className="text-12 text-slate-400 mt-0.5 max-w-3xl truncate" title={subtitle}>{subtitle}</p>}
+        {/* One line: where you are, whose data it is, and the page's controls */}
+        <div className="py-2 min-h-[48px] flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <Breadcrumbs title={title} inline />
+            {!hideTitle && <PageHeading title={title} subtitle={subtitle} business={portfolio ? null : business} here={portfolio ? null : here} />}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {step && !portfolio && business && !error && <StepBar bid={business.id} step={step} />}
+            <div id="page-tools" className="contents" />
             {business && !portfolio && !error && <ReportFilterBar business={business} />}
           </div>
         </div>
@@ -409,7 +417,7 @@ export const LoadMore = ({ list, label = 'Show more' }) => (
 
 export const ErrorNote = ({ children }) => (
   children ? (
-    <div className="mt-2 text-12 font-semibold text-rose-700 bg-rose-500/10 border border-rose-500/20 rounded px-3.5 py-2 flex items-center gap-2">
+    <div role="alert" className="mt-2 text-12 font-semibold text-rose-700 bg-rose-500/10 border border-rose-500/20 rounded px-3.5 py-2 flex items-center gap-2">
       <AlertCircle size={15} className="shrink-0 text-rose-600" />
       <span>{children}</span>
     </div>

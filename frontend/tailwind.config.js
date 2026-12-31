@@ -72,9 +72,11 @@ export default {
       }),
       animation: {
         'pulse-subtle': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        'float': 'float 6s ease-in-out infinite'
+        'float': 'float 6s ease-in-out infinite',
+        'wire': 'wire 0.5s linear infinite'
       },
       keyframes: {
+        wire: { from: { backgroundPosition: '0 0' }, to: { backgroundPosition: '12px 0' } },
         float: {
           '0%, 100%': { transform: 'translateY(0px)' },
           '50%': { transform: 'translateY(-6px)' }

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 from statistics import median
 from typing import Any
 
@@ -236,13 +237,13 @@ def audit(place_id: str, db: Any = None, user: Any = None) -> dict[str, Any]:
     else:
         add(_check("photos", "Photos", "bad" if photos < 4 else "warn", f"Only {photos} photo{'s' if photos != 1 else ''} shown", "Add at least 10 real photos: the front, inside, the team, your work and your products.", 10))
     if rating is None:
-        add(_check("rating", "Rating", "bad", "No rating yet", "Ask happy customers for reviews with your review link.", 12))
+        add(_check("rating", "Rating", "bad", "No rating yet", "Ask every customer for a review with your review link.", 12))
     else:
         st = "good" if rating >= 4.5 else "warn" if rating >= 4.0 else "bad"
         add(_check("rating", "Rating", st, f"{rating} stars" + (f" (competitors near you average {c_rating})" if c_rating else ""), "" if st == "good" else "Reply to every review and fix the problems unhappy customers mention.", 12))
     need = max(25, int(c_reviews * 1.0)) if c_reviews else 25
     st = "good" if count >= need else "warn" if count >= max(10, need // 3) else "bad"
-    add(_check("review_count", "Number of reviews", st, f"{count} review{'s' if count != 1 else ''}" + (f" (the middle competitor near you has {c_reviews})" if c_reviews is not None else ""), "" if st == "good" else "Ask every happy customer for a review: share the review link by WhatsApp or print a QR code.", 14))
+    add(_check("review_count", "Number of reviews", st, f"{count} review{'s' if count != 1 else ''}" + (f" (the middle competitor near you has {c_reviews})" if c_reviews is not None else ""), "" if st == "good" else "Ask every customer for a review: share the review link by WhatsApp or print a QR code.", 14))
     ages = [a for a in (_age_days(r.get("when")) for r in rep.get("reviews") or []) if a is not None]
     if ages:
         newest = min(ages)  # Google lists the five "most relevant" reviews, not the newest, so this can only be a hint and never counts as a failure
@@ -339,6 +340,7 @@ def audit(place_id: str, db: Any = None, user: Any = None) -> dict[str, Any]:
     if verdict in ("Excellent", "Good") and not owner:
         verdict = "Strong on public data"  # replies, posts and services are unread, so it cannot be called excellent
     return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
         "benchmark": bench, "competitive_score": cmp_score, "profile_score": profile_score, "report_card": report_card, "improve_count": len(problems),
         "place_id": place_id, "name": b.get("name"), "category": b.get("category"), "address": b.get("address"), "maps_url": p.get("maps_url"), "review_url": p.get("review_url"),
         "problems": problems, "wins": wins, "score": score, "verdict": verdict,

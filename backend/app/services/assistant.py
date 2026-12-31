@@ -263,7 +263,7 @@ def a_reviews(f: dict[str, Any]) -> dict[str, Any]:
     b, rv = f["b"], f["reviews"]
     if not rv:
         return {"answer": "No reviews are stored for this project yet. They load after the Google account is connected (or from the Google Maps import).", "links": [{"label": "Reviews & Reputation", "to": "/reviews"}], "topic": "reviews", "sources": []}
-    unreplied = [r for r in rv if r.reply_status in ("none", "draft")]
+    unreplied = [r for r in rv if r.reply_status != "posted" and not r.gone_at]
     low = [r for r in unreplied if r.rating <= 3]
     lines = [f"**{b.rating or '—'}★** from {b.review_count or len(rv)} reviews; **{len(unreplied)} without a reply**" + (f", {len(low)} of them 3★ or lower." if low else ".")]
     for r in (low or unreplied)[:3]:

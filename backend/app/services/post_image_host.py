@@ -71,7 +71,8 @@ def is_public_address(url: str | None) -> bool:
 
 
 def picture_bytes(b: Business, p: Post) -> bytes:
-    """The post's picture as JPEG: the one picked (downloaded from where it is), else one drawn from the post's own words."""
+    """The post's picture as JPEG: the one picked (read from this server or downloaded from where it is). Only a post without a picture gets one drawn from its own words:
+    a person approved the picture they saw, so another one is never sent in its place."""
     own = re.search(r"/public/gbp-post-image/upload/(\d+)/([0-9a-f]{24})\.jpg", p.image_url or "")
     if own and int(own.group(1)) == int(b.id):  # a picture made or uploaded here: read it from this server's own storage
         from . import featured_images as fi
@@ -85,8 +86,10 @@ def picture_bytes(b: Business, p: Post) -> bytes:
                 r = c.get(p.image_url)
             if r.status_code == 200 and (r.headers.get("content-type") or "").startswith("image/") and len(r.content) > 2000:
                 return r.content
-        except Exception:  # noqa: BLE001 - the drawn picture below is used instead
+        except Exception:  # noqa: BLE001 - said below
             pass
+        raise HostError("The approved picture could not be read on this server, so the post was not sent with a different one. "
+                        + ("It was made on another computer: open the post, draw or upload its picture again here and approve it." if own else "Open the post and choose its picture again."))
     return post_image.for_business(b, title=p.title, body=p.body, post_type=p.post_type, coupon=p.coupon_code, starts_on=p.starts_on, ends_on=p.ends_on, start_time=p.start_time)
 
 

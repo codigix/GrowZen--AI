@@ -18,6 +18,7 @@ def test_the_report_link_can_be_made_read_without_sign_in_renewed_and_switched_o
     d = pub.json()
     assert d["business"]["name"] == "Report Co" and len(d["months"]) == 12 and d["months"][-1]["month"] == date.today().strftime("%Y-%m")
     assert "email" not in str(d["business"]).lower()
+    assert d["areas"] == {"rows": [], "at": None}  # nothing is said about areas that were never looked at
     assert client.get(f"/api/v1/public/client-report/{token}x").status_code == 404
     again = client.post(p).json()["url"].rsplit("/report/", 1)[1]
     assert again != token and client.get(f"/api/v1/public/client-report/{token}").status_code == 404 and client.get(f"/api/v1/public/client-report/{again}").status_code == 200

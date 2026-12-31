@@ -42,6 +42,7 @@ class UserPatch(BaseModel):
     role: str | None = None
     active: bool | None = None
     password: str | None = Field(default=None, min_length=8)
+    self_signup: bool | None = None  # false lifts the one-business limit of a self-signed-up account
     reset_2fa: bool | None = None  # an admin switches off a user's two-step verification (lost phone); the user sets it up again
 
 
@@ -166,10 +167,10 @@ GENERIC_RESET = "If an account with this email exists, reset instructions have b
 
 def _send_reset(to: str, name: str, token: str, settings: Settings) -> None:
     from ..services.notify import send_email
-    link = f"{settings.frontend_url.rstrip('/')}/?reset_token={token}"
+    link = f"{settings.frontend_url.rstrip('/')}/reset-password?reset_token={token}"
     try:
-        sent = send_email(to=to, subject=f"Password reset - {settings.app_name}", body=(
-            f"Hello {name},\n\nSomeone asked to reset the password of your {settings.app_name} account. Open this link within one hour to choose a new one:\n{link}\n\n"
+        sent = send_email(to=to, subject="Password reset - bevisibe", body=(
+            f"Hello {name},\n\nSomeone asked to reset the password of your bevisibe account. Open this link within one hour to choose a new one:\n{link}\n\n"
             "The link works once. If you did not ask for this, ignore this email: your password stays as it is.\n"))
         if not sent:
             log.warning("A password reset was requested for %s but email is not set up (SMTP_HOST / SMTP_FROM). An admin can set a new password under Users.", to)
@@ -379,6 +380,8 @@ def update_user(user_id: int, body: UserPatch, db: Session = Depends(get_db), me
     if body.password:
         validate_password(body.password, u.email, ADMIN_SET_MIN)
         u.password_hash = hash_password(body.password)  # the user's other sessions stop working
+    if body.self_signup is not None:
+        u.self_signup = body.self_signup
     if body.reset_2fa:
         u.totp_enabled, u.totp_secret, u.totp_last_step = False, None, None
     db.commit()

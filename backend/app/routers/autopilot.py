@@ -6,11 +6,13 @@ POST /businesses/{id}/autopilot/generate            {what: posts|replies|profile
 POST /businesses/{id}/autopilot/photos              {files: [{name, data, category}]}   queue photos
 GET  /businesses/{id}/autopilot/photos/{task_id}    the queued photo (to preview)
 PATCH /businesses/{id}/autopilot/items/{id}         edit the text or the time of a waiting item
-POST /businesses/{id}/autopilot/items/{id}/approve  {publish_at?, now?}   approve ONE item
+POST /businesses/{id}/autopilot/items/{id}/approve  {publish_at?, now?, free?}   approve ONE item
 POST /businesses/{id}/autopilot/items/{id}/reject | unschedule | retry
 POST /businesses/{id}/autopilot/approve-posts       {ids}   approve several posts, each at its own proposed time
 Nothing reaches Google except through an approval of that exact item.
 """
+import re
+import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -24,9 +26,11 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
-from ..services import agent, autopilot as ap, localtime
+from ..services.review_counts import UNANSWERED
+from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, post_image_host, post_pictures, preflight
 from ..services import growth_plan as plan
 from ..services.activity import log
+from ..services.task_kinds import DECISION
 
 router = APIRouter(prefix="/businesses/{business_id}/autopilot", tags=["autopilot"])
 _gen_limit = plan.RateLimit(10, name="autopilot_generate")
@@ -41,18 +45,28 @@ def _task(db: Session, b: Business, tid: int) -> AgentTask:
     return t
 
 
-def _item(db: Session, b: Business, t: AgentTask) -> dict[str, Any]:
+def _item(db: Session, b: Business, t: AgentTask, guard: preflight.Guard | None = None) -> dict[str, Any]:
+    """`guard`: one for the whole list, so the owner's other projects are read once."""
     d = t.detail or {}
     out: dict[str, Any] = {"id": t.id, "kind": t.kind, "status": t.status, "title": t.title, "publish_at": d.get("publish_at"), "approved_by": d.get("approved_by"), "approved_at": d.get("approved_at"),
-                           "created_at": t.created_at.isoformat() if t.created_at else None, "result": t.result or {}, "source": d.get("source") or "agent"}
+                           "created_at": t.created_at.isoformat() if t.created_at else None, "result": t.result or {}, "source": d.get("source") or "agent", "auto": bool(d.get("auto")),
+                           "decided_by": t.decided_by, "decided_at": t.decided_at.isoformat() if t.decided_at else None, "reject_note": d.get("reject_note"),
+                           "applied_at": t.applied_at.isoformat() if t.applied_at else None, "retry_at": d.get("retry_at"), "drawing": post_pictures.being_drawn(t)}
+    if t.status in ("pending", "scheduled", "failed"):
+        out["risk"], out["risk_why"] = (guard or preflight.Guard(db, b)).risk(t)
     if t.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
-        out |= {"text": (p.body if p else d.get("body")) or "", "headline": p.title if p else None, "cta": p.cta_type if p else None, "image_url": p.image_url if p else None, "topic": d.get("topic"), "post_id": d.get("post_id"),
+        out |= {"text": (p.body if p else d.get("body")) or "", "headline": p.title if p else None, "cta": p.cta_type if p else None, "image_url": p.image_url if p else None, "topic": d.get("topic"), "area": d.get("area"), "post_id": d.get("post_id"),
+                "post_type": p.post_type if p else None, "cta_url": p.cta_url if p else None, "coupon_code": p.coupon_code if p else None,
+                "starts_on": p.starts_on.isoformat() if p and p.starts_on else None, "ends_on": p.ends_on.isoformat() if p and p.ends_on else None,
                 "published_at": p.published_at.isoformat() if p and p.published_at else None}
+        if p and not p.image_url and t.status not in ("applied", "rejected", "handoff") and not out["drawing"]:  # sent like this it carries a card made from its own words: the person sees that card
+            words = "|".join(str(x) for x in (p.title, p.body, p.post_type, p.coupon_code, p.starts_on, p.ends_on))
+            out["card"] = f"/public/gbp-post-image/{post_image_host.token_for(p.id)}.jpg?v={zlib.crc32(words.encode()):08x}"
     elif t.kind == "review_reply":
         r = db.get(Review, d.get("review_id"))
         when = (r.review_at or r.review_date) if r else None
-        out |= {"text": (r.reply_text if r and r.reply_text else d.get("text")) or "", "review": {"author": r.author, "rating": r.rating, "text": r.body, "at": str(when) if when else None} if r else None}
+        out |= {"risk_flags": d.get("risk_flags") or [], "text": (r.reply_text if r and r.reply_text else d.get("text")) or "", "review": {"author": r.author, "rating": r.rating, "text": r.body, "at": str(when) if when else None} if r else None}
     elif t.kind == "profile_edit":
         out |= {"changes": d.get("changes"), "before": d.get("before"), "added_services": d.get("added_services"), "editable": bool(d.get("changes"))}
     elif t.kind == "keyword_add":
@@ -76,21 +90,31 @@ def _results(db: Session, b: Business) -> dict[str, Any]:
     for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.status == "applied", AgentTask.kind.in_(ap.GATED_KINDS), AgentTask.applied_at >= since)):
         by[t.kind] = by.get(t.kind, 0) + 1
     return {"period_days": 30, "now": now_, "before": before, "sent": by, "has_insights": any(now_.values()) or any(before.values()),
-            "reviews": {"total": b.review_count, "rating": float(b.rating) if b.rating else None, "unanswered": db.query(Review).filter(Review.business_id == b.id, Review.reply_status != "posted").count()}}
+            "reviews": {"total": b.review_count, "rating": float(b.rating) if b.rating else None, "unanswered": db.query(Review).filter(Review.business_id == b.id, *UNANSWERED).count()}}
 
 
 @router.get("")
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     from ..services import ai
-    rows = list(db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind.in_(ap.GATED_KINDS)).order_by(AgentTask.id.desc()).limit(300)))
-    items = [_item(db, b, t) for t in rows]
+    # Whatever still needs something is read first and on its own, so an old waiting item is never pushed out by the newer history.
+    mine = select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind.in_(ap.GATED_KINDS), DECISION)
+    rows = [*db.scalars(mine.where(AgentTask.status.in_((*OPEN, "failed", "unknown", "approved"))).order_by(AgentTask.id.desc()).limit(300)),
+            *db.scalars(mine.where(AgentTask.status.in_(("applied", "rejected", "handoff"))).order_by(func.coalesce(AgentTask.applied_at, AgentTask.decided_at, AgentTask.created_at).desc()).limit(25))]
+    ids = lambda key: {int(x) for t in rows if str(x := (t.detail or {}).get(key)).isdigit()}  # noqa: E731
+    loaded = [*db.scalars(select(Post).where(Post.id.in_(ids("post_id")))), *db.scalars(select(Review).where(Review.id.in_(ids("review_id"))))]  # noqa: F841 - read together, so _item finds them in the session
+    guard = preflight.Guard(db, b)
+    items = [_item(db, b, t, guard) for t in rows]
     order = {"gbp_post": 0, "review_reply": 1, "profile_edit": 2, "gbp_photo": 3, "keyword_add": 4}
     inbox = sorted([i for i in items if i["status"] == "pending"], key=lambda i: (order.get(i["kind"], 9), i["publish_at"] or "9"))
     scheduled = sorted([i for i in items if i["status"] == "scheduled"], key=lambda i: i["publish_at"] or "")
-    recent = [i for i in items if i["status"] in ("applied", "failed", "rejected", "handoff")][:25]
+    failed = [i for i in items if i["status"] == "failed"][:20]  # these need a decision: try again, or dismiss
+    checking = [i for i in items if i["status"] in ("approved", "unknown")]  # being sent now; or sent without an answer: read again from Google before anything is sent twice
+    recent = [i for i in items if i["status"] in ("applied", "rejected", "handoff")]
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
-    return {"rule": ap.RULE, "settings": ap.settings(b), "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
-            "counts": {"inbox": len(inbox), "scheduled": len(scheduled)}, "scheduled": scheduled, "recent": recent, "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
+    st = ap.settings(b)
+    rule = ap.RULE if not (st["auto_posts"] or st["auto_replies"]) else "Routine items you allowed are published without asking. Everything else waits for your approval."
+    return {"rule": rule, "client_email": b.contact_email, "mail_ready": client_notice.mail_ready(), "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
+            "counts": {"inbox": len(inbox), "low": sum(i["risk"] == "low" for i in inbox), "high": sum(i["risk"] == "high" for i in inbox), "scheduled": len(scheduled), "failed": sum(i["status"] == "failed" for i in items)}, "scheduled": scheduled, "failed": failed, "checking": checking, "recent": recent, "lessons": lessons.recent(db, b.id, limit=10), "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
 
@@ -106,11 +130,26 @@ class SettingsIn(BaseModel):
     photo_time: str | None = Field(default=None, max_length=5)
     keywords: bool | None = None
     language: str | None = Field(default=None, max_length=30)
+    auto_posts: bool | None = None
+    auto_replies: bool | None = None
+    paused: bool | None = None
+    approval_email: bool | None = None  # ask the owner by email when new items wait
+    client_notice: bool | None = None
+    client_email: str | None = Field(default=None, max_length=255)
 
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    out = ap.save_settings(db, b, body.model_dump(exclude_unset=True))
+    if (body.auto_posts or body.auto_replies) and auto_publish.blocked(b):
+        raise HTTPException(409, auto_publish.blocked(b))
+    if body.client_email is not None:
+        email = body.client_email.strip()
+        if email and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", email):
+            raise HTTPException(422, "That email address could not be read.")
+        b.contact_email = email or None
+    if body.client_notice and not b.contact_email:
+        raise HTTPException(422, "Add the client's email first.")
+    out = ap.save_settings(db, b, body.model_dump(exclude_unset=True), user.name)
     if out["enabled"]:  # make sure the daily job exists and runs soon
         from ..services import schedules
         schedules.ensure_jobs(db, b)
@@ -119,7 +158,10 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
             if s.every == "off":
                 s.every = "daily"
             s.next_run_at = datetime.now(timezone.utc)
-    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"])
+        read = db.scalar(select(Schedule).where(Schedule.business_id == b.id, Schedule.job == "reviews"))
+        if read and read.every == "off" and ap.linked(b):  # the daily read of Google: without it no new review ever arrives to be answered
+            read.every, read.next_run_at = "daily", datetime.now(timezone.utc)
+    log(db, user.name, "autopilot_settings", b.id, enabled=out["enabled"], auto_posts=out["auto_posts"], auto_replies=out["auto_replies"], paused=out["paused"])
     db.commit()
     return out
 
@@ -192,6 +234,8 @@ def edit_item(task_id: int, body: EditIn, b: Business = Depends(get_business), d
         d["publish_at"] = when.isoformat()
     t.detail = d
     db.add(t)
+    db.flush()
+    preflight.require(preflight.Guard(db, b).task(t))  # nothing is saved: the edit names another project
     log(db, user.name, "autopilot_edited", b.id, task_id=t.id)
     db.commit()
     return _item(db, b, t)
@@ -200,6 +244,7 @@ def edit_item(task_id: int, body: EditIn, b: Business = Depends(get_business), d
 class ApproveIn(BaseModel):
     publish_at: str | None = None
     now: bool = False
+    free: bool = False  # a post or photo: on the next posting day that has none yet
 
 
 @router.post("/items/{task_id}/approve")
@@ -207,7 +252,7 @@ def approve_item(task_id: int, body: ApproveIn, b: Business = Depends(get_busine
     t = _task(db, b, task_id)
     try:
         when = ap.parse_when(body.publish_at) if body.publish_at else None
-        ap.approve(db, b, t, user.name, when, body.now)
+        ap.approve(db, b, t, user.name, when, body.now, body.free)
     except ap.AutopilotError as exc:
         raise HTTPException(409, str(exc)) from exc
     db.refresh(t)
@@ -227,9 +272,35 @@ def approve_posts(body: ManyIn, b: Business = Depends(get_business), db: Session
             t = _task(db, b, tid)
             if t.kind != "gbp_post":
                 raise ap.AutopilotError("Only posts can be approved together.")
+            level, why = preflight.Guard(db, b).risk(t)
+            if level == "high":
+                raise ap.AutopilotError(f"Open this one and approve it by itself. {why}")
             ap.approve(db, b, t, user.name)
             done.append(tid)
         except (ap.AutopilotError, HTTPException) as exc:
+            db.rollback()  # what was half done for this one is not saved with the next one
+            errors.append({"id": tid, "error": exc.detail if isinstance(exc, HTTPException) else str(exc)})
+    return {"approved": done, "errors": errors}
+
+
+class LowRiskIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=40)
+
+
+@router.post("/approve-low-risk")
+def approve_low_risk(body: LowRiskIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Approve these exact items together. Each one's risk is worked out again here: a high-risk item is left for a decision of its own."""
+    done, errors = [], []
+    for tid in body.ids:
+        try:
+            t = _task(db, b, tid)
+            level, why = preflight.Guard(db, b).risk(t)
+            if level == "high":
+                raise ap.AutopilotError(f"Open this one and approve it by itself. {why}")
+            ap.approve(db, b, t, user.name, free=ap.needs_day(t))
+            (errors.append({"id": tid, "error": (t.result or {}).get("error") or "It could not be sent."}) if t.status == "failed" else done.append(tid))
+        except (ap.AutopilotError, HTTPException) as exc:
+            db.rollback()  # what was half done for this one is not saved with the next one
             errors.append({"id": tid, "error": exc.detail if isinstance(exc, HTTPException) else str(exc)})
     return {"approved": done, "errors": errors}
 
@@ -241,34 +312,37 @@ class RejectIn(BaseModel):
 @router.post("/items/{task_id}/reject")
 def reject_item(task_id: int, body: RejectIn | None = None, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = _task(db, b, task_id)
-    if t.status not in OPEN:
-        raise HTTPException(409, f"This item is already {t.status}.")
+    if t.status not in (*OPEN, "failed"):
+        raise HTTPException(409, ap.decided(t))
     d = dict(t.detail or {})
     if t.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
         if p and p.status != "published":
             p.status, p.approved_at, p.approved_by = "draft", None, None
-    t.status = "pending"  # decide() works on a pending item
+    t.status, t.result = "pending", None  # decide() works on a pending item; a result would mark this as closed by the system
     agent.decide(db, t, False, user.name)
     if body and body.note:
-        from ..services.playbook import get_playbook
-        pb = get_playbook(db)
-        pb.learnt = [{"task": t.title, "kind": t.kind, "note": body.note, "by": user.name}, *(pb.learnt or [])][:50]
+        lessons.keep(t, body.note)
         db.commit()
     return _item(db, b, t)
 
 
 @router.post("/items/{task_id}/unschedule")
 def unschedule(task_id: int, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Take an approved item back to 'waits for approval': nothing is sent."""
+    """Take an approved item, or one that could not be sent, back to 'waits for approval', where it can be changed: nothing is sent."""
     t = _task(db, b, task_id)
-    if t.status != "scheduled":
-        raise HTTPException(409, "Only a scheduled item can be unscheduled.")
-    d = dict(t.detail or {})
-    d.pop("approved_by", None)
-    d.pop("approved_at", None)
-    t.detail, t.status, t.decided_by, t.decided_at = d, "pending", None, None
-    p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+    if t.status not in ("scheduled", "failed"):
+        raise HTTPException(409, "Only an approved item that is not sent yet can be taken back.")
+    d = {k: v for k, v in (t.detail or {}).items() if k not in ("approved_by", "approved_at", "auto", "tries", "retry_at")}
+    p = db.get(Post, d["post_id"]) if t.kind == "gbp_post" and d.get("post_id") else None
+    r = db.get(Review, d["review_id"]) if t.kind == "review_reply" and d.get("review_id") else None
+    if (p is not None and p.status == "published") or (r is not None and r.reply_status == "posted"):
+        raise HTTPException(409, "This is already on Google.")
+    if t.kind == "gbp_post" and p is None:
+        raise HTTPException(409, "The post was deleted, so there is nothing to change.")
+    t.detail, t.status, t.decided_by, t.decided_at, t.result = d, "pending", None, None, {}
+    if r is not None:
+        r.reply_status = "draft"
     if p:
         p.status, p.approved_at, p.approved_by, p.scheduled_for = "draft", None, None, None
     log(db, user.name, "autopilot_unscheduled", b.id, task_id=t.id)
@@ -281,10 +355,22 @@ def retry(task_id: int, b: Business = Depends(get_business), db: Session = Depen
     """Send an approved item that failed once more (it keeps its approval; without the approval record it must be approved again)."""
     t = _task(db, b, task_id)
     d = t.detail or {}
-    if t.status != "failed" or not d.get("approved_by") or t.kind not in ("gbp_post", "gbp_photo"):
+    if t.status != "failed" or not d.get("approved_by") or t.kind not in ("gbp_post", "gbp_photo", "review_reply"):
         raise HTTPException(409, "Only an approved item that failed can be retried; approve it again otherwise.")
+    if t.kind == "review_reply":
+        r = db.get(Review, d.get("review_id"))
+        if r is None or r.reply_status == "posted":
+            raise HTTPException(409, "This review has a reply already, or is no longer there.")
+        t.status, t.result = "approved", {}
+        db.commit()
+        agent.apply(db, t, user.name)
+        db.refresh(t)
+        return _item(db, b, t)
+    p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+    if p is not None and p.status == "published":
+        raise HTTPException(409, "This post is already live, so it is not sent again.")
     t.status, t.result = "scheduled", {}
-    t.detail = {**d, "publish_at": datetime.now(timezone.utc).isoformat()}
+    t.detail = {**{k: v for k, v in d.items() if k not in ("tries", "retry_at")}, "publish_at": datetime.now(timezone.utc).isoformat()}
     db.commit()
     ap.publish_due(db)
     db.refresh(t)
@@ -312,6 +398,13 @@ def add_photos(body: PhotosIn, b: Business = Depends(get_business), db: Session 
     log(db, user.name, "autopilot_photos_queued", b.id, count=len(out["added"]))
     db.commit()
     return out
+
+
+@router.get("/approvals")
+def approval_history(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Who approved what, newest first."""
+    from ..services import approvals
+    return approvals.history(db, b)
 
 
 @router.get("/photos/{task_id}")

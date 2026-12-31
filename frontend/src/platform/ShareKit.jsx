@@ -31,7 +31,7 @@ const BRAND_HOST = 'bevisibe.codigixinfotech.com';
 /** The printable "Rate us on Google" card, drawn to a PNG with the same layout as ReviewCard. */
 /** What each kind of QR card says. Both the on-screen card and the downloaded poster read from here. */
 export const QR_KINDS = {
-  review: { title: 'Rate us on Google', tagline: 'Your review helps others find us', stars: true, caption: 'SCAN TO REVIEW', steps: ['Open your phone camera', 'Scan the QR code', 'Rate us 5 stars'], alt: 'QR code for the review page', file: 'review', label: 'Download review card', hint: 'Print it for the counter, the bill or a thank-you card, or send the image on WhatsApp.' },
+  review: { title: 'Rate us on Google', tagline: 'Your review helps others find us', stars: true, caption: 'SCAN TO REVIEW', steps: ['Open your phone camera', 'Scan the QR code', 'Write your review'], alt: 'QR code for the review page', file: 'review', label: 'Download review card', hint: 'Print it for the counter, the bill or a thank-you card, or send the image on WhatsApp.' },
   profile: { title: 'Find us on Google', tagline: 'Open our profile on Maps and Search', stars: false, caption: 'SCAN TO OPEN', steps: ['Open your phone camera', 'Scan the QR code', 'See our Google profile'], alt: 'QR code for the profile', file: 'profile', label: 'Download profile card', hint: 'Print it for the shop window, the counter or a visiting card.' },
 };
 
@@ -86,7 +86,7 @@ export async function qrWithLogo(text, logo, name) {
 const GLogo = ({ s = 20 }) => <svg width={s} height={s} viewBox="0 0 48 48" aria-hidden><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>;
 
 /** The "Rate us on Google" card as it will print: same layout as the downloaded PNG, readable on screen. */
-export function QrCard({ name, city, qr, title = 'Rate us on Google', tagline = 'Your review helps others find us', stars = true, caption = 'SCAN TO REVIEW', steps = ['Open your phone camera', 'Scan the QR code', 'Rate us 5 stars'], alt = 'QR code for the review page', dense = false }) {
+export function QrCard({ name, city, qr, title = 'Rate us on Google', tagline = 'Your review helps others find us', stars = true, caption = 'SCAN TO REVIEW', steps = ['Open your phone camera', 'Scan the QR code', 'Write your review'], alt = 'QR code for the review page', dense = false }) {
   return (
     <div className="w-full max-w-[340px] mx-auto rounded-2xl overflow-hidden bg-white ring-1 ring-slate-200 shadow-sm">
       <div className={`bg-gradient-to-br from-indigo-900 to-indigo-600 text-center px-5 ${dense ? 'pt-3 pb-14' : 'pt-6 pb-24'}`}>

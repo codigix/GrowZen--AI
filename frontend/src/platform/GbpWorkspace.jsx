@@ -1,17 +1,18 @@
-import ProcessTasks from './ProcessTasks';
+import SyncNote from './SyncNote';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, History, ArrowRight, ArrowUpRight, Copy, Plus, ArrowDownRight, Minus, Phone, Navigation, MousePointerClick, Search, Eye, CalendarCheck, CheckCircle2, Clock, PlugZap, Globe, RefreshCw, ClipboardList } from 'lucide-react';
+import { LayoutDashboard, Store, BarChart3, Star, Newspaper, Image as ImageIcon, MapPinned, ArrowRight, ArrowUpRight, Copy, Phone, Navigation, MousePointerClick, Search, PlugZap, Globe, RefreshCw } from 'lucide-react';
 import { ProfileStrength, MissingInfoCard, ShareProfileCard, NewReviewBanner, interactions } from './GbpOverviewExtras';
 import { VerificationCard, ManagersCard, AdvertiseCard, DangerCard } from './GbpAdmin';
-import { refreshBusinesses, Modal, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, Sk, SkStats, SkList, SkScore, SkCard, Segmented } from './SeoUi';
-import { api, useApi, fmt, fmtDateTime } from './seoApi';
+import { refreshBusinesses, Card, Badge, Button, ErrorNote, StatusPill, areaCls, useAction, useDoubleConfirm, SkStats, SkList, SkScore, SkCard, PageTools } from './SeoUi';
+import { api, useApi, fmt } from './seoApi';
 import { Growth, Tile as GrowthTile } from './ClientReportPage';
-import DataTable, { usePager, Pager, useSorted, SortTh, downloadCsv } from './DataTable';
+import { usePager, Pager, useSorted, SortTh } from './DataTable';
 import { useGbpLive } from './AccessGate';
 import { VerifyPill } from './GbpAccounts';
 import { GmbSteps } from './AreasPage';
 import GbpAnalytics from './GbpAnalytics';
+import GbpPerformance from './GbpPerformance';
 import { useGrowthReport, GrowthMain, GrowthSide } from './GbpGrowthReport';
 
 /** Where every number on this page comes from, so a calculated or AI figure is never mistaken for Google's own. */
@@ -99,22 +100,21 @@ const ago = (iso) => {
 
 const Loading = () => <SkList rows={3} />;
 
-/** Client header: who this workspace is for and the state of its Google connection. */
-export function ClientBar({ b, onConnect, onSync, syncing = false, version = 0, onCreate }) {
+/** The state of the project's Google connection, on the heading line. The project's name is not repeated here: the page heading and the switcher already show it. */
+export function ClientBar({ b, onConnect, onSync, syncing = false, version = 0 }) {
   const live = useGbpLive(b);  // the Business Profile data once the project's access steps are done; until then only what the checklist knows
-  const d = live.data;
+  const linked = live.data ? live.data.linked : Boolean(b.gbp_location && b.connection_id);
   const reload = live.reload;
   const seen = useRef(version);
   useEffect(() => { if (seen.current !== version) { seen.current = version; reload?.(); } }, [version]); // eslint-disable-line react-hooks/exhaustive-deps -- a sync finished: re-read the header's data
   return (
-    <div className="ai-glass-card rounded px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <BusinessAvatar name={b.name} src={d?.profile?.logo || b.logo || (d?.live?.media || []).find(m => m.type !== 'VIDEO' && m.url)?.url || siteIcon(b.website)} size="w-9 h-9" />
-      <div className="min-w-[200px] flex-1">
-        <div className="text-15 font-semibold text-slate-900">{b.name}</div>
-        <div className="text-12 text-slate-500">{[b.primaryCategory || b.primary_category, [b.area, b.city].filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'No category or address yet'}</div>
-      </div>
-      {d?.linked ? <Button size="sm" busy={syncing} disabled={syncing} onClick={onSync}>{syncing ? 'Syncing…' : 'Sync now'}</Button> : <Button size="sm" variant="primary" icon={PlugZap} onClick={() => onConnect?.('google')}>Connect Google account</Button>}
-    </div>
+    <>
+      <PageTools>
+        {b.gbp_location ? <SyncNote business={b} short /> : <span className="text-12 text-slate-500">Not connected to Google</span>}
+        {linked ? <Button size="sm" icon={RefreshCw} busy={syncing} disabled={syncing} onClick={onSync}>{syncing ? 'Syncing…' : 'Sync now'}</Button> : <Button size="sm" variant="primary" icon={PlugZap} onClick={() => onConnect?.('google')}>Connect Google account</Button>}
+      </PageTools>
+      <SyncNote business={b} problems />
+    </>
   );
 }
 
@@ -140,7 +140,7 @@ function ProgressByMonth({ b, go }) {
       {!g.data ? <Card><SkList rows={4} avatar={false} /></Card> : rows.length === 0 ? null : (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[['Profile views', '#6366f1', 'views'], ['Calls', '#10b981', 'calls'], ['Directions', '#f59e0b', 'directions'], ['Website clicks', '#0ea5e9', 'website_clicks']].map(([label, color, k]) => <GrowthTile key={k} icon={BarChart3} label={label} color={color} rows={rows} k={k} />)}
+            {[['Profile views', '#6366f1', 'views'], ['Calls', '#10b981', 'calls'], ['Directions', '#f59e0b', 'directions'], ['Website clicks', '#0ea5e9', 'website_clicks']].map(([label, color, k]) => <GrowthTile key={k} icon={BarChart3} label={label} color={color} rows={rows} k={k} m={g.data.metrics?.[k]} running={g.data.running} />)}
           </div>
           <Growth rows={rows} current={g.data.month} />
         </>
@@ -252,78 +252,13 @@ function Spark({ values, tone = '#4f46e5', width = 132, height = 40, fluid = fal
   );
 }
 
-/** "+12.4%" with an arrow: green up, red down, grey when it did not move or there is nothing before to compare with. */
-function Change({ pct, has }) {
-  if (!has) return <span className="inline-flex items-center gap-1 text-11.5 text-slate-400" title="Google data from the earlier period has not been read yet">no earlier data</span>;
-  if (pct == null || pct === 0) return <span className="inline-flex items-center gap-0.5 text-12 font-semibold text-slate-500"><Minus size={13} />{pct === 0 ? '0%' : '–'}</span>;
-  const up = pct > 0;
-  const big = Math.abs(pct) >= 1000 ? `${Math.round(Math.abs(pct) / 100) / 10}k` : Math.abs(pct).toLocaleString('en-IN', { maximumFractionDigits: 1 });
-  return <span className={`inline-flex items-center gap-0.5 text-12 font-semibold tabular-nums ${up ? 'text-emerald-600' : 'text-rose-600'}`}>{up ? <ArrowUpRight size={14} strokeWidth={2.5} /> : <ArrowDownRight size={14} strokeWidth={2.5} />}{up ? '+' : '-'}{big}%</span>;
-}
-
-const PERF_LOOK = {
-  views: [Eye, '#4f46e5', 'bg-indigo-50 text-indigo-600'], interactions: [MousePointerClick, '#0ea5e9', 'bg-sky-50 text-sky-600'],
-  views_search: [Search, '#6366f1', 'bg-indigo-50 text-indigo-600'], views_maps: [MapPinned, '#10b981', 'bg-emerald-50 text-emerald-600'],
-  website_clicks: [Globe, '#0ea5e9', 'bg-sky-50 text-sky-600'], calls: [Phone, '#f59e0b', 'bg-amber-50 text-amber-600'],
-  directions: [Navigation, '#8b5cf6', 'bg-violet-50 text-violet-600'], bookings: [CalendarCheck, '#ec4899', 'bg-pink-50 text-pink-600']
-};
-const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
-/** One number the way Google's own reports show it: the count, how it moved against the period before, and its daily graph. */
-function StatCard({ m, days, hasPrev }) {
-  const [Icon, tone, chip] = PERF_LOOK[m.key] || PERF_LOOK.views;
-  return (
-    <div className="rounded-xl bg-white ring-1 ring-slate-200 p-3.5 min-w-0 flex flex-col" title={m.hint}>
-      <div className="flex items-center gap-2 text-12.5 font-semibold text-slate-500"><span className={`w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0 ${chip}`}><Icon size={13} /></span><span className="truncate">{m.label}</span></div>
-      <div className="mt-2 flex items-baseline justify-between gap-2">
-        <div className="text-[26px] leading-none font-bold text-slate-900 tabular-nums">{Number(m.total).toLocaleString('en-IN')}</div>
-        <div className="flex items-center gap-1.5 shrink-0"><Change pct={m.change_pct} has={hasPrev} /></div>
-      </div>
-      <div className="mt-0.5 h-4 text-11.5 text-slate-400 tabular-nums">{hasPrev && m.previous != null ? `vs ${Number(m.previous).toLocaleString('en-IN')} before` : ''}</div>
-      <div className="mt-1"><Spark values={m.series} tone={tone} width={240} height={36} fluid /></div>
-      <div className="mt-1.5 text-11.5 text-slate-400">{m.best_day ? <>Best day {shortDay(m.best_day.day)}: <b className="text-slate-600 tabular-nums">{m.best_day.value}</b></> : 'Nothing in this period'}</div>
-    </div>
-  );
-}
-
 export function PerformanceMetrics({ b, children }) {
-  const [days, setDays] = useState(28);
-  const perf = useApi(`/businesses/${b.id}/gbp/performance?days=${days}`);
   const live = useApi(`/businesses/${b.id}/gbp/live`);
-  const d = live.data;
-  const kws = d?.live?.search_keywords || [];
-  const p = perf.data;
-  const header = (
-    <div className="flex flex-wrap items-center gap-3">
-      <Segmented size="md" label="Period" value={days} onChange={setDays} options={[[7, 'Last 7 days'], [28, 'Last 28 days']]} />
-      {p?.has_data && <span className="text-12.5 text-slate-500">{shortDay(p.start)} to {shortDay(p.end)}{p.has_previous ? <span className="text-slate-400"> · compared with {shortDay(p.previous_start)} to {shortDay(new Date(new Date(`${p.start}T00:00:00`).getTime() - 86400000).toISOString().slice(0, 10))}</span> : null}</span>}
-      <span className="ml-auto"><SourceBadge type="google" /></span>
-    </div>
-  );
-  if (!p) return <div className="space-y-4">{header}<SkStats cols="grid-cols-2 lg:grid-cols-4" labels={["Total profile views", "Customer actions", "Google Search impressions", "Google Maps impressions"]} /></div>;
-  const by = Object.fromEntries(p.metrics.map(m => [m.key, m]));
+  const kws = live.data?.live?.search_keywords || [];
   return (
-    <div className="space-y-3">
-      {header}
-      {!p.has_data ? (
-        <Card><p className="py-8 text-center text-13 text-slate-500">No daily numbers from Google have been read for this profile yet. Press <b>Sync</b> on the Google profile to read them (Google reports each day two days late).</p></Card>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {['views', 'interactions', 'views_search', 'views_maps', 'website_clicks', 'calls', 'directions', 'bookings'].map(k => by[k] && <StatCard key={k} m={by[k]} days={days} hasPrev={p.has_previous} />)}
-          </div>
-          <p className="text-12 text-slate-500">Each number is the total for the period, the arrow is the change against the same number of days just before, and the small graph is one value per day. Google reports the newest days late, so the period ends on {shortDay(p.end)}. Booking interactions show only where the category has a Book button.</p>
-        </>
-      )}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        <div className="xl:col-span-2 min-w-0">{children}</div>
-        <Card title="Monthly search keywords" subtitle="What showed the profile, by monthly impressions (low values are rounded to “< n”)" pad={false}>
-          {kws.length ? (
-            <SearchKeywordsTable keywords={kws} pad="px-4" />
-          ) : <p className="text-13 text-slate-500 px-5 py-8 text-center">No keyword data from Google yet.</p>}
-        </Card>
-      </div>
-    </div>
+    <GbpPerformance b={b} keywords={kws.length ? <SearchKeywordsTable keywords={kws} pad="px-4" /> : <p className="px-5 py-8 text-center text-13 text-slate-500">No keyword data from Google yet.</p>}>
+      {children}
+    </GbpPerformance>
   );
 }
 
@@ -496,266 +431,7 @@ export function ToolSection({ id, go }) {
 
 const nice = (v) => String(v || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
-const TASK_KIND = {
-  gbp_post: { label: 'Google post', icon: Newspaper, to: '/google-posts' },
-  review_reply: { label: 'Review reply', icon: Star, to: '/gmb-profile/reviews' },
-  gbp_photo: { label: 'Photo', icon: ImageIcon, to: '/gmb-profile/photos' },
-  profile_edit: { label: 'Profile change', icon: Store, to: '/gmb-profile/profile?sub=edit' },
-  keyword_add: { label: 'Search to track', icon: Search, to: '/gmb-profile/local-seo' },
-};
-const taskText = (t) => { const d = t.detail || {}; return d.text || d.suggested_reply || d.body || d.fix || (d.changes ? Object.entries(d.changes).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n') : '') || d.keyword || ''; };
-
-function TaskRow({ t, onOpen, onDecide, busy }) {
-  const k = TASK_KIND[t.kind] || { label: nice(t.kind || 'Task'), icon: ClipboardList, to: '/gmb-automation' };
-  const I = k.icon;
-  const when = t.detail?.publish_at;
-  const own = t.detail?.source !== 'autopilot';
-  return (
-    <li className="px-5 py-3 flex items-start gap-3 hover:bg-slate-50/70">
-      <span className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0"><I size={16} /></span>
-      <button type="button" onClick={() => onOpen(t)} className="min-w-0 flex-1 text-left cursor-pointer">
-        <div className="flex flex-wrap items-center gap-2"><span className="text-13 font-semibold text-slate-900">{t.title}</span><Badge tone="blue">{k.label}</Badge>{(t.impact || '').toLowerCase() === 'high' && <Badge tone="red">High impact</Badge>}</div>
-        {taskText(t) && <div className="text-12.5 text-slate-500 mt-0.5 line-clamp-2 break-words">{taskText(t)}</div>}
-        <div className="text-11.5 text-slate-400 mt-1">{t.status === 'scheduled' && when ? `Goes out ${fmtDateTime(when)}` : t.status === 'failed' ? <span className="text-red-600">{t.result?.error || 'Failed'}</span> : `Created ${fmtDateTime(t.created_at)}`}</div>
-      </button>
-      <div className="flex items-center gap-1.5 shrink-0">
-        {t.status === 'pending' && own && <><Button size="sm" variant="primary" busy={busy === `a${t.id}`} onClick={() => onDecide(t, true)}>Approve</Button><Button size="sm" busy={busy === `r${t.id}`} onClick={() => onDecide(t, false)}>Reject</Button></>}
-        {t.status === 'pending' && !own && <Link to="/gmb-automation"><Button size="sm" variant="primary">Review</Button></Link>}
-        <Link to={k.to}><Button size="sm" icon={ArrowUpRight}>Open</Button></Link>
-      </div>
-    </li>
-  );
-}
-
-export function TasksSection({ b }) {
-  const scope = `business_id=${b.id}&agents=gbp,review`;
-  const lists = { pending: useApi(`/tasks?status=pending&${scope}`), scheduled: useApi(`/tasks?status=scheduled&${scope}`), failed: useApi(`/tasks?status=failed&${scope}`), applied: useApi(`/tasks?status=applied&${scope}`) };
-  const activity = useApi(`/activity?business_id=${b.id}&limit=200`);
-  const [tab, setTab] = useState('pending');
-  const [open, setOpen] = useState(null);
-  const [busy, error, run] = useAction();
-  const L = (k) => lists[k].data || [];
-  const week = Date.now() - 7 * 86400000;
-  const doneWeek = L('applied').filter(t => Date.parse(t.applied_at || t.updated_at || t.created_at) > week).length;
-  const decide = (t, approve) => run(`${approve ? 'a' : 'r'}${t.id}`, async () => { await api(`/tasks/${t.id}/${approve ? 'approve' : 'reject'}`, { method: 'POST', body: approve ? undefined : { note: null } }); await Promise.all(Object.values(lists).map(l => l.reload(true))); });
-  const tiles = [['pending', 'Waiting for you', L('pending').length, L('pending').length ? 'amber' : 'green', Clock], ['scheduled', 'Scheduled to go out', L('scheduled').length, 'blue', CalendarCheck], ['failed', 'Needs attention', L('failed').length, L('failed').length ? 'red' : 'green', ClipboardList], ['applied', 'Done this week', doneWeek, 'green', CheckCircle2]];
-  const tone = { amber: 'text-amber-600 bg-amber-50', green: 'text-emerald-600 bg-emerald-50', blue: 'text-indigo-600 bg-indigo-50', red: 'text-red-600 bg-red-50' };
-  const rows = L(tab);
-  const empty = { pending: 'Nothing is waiting for you.', scheduled: 'Nothing is scheduled to go out.', failed: 'Nothing failed. Good.', applied: 'Nothing has been applied yet.' }[tab];
-  return (
-    <div className="space-y-4">
-      <ErrorNote>{error || lists.pending.error?.message || activity.error?.message}</ErrorNote>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {tiles.map(([k, l, n, c, I]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`text-left rounded-xl bg-white ring-1 px-4 py-3 cursor-pointer hover:ring-indigo-300 ${tab === k ? 'ring-indigo-400 shadow-sm' : 'ring-slate-200'}`}>
-            <div className="flex items-center gap-2"><span className={`w-7 h-7 rounded-lg flex items-center justify-center ${tone[c]}`}><I size={14} /></span><span className="text-12 font-medium text-slate-500">{l}</span></div>
-            <div className="text-24 font-bold tabular-nums text-slate-900 mt-1">{lists[k].data ? n : '—'}</div>
-          </button>
-        ))}
-      </div>
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
-        <Card pad={false} className="xl:col-span-2" title={{ pending: 'Waiting for your approval', scheduled: 'Scheduled', failed: 'Needs attention', applied: 'Done' }[tab]} subtitle="Click a task to read it in full. Approve, reject or open the page where it belongs."
-          action={<Link to="/gmb-automation"><Button size="sm">Automation settings</Button></Link>}>
-          {!lists[tab].data ? <div className="px-5 pb-4"><SkList rows={3} avatar={false} /></div> : rows.length === 0 ? <p className="text-13 text-slate-500 text-center py-10 border-t border-slate-100">{empty}</p> : (
-            <ul className="divide-y divide-slate-100 border-t border-slate-100">{rows.slice(0, 50).map(t => <TaskRow key={t.id} t={t} onOpen={setOpen} onDecide={decide} busy={busy} />)}</ul>
-          )}
-        </Card>
-        <Card pad={false} title="Recent activity" subtitle="What was done on this profile">
-          {!activity.data ? <div className="px-5 pb-4"><SkList rows={4} avatar={false} /></div> : (
-            <ul className="divide-y divide-slate-100 border-t border-slate-100 max-h-[560px] overflow-y-auto">
-              {activity.data.map(a => ({ ...a, ...explain(a) })).filter(a => !/^(login|audit_started|indexing_)/.test(String(a.action))).slice(0, 25).map(a => (
-                <li key={a.id} className="px-5 py-2.5"><div className="text-13 text-slate-900">{a.what}</div>{a.proof && <div className="text-12 text-slate-500 break-words line-clamp-2">{a.proof}</div>}<div className="text-11.5 text-slate-400 mt-0.5">{fmtDateTime(a.created_at)}{a.actor ? ` · ${a.actor}` : ''}{a.link && <> · <a href={a.link} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline">Open</a></>}</div></li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title || 'Task'} width="max-w-xl" footer={open && <>{open.status === 'pending' && open.detail?.source !== 'autopilot' && <Button variant="primary" busy={busy === `a${open.id}`} onClick={async () => { await decide(open, true); setOpen(null); }}>Approve</Button>}<Link to={(TASK_KIND[open.kind] || {}).to || '/gmb-automation'}><Button>Open page</Button></Link><Button onClick={() => setOpen(null)}>Close</Button></>}>
-        {open && <div className="space-y-3 text-13">
-          <div className="flex flex-wrap gap-2"><Badge tone="blue">{(TASK_KIND[open.kind] || {}).label || nice(open.kind)}</Badge><Badge tone="gray">{nice(open.status)}</Badge></div>
-          {taskText(open) && <pre className="whitespace-pre-wrap break-words font-sans rounded-lg bg-slate-50 ring-1 ring-slate-200 p-3 text-slate-800 max-h-72 overflow-y-auto">{taskText(open)}</pre>}
-          <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-12.5"><dt className="text-slate-500">Created</dt><dd>{fmtDateTime(open.created_at)}</dd>{open.detail?.publish_at && <><dt className="text-slate-500">Goes out</dt><dd>{fmtDateTime(open.detail.publish_at)}</dd></>}{open.result?.error && <><dt className="text-slate-500">Problem</dt><dd className="text-red-600">{open.result.error}</dd></>}</dl>
-        </div>}
-      </Modal>
-      <ProcessTasks b={b} areas={['gmb']} />
-    </div>
-  );
-}
-
-/** One log entry in plain words: what it was, which part of the profile it touched, and the proof the log holds (what was sent, what came back, the link). */
-const AREAS = { post: 'Posts', review: 'Reviews', profile: 'Profile', photo: 'Photos', sync: 'Sync', task: 'Tasks', other: 'Other' };
-const FIELD = { phoneNumbers: 'phone numbers', phone: 'phone', title: 'name', name: 'name', websiteUri: 'website', website: 'website', profile: 'description', description: 'description', regularHours: 'opening hours', serviceItems: 'services', services: 'services', labels: 'labels', categories: 'categories', storefrontAddress: 'address', placeActionLinks: 'booking links', booking_url: 'booking link', action_links: 'booking links', attributes: 'attributes', additional_phones: 'extra phones' };
-const fieldList = (l) => [...new Set((l || []).map(f => FIELD[f] || String(f).replace(/_/g, ' ')))].join(', ');
-function explain(a) {
-  const d = a.detail || {};
-  const act = String(a.action || '');
-  const area = /post/.test(act) ? 'post' : /review|reply/.test(act) ? 'review' : /media|photo|logo/.test(act) ? 'photo' : /gbp_synced|sync/.test(act) ? 'sync' : /task|autopilot/.test(act) ? 'task' : /business_updated|profile|category|address|hours|attribute|link|special|verification/.test(act) ? 'profile' : 'other';
-  let what = nice(act), proof = '', link = d.url || null;
-  if (act === 'gbp_synced') { what = 'Pulled the profile from Google'; proof = `${d.reviews ?? 0} reviews (${d.new_reviews ?? 0} new), ${d.photos ?? 0} photos, ${d.posts ?? 0} posts, ${d.keywords ?? 0} search keywords${d.verification ? ` · ${String(d.verification).toLowerCase()}` : ''}`; }
-  else if (act === 'business_updated') { const sent = fieldList(d.pushed_to_google); what = sent ? 'Changed the profile and sent it to Google' : 'Saved profile details here'; proof = `${sent ? `Sent to Google: ${sent}. ` : ''}Fields in the form: ${fieldList(d.fields).slice(0, 140)}`; }
-  else if (act === 'task_applied') { what = 'Applied an approved item on Google'; const r = d.result || {}; proof = r.note || (r.published ? 'Published on Google' : r.posted ? 'Posted on Google' : Object.keys(r).length ? JSON.stringify(r).slice(0, 140) : ''); }
-  else if (act === 'task_failed') { what = 'An approved item failed on Google'; proof = d.error || ''; }
-  else if (act === 'autopilot_scheduled') { what = 'Approved a post for a time'; proof = d.at ? `It goes live ${fmtDateTime(d.at)}` : ''; }
-  else if (act === 'autopilot_unscheduled' || act === 'post_unscheduled') { what = 'Took a scheduled post back to a draft'; }
-  else if (act === 'post_published') { what = 'Published a post'; proof = d.url ? String(d.url) : ''; }
-  else if (/gbp_media/.test(act)) { what = /deleted/.test(act) ? 'Deleted a photo from Google' : 'Added a photo to Google'; }
-  else if (d && typeof d === 'object') { proof = Object.entries(d).filter(([, v]) => v != null && typeof v !== 'object').slice(0, 4).map(([k, v]) => `${String(k).replace(/_/g, ' ')}: ${String(v).slice(0, 60)}`).join(' · '); }
-  return { area, what, proof, link };
-}
-
-const monthStart = (y, m) => `${y}-${String(m + 1).padStart(2, '0')}-01`;
-
-/** Month by month: everything done on this profile, grouped by day, with the proof the log keeps for each. */
-function MonthHistory({ b }) {
-  const now = new Date();
-  const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
-  const [area, setArea] = useState('all');
-  const next = ym.m === 11 ? { y: ym.y + 1, m: 0 } : { y: ym.y, m: ym.m + 1 };
-  const log = useApi(`/activity?business_id=${b.id}&limit=1000&since=${monthStart(ym.y, ym.m)}&until=${monthStart(next.y, next.m)}`);
-  const items = useMemo(() => (log.data || []).map(a => ({ ...a, ...explain(a) })).filter(a => !/^(login|audit_started|indexing_)/.test(String(a.action))), [log.data]);
-  const counts = useMemo(() => Object.fromEntries(Object.keys(AREAS).map(k => [k, items.filter(a => a.area === k).length])), [items]);
-  const shown = area === 'all' ? items : items.filter(a => a.area === area);
-  const days = useMemo(() => { const g = new Map(); for (const a of shown) { const k = String(a.created_at).slice(0, 10); (g.get(k) || g.set(k, []).get(k)).push(a); } return [...g.entries()]; }, [shown]);
-  const label = new Date(ym.y, ym.m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-  const step = (n) => setYm(v => { const d = new Date(v.y, v.m + n, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
-  const atNow = ym.y === now.getFullYear() && ym.m === now.getMonth();
-  const exportCsv = () => downloadCsv(`profile-history-${ym.y}-${String(ym.m + 1).padStart(2, '0')}`, ['Date', 'Area', 'What was done', 'Proof', 'By', 'Link'], shown.map(a => [fmtDateTime(a.created_at), AREAS[a.area], a.what, a.proof, a.actor || '', a.link || '']));
-  return (
-    <Card pad={false} title={`What we did in ${label}`} subtitle="Every change and action on this profile, with the proof the log keeps: what was sent to Google and what came back."
-      action={<div className="flex items-center gap-1.5">
-        <button type="button" onClick={() => step(-1)} aria-label="Previous month" className="h-8 w-8 rounded-lg ring-1 ring-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-slate-600">‹</button>
-        <span className="text-13 font-semibold text-slate-800 min-w-[110px] text-center">{label}</span>
-        <button type="button" onClick={() => step(1)} disabled={atNow} aria-label="Next month" className="h-8 w-8 rounded-lg ring-1 ring-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-slate-600 disabled:opacity-40 disabled:cursor-default">›</button>
-        <Button size="sm" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button></div>}>
-      <div className="px-5 pb-3 flex flex-wrap gap-2">
-        {[['all', 'All', items.length], ...Object.keys(AREAS).filter(k => counts[k]).map(k => [k, AREAS[k], counts[k]])].map(([k, l, n]) => (
-          <button key={k} type="button" onClick={() => setArea(k)} className={`h-8 px-3 rounded-full text-12.5 font-semibold cursor-pointer ${area === k ? 'bg-indigo-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{l} <span className="tabular-nums opacity-80">{n}</span></button>))}
-      </div>
-      {!log.data ? <div className="px-5 pb-4"><SkList rows={4} avatar={false} /></div> : days.length === 0 ? <p className="text-13 text-slate-500 py-8 text-center border-t border-slate-100">Nothing was recorded in {label}.</p> : (
-        <div className="border-t border-slate-100 max-h-[560px] overflow-y-auto">
-          {days.map(([day, list]) => (
-            <div key={day}>
-              <div className="sticky top-0 bg-slate-100 px-5 py-1.5 text-12 font-semibold text-slate-700 flex items-center justify-between"><span>{new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span><span className="text-slate-500 font-medium">{list.length} action{list.length === 1 ? '' : 's'}</span></div>
-              <ul className="divide-y divide-slate-100">
-                {list.map(a => (
-                  <li key={a.id} className="px-5 py-2 flex gap-3 items-start">
-                    <span className="text-11.5 text-slate-400 w-11 shrink-0 pt-0.5 tabular-nums">{new Date(a.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
-                    <Badge tone={a.area === 'post' ? 'blue' : a.area === 'review' ? 'orange' : a.area === 'profile' ? 'violet' : a.area === 'photo' ? 'green' : 'gray'}>{AREAS[a.area]}</Badge>
-                    <div className="min-w-0 flex-1"><div className="text-13 text-slate-900">{a.what}{a.actor ? <span className="text-slate-400"> · {a.actor}</span> : null}</div>
-                      {(a.proof || a.link) && <div className="text-12 text-slate-500 break-words">{a.proof}{a.link && !String(a.proof).includes(a.link) ? <> <a href={a.link} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline">Open</a></> : null}</div>}</div>
-                  </li>))}
-              </ul>
-            </div>))}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-export function SyncSection({ b, onSync, syncing }) {
-  const live = useGbpLive(b);
-  const d = live.data;
-  const log = useApi(`/activity?business_id=${b.id}&limit=300`);
-  const [view, setView] = useState('overview');
-  const [openId, setOpenId] = useState(null);
-  const syncs = useMemo(() => (log.data || []).filter(a => a.action === 'gbp_synced'), [log.data]);
-  const last = syncs[0];
-  const ld = last?.detail || {};
-  const prev = syncs[1]?.detail;
-  const when = d?.live?.synced_at || d?.connection?.last_sync_at || last?.created_at;
-  const mins = when ? Math.round((Date.now() - new Date(when).getTime()) / 60000) : null;
-  const err = d?.connection?.last_error;
-  const errs = Object.entries(ld.errors || {});
-  const state = !d ? null : !d.linked ? { tone: 'gray', title: 'Not connected to Google', note: 'Connect the Google account to pull this profile.' }
-    : err ? { tone: 'red', title: 'The last sync had a problem', note: err }
-      : mins == null ? { tone: 'amber', title: 'Never synced', note: 'Press Sync now to pull the profile from Google.' }
-        : mins > 60 * 48 ? { tone: 'amber', title: 'Data is out of date', note: 'Nothing was pulled for more than 2 days. Press Sync now.' }
-          : { tone: 'green', title: 'Up to date', note: 'Data refreshes automatically on a schedule and while this page is open.' };
-  const ring = { green: 'bg-emerald-50 text-emerald-600', amber: 'bg-amber-50 text-amber-600', red: 'bg-red-50 text-red-600', gray: 'bg-slate-100 text-slate-500' };
-  const diff = (k) => (prev && ld[k] != null && prev[k] != null ? ld[k] - prev[k] : null);
-  const tiles = last ? [
-    { l: 'Reviews', v: ld.reviews, sub: ld.new_reviews ? `${ld.new_reviews} new` : 'none new', k: 'reviews', to: '/gmb-profile/reviews', I: Star },
-    { l: 'Photos', v: ld.photos, k: 'photos', to: '/gmb-profile/photos', I: ImageIcon },
-    { l: 'Posts', v: ld.posts, k: 'posts', to: '/google-posts', I: Newspaper },
-    { l: 'Searches', v: ld.keywords, k: 'keywords', to: '/gmb-profile/local-seo', I: Search },
-    { l: 'Verification', v: ld.verification, to: '/gmb-profile/settings', I: CheckCircle2 },
-    { l: 'Open status', v: ld.open_status, to: '/gmb-profile/profile', I: Clock },
-  ].filter(t => t.v != null) : [];
-  const steps = [
-    { n: 1, t: 'Google account', ok: Boolean(d?.linked), note: d?.linked ? (d.connection?.email || 'Connected') : 'Not connected', to: '/gmb-profile/settings' },
-    { n: 2, t: 'Data pulled', ok: Boolean(when), note: when ? `${ago(when)}` : 'Never', to: null },
-    { n: 3, t: 'Nothing broken', ok: Boolean(d?.linked) && !err && errs.length === 0, note: err ? 'Problem with the last sync' : errs.length ? `${errs.length} item${errs.length === 1 ? '' : 's'} not read` : 'All parts were read', to: null },
-    { n: 4, t: 'Act on it', ok: null, note: 'Reply to reviews, post, fix the profile', to: '/gmb-audit' },
-  ];
-  return (
-    <div className="space-y-4">
-      <Card>
-        {!d ? <Loading /> : (
-          <div className="flex flex-col md:flex-row md:items-center gap-4">
-            <span className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 ${ring[state.tone]}`}>{state.tone === 'green' ? <CheckCircle2 size={22} /> : state.tone === 'gray' ? <PlugZap size={22} /> : <Clock size={22} />}</span>
-            <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2"><h2 className="text-16 font-semibold text-slate-900">{state.title}</h2>{d.linked && when && <Badge tone={state.tone === 'green' ? 'green' : 'gray'}>Synced {ago(when)}</Badge>}</div>
-              <p className="text-13 text-slate-500 mt-0.5 break-words">{state.note}</p>
-              {d.linked && when && <p className="text-12 text-slate-400 mt-1">Last pulled {fmtDateTime(when)}{d.connection?.email ? ` from ${d.connection.email}` : ''}</p>}
-            </div>
-            {d.linked ? <Button variant="primary" icon={RefreshCw} busy={syncing} onClick={onSync}>Sync now</Button> : <Link to="/gmb-profile/settings"><Button variant="primary" icon={PlugZap}>Connect Google</Button></Link>}
-          </div>
-        )}
-        {d && (
-          <ol className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {steps.map(st => { const Wrap = st.to ? Link : 'div'; return (
-              <li key={st.n}><Wrap {...(st.to ? { to: st.to.startsWith('/gmb-audit') ? '/gmb-profile/gmb-audit' : st.to } : {})} className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 ring-1 ring-slate-200 ${st.to ? 'hover:ring-indigo-300 hover:bg-indigo-50/40 cursor-pointer' : ''}`}>
-                <span className={`w-6 h-6 rounded-full text-12 font-semibold flex items-center justify-center shrink-0 ${st.ok === true ? 'bg-emerald-500 text-white' : st.ok === false ? 'bg-amber-100 text-amber-700' : 'bg-indigo-50 text-indigo-700'}`}>{st.ok === true ? '✓' : st.n}</span>
-                <span className="min-w-0"><span className="block text-13 font-semibold text-slate-900">{st.t}</span><span className="block text-12 text-slate-500 truncate">{st.note}</span></span>
-              </Wrap></li>); })}
-          </ol>
-        )}
-      </Card>
-
-      <Segmented size="sm" label="View" value={view} onChange={setView} options={[['overview', 'Last sync'], ['runs', `All syncs${syncs.length ? ` (${syncs.length})` : ''}`], ['history', 'Month history']]} />
-
-      {view === 'overview' && d?.linked && (
-        <Card title="What the last sync pulled" subtitle={last ? `${fmtDateTime(last.created_at)}. Click a tile to open that part.` : 'Counts are shown after the first sync'}>
-          {!log.data ? <Loading /> : !tiles.length ? <p className="text-13 text-slate-500">No sync has been recorded for this profile yet. Press Sync now.</p> : (
-            <>
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-                {tiles.map(t => { const dv = t.k ? diff(t.k) : null; return (
-                  <Link key={t.l} to={t.to} className="rounded-xl ring-1 ring-slate-200 hover:ring-indigo-300 hover:bg-indigo-50/40 px-3.5 py-3 block">
-                    <div className="flex items-center gap-1.5 text-11.5 font-medium text-slate-500"><t.I size={13} />{t.l}</div>
-                    <div className="text-20 font-bold text-slate-900 tabular-nums capitalize mt-0.5">{typeof t.v === 'string' ? t.v.toLowerCase().replace(/_/g, ' ') : t.v}</div>
-                    <div className="text-11.5 text-slate-400">{dv ? <span className={dv > 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>{dv > 0 ? '+' : ''}{dv} since the sync before</span> : t.sub || ''}</div>
-                  </Link>); })}
-              </div>
-              {errs.length > 0 && <div className="mt-3 rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-12.5 text-amber-900 space-y-0.5">{errs.map(([k, v]) => <div key={k}><b className="capitalize">{k.replace(/_/g, ' ')}</b>: {String(v)}</div>)}</div>}
-            </>
-          )}
-        </Card>
-      )}
-
-      {view === 'runs' && (
-        <Card pad={false} title="All syncs" subtitle="Click a row to see what that sync pulled">
-          {!log.data ? <div className="px-5 pb-4"><Loading /></div> : syncs.length === 0 ? <p className="text-13 text-slate-500 text-center py-10 border-t border-slate-100">No sync has been recorded yet.</p> : (
-            <ul className="divide-y divide-slate-100 border-t border-slate-100 max-h-[560px] overflow-y-auto">
-              {syncs.slice(0, 60).map(a => { const x = a.detail || {}; const bad = Object.keys(x.errors || {}).length; const o = openId === a.id; return (
-                <li key={a.id}>
-                  <button type="button" onClick={() => setOpenId(o ? null : a.id)} className="w-full px-5 py-2.5 flex items-center gap-3 text-13 text-left hover:bg-slate-50 cursor-pointer">
-                    <CheckCircle2 size={15} className={bad ? 'text-amber-500' : 'text-emerald-600'} />
-                    <span className="text-slate-800 w-40 shrink-0">{fmtDateTime(a.created_at)}</span>
-                    <span className="text-slate-500 flex-1 min-w-0 truncate">{x.reviews ?? 0} reviews{x.new_reviews ? ` (${x.new_reviews} new)` : ''}, {x.photos ?? 0} photos, {x.posts ?? 0} posts, {x.keywords ?? 0} searches</span>
-                    {bad > 0 && <Badge tone="amber">{bad} not read</Badge>}
-                    <span className="text-11.5 text-slate-400 shrink-0">{a.actor || 'automatic'}</span>
-                  </button>
-                  {o && <div className="px-5 pb-3 pl-14 text-12.5 text-slate-600 space-y-0.5"><div>Verification: <b className="text-slate-800">{String(x.verification || 'unknown').toLowerCase()}</b> · Open status: <b className="text-slate-800">{String(x.open_status || 'unknown').toLowerCase().replace(/_/g, ' ')}</b></div>{Object.entries(x.errors || {}).map(([k, v]) => <div key={k} className="text-amber-800"><b className="capitalize">{k.replace(/_/g, ' ')}</b>: {String(v)}</div>)}{!Object.keys(x.errors || {}).length && <div className="text-emerald-700">Every part was read.</div>}</div>}
-                </li>); })}
-            </ul>
-          )}
-        </Card>
-      )}
-
-      {view === 'history' && <MonthHistory b={b} />}
-    </div>
-  );
-}
+const ROLE = { PRIMARY_OWNER: 'Primary owner', OWNER: 'Owner', CO_OWNER: 'Owner', MANAGER: 'Manager', SITE_MANAGER: 'Site manager', COMMUNITY_MANAGER: 'Site manager' };
 
 export function SettingsSection({ b, onConnect, toast = () => { } }) {
   const live = useGbpLive(b);
@@ -770,8 +446,8 @@ export function SettingsSection({ b, onConnect, toast = () => { } }) {
               <dl className="text-13 grid grid-cols-[140px_1fr] gap-y-2">
                 <dt className="text-slate-500">Account</dt><dd className="text-slate-900">{d.connection?.email || '—'}</dd>
                 <dt className="text-slate-500">Status</dt><dd><Badge tone={d.connection?.status === 'active' ? 'green' : 'amber'}>{d.connection?.status || 'unknown'}</Badge></dd>
-                <dt className="text-slate-500">Account access role</dt><dd className="text-slate-900">{d.profile?.account || '—'}</dd>
-                <dt className="text-slate-500">Mapped location</dt><dd className="text-slate-900 break-all">{b.gbp_location || '—'}</dd>
+                <dt className="text-slate-500">Access role</dt><dd className="text-slate-900">{ROLE[d.status?.account_role] || (d.status?.account_type === 'PERSONAL' ? 'Personal Google account (Google gives no role for these)' : 'Not given by Google')}</dd>
+                <dt className="text-slate-500">Google profile</dt><dd className="text-slate-900">{b.gbp_location ? (d.status?.maps_url ? <a href={d.status.maps_url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 hover:underline">{b.name}</a> : b.name) : '—'}{b.gbp_location && b.address && <span className="block text-12.5 text-slate-500">{b.address}</span>}</dd>
                 <dt className="text-slate-500">Verification</dt><dd><VerifyPill state={d.verification} /></dd>
               </dl>
             ) : <p className="text-13 text-slate-600">No Google account is connected to this client.</p>}

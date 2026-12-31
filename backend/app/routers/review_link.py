@@ -1,19 +1,17 @@
-"""Get more reviews: a share link, a QR code and a public page where a customer is helped to write their own review.
+"""Get more reviews: the link and QR code that open Google's own review form, and the emails that ask for one.
 
 Signed-in side:  GET  /businesses/{id}/review-link
-Public side:     GET  /public/review/{token}            what the customer page needs (no private data)
-                 POST /public/review/{token}/suggest    an AI-worded review from what the customer picked
+                 GET, POST /businesses/{id}/review-requests
+Public side:     GET  /public/review/{token}            where an older link or printed QR code (/r/{token}) sends the customer
 
-The platform never posts a review. The customer copies the wording, edits it and posts it on Google themselves.
-Every rating is sent to Google the same way: nobody is filtered out by their stars.
+The customer writes the review alone, on Google. Nothing here writes, suggests or filters one: Google removes reviews that are not a customer's own words, and nobody is sorted by their stars.
 """
 import hashlib
 import hmac
-import time
-from collections import defaultdict, deque
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -21,14 +19,12 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
 from ..models import Business
-from ..services import ai, ratelimit
+from ..auth import User, current_user
+from ..services import review_requests
+from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["reviews"])
 public_router = APIRouter(prefix="/public/review", tags=["public-review"])
-
-LANGUAGES = ["English", "Hindi", "Marathi"]
-_hits = ratelimit.Hits("review_link")  # ip -> suggestions, shared by every server process
-LIMIT, WINDOW = 15, 600  # 15 suggestions per 10 minutes per address: the page is public and every call costs an AI request
 
 
 def token_for(business_id: int) -> str:
@@ -59,6 +55,11 @@ def google_review_url(b: Business) -> str | None:
     return f"https://search.google.com/local/writereview?placeid={b.place_id}" if b.place_id else None
 
 
+def share_url(b: Business) -> str:
+    """What a customer gets: Google's review form at once, or our own page while Google has given no link for the listing yet."""
+    return google_review_url(b) or f"{get_settings().site_url}/r/{token_for(b.id)}"
+
+
 def profile_url(b: Business) -> str:
     """A link that opens the business on Google Maps and Search: the one Google gave for the listing, else a Maps search for its name and address."""
     maps = ((b.gbp_status or {}).get("maps_url") or "").strip()
@@ -69,15 +70,6 @@ def profile_url(b: Business) -> str:
     if b.place_id:
         params["query_place_id"] = b.place_id
     return f"https://www.google.com/maps/search/?{urlencode(params)}"
-
-
-def _service_names(b: Business) -> list[str]:
-    seen: list[str] = []
-    for s in b.services or []:
-        n = str((s or {}).get("name") or "").strip()
-        if n and n not in seen:
-            seen.append(n)
-    return seen[:20]
 
 
 _icons: dict[tuple, str | None] = {}
@@ -145,56 +137,67 @@ def project_icon(b: Business) -> str | None:
 
 @router.get("/review-link")
 def review_link(b: Business = Depends(get_business)):
-    s = get_settings()
-    token = token_for(b.id)
+    url = share_url(b)
     return {
-        "token": token,
-        "share_url": f"{s.site_url}/r/{token}",
+        "token": token_for(b.id),
+        "share_url": url,
         "google_url": google_review_url(b),
         "profile_url": profile_url(b),
         "icon": project_icon(b),
-        "services": _service_names(b),
-        "public_site": not any(h in s.site_url for h in ("localhost", "127.0.0.1", "192.168.", "10.", "172.16.")),
+        "public_site": not any(h in url for h in ("localhost", "127.0.0.1", "192.168.", "//10.", "172.16.")),
     }
+
+
+class Person(BaseModel):
+    name: str = Field(default="", max_length=160)
+    email: str = Field(max_length=300)
+
+
+class RequestsIn(BaseModel):
+    people: list[Person] = Field(min_length=1, max_length=200)
+    consent: bool = False
+
+
+@router.get("/review-requests")
+def list_requests(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return {"not_ready": review_requests.not_ready(), "per_day": review_requests.pace(b), "items": review_requests.rows(db, b)}
+
+
+@router.post("/review-requests", status_code=201)
+def add_requests(body: RequestsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if not body.consent:
+        raise HTTPException(422, "Confirm that these customers agreed to be emailed.")
+    out = review_requests.add(db, b, [p.model_dump() for p in body.people], user.name)
+    log(db, user.name, "review_requests_added", b.id, added=out["added"], skipped=len(out["skipped"]))
+    db.commit()
+    return out
+
+
+def _page(text: str, button: bool = False) -> HTMLResponse:
+    form = '<form method="post"><button style="font:inherit;padding:10px 18px;cursor:pointer">Stop these emails</button></form>' if button else ""
+    return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Email preferences</title>'
+                        f'<body style="font-family:system-ui;max-width:420px;margin:15vh auto;padding:0 20px;text-align:center"><p>{text}</p>{form}')
+
+
+# Opening the link only shows a button: mail scanners open links by themselves, and must not opt anyone out.
+@public_router.get("/stop/{token}")
+def stop_page(token: str, db: Session = Depends(get_db)):
+    if review_requests.from_stop_token(db, token) is None:
+        raise HTTPException(404, "This link is not valid.")
+    return _page("Do you want to stop review emails from this business?", button=True)
+
+
+@public_router.post("/stop/{token}")
+def stop(token: str, db: Session = Depends(get_db)):
+    row = review_requests.from_stop_token(db, token)
+    if row is None:
+        raise HTTPException(404, "This link is not valid.")
+    row.status = "opted_out"
+    db.commit()
+    return _page("Done. You will not get these emails again.")
 
 
 @public_router.get("/{token}")
 def public_info(token: str, db: Session = Depends(get_db)):
     b = _business_for(db, token)
-    return {"name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city,
-            "services": _service_names(b), "google_url": google_review_url(b), "languages": LANGUAGES}
-
-
-class SuggestIn(BaseModel):
-    rating: int = Field(ge=1, le=5)
-    services: list[str] = Field(default_factory=list, max_length=8)
-    notes: str = Field(default="", max_length=300)
-    language: str = "English"
-
-
-@public_router.post("/{token}/suggest")
-def suggest(token: str, body: SuggestIn, request: Request, db: Session = Depends(get_db)):
-    b = _business_for(db, token)
-    if not ai.is_configured():
-        raise HTTPException(503, "Review suggestions are not available right now. You can still write your own review.")
-    ip = request.client.host if request.client else "?"
-    if not _hits.hit(ip, LIMIT, WINDOW):
-        raise HTTPException(429, "Please wait a few minutes before asking for more suggestions.")
-    known = _service_names(b)
-    picked = [s for s in body.services if s in known][:5]
-    language = body.language if body.language in LANGUAGES else "English"
-    mood = {5: "very happy", 4: "happy", 3: "mixed, fair and honest", 2: "disappointed but polite", 1: "unhappy but polite and specific"}[body.rating]
-    out = ai.complete_json(
-        "You help a real customer put their own experience into words for a Google review.\n"
-        "Rules: use ONLY what the customer told you below. Never invent staff names, prices, dates, discounts or results. "
-        "Match the star rating honestly. Natural, first person, 2 to 4 short sentences, no hashtags, no links, no phone numbers, no emojis, "
-        "not salesy. Do not copy the business description.",
-        f"Business: {b.name}{' (' + b.primary_category + ')' if b.primary_category else ''}{', ' + b.city if b.city else ''}\n"
-        f"Stars given: {body.rating} of 5 ({mood})\n"
-        f"Services the customer used: {', '.join(picked) if picked else 'not specified'}\n"
-        f"Customer's own note: {body.notes.strip() or 'none'}\n"
-        f"Write the review in {language}. Return JSON {{\"text\": string}}.")
-    text = str(out.get("text", "")).strip()[:900]
-    if not text:
-        raise HTTPException(502, "Could not write a suggestion. Please try again.")
-    return {"text": text}
+    return {"name": b.name, "logo": b.logo, "google_url": google_review_url(b)}
