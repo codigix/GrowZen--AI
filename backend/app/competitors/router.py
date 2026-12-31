@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from ..config import get_settings
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -92,7 +92,7 @@ def upsert_without_website(db: Session, business_id: int, found: list[dict]) -> 
 
 
 @router.post("")
-def find(body: CompetitorRegisterIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def find(body: CompetitorRegisterIn, tasks: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Top competitors on Google Maps for a type of business near a location. Pass `business_id`
     to also register the ones with a website against that business."""
     owner = owned_business(db, user, body.business_id) if body.business_id is not None else None  # checked first: nobody pays for a Google search on a project that is not theirs
@@ -110,6 +110,8 @@ def find(body: CompetitorRegisterIn, db: Session = Depends(get_db), user: User =
         hosts = {_host(c.website) for c in db.scalars(select(Competitor).where(Competitor.business_id == body.business_id)) if c.website}
         known = [r for r in results if (r.get("place_id") in saved) or (_host(r.get("website")) in hosts and _host(r.get("website")))]
         out["summary"] = {"found": len(results), "added": [], "added_count": 0, "already": len(known), "new": len(results) - len(known), "saved": False}
+        from ..services import competitor_analysis  # noqa: PLC0415
+        tasks.add_task(competitor_analysis.judge_found, owner.id, results, out["queries"])  # the one place the AI looks at them; the page reads what it said
     return out
 
 

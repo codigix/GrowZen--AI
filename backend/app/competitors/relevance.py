@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from app.services.fanout import ThreadPoolExecutor
 from typing import Any
 
@@ -109,7 +110,7 @@ def heuristic_fit(own_text: str, rental: bool, cand: dict[str, Any]) -> dict[str
         intent, kind = 40, "rental"
     else:
         intent, kind = 75, "business"
-    return {"services": services, "intent": intent, "kind": kind, "reason": "Judged from the words in its name, category and website (the AI was not available)."}
+    return {"services": services, "intent": intent, "kind": kind, "reason": "Judged from the words in its name, category and website. Find competitors again to have the AI check it."}
 
 
 def _ai_fit(b: Any, cands: list[dict[str, Any]], keywords: list[str]) -> dict[int, dict[str, Any]]:
@@ -143,6 +144,68 @@ def _ai_fit(b: Any, cands: list[dict[str, Any]], keywords: list[str]) -> dict[in
     return out
 
 
+FIT = "ai_competitor_fit"  # provider_cache kind: what the AI said about one business, for one project
+KEPT_DAYS = 3650           # a page shows the verdict however old it is
+ASK_AGAIN_DAYS = 90        # a new search asks again about one older than this
+_judging: dict[int, threading.Lock] = {}
+
+
+def _ids(b: Any, c: dict[str, Any]) -> list[str]:
+    """How the same business is recognised in a search result, in a research run and in the saved list: its Google place, its own website, else its name and address."""
+    from . import hygiene
+    out = [f"place:{p}" for p in (c.get("place_id") or c.get("cid"),) if p]
+    site = c.get("website") or ""
+    if site and not hygiene.skip_reason(b, site, []):  # a social or directory page is shared by many businesses
+        out.append(f"site:{hygiene.host_of(site)}")
+    if not out and c.get("name"):
+        out.append(f"name:{str(c['name']).strip().lower()}|{str(c.get('address') or '').strip().lower()}")
+    return [f"{b.id}|{x}"[:255] for x in out]
+
+
+def _about(b: Any) -> str:
+    """Changes when what this business sells changes: a new search then asks again."""
+    import hashlib
+    facts = [getattr(b, "primary_category", None), sorted(str(s.get("name")) for s in (getattr(b, "services", None) or []) if isinstance(s, dict)), getattr(b, "description", None)]
+    return hashlib.sha256(repr(facts).encode()).hexdigest()[:16]
+
+
+def kept_fit(b: Any, cands: list[dict[str, Any]], days: float = KEPT_DAYS, about: str | None = None) -> dict[int, dict[str, Any]]:
+    """The verdicts already in the database, by position in `cands`. Never asks the AI."""
+    if getattr(b, "id", None) is None:
+        return {}
+    from ..services import provider_cache
+    ids = [_ids(b, c) for c in cands]
+    have = provider_cache.get_many(FIT, list({x for i in ids for x in i}), days)
+    out: dict[int, dict[str, Any]] = {}
+    for i, keys in enumerate(ids):
+        v = next((have[k] for k in keys if k in have), None)
+        if v and (about is None or v.get("about") == about):
+            out[i] = {k: v.get(k) for k in ("services", "intent", "kind", "reason")}
+    return out
+
+
+def judge(b: Any, cands: list[dict[str, Any]], keywords: list[str], fetch_site=None) -> dict[int, dict[str, Any]]:
+    """Ask the AI about the businesses it has not judged yet, and keep every answer. Only a search for competitors calls this: opening or refreshing a page never does."""
+    if getattr(b, "id", None) is None:
+        return _ai_fit(b, cands, keywords)
+    from ..services import provider_cache
+    with _judging.setdefault(b.id, threading.Lock()):  # the Maps search and the research that follows it look at the same businesses: the second one finds the first one's answers
+        about = _about(b)
+        out = kept_fit(b, cands, ASK_AGAIN_DAYS, about)
+        todo = [i for i in range(len(cands)) if i not in out]
+        for at in range(0, len(todo), 20):
+            part = todo[at:at + 20]
+            asked = [cands[i] for i in part]
+            if fetch_site:
+                _site_text([c for c in asked if not c.get("site_title")], fetch_site)
+            for n, v in _ai_fit(b, asked, keywords).items():
+                if 0 <= n < len(part):
+                    out[part[n]] = v
+                    for key in _ids(b, asked[n]):
+                        provider_cache.put(FIT, key, {**v, "about": about})
+        return {**kept_fit(b, cands), **out}  # an older verdict stands when the AI did not answer
+
+
 def _site_text(cands: list[dict[str, Any]], fetch) -> None:
     """The title and description of each competitor's own website (home page only), read in parallel: what it says about itself."""
     def one(c: dict[str, Any]) -> None:
@@ -160,8 +223,9 @@ def _site_text(cands: list[dict[str, Any]], fetch) -> None:
         list(pool.map(one, cands))
 
 
-def rate(b: Any, candidates: list[dict[str, Any]], keywords: list[str], authority: dict[str, int] | None = None, fetch_site=None, own_rental: bool = False, extra: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
-    """Rate every candidate Maps business (the dicts are given a "relevance" entry). Returns the counts and how the services and intent were judged."""
+def rate(b: Any, candidates: list[dict[str, Any]], keywords: list[str], authority: dict[str, int] | None = None, fetch_site=None, own_rental: bool = False, extra: dict[str, dict[str, int]] | None = None, ask_ai: bool = True) -> dict[str, Any]:
+    """Rate every candidate Maps business (the dicts are given a "relevance" entry). Returns the counts and how the services and intent were judged.
+    ask_ai=False uses only the verdicts that are kept: for everything that is not a new search."""
     authority = authority or {}
     extra = extra or {}
     cands = candidates[:20]
@@ -170,7 +234,7 @@ def rate(b: Any, candidates: list[dict[str, Any]], keywords: list[str], authorit
     g = lambda k, d=None: getattr(b, k, d)  # noqa: E731 - a plain object may lack some fields
     own_text = " ".join(str(x) for x in [g("name", ""), g("primary_category", ""), " ".join(g("secondary_categories") or []), " ".join((s.get("name") or "") for s in (g("services") or [])), (g("description") or "")[:500]])
     try:
-        ai_out = _ai_fit(b, cands, keywords)
+        ai_out = judge(b, cands, keywords) if ask_ai else kept_fit(b, cands)
     except Exception as exc:  # noqa: BLE001 - never let the AI step stop the research
         log.warning("AI relevance step failed: %s", exc)
         ai_out = {}
