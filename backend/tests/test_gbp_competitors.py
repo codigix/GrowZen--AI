@@ -70,3 +70,52 @@ def test_competitors_are_private(client):
     assert a.get(f"/api/v1/businesses/{bid}/gbp/competitors").status_code == 200
     assert o.get(f"/api/v1/businesses/{bid}/gbp/competitors").status_code == 404
     assert o.post(f"/api/v1/businesses/{bid}/gbp/competitors", json={"name": "X"}).status_code == 404
+
+
+def _place(n, pos, **extra):
+    return {"position": pos, "title": n, "rating": 4.5, "ratingCount": 10 * pos, "category": "Shop", "address": "Pune", "website": "", "phoneNumber": "", "placeId": f"p-{n}", "cid": f"p-{n}", "maps_link": f"https://maps.example/{n}",
+            "lat": 18.53, "lng": 73.85} | extra
+
+
+def test_each_keyword_keeps_googles_order_and_our_own_position(client, monkeypatch):
+    bid = client.post("/api/v1/businesses", json={"name": "Asha Rentals", "city": "Pune", "country": "IN", "lat": 18.52, "lng": 73.85}).json()["id"]
+    base = f"/api/v1/businesses/{bid}/gbp/competitors"
+    asked = []
+    pages = {"lehenga on rent": [_place("One", 1), _place("Asha Rentals", 2), _place("Two", 3)], "rental clothes near me": [_place("Two", 1), _place("Three", 2)]}
+
+    def places(q, region, lat, lng, radius):
+        asked.append((q, lat, lng))
+        return pages[q]
+    monkeypatch.setattr(service, "places_search", places)
+    client.post(f"{base}/search", json={"keyword": "lehenga  on rent"})
+    d = client.post(f"{base}/search", json={"keyword": "rental clothes near me"}).json()
+    assert asked == [("lehenga on rent", 18.52, 73.85), ("rental clothes near me", 18.52, 73.85)]
+    by = {s["keyword"]: s for s in d["searches"]}
+    assert by["lehenga on rent"]["you"] == 2 and [(r["name"], r["position"]) for r in by["lehenga on rent"]["results"]] == [("One", 1), ("Two", 3)]
+    assert by["rental clothes near me"]["you"] is None and by["rental clothes near me"]["from_pin"] is True
+    two = next(c for c in d["competitors"] if c["name"] == "Two")
+    assert len(d["competitors"]) == 3 and {f["keyword"]: f["position"] for f in two["found_for"]} == {"lehenga on rent": 3, "rental clothes near me": 1} and two["distance_m"] > 1000
+    # Left out by hand: a new search does not bring it back, but Google's own list for the keyword is untouched
+    assert "Two" not in [c["name"] for c in client.delete(f"{base}/{two['id']}").json()["competitors"]]
+    d = client.post(f"{base}/search", json={"keyword": "lehenga on rent"}).json()
+    assert [c["name"] for c in d["competitors"]] == ["One", "Three"] and len(d["searches"]) == 2 and len(d["searches"][0]["results"]) == 2
+    # Forgetting a keyword drops the businesses only it had
+    d = client.delete(f"{base}/searches", params={"keyword": "rental clothes near me"}).json()
+    assert [c["name"] for c in d["competitors"]] == ["One"] and client.delete(f"{base}/searches", params={"keyword": "nope"}).status_code == 404
+
+
+def test_the_profile_comparison_is_kept_and_reads_our_own_place(client, monkeypatch):
+    from app.competitors import listing_audit as la
+    bid = client.post("/api/v1/businesses", json={"name": "Asha Rentals", "city": "Pune", "country": "IN", "lat": 18.52, "lng": 73.85}).json()["id"]
+    base = f"/api/v1/businesses/{bid}/gbp/competitors"
+    monkeypatch.setattr(service, "places_search", lambda *a: [_place("One", 1), _place("Asha Rentals", 2)])
+    read = []
+
+    def audit(pid):
+        read.append(pid)
+        return la.score_listing({"basics": {"name": pid, "category": "Shop"}, "reputation": {"count": 5, "rating": 4.8, "photos": 10}})
+    monkeypatch.setattr(la, "audit_one", audit)
+    client.post(f"{base}/search", json={"keyword": "lehenga on rent"})
+    out = client.post(f"{base}/analysis").json()
+    assert sorted(read) == ["p-Asha Rentals", "p-One"] and out["competitors"][0]["status"]["photos"] == "ok" and out["you"]
+    assert client.get(base).json()["analysis"]["read_at"] == out["read_at"]

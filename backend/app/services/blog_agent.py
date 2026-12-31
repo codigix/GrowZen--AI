@@ -174,8 +174,13 @@ def make_image(b: Business, a: Article) -> tuple[bytes, dict, str]:
     text = re.sub(r"<[^>]+>", " ", a.body or "")[:900]
     plan = ni.plan_for(b, a.title or a.topic, text, "Update")
     raw = None
-    from . import cloudflare_image as cf
-    if cf.available():  # first choice: Cloudflare FLUX, with a prompt made for a blog header (16:9, subject centred)
+    from . import cloudflare_image as cf, openai_image as oi
+    if oi.available():  # first choice, with the prompt made for a blog header (16:9, subject centred)
+        try:
+            raw = oi.draw(cf.blog_prompt(plan["scene"]), "blog")
+        except oi.OpenAIImageError:
+            raw = None
+    if raw is None and cf.available():  # then Cloudflare FLUX
         try:
             raw = cf.draw(cf.blog_prompt(plan["scene"]))
         except cf.CloudflareImageError:

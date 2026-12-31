@@ -1,6 +1,10 @@
 """Connect Google accounts and import the Business Profiles they manage."""
+import json
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -10,11 +14,11 @@ from ..auth import User, current_user, require_admin
 from ..config import get_settings
 from ..conn_access import my_connection, only_my_connections
 from ..db import get_db
-from ..deps import only_mine
-from ..models import AgentTask, Business, GoogleConnection
+from ..deps import only_mine, owned_business
+from ..models import AgentTask, Business, BusinessManager, GoogleConnection
 from ..schemas import ImportLocationsIn
 from ..serialize import row
-from ..services import gbp
+from ..services import crypto, gbp
 from ..services.activity import log
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -72,23 +76,49 @@ def google_start(request: Request, purpose: str = "gbp", account: str = "", db: 
 
 @router.get("/google/callback")
 def google_callback(request: Request, code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db), settings=Depends(get_settings)):
-    """Google redirects here after sign-in; we store the account and send the user back to the app."""
-    if gbp.read_purpose(state) == "login":  # the free audit's "Continue with Google": a name-and-email sign-in, not a connection of a Google account
+    """Google redirects here after sign-in. Nothing is stored at this step: the browser is sent back to the app, which asks to finish while signed in
+    (POST /google/complete). Otherwise a sign-in link made by one person and opened by another would put the second person's Google account on the first one's."""
+    purpose = gbp.read_purpose(state)
+    if purpose == "login":  # the free audit's "Continue with Google": a name-and-email sign-in, not a connection of a Google account
         from .free_audit import login_callback
         return login_callback(request, code, state, error, db, settings)
+    if purpose == "signup":
+        from .signup import google_return
+        return RedirectResponse(google_return(code, state, error, settings))
     front = (gbp.read_front(state) or get_settings().frontend_url).rstrip("/")
     if error or not code:
-        return RedirectResponse(f"{front}/connect-result?error={error or 'cancelled'}")
+        return RedirectResponse(f"{front}/connect-result?{urlencode({'error': (error or 'cancelled')[:200]})}")
     try:
+        gbp.read_state(state)
+        pending = crypto.seal(json.dumps({"code": code, "state": state}))
+    except (gbp.GbpError, RuntimeError) as exc:
+        return RedirectResponse(f"{front}/connect-result?{urlencode({'error': str(exc)[:200]})}")
+    return RedirectResponse(f"{front}/connect-result?{urlencode({'pending': pending})}")
+
+
+class CompleteIn(BaseModel):
+    pending: str = Field(min_length=10, max_length=8000)
+
+
+@router.post("/google/complete")
+def google_complete(body: CompleteIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Stores the Google account, only for the signed-in person who started this sign-in."""
+    again = "This Google sign-in has expired. Start again."
+    try:
+        data = json.loads(crypto.unseal(body.pending))
+        code, state = data["code"], data["state"]
         actor = gbp.read_state(state)
+    except (RuntimeError, ValueError, KeyError, TypeError, gbp.GbpError) as exc:
+        raise HTTPException(400, again) from exc
+    if str(actor) != str(user.id):
+        raise HTTPException(403, "This Google sign-in was started by a different account. Start it again from your own.")
+    try:
         conn = gbp.exchange_code(db, code, f"user {actor}")
-        log(db, f"user {actor}", "google_connected", None, email=conn.email)
-        db.commit()
     except gbp.GbpError as exc:
-        return RedirectResponse(f"{front}/connect-result?error={str(exc)[:200]}")
-    if gbp.read_purpose(state) == "gsc":  # Search Console only: back to the page that asked, no business picking
-        return RedirectResponse(f"{front}/domain-overview?gsc=connected&connection={conn.id}")
-    return RedirectResponse(f"{front}/connect-result?connection={conn.id}")
+        raise HTTPException(400, str(exc)[:200]) from exc
+    log(db, f"user {actor}", "google_connected", None, email=conn.email)
+    db.commit()
+    return {"connection_id": conn.id, "purpose": gbp.read_purpose(state)}
 
 
 @router.get("/{connection_id}/locations")
@@ -104,12 +134,24 @@ def locations(connection_id: int, db: Session = Depends(get_db), user: User = De
         raise HTTPException(502, str(exc)) from exc
     c.last_error = None
     db.commit()
-    imported = dict(db.execute(select(Business.gbp_location, Business.id).where(Business.gbp_location.is_not(None), *([Business.owner_id == user.id] if not user.sees_all else []))).all())
+    linked = dict(db.execute(select(Business.gbp_location, Business.id).where(Business.gbp_location.is_not(None))).all())
+    mine = set(db.scalars(only_mine(select(Business.id), user)))
+    me = (user.email or "").strip().lower()
+    if me and not user.sees_all:
+        # Google lists the profile for an account this person signed in to, so they manage it: the project opens for them without an admin
+        for l in found:
+            held = linked.get(l.get("name"))
+            if held and held not in mine:
+                db.add(BusinessManager(business_id=held, email=me))
+                log(db, user.name, "access_from_google", held, email=me, google_account=c.email, role=l.get("account_role"))
+                mine.add(held)
+        db.commit()
     out = []
     for l in found:
         f = gbp.location_to_fields(l)
-        join = None if l.get("name") in imported else gbp.matching_project(db, f, user.id)
-        out.append(f | {"imported": l.get("name") in imported, "business_id": imported.get(l.get("name")), "account_role": l.get("account_role"),
+        held = linked.get(l.get("name"))  # already added: opened by its id when this account may see it, otherwise only said to be taken (import would skip it)
+        join = None if held else gbp.matching_project(db, f, user.id)
+        out.append(f | {"imported": held is not None, "business_id": held if held in mine else None, "account_role": l.get("account_role"),
                         "joins": {"id": join.id, "name": join.name} if join else None})  # joins: the project it will be added to, instead of making a second one
     return out
 
@@ -118,6 +160,11 @@ def locations(connection_id: int, db: Session = Depends(get_db), user: User = De
 def import_locations(connection_id: int, body: ImportLocationsIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Import the chosen locations as businesses, sync them and run the GBP audit."""
     c = _conn(db, connection_id, user)
+    target = None
+    if body.business_id is not None:
+        target = owned_business(db, user, body.business_id)
+        if len(body.locations) != 1:
+            raise HTTPException(400, "Choose one Google profile for this business.")
     try:
         wanted = {l["name"]: l for l in gbp.GbpClient(c).all_locations() if l.get("name") in set(body.locations)}
     except gbp.GbpError as exc:
@@ -131,12 +178,15 @@ def import_locations(connection_id: int, body: ImportLocationsIn, db: Session = 
         if taken and not (user.sees_all or taken.owner_id == user.id):
             continue  # already another account's project: never taken over or shown
         existed = bool(taken) or gbp.matching_project(db, gbp.location_to_fields(loc), user.id) is not None
-        b = gbp.import_location(db, c, loc, user.name, owner_id=user.id)
+        try:
+            b = gbp.import_location(db, c, loc, user.name, owner_id=user.id, target=target)
+        except gbp.GbpError as exc:
+            raise HTTPException(409, str(exc)) from exc
         if "gmb" not in project_services.enabled(b):
             project_services.add(db, b, "gmb")  # onboarding a Business Profile makes it a GMB project
         db.commit()
         try:
-            gbp.sync_business(db, b)
+            gbp.sync_business(db, b, gbp.FULL_HISTORY_DAYS)  # a newly linked profile starts with everything Google still holds
         except gbp.GbpError:
             pass
         audits.run(db, b, "gbp")
@@ -154,7 +204,8 @@ def sync_connection(connection_id: int, db: Session = Depends(get_db), user: Use
     done, failed = 0, []
     for b in db.scalars(only_mine(select(Business), user).where(Business.connection_id == c.id)):
         try:
-            gbp.sync_business(db, b)
+            out = gbp.sync_business(db, b)
+            log(db, user.name, "gbp_synced", b.id, **out)
             done += 1
         except gbp.GbpError as exc:
             failed.append({"business": b.name, "error": str(exc)[:200]})

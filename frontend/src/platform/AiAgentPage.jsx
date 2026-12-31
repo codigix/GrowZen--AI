@@ -1,273 +1,33 @@
 import OutcomesPanel from './OutcomesPanel';
 import GmbAutomationBoard from './GmbAutomationBoard';
-import { PostCreator, PostPicture } from './PostStudio';
-import React, { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import { Sparkles, Check, X, Bot, ShieldCheck, Loader2, CheckCircle2, TrendingUp, AlertTriangle, ShieldAlert, Zap, Filter, Search, RefreshCw, Cpu, Activity, Eye, CheckCheck, Globe, Clock, Copy, CornerDownRight, Code, ThumbsDown } from 'lucide-react';
-import { SeoShell, useSeoBusiness, Card, Tabs, Badge, Button, ErrorNote, areaCls, useToast, useAction, useBusinesses, LoadMore } from './SeoUi';
-import { api, useApi, usePaged, fmtDateTime } from './seoApi';
+import GmbPlan from './GmbPlan';
+import GmbQueue from './GmbQueue';
+import GmbStrategy from './GmbStrategy';
+import React, { useState } from 'react';
+import { Bot, Check, CornerDownRight, Eye, Loader2, RefreshCw, Target } from 'lucide-react';
+import { SeoShell, useSeoBusiness, useUrlTab, Card, Tabs, Badge, Button, ErrorNote, useBusinesses } from './SeoUi';
+import { useApi, fmtDateTime } from './seoApi';
 
 const GMB_AGENTS = 'gbp,review';
-// How publishing to Google is decided. Only the two "Publish without asking" switches (Automations tab) change any of it.
+// How publishing to Google is decided, by risk. Only the two "Publish without asking" switches (Settings tab) change any of it.
 const PUBLISH_RULES = [
-  ['Posts with no price, offer, link or number', 'You choose', 'green'],
-  ['Replies to new 5★ reviews with no complaint', 'You choose', 'green'],
-  ['All other posts and review replies', 'Needs approval', 'amber'],
-  ['Photos and profile description or services', 'Needs approval', 'amber'],
-  ['Every item of a health business', 'Needs approval', 'amber'],
-  ['Name, address, phone, category and hours', 'You change them', 'red'],
-
+  ['Low risk', 'Can be approved together', [
+    ['Posts with no price, offer, link, claim or repeat of a recent post', 'Asks you, or by itself if you allow it', 'green'],
+    ['Replies to new 5★ reviews with no complaint', 'Asks you, or by itself if you allow it', 'green'],
+    ['Replies to 4★ reviews with no complaint', 'Asks you', 'amber'],
+    ['Photos for the gallery', 'Asks you', 'amber']]],
+  ['High risk', 'Always read and approved by a person, one at a time', [
+    ['Replies to 1★ to 3★ reviews, complaints, and anything about safety, money or law', 'Asks you', 'red'],
+    ['Offers, events, prices, and claims such as “best” or “guaranteed”', 'Asks you', 'red'],
+    ['Posts that say you have a shop or office in an area you only serve', 'Asks you', 'red'],
+    ['Profile description, services, cover photo and logo', 'Asks you', 'red'],
+    ['Every item of a health business', 'Asks you', 'red'],
+    ['Name, address, phone, category and hours', 'Only you change them', 'red']]],
+  ['Refused', 'Never queued or sent', [
+    ['The website, phone number or pictures of another of your projects', 'Refused', 'red'],
+    ['Replies with a phone number or email that is not this business’s own', 'Refused', 'red'],
+    ['Offers and events that have ended', 'Refused', 'red']]]
 ];
-
-// Rejection Quick Reason Templates
-const REJECTION_CHIPS = [
-  'Too promotional',
-  'Exceeds Google character limit',
-  'Facts are not accurate',
-  'Wrong tone for this business',
-  'Not relevant to this business'
-];
-
-/**
- * Task Card: High-contrast Obsidian card with code diff viewer, impact metrics & learning loop
- */
-const RISK_STYLE = { low: 'bg-emerald-50 text-emerald-700 border-emerald-200', medium: 'bg-amber-50 text-amber-700 border-amber-200', high: 'bg-rose-50 text-rose-700 border-rose-200' };
-
-function DraftChange({ c }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="rounded-lg bg-white border border-slate-200 overflow-hidden">
-      <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between text-11">
-        <span className="font-semibold text-slate-700">{c.label}</span>
-        <button type="button" onClick={() => navigator.clipboard?.writeText(c.after).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })} className="text-slate-500 hover:text-slate-900 flex items-center gap-1 cursor-pointer">
-          {copied ? <CheckCheck size={12} className="text-emerald-700" /> : <Copy size={12} />}{copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      {c.before && <div className="px-3 pt-2 text-12 text-slate-400 line-through decoration-slate-300 break-words">{c.before}</div>}
-      <pre className="px-3 py-2 text-12 text-slate-900 font-sans whitespace-pre-wrap break-words max-h-48 overflow-y-auto">{c.after}</pre>
-    </div>
-  );
-}
-
-function TaskCard({ t, businessName, post, onChanged, onDone }) {
-  const [rejecting, setRejecting] = useState(false);
-  const [note, setNote] = useState('');
-  const [showDetail, setShowDetail] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [busy, error, run] = useAction();
-  const [task, setTask] = useState(t);
-  const draft = task.detail?.draft;
-  const redraft = () => run('d', async () => setTask(await api(`/tasks/${t.id}/redraft`, { method: 'POST' })));
-
-  const decide = (approve) => run(approve ? 'a' : 'r', async () => {
-    const out = await api(`/tasks/${t.id}/${approve ? 'approve' : 'reject'}`, {
-      method: 'POST',
-      body: approve ? undefined : { note: note || null }
-    });
-    onDone(out, approve);
-  });
-
-  const agentMeta = useMemo(() => {
-    const key = (t.agent || '').toLowerCase();
-    const name = { gbp: 'Google profile', review: 'Reviews', audit: 'Site audit', planner: 'Planner', outreach: 'Outreach', content: 'Content', rankings: 'Rankings' }[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Assistant');
-    return { name, accentBg: 'bg-indigo-500/10 text-indigo-700', accentBorder: 'border-indigo-500/30', icon: Bot };
-  }, [t.agent]);
-
-  const AgentIcon = agentMeta.icon;
-
-  // Primary snippet to display
-  const proposalContent = t.detail?.fix || t.detail?.text || t.detail?.body || t.detail?.suggested_reply || '';
-
-  const copyProposal = () => {
-    if (proposalContent && navigator.clipboard) {
-      navigator.clipboard.writeText(proposalContent);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
-  const isHighImpact = (t.impact || '').toLowerCase() === 'high';
-
-  return (
-    <div className="bg-white hover:bg-slate-100 border border-slate-200 hover:border-indigo-500/30 rounded p-5 transition-all duration-200 shadow-lg relative group">
-      {/* Top Header Row */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3.5 min-w-0 flex-1">
-          {/* Agent Avatar Badge */}
-          <div className={`w-10 h-10 rounded flex items-center justify-center shrink-0 border shadow-sm ${agentMeta.accentBg} ${agentMeta.accentBorder}`}>
-            <AgentIcon size={18} />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-14 font-bold text-slate-900 group-hover:text-indigo-800 transition-colors">
-                {t.title}
-              </span>
-              <Badge tone="blue">{t.kind ? t.kind.replace(/_/g, ' ') : 'Task'}</Badge>
-              {task.detail?.risk && <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-11 font-bold border ${RISK_STYLE[task.detail.risk]}`} title={task.detail.risk === 'low' ? 'Text or markup only: safe to approve in bulk' : task.detail.risk === 'high' ? 'Changes what the public sees or whether the site can be found' : 'Check before approving'}>{task.detail.risk} risk</span>}
-              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-11 font-bold border ${isHighImpact
-                ? 'bg-rose-500/15 text-rose-700 border-rose-500/30'
-                : 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30'
-                }`}>
-                {isHighImpact ? <Zap size={11} className="text-amber-700 fill-amber-400" /> : <TrendingUp size={11} />}
-                {t.impact || 'Medium'} Impact
-              </span>
-            </div>
-
-            {/* Target Entity & Metadata */}
-            <div className="text-12 text-slate-500 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-medium text-slate-700">{businessName}</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-indigo-700  text-11">{agentMeta.name}</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-slate-500">{fmtDateTime(t.created_at)}</span>
-              {t.detail?.area && (
-                <>
-                  <span className="text-slate-600">•</span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-10 ">
-                    Pillar: {t.detail.area}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Action Controls */}
-        {!rejecting && (
-          <div className="flex items-center gap-2 shrink-0 pt-0.5">
-            <Button
-              size="sm"
-              variant="danger"
-              icon={X}
-              onClick={() => setRejecting(true)}
-              className="text-xs"
-            >
-              Reject
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              icon={Check}
-              busy={busy === 'a'}
-              onClick={() => decide(true)}
-              className="text-xs bg-gradient-to-r from-emerald-600 to-teal-500 hover:opacity-95 shadow-emerald-500/20"
-            >
-              Approve & Apply
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {draft?.page && (
-        <div className="mt-3.5 px-3 py-1.5 rounded bg-slate-50 border border-slate-200 flex items-center gap-2 text-11 text-slate-500 truncate">
-          <Globe size={13} className="text-cyan-700 shrink-0" />
-          <span>Page:</span>
-          <a href={draft.page} target="_blank" rel="noreferrer" className="text-cyan-700  font-medium truncate hover:underline">{draft.page}</a>
-        </div>
-      )}
-
-      {draft && (
-        <div className="mt-3.5 rounded bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-11 font-semibold text-slate-700 flex items-center gap-1.5">
-              <Sparkles size={13} className="text-violet-600" />
-              {draft.source === 'ai' ? 'Drafted by AI' : 'Drafted from the audit (rules)'}
-            </span>
-            <button type="button" onClick={redraft} disabled={busy === 'd'} className="text-11 font-semibold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50">
-              <RefreshCw size={11} className={busy === 'd' ? 'animate-spin' : ''} /> Redraft
-            </button>
-          </div>
-          <p className="text-12.5 text-slate-700">{draft.summary}</p>
-          {(draft.changes || []).map((c, i) => <DraftChange key={i} c={c} />)}
-          {draft.ai_error && <p className="text-11 text-amber-700">AI draft unavailable ({draft.ai_error}); showing the rule-based draft.</p>}
-        </div>
-      )}
-
-      {/* Code / Proposal Content Preview Box */}
-      {proposalContent && !draft && (
-        <div className="mt-3.5 rounded bg-slate-50 border border-slate-200 overflow-hidden">
-          <div className="px-3.5 py-1.5 bg-white border-b border-slate-200 flex items-center justify-between text-11">
-            <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-              <Code size={13} className="text-indigo-600" />
-              AI Agent Proposal / Suggested Resolution
-            </span>
-            <button
-              onClick={copyProposal}
-              className="text-slate-500 hover:text-slate-900 transition-colors flex items-center gap-1 text-11 cursor-pointer"
-            >
-              {copied ? <CheckCheck size={12} className="text-emerald-700" /> : <Copy size={12} />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <div className="p-3 text-12 text-slate-800 font-sans leading-relaxed whitespace-pre-line max-h-48 overflow-y-auto custom-scrollbar bg-gradient-to-b from-transparent to-slate-900/5">
-            {proposalContent}
-          </div>
-        </div>
-      )}
-
-      {task.detail?.risk_flags?.length > 0 && (
-        <div className="mt-3 px-3 py-2 rounded bg-rose-50 border border-rose-200 flex items-center gap-2 text-12 text-rose-800">
-          <ShieldAlert size={14} className="shrink-0" />High-risk review ({task.detail.risk_flags.join(', ')}). Read the review and the reply yourself before approving.
-        </div>
-      )}
-
-      {t.kind === 'gbp_post' && post && <PostPicture post={post} onChanged={onChanged} />}
-
-      {/* Rejection Learning Drawer */}
-      {rejecting && (
-        <div className="mt-4 p-4 rounded bg-rose-50 border border-rose-500/30 animate-in fade-in slide-in-from-top-2 duration-150">
-          <div className="flex items-center gap-2 text-rose-700 text-12 font-bold mb-1.5">
-            <ShieldAlert size={14} />
-            Reject Task & Train AI Model
-          </div>
-          <p className="text-11 text-slate-500 mb-2.5">
-            Please specify why this task was rejected. GrowZen’s reinforcement learning engine stores this rationale in the <span className="text-indigo-700 font-semibold">Playbook Memory Bank</span> so this agent never proposes this pattern again.
-          </p>
-
-          {/* Quick Chip Suggestions */}
-          <div className="flex flex-wrap gap-1.5 mb-2.5">
-            {REJECTION_CHIPS.map(chip => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => setNote(prev => prev ? `${prev}. ${chip}` : chip)}
-                className="text-11 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 transition-colors cursor-pointer"
-              >
-                + {chip}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            rows={2}
-            className={`${areaCls} border-rose-500/30 focus:border-rose-400`}
-            placeholder="Feedback note for the AI agent (e.g. Too casual, mention NABH accreditation, tone down promotional tone)..."
-            value={note}
-            onChange={e => setNote(e.target.value)}
-          />
-
-          <div className="mt-3 flex items-center justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => { setRejecting(false); setNote(''); }}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              busy={busy === 'r'}
-              onClick={() => decide(false)}
-              className="bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30 font-bold"
-            >
-              Confirm Rejection & Teach AI
-            </Button>
-          </div>
-        </div>
-      )}
-
-      <ErrorNote>{error}</ErrorNote>
-    </div>
-  );
-}
 
 function ApprovalHistory({ business }) {
   const h = useApi(`/businesses/${business.id}/autopilot/approvals`);
@@ -290,191 +50,34 @@ function ApprovalHistory({ business }) {
   );
 }
 
-/**
- * Main Autonomous AI Agent Page
- */
-export default function AiAgentPage() {
-  const [tab, setTab] = useState('auto');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedAgentFilter, setSelectedAgentFilter] = useState('all');
-  const [selectedImpactFilter, setSelectedImpactFilter] = useState('all');
+function AutomationPage({ business }) {
+  const [tab, setTab] = useUrlTab('plan', ['plan', 'strategy', 'settings', 'queue', 'playbook', 'results', 'log']);
   const [activityFilter, setActivityFilter] = useState('all');
 
   const { list } = useBusinesses();
-  const [business] = useSeoBusiness(); // the project chosen in the switcher: this page shows that project's tasks only
   const bq = business ? `business_id=${business.id}&agents=${GMB_AGENTS}` : null; // Google Business Profile work only
-  const tasks = usePaged(bq ? `/tasks?status=pending&${bq}` : null, 40); // slabs of 40; the totals come from /tasks/counts
-  const done = usePaged(bq ? `/tasks?status=applied&${bq}` : null, 40);
-  const counts = useApi(bq ? `/tasks/counts?${bq}` : null);
   const activity = useApi(tab === 'log' && bq ? `/activity?limit=200&${bq}` : null);
-  const playbook = useApi('/playbook');
-  const unknown = useApi(bq ? `/tasks?status=unknown&${bq}` : null); // sent, but Google did not answer
-  const posts = useApi(business ? `/businesses/${business.id}/posts` : null); // the pictures of the waiting posts
-  const postOf = (id) => (posts.data || []).find(p => p.id === id);
-  const reloadPosts = () => Promise.all([tasks.reload(true), posts.reload(true), counts.reload(true)]);
-  const [busy, error, run] = useAction();
-  const [toast, toastNode] = useToast();
-
   const nameOf = (id) => list?.find(b => b.id === id)?.name || 'Another project';
 
-  const finished = (out, approve) => {
-    tasks.setData(ts => ts.filter(x => x.id !== out.id));
-    done.reload(true);
-    counts.reload(true);
-    toast(
-      approve
-        ? (out.status === 'applied' ? `Applied: ${out.result?.note || 'Executed successfully'}` : `Approved: Task queued for deployment`)
-        : 'Task rejected. AI agent learned and adapted memory bank.'
-    );
-  };
-
-  // Reload everything from the server (new proposals appear after the scheduled audits, review syncs and weekly jobs run).
-  const [refreshing, setRefreshing] = useState(false);
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      await Promise.all([tasks.reload(true), counts.reload(true), done.reload(true), tab === 'log' ? activity.reload(true) : null, playbook.reload(true)]);
-      toast('Updated.');
-    } catch (e) { toast(e.message || 'Could not refresh'); }
-    finally { setRefreshing(false); }
-  };
-
-  // Filter pending tasks
-  const filteredTasks = useMemo(() => {
-    if (!tasks.data) return [];
-    return tasks.data.filter(t => {
-      const matchSearch = searchQuery === '' ||
-        (t.title && t.title.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (t.kind && t.kind.toLowerCase().includes(searchQuery.toLowerCase()));
-      const matchAgent = selectedAgentFilter === 'all' ||
-        (t.agent && t.agent.toLowerCase() === selectedAgentFilter.toLowerCase());
-      const matchImpact = selectedImpactFilter === 'all' ||
-        (t.impact && t.impact.toLowerCase() === selectedImpactFilter.toLowerCase());
-      return matchSearch && matchAgent && matchImpact;
-    });
-  }, [tasks.data, searchQuery, selectedAgentFilter, selectedImpactFilter]);
-
-  // Approve every draft the copilot rated low risk (text and markup only).
-  const lowRiskCount = (tasks.data || []).filter(t => t.detail?.risk === 'low').length;
-  const handleApproveLowRisk = () => run('low_risk', async () => {
-    const r = await api(`/tasks/approve-low-risk?${bq}`, { method: 'POST' });
-    tasks.reload(true); counts.reload(true);
-    done.reload(true);
-    toast(`${r.approved} low-risk change${r.approved === 1 ? '' : 's'} approved`);
-  });
-
-  // Bulk Approve All High Impact Tasks
-  const handleBatchApproveHigh = () => {
-    const highTasks = (tasks.data || []).filter(t => (t.impact || '').toLowerCase() === 'high' && !t.detail?.risk_flags?.length); // high-risk reviews are approved one by one
-    if (highTasks.length === 0) {
-      toast('No high impact tasks pending approval');
-      return;
-    }
-    run('batch_approve', async () => {
-      let approvedCount = 0;
-      for (const t of highTasks.slice(0, 5)) {
-        try {
-          await api(`/tasks/${t.id}/approve`, { method: 'POST' });
-          approvedCount++;
-        } catch (e) {
-          // continue
-        }
-      }
-      tasks.reload(true); counts.reload(true);
-      done.reload(true);
-      toast(`Successfully approved and applied ${approvedCount} high impact tasks!`);
-    });
-  };
-
-  // How many of the two "Publish without asking" switches are on for the selected business (kept current by the Automations tab).
-  const autopilot = useApi(business ? `/businesses/${business.id}/autopilot` : null);
-  const autoSettings = autopilot.data?.settings;
-  const autoOn = autoSettings ? [autoSettings.auto_posts, autoSettings.auto_replies].filter(Boolean).length : null;
+  const autopilot = useApi(business ? `/businesses/${business.id}/autopilot` : null); // everything prepared for this profile, its settings and its counts
 
   return (
     <SeoShell
-      title="GMB automation: approvals and auto-actions"
-      subtitle="Google Business Profile only: posts, review replies and profile fixes the assistant proposes, what you approved, and which actions may run on their own"
+      title="GMB automation"
+      subtitle="What runs by itself on the Google profile, what it did, what comes next and what needs you"
       actions={
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" icon={RefreshCw} busy={refreshing} onClick={refresh} className="text-xs">Refresh</Button>
-        </div>
+        tab === 'log' ? <Button size="sm" variant="secondary" icon={RefreshCw} busy={activity.loading} onClick={() => activity.reload()} className="text-xs">Refresh</Button> : null
       }
     >
-      {/* Top Telemetry KPI Ribbon */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-        <div className="ai-glass-card rounded p-[18px] relative overflow-hidden group border-amber-500/20">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-11 font-bold   text-amber-700  truncate flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              Waiting for Approval
-            </span>
-            <div className="w-8 h-8 rounded bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-700 shrink-0">
-              <Clock size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2 font-display tracking-tight flex items-baseline gap-2">
-            {counts.data ? (counts.data.pending ?? 0) : '—'}
-            <span className="text-12 font-medium text-amber-700">pending</span>
-          </div>
-          <div className="text-11 text-slate-500 mt-1"><span>Waiting for your decision</span></div>
-        </div>
-
-        <div className="ai-glass-card rounded p-[18px] relative overflow-hidden group border-emerald-500/20">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-11 font-bold   text-emerald-700  truncate flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              Applied & Executed
-            </span>
-            <div className="w-8 h-8 rounded bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-700 shrink-0">
-              <CheckCircle2 size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2 font-display tracking-tight flex items-baseline gap-2">
-            {counts.data ? (counts.data.applied ?? 0) : '—'}
-            <span className="text-12 font-medium text-emerald-700">completed</span>
-          </div>
-          <div className="text-11 text-slate-500 mt-1"><span>Approved and carried out</span></div>
-        </div>
-
-        <div className="ai-glass-card rounded p-[18px] relative overflow-hidden group border-indigo-500/20">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-11 font-bold   text-indigo-700  truncate flex items-center gap-1.5">
-              <Zap size={13} className="text-cyan-700" />
-              Publish without asking
-            </span>
-            <div className="w-8 h-8 rounded bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-700 shrink-0">
-              <Cpu size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2 font-display tracking-tight flex items-baseline gap-2">
-            {autoOn ?? '—'}
-            <span className="text-12 font-medium text-slate-500">of 2 switched on</span>
-          </div>
-          <div className="text-11 text-slate-500 mt-1"><span>For the selected business</span></div>
-        </div>
-
-        <div className="ai-glass-card rounded p-[18px] relative overflow-hidden group border-rose-500/20">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-11 font-bold text-rose-700 truncate flex items-center gap-1.5"><X size={13} />Rejected</span>
-            <div className="w-8 h-8 rounded bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-700 shrink-0"><ThumbsDown size={16} /></div>
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2 font-display tracking-tight flex items-baseline gap-2">
-            {counts.data ? (counts.data.rejected ?? 0) : '—'}
-            <span className="text-12 font-medium text-rose-700">rejected</span>
-          </div>
-          <div className="text-11 text-slate-500 mt-1"><span>The assistant learns from your reasons</span></div>
-        </div>
-      </div>
-
-      {/* Modern Obsidian Tabs */}
       <div className="mb-6">
         <Tabs
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: 'auto', label: 'Automations' },
-            { id: 'queue', label: 'Approval Queue', count: counts.data ? (counts.data.pending ?? 0) : undefined },
+            { id: 'plan', label: 'Overview' },
+            { id: 'strategy', label: 'Strategy', icon: Target },
+            { id: 'settings', label: 'Settings' },
+            { id: 'queue', label: 'Approval Queue', count: autopilot.data?.counts?.inbox },
             { id: 'playbook', label: 'Publishing rules' },
             { id: 'results', label: 'What worked' },
             { id: 'log', label: 'Activity log' }
@@ -482,154 +85,42 @@ export default function AiAgentPage() {
         />
       </div>
 
-      {tab === 'auto' && <GmbAutomationBoard business={business} onData={autopilot.setData} />}
+      {tab === 'plan' && business && <GmbPlan key={business.id} b={business} inbox={autopilot.data?.inbox} onChanged={() => autopilot.reload(true)} />}
 
-      {/* TAB 1: APPROVAL QUEUE */}
-      {tab === 'queue' && (
-        <div className="space-y-4">
-          <p className="text-12 text-slate-500">Approving publishes exactly what you see. If it changes afterwards, or is not sent within 2 days of its time, it needs a new approval.</p>
+      {tab === 'strategy' && business && <GmbStrategy key={business.id} b={business} />}
 
-          {(Array.isArray(unknown.data) ? unknown.data : unknown.data?.items || []).map(t => (
-            <div key={t.id} className="px-3.5 py-2.5 rounded bg-amber-50 border border-amber-200 text-12.5 text-amber-900">
-              <b>Checking with Google:</b> {t.title}. Google did not answer, so nothing is sent again until it is checked.
-            </div>
-          ))}
+      {tab === 'settings' && <GmbAutomationBoard business={business} onData={autopilot.setData} />}
 
-          {business && <PostCreator key={business.id} business={business} onCreated={reloadPosts} />}
-
-          {/* Queue Filter & Search Bar */}
-          <div className="ai-glass-card rounded p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
-              {/* Search input */}
-              <div className="relative flex-1 min-w-[200px] max-w-md">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-                <input
-                  type="text"
-                  placeholder="Filter tasks by keyword, area or slug..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full h-9 pl-9 pr-3 text-12 bg-slate-50 border border-slate-200 focus:border-indigo-500 rounded text-slate-900 placeholder-slate-400 outline-none transition-all"
-                />
-                {searchQuery && (
-                  <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900">
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-
-              {/* Agent Filter Chips */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {[
-                  { id: 'all', label: 'All GMB tasks' },
-                  { id: 'gbp', label: 'Profile & posts' },
-                  { id: 'review', label: 'Reviews' }
-                ].map(chip => (
-                  <button
-                    key={chip.id}
-                    onClick={() => setSelectedAgentFilter(chip.id)}
-                    className={`h-8 px-2.5 rounded-lg text-11 font-semibold transition-all whitespace-nowrap cursor-pointer ${selectedAgentFilter === chip.id
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                      }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Quick Bulk Action */}
-            <div className="flex items-center gap-2 shrink-0">
-              {lowRiskCount > 0 && (
-                <Button size="sm" variant="primary" icon={CheckCheck} busy={busy === 'low_risk'} onClick={handleApproveLowRisk} className="text-xs">
-                  Approve {lowRiskCount} low-risk
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={CheckCheck}
-                busy={busy === 'batch_approve'}
-                onClick={handleBatchApproveHigh}
-                className="text-xs border-amber-500/30 text-amber-700 hover:bg-amber-500/10"
-              >
-                Approve High Impact (Top 5)
-              </Button>
-            </div>
-          </div>
-
-          {/* Pending Tasks List */}
-          {!tasks.data ? (
-            <div className="ai-glass-card rounded p-16 flex flex-col items-center justify-center gap-3 text-slate-500">
-              <Loader2 size={24} className="animate-spin text-cyan-700" />
-              <span className="text-13 font-semibold text-slate-700">Synchronizing pending AI proposals…</span>
-            </div>
-          ) : filteredTasks.length === 0 ? (
-            <div className="ai-glass-card rounded p-16 text-center">
-              <div className="w-14 h-14 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 flex items-center justify-center mx-auto mb-3 shadow-lg">
-                <CheckCircle2 size={28} />
-              </div>
-              <h3 className="text-16 font-bold text-slate-900 font-display">Approval Queue Fully Cleared</h3>
-              <p className="text-12 text-slate-500 max-w-md mx-auto mt-1 leading-relaxed">
-                {searchQuery || selectedAgentFilter !== 'all'
-                  ? 'No tasks match your current filter settings. Try clearing the search or switching agent filters.'
-                  : 'All proposed actions have been reviewed and applied. New posts, review replies and profile fixes appear here after each review sync and weekly post cycle.'}
-              </p>
-              <div className="mt-4 flex justify-center gap-2">
-                {searchQuery && (
-                  <Button size="sm" variant="secondary" onClick={() => { setSearchQuery(''); setSelectedAgentFilter('all'); }}>
-                    Clear Filters
-                  </Button>
-                )}
-                <Button size="sm" variant="secondary" icon={RefreshCw} busy={refreshing} onClick={refresh}>Refresh</Button>
-                <Link to="/google-posts"><Button size="sm" variant="ai" icon={Sparkles}>Open Google Posts</Button></Link>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredTasks.map(t => (
-                <TaskCard
-                  key={`${t.id}:${t.detail?.body || ''}`}
-                  t={t}
-                  post={postOf(t.detail?.post_id)}
-                  onChanged={reloadPosts}
-                  businessName={nameOf(t.business_id)}
-                  onDone={finished}
-                />
-              ))}
-              <LoadMore list={tasks} label={`Show more (${Math.max(0, (counts.data?.pending ?? 0) - (tasks.data?.length ?? 0))} left)`} />
-            </div>
-          )}
-        </div>
-      )}
+      {tab === 'queue' && business && <GmbQueue key={business.id} b={business} state={autopilot} />}
 
       {/* TAB 3: AUTOPILOT PLAYBOOK & SAFETY RULES */}
       {tab === 'playbook' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2">
-            <Card title="What publishes, and what waits" subtitle="The same for every business; you choose only the first two, on the Automations tab">
+            <Card title="What publishes, and what waits" subtitle="The same for every business. Only the first two can go out by themselves, if you allow it on the Settings tab">
               <ul className="divide-y divide-slate-200">
-                {PUBLISH_RULES.map(([label, mode, tone]) => (
-                  <li key={label} className="py-3 flex items-center justify-between gap-4 text-13 text-slate-800">{label}<Badge tone={tone}>{mode}</Badge></li>
+                {PUBLISH_RULES.map(([tier, note, rules]) => (
+                  <li key={tier} className="py-3"><h3 className="text-14 font-bold text-slate-900">{tier} <span className="text-12.5 font-medium text-slate-600">{note}</span></h3>
+                    <ul>{rules.map(([label, mode, tone]) => <li key={label} className="py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-13 text-slate-800"><span className="min-w-0 flex-1 basis-56">{label}</span><Badge tone={tone}>{mode}</Badge></li>)}</ul></li>
                 ))}
               </ul>
-              <Button size="sm" variant="primary" className="mt-3" onClick={() => setTab('auto')}>Change what publishes by itself</Button>
+              <Button size="sm" variant="primary" className="mt-3" onClick={() => setTab('settings')}>Change what publishes by itself</Button>
             </Card>
           </div>
 
           {/* What the rules above mean, and what the assistant learnt from the rejections (real data only) */}
           <div className="space-y-4">
-            <Card title="Learnt from your rejections" subtitle="When you reject a task and give a reason, the reason is kept here">
-              {playbook.data?.learnt?.length > 0 ? (
+            <Card title="Learnt from your rejections" subtitle="The reasons you gave for this project. The AI reads them before it writes the next post, reply or description">
+              {autopilot.data?.lessons?.length > 0 ? (
                 <div className="space-y-2">
-                  {playbook.data.learnt.slice(0, 10).map((l, i) => (
+                  {autopilot.data.lessons.map((l, i) => (
                     <div key={i} className="p-3 rounded bg-slate-50 border border-slate-200 text-12">
-                      <div className="text-slate-700 font-medium">Task: <span className="text-slate-900">{l.task}</span></div>
+                      <div className="text-slate-700 font-medium"><span className="text-slate-900">{l.title}</span></div>
                       <div className="text-purple-700 mt-0.5 flex items-start gap-1.5"><CornerDownRight size={13} className="shrink-0 mt-0.5 text-purple-600" /><span>“{l.note}”<span className="text-slate-500 text-10 ml-2">by {l.by || 'a team member'}</span></span></div>
                     </div>
                   ))}
                 </div>
-              ) : <p className="text-12 text-slate-500 py-2">Nothing yet. Reject a proposed task with a short reason and it appears here.</p>}
+              ) : <p className="text-12 text-slate-500 py-2">Nothing yet. Reject an item in the queue with a short reason and it appears here.</p>}
             </Card>
           </div>
         </div>
@@ -725,7 +216,12 @@ export default function AiAgentPage() {
         </Card>
       )}
 
-      {toastNode}
     </SeoShell>
   );
+}
+
+/** The project chosen in the switcher. Another project starts the page again, so the items of one never show under the name of another. */
+export default function AiAgentPage() {
+  const [business] = useSeoBusiness();
+  return <AutomationPage key={business?.id || 'none'} business={business} />;
 }

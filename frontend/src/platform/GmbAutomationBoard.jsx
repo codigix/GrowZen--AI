@@ -4,7 +4,6 @@ import { Sparkles, MessageSquare, Image as ImageIcon, Newspaper, UserCog, KeyRou
 import { Card, Button, Badge, ErrorNote, SkList, useAction } from './SeoUi';
 import { api, useApi, fmtDateTime } from './seoApi';
 import { BusinessAvatar } from './GbpWorkspace';
-import GmbAutomationFlow from './GmbAutomationFlow';
 
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 const dayText = (l) => (l || []).map(d => DAYS.find(x => x[0] === d)?.[1] || d).join(', ');
@@ -37,7 +36,7 @@ function ProfileAutomation({ p, projects, onLoaded }) {
   const generate = () => run('gen', async () => { await api(`/businesses/${p.id}/autopilot/generate`, { method: 'POST', body: { what: 'all' } }); await ap.reload(true); });
   const toggleDay = (field, day) => { const cur = s[field] || []; save(field, { [field]: cur.includes(day) ? cur.filter(x => x !== day) : [...cur, day] }); };
   const rows = s && [
-    { k: 'posts', icon: Newspaper, title: 'Google posts', on: s.posts_per_week > 0, set: (v) => save('posts', { posts_per_week: v ? 3 : 0 }), line: s.posts_per_week > 0 ? `${s.posts_per_week} a week: ${dayText(s.post_days) || 'no days chosen'} at ${s.post_time}` : 'Off', note: 'AI writes post drafts with a picture' },
+    { k: 'posts', icon: Newspaper, title: 'Google posts', on: s.posts_per_week > 0, set: (v) => save('posts', { posts_per_week: v ? 2 : 0 }), line: s.posts_per_week > 0 ? `${s.posts_per_week} a week: ${dayText(s.post_days) || 'no days chosen'} at ${s.post_time}` : 'Off', note: 'AI writes post drafts with a picture' },
     { k: 'replies', icon: MessageSquare, title: 'Review replies', on: s.replies, set: (v) => save('replies', { replies: v }), line: s.replies ? 'A reply is drafted for every new review' : 'Off', note: 'Written in the business voice' },
     { k: 'photos', icon: ImageIcon, title: 'Photos', on: s.photos_per_week > 0, set: (v) => save('photos', { photos_per_week: v ? 2 : 0 }), line: s.photos_per_week > 0 ? `${s.photos_per_week} a week: ${dayText(s.photo_days) || 'no days chosen'} at ${s.photo_time}` : 'Off', note: 'Queued from the photos you upload' },
     { k: 'profile', icon: UserCog, title: 'Profile improvements', on: s.profile, set: (v) => save('profile', { profile: v }), line: s.profile ? 'Missing or weak details are proposed as fixes' : 'Off', note: 'Description, services, hours' },
@@ -90,6 +89,11 @@ function ProfileAutomation({ p, projects, onLoaded }) {
               <p className="text-11.5 text-slate-400">Switching it off also stops what was scheduled this way.</p>
             </>}
           </div>
+          <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3 flex items-start gap-3">
+            <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">Ask me by email</div>
+              <div className="text-11.5 text-slate-500">When new items are ready, they are emailed to the project owner with a link to approve them. At most one email a day.</div></div>
+            <Switch on={s.approval_email} busy={busy === 'approval_email'} label="Email me when items wait for approval" onChange={(v) => save('approval_email', { approval_email: v })} />
+          </div>
           <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">Tell the client what changed</div>
@@ -99,6 +103,7 @@ function ProfileAutomation({ p, projects, onLoaded }) {
             <input type="email" key={d.client_email || ''} defaultValue={d.client_email || ''} placeholder="Client's email" aria-label="Client's email"
               onBlur={e => e.target.value.trim() !== (d.client_email || '') && save('client_email', { client_email: e.target.value.trim() })}
               className="mt-2 h-8 w-full max-w-sm rounded-lg ring-1 ring-slate-300 bg-white px-2.5 text-12.5" />
+            <p className="mt-1.5 text-11.5 text-slate-500">Whoever signs in to bevisibe with this email can also open this business. They cannot delete the Google profile or change its managers.</p>
             {!d.mail_ready && <p className="mt-1.5 text-11.5 text-amber-800">Email is not set up on this server, so nothing is sent yet.</p>}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-12 text-slate-500">
@@ -120,7 +125,7 @@ function ProfileAutomation({ p, projects, onLoaded }) {
                     <input type="time" defaultValue={s[time]} onBlur={e => e.target.value && e.target.value !== s[time] && save(time, { [time]: e.target.value })} className="h-8 rounded-lg ring-1 ring-slate-300 bg-white px-2 text-13" /></label>
                 </div>
               ))}
-              <div className="md:col-span-2 text-12 text-slate-500">Language of the drafts: <b className="text-slate-700">{s.language}</b>. Three a week is the most: more looks like spam to Google.</div>
+              <div className="md:col-span-2 text-12 text-slate-500">Language of the drafts: <b className="text-slate-700">{s.language}</b>. One or two posts a week are enough: more do not move your place on Google. Three is the most.</div>
             </div>
           )}
         </>
@@ -131,7 +136,6 @@ function ProfileAutomation({ p, projects, onLoaded }) {
 
 export default function GmbAutomationBoard({ business, onData }) {
   const port = useApi('/gbp/portfolio');
-  const [auto, setAuto] = useState(null);  // the selected profile's autopilot data, for the steps
   const p = (port.data?.projects || []).find(x => x.id === business?.id);
   return (
     <div className="space-y-4">
@@ -140,10 +144,9 @@ export default function GmbAutomationBoard({ business, onData }) {
         <p>What runs <b>by itself</b> for the selected profile: the assistant prepares posts, review replies, photos and profile fixes on the schedule you set. Anything that goes to Google is approved by a person first, in the <b>Approval Queue</b>, unless you allow it under <b>Publish without asking</b>.</p>
       </div>
       <ErrorNote>{port.error?.message}</ErrorNote>
-      {p && <GmbAutomationFlow p={p} d={auto?.id === p.id ? auto.d : null} />}
       {!business || !port.data ? <Card><SkList rows={4} /></Card>
         : !p?.google?.linked ? <Card><div className="py-8 text-center text-13 text-slate-500"><PlugZap size={22} className="mx-auto mb-2 text-slate-400" /><b className="text-slate-800">{business.name}</b> is not connected to Google, so nothing can be automated for it. <Link to="/gmb-profile/onboarding" className="text-indigo-700 font-semibold hover:underline">Connect it</Link> or pick another profile in the switcher at the top.</div></Card>
-          : <ProfileAutomation key={p.id} p={p} projects={port.data.projects} onLoaded={(id, d) => { setAuto({ id, d }); if (id === business?.id) onData?.(d); }} />}
+          : <ProfileAutomation key={p.id} p={p} projects={port.data.projects} onLoaded={(id, d) => { if (id === business?.id) onData?.(d); }} />}
     </div>
   );
 }

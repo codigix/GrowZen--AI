@@ -1,19 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { RefreshCw, CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, ExternalLink, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck, Star, Smartphone, Monitor, Eye } from 'lucide-react';
-import { Segmented, SeoShell, Drawer, Card, Tabs, LinkTabs, ScoreRing, Meter, StatusPill, Badge, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, scoreWord, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, SkLines, SkScore, SkCard } from './SeoUi';
+import { RefreshCw, CheckCircle2, Circle, PlugZap, Search, Sparkles, Plus, Trash2, Pencil, Image as ImageIcon, Send, Copy, Phone, Globe, MapPin, Save, Store, FileText, ListChecks, Tags, Navigation, CalendarCheck, Clock, ChevronDown, Upload, LayoutDashboard, ShieldCheck, Star, Smartphone, Monitor, Eye } from 'lucide-react';
+import { Segmented, SeoShell, Drawer, Card, Tabs, LinkTabs, StatusPill, Button, Modal, Field, inputCls, areaCls, ChartTooltip, Legend, ErrorNote, SERIES, INK, useToast, useAction, useDoubleConfirm, useSeoBusiness, refreshBusinesses, useUrlTab, SkChart, SkList, PageTools } from './SeoUi';
 import GbpLive from './GbpLive';
 import { QuickTiles } from './GbpOverviewExtras';
 import GbpAudit from './GbpAudit';
 import { AutopilotPanel, ItemCard, waitingFor } from './AutopilotPanels';
 import { BusinessTraffic } from './TrafficPage';
 import AccessGate from './AccessGate';
-import { CategoryEditor, AddressEditor, AttributesEditor, MediaManager, LivePostEditor, isLinked, readBase64 } from './GbpEditors';
-import DataTable from './DataTable';
+import { CategoryEditor, AddressEditor, AttributesEditor, LivePostEditor, isLinked, readBase64 } from './GbpEditors';
 import SyncNote from './SyncNote';
 import GbpPortfolio from './GbpPortfolio';
-import { Act } from './TableBits';
+import GbpPostBoard from './GbpPostBoard';
+import { PostImg } from './PostStudio';
+import GbpPhotos from './GbpPhotos';
 import { MarketCard } from './Market';
 import GbpPublicReport from './GbpPublicReport';
 import PublicReviews from './PublicReviews';
@@ -22,11 +23,14 @@ import { hoursFrom, hoursTo, isAllDay, WeekEditor, StatusCard, MoreHoursCard, Qu
 import CreateOnGoogle from './GbpCreate';
 import CompetitorSection from './GbpCompetitors';
 import LocalSeoSection from './GbpLocalSeo';
+import GbpAiPlan from './GbpAiPlan';
+import GbpTasks from './GbpTasks';
+import GbpSync from './GbpSync';
 import GbpReportsSection from './GbpReports';
 import { viewPath } from './tabPages';
-import { api, useApi, fmtDate, fmtDateTime, SEO_API } from './seoApi';
+import { api, useApi, fmtDate, fmtDateTime } from './seoApi';
 import { useCountries } from './countries';
-import { BusinessAvatar, SECTION_IDS, TAB_ALIAS, TRAFFIC_VIEWS, SectionHead, ClientBar, OverviewSection, PerformanceMetrics, ReviewsSection, ToolSection, TasksSection, SyncSection, SettingsSection } from './GbpWorkspace';
+import { BusinessAvatar, SECTION_IDS, TAB_ALIAS, TRAFFIC_VIEWS, SectionHead, ClientBar, OverviewSection, PerformanceMetrics, ReviewsSection, ToolSection, SettingsSection } from './GbpWorkspace';
 import Select from '../components/Select';
 
 const CTA = { BOOK: 'Book', ORDER: 'Order online', LEARN_MORE: 'Learn more', SIGN_UP: 'Sign up', CALL: 'Call now' };
@@ -40,59 +44,6 @@ const pushedMsg = (r, base = 'Saved') => {
   return `${base} and confirmed on your Google Business Profile. Google Search and Maps can take a few minutes to show it.`;
 };
 const STUFFED = /[|]|\s-\s|\bbest\b|\bcheap\b|no\.?\s?1|\btop\s/i;
-
-function AuditTab({ b, onEditProfile }) {
-  const s = useApi(`/businesses/${b.id}/gbp/score`);
-  if (!s.data) return s.error ? <ErrorNote>{s.error.message}</ErrorNote> : <div className="grid grid-cols-1 xl:grid-cols-3 gap-4"><SkCard title="Profile score" subtitle="Google ranks local results on relevance, distance and prominence"><SkScore /></SkCard><SkCard title="Profile checklist" subtitle="Sorted by impact: category, reviews, proximity, website, then activity." className="xl:col-span-2"><SkLines n={6} /></SkCard></div>;
-  const d = s.data;
-  const gain = (i) => i.weight * (1 - i.score);
-  const todo = d.items.filter(i => !i.ok).sort((x, y) => gain(y) - gain(x));
-  const done = d.items.filter(i => i.ok);
-  const maxGain = Math.max(1, ...todo.map(gain));
-  const pts = Math.round(todo.reduce((t, i) => t + gain(i), 0));
-  return (
-    <div className="space-y-4">
-      <Card>
-        <div className="flex flex-col md:flex-row md:items-center gap-6">
-          <ScoreRing score={d.score} label={scoreWord(d.score)} />
-          <div className="flex-1 min-w-0">
-            <h3 className="text-16 font-semibold text-slate-900">{todo.length ? `${todo.length} thing${todo.length === 1 ? '' : 's'} to fix: up to ${pts} points to gain` : 'Everything on the checklist is done'}</h3>
-            <p className="text-12.5 text-slate-500 mt-0.5">Google ranks local results on relevance, distance and prominence. {done.length} of {d.items.length} checks pass.</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
-              {[['Relevance', d.factors.relevance, 'Category, services, description'], ['Distance', d.factors.distance, 'Address and service area'], ['Prominence', d.factors.prominence, 'Reviews, photos, activity']].map(([n, v, h], i) => (
-                <div key={n}><div className="flex justify-between text-12.5 mb-1"><span className="font-medium text-slate-700">{n}</span><span className="tabular-nums text-slate-600">{v}/100</span></div><Meter value={v} color={SERIES[i]} /><div className="text-11.5 text-slate-400 mt-1">{h}</div></div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Card>
-      {d.alerts.length > 0 && (
-        <div className="rounded-lg ring-1 ring-amber-200 bg-amber-50 px-4 py-3 space-y-1.5">{d.alerts.map(a => <div key={a.text} className="text-12.5 text-amber-900 flex items-start gap-2"><StatusPill level={a.level}>{a.level === 'critical' ? 'Critical' : 'Warning'}</StatusPill><span>{a.text}</span></div>)}</div>
-      )}
-      <Card title="Fix these first" subtitle="Biggest gain first" action={<Button size="sm" onClick={onEditProfile}>Edit profile</Button>}>
-        {!todo.length ? <p className="text-13 text-slate-500 py-3">Nothing left to fix.</p> : (
-          <ol className="divide-y divide-slate-100">
-            {todo.map((i, n) => (
-              <li key={i.key} className="flex items-start gap-3 py-3">
-                <span className="w-6 h-6 rounded-full bg-indigo-50 text-indigo-700 text-12 font-semibold flex items-center justify-center shrink-0">{n + 1}</span>
-                <div className="flex-1 min-w-0"><div className="text-13 font-medium text-slate-900">{i.label}</div><div className="text-12.5 text-slate-500 mt-0.5">{i.fix}</div>
-                  <div className="h-1 rounded-full bg-slate-100 mt-2 max-w-[220px]"><div className="h-1 rounded-full bg-indigo-400" style={{ width: `${Math.max(8, gain(i) / maxGain * 100)}%` }} /></div></div>
-                <div className="text-right shrink-0"><Badge tone="gray">{i.factor}</Badge><div className="text-12 tabular-nums text-emerald-700 font-medium mt-1">+{Number(gain(i).toFixed(1))} pts</div></div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
-      {done.length > 0 && (
-        <Card title={`Already done (${done.length})`}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2">
-            {done.map(i => <div key={i.key} className="flex items-center gap-2 text-13 text-slate-700"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" /><span className="flex-1 min-w-0 truncate">{i.label}</span><span className="text-11.5 text-slate-400">{i.factor}</span></div>)}
-          </div>
-        </Card>
-      )}
-    </div>
-  );
-}
 
 const ACTION_TYPES = { ONLINE_APPOINTMENT: 'Book online', FOOD_ORDERING: 'Order food', DINING_RESERVATION: 'Reserve a table', FOOD_DELIVERY: 'Food delivery', FOOD_TAKEOUT: 'Takeaway', SHOP_ONLINE: 'Shop online' };
 const usedTypes = (p) => new Set(p.action_links.map(x => x.type));
@@ -608,7 +559,7 @@ function GooglePreview({ b, p, stars, pub }) {
                   <div className="text-34 leading-none text-slate-900">{rating || '–'}</div>
                   <div><div className="text-amber-400 tracking-tight">{stars(rating)}</div><div className="text-12 text-slate-500">{count} reviews</div></div>
                 </div>
-                {shownReviews.length === 0 && <p className="text-13 text-slate-400 py-4">No reviews yet. Ask happy customers to leave one.</p>}
+                {shownReviews.length === 0 && <p className="text-13 text-slate-400 py-4">No reviews yet. Ask every customer to leave one.</p>}
                 <ul className="divide-y divide-slate-100">
                   {shownReviews.slice(0, 5).map(r => (
                     <li key={r.id} className="py-3">
@@ -651,8 +602,6 @@ function GooglePreview({ b, p, stars, pub }) {
   );
 }
 
-/** A picture uploaded to this server is saved with its public address (the tunnel Google reaches it by). When that address is down or unknown to this browser the picture does not load, so it is shown from this server's own address instead. */
-const localPic = (u) => { const m = String(u || '').match(/\/public\/gbp-post-image\/.*$/); return m ? `${SEO_API}${m[0]}` : u; };
 const cleanTag = (t) => { const s = String(t).replace(/[^\p{L}\p{N}_]/gu, ''); return s ? `#${s}` : ''; };
 const dayStr = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const shortDay = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -773,7 +722,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
       <div className="space-y-5 min-w-0">
         {edit.live && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 p-3">
-            {edit.image_url ? <img src={localPic(edit.image_url)} alt="" referrerPolicy="no-referrer" className="w-16 h-16 rounded-md object-cover bg-slate-100" /> : null}
+            <PostImg src={edit.image_url} className="w-16 h-16 rounded-md object-cover bg-slate-100" />
             <div className="min-w-0 flex-1 text-12.5 text-amber-900"><b>Editing a live post.</b> Choose below whether to update it in place, repost it now, or schedule the updated post. You can rewrite the text and replace the picture (press <b>Replace picture</b>, then upload one, draw one from the post or pick a profile photo). The post type and publish time cannot change on a live post. If your address or details changed since it was written, press <b>Refresh with current address</b>.</div>
             <Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'refresh'} onClick={refreshLive}>Refresh with current address</Button>
           </div>)}
@@ -791,7 +740,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
           <div className="text-13 font-semibold text-slate-800 mb-2">1 · Picture <span className="font-normal text-12 text-slate-500">Needed to post or schedule; a draft can wait. 1200 × 900 px is Google's recommended size.</span></div>
           {img ? (
             <div className="flex items-center gap-3 p-2 rounded-lg ring-1 ring-slate-200">
-              <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-20 h-20 rounded-md object-cover bg-slate-100" onError={() => setBroken(true)} />
+              <PostImg src={img} className="w-20 h-20 rounded-md object-cover bg-slate-100" onError={() => setBroken(true)} />
               <div className="flex-1 min-w-0 text-12 text-slate-500 truncate">{edit.image_url}</div>
               <Button size="sm" onClick={() => set({ image_url: '' })}>{edit.live ? 'Replace picture' : 'Remove'}</Button>
             </div>
@@ -942,7 +891,7 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
         </div>
         <div className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden mx-auto w-full ${view === 'mobile' ? 'max-w-[340px]' : 'max-w-none'}`}>
           <div className="flex items-center gap-2.5 p-3"><BusinessAvatar name={b.name} src={b.logo} size="w-9 h-9" /><div className="min-w-0"><div className="text-13 font-medium text-slate-900 truncate">{b.name}</div><div className="text-11.5 text-slate-500">Just now · {edit.post_type === 'Update' ? 'Update' : edit.post_type}</div></div></div>
-          {img ? <img src={localPic(img)} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" onError={() => setBroken(true)} /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex flex-col items-center justify-center gap-1 text-slate-400"><ImageIcon size={28} /><span className="text-12">Add a picture</span></div>}
+          {img ? <PostImg src={img} className="w-full aspect-[4/3] object-cover bg-slate-100" onError={() => setBroken(true)} /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex flex-col items-center justify-center gap-1 text-slate-400"><ImageIcon size={28} /><span className="text-12">Add a picture</span></div>}
           <div className="p-3.5">
             {edit.title && edit.post_type !== 'Update' && <div className="text-14 font-medium text-slate-900 mb-1">{edit.title}</div>}
             {edit.post_type !== 'Update' && (edit.starts_on || edit.ends_on) && <div className="text-12.5 text-slate-500 mb-1.5">{shortDay(edit.starts_on)}{edit.start_time && edit.post_type === 'Event' ? `, ${edit.start_time}` : ''}{edit.ends_on && edit.ends_on !== edit.starts_on ? ` – ${shortDay(edit.ends_on)}` : ''}{edit.end_time && edit.post_type === 'Event' ? `${edit.ends_on && edit.ends_on !== edit.starts_on ? ', ' : ' – '}${edit.end_time}` : ''}</div>}
@@ -961,7 +910,6 @@ function PostEditor({ b, edit, setEdit, toast, error }) {
 
 /** Clicks are counted from the campaign tag on the button link: a post published before the tag existed has no count. */
 const TAGGED_FROM = '2026-11-23';
-const POST_LOOK = { live: ['#10b981', 'bg-emerald-50/50 hover:bg-emerald-50', 'Live'], scheduled: ['#6366f1', 'bg-indigo-50/50 hover:bg-indigo-50', 'Scheduled'], draft: ['#f59e0b', 'bg-amber-50/40 hover:bg-amber-50', 'Drafts'], failed: ['#ef4444', 'bg-rose-50/60 hover:bg-rose-50', 'Failed'] };
 const headingOf = (p) => (p.title || String(p.body || p.summary || '').split(/[\n.!?]/)[0]).trim().slice(0, 80) || 'Post';
 
 function PostsTab({ b, toast }) {
@@ -1075,58 +1023,17 @@ function PostsTab({ b, toast }) {
   return (
     <>
       {confirmNode}
-      <div className="mb-2"><AutopilotPanel bid={b.id} feature="posts" hideItems onChanged={() => { auto.reload(true); posts.reload(true); }} /></div>
-      <Card pad={false} title={`Posts (${tableRows.length})`}
-        action={<div className="flex gap-2"><Button icon={Sparkles} busy={pics && !pics.error && pics.left !== 0} disabled={Boolean(pics && !pics.error && pics.left !== 0)} title="Draws a picture for each draft that has none, from what that post says. Nothing is sent to Google." onClick={() => draftPics()}>Pictures for drafts</Button><Button variant="ai" icon={Sparkles} busy={busy === 'draft'} onClick={aiDraft}>AI draft</Button><Button variant="primary" icon={Plus} onClick={open}>New post</Button></div>}>
-        <ErrorNote>{!edit && error}</ErrorNote>
-        {pics && <p className={`px-5 pb-2 text-12.5 ${pics.error ? 'text-red-700' : 'text-slate-600'}`} role="status">{pics.error ? `Pictures stopped: ${pics.error}` : pics.left === 0 ? (pics.made ? `Done: ${pics.made} picture${pics.made === 1 ? '' : 's'} made. Open a draft's Edit to see or change it.` : 'Every draft already has a picture.') : `Drawing pictures… ${pics.made} made${pics.left != null ? `, ${pics.left} to go` : ''}. Each takes about half a minute.`}</p>}
-        {clicks.data && !clicks.data.available && <p className="px-5 pb-2 text-12 text-amber-800">{clicks.data.reason}</p>}
-        {!posts.data ? <div className="px-5 pb-4"><SkList rows={4} thumb /></div> : (
-          <DataTable bare rows={tableRows} rowKey={r => r.key} initialSort={{ key: 'date', dir: 'desc' }} pageSize={10} sizes={[10, 25, 50]} exportName="google-posts" label="posts" searchPlaceholder="Search posts" minWidth={980} columnsMenu={false}
-            headClass="bg-slate-100 text-slate-700" rowClass={r => (POST_LOOK[r.status] || POST_LOOK.draft)[1]}
-            empty="No posts yet. Press New post."
-            filters={[{ id: 'status', label: 'Status', options: [['live', 'Live'], ['scheduled', 'Scheduled'], ['draft', 'Draft'], ['failed', 'Failed']], test: (r, v) => r.status === v }]}
-            columns={[
-              {
-                id: 'heading', header: 'Heading and text', value: r => r.heading, className: 'px-3 py-2.5 min-w-[280px] max-w-[420px]', thClass: 'px-3 py-2.5',
-                cell: r => <div className="flex gap-3 border-l-4 pl-3 -ml-1" style={{ borderColor: (POST_LOOK[r.status] || POST_LOOK.draft)[0] }}>{r.image && <img src={localPic(r.image)} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded object-cover shrink-0 bg-slate-100" />}<div className="min-w-0"><div className="text-13 font-semibold text-slate-900 truncate" title={r.heading}>{r.heading}</div><p className="text-12 text-slate-500 line-clamp-2" title={r.text}>{r.text}</p></div></div>
-              },
-              { id: 'type', header: 'Type', value: r => r.type, className: 'px-3 py-2.5 whitespace-nowrap', cell: r => <Badge tone={r.type === 'offer' ? 'orange' : r.type === 'event' ? 'violet' : 'blue'}>{r.type}</Badge> },
-              {
-                id: 'status', header: 'Status', value: r => r.status, className: 'px-3 py-2.5 whitespace-nowrap',
-                cell: r => <StatusPill level={r.status === 'live' ? 'good' : r.status === 'failed' ? 'critical' : r.status === 'scheduled' ? 'info' : 'warning'}>{r.status === 'live' ? 'Live' : r.status === 'failed' ? 'Failed' : r.status === 'scheduled' ? 'Scheduled' : 'Draft'}</StatusPill>
-              },
-              {
-                id: 'date', header: 'Date', first: 'desc', value: r => (r.when ? Date.parse(r.when) : null), className: 'px-3 py-2.5 whitespace-nowrap text-12.5 text-slate-600',
-                cell: r => (r.when ? <>{fmtDateTime(r.when)}<span className="block text-11 text-slate-400">{r.status === 'scheduled' ? 'goes live' : r.status === 'live' ? 'posted' : 'created'}</span></> : '—')
-              },
-              {
-                id: 'button', header: 'Button', value: r => r.cta || '', className: 'px-3 py-2.5 text-12.5 max-w-[180px]',
-                cell: r => (r.cta ? <><span className="font-medium text-slate-700">{CTA[r.cta] || r.cta}</span>{r.ctaUrl && <a href={r.ctaUrl} target="_blank" rel="noreferrer noopener" title={r.ctaUrl} className="block text-11.5 text-indigo-600 hover:underline truncate">{String(r.ctaUrl).replace(/^https?:\/\/(www\.)?/, '').replace(/\?.*$/, '')}</a>}</> : <span className="text-slate-300">none</span>)
-              },
-              {
-                id: 'clicks', header: 'Clicks', right: true, first: 'desc', value: r => r.clicks ?? null, className: 'px-3 py-2.5  tabular-nums',
-                cell: r => (r.clicks != null ? <span title={`${r.clicks} visit${r.clicks === 1 ? '' : 's'} to the button link counted by Google Analytics${r.users != null ? `, ${r.users} people` : ''}`} className={`inline-block min-w-[2rem] text-center rounded-md px-2 py-0.5 font-bold ${r.clicks ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-400'}`}>{r.clicks}</span> : <span className="text-slate-300" title={r.clickNote}>—</span>)
-              },
-              {
-                id: 'actions', header: 'Actions', right: true, className: 'px-3 py-2.5 text-right whitespace-nowrap', thClass: 'px-3 py-2.5',
-                cell: r => (
-                  <span className="inline-flex flex-wrap justify-end gap-1.5">
-                    <Act icon={Eye} tone="slate" tip="Preview: see how this post looks on Google, on a phone or a computer." onClick={() => setPreview(r)}>Preview</Act>
-                    {r.url && <a href={r.url} target="_blank" rel="noreferrer noopener"><Act icon={ExternalLink} tone="sky" tip="Open on Google: see the post as customers see it." /></a>}
-                    {(r.live || (r.status === 'live' && r.local?.external_id)) && <Act icon={Pencil} tone="indigo" tip="Edit: change this live post on Google." onClick={() => editLive(r.live || { id: r.local.external_id, summary: r.local.body, cta: r.local.cta_type, cta_url: r.local.cta_url, title: r.local.title, type: String(r.local.post_type || 'STANDARD').toUpperCase() })} />}
-                    {r.local && !r.task && !r.live && r.status !== 'live' && r.status !== 'scheduled' && <Act icon={Pencil} tone="indigo" tip="Edit: change the text, picture, button or type of this draft." onClick={() => editDraft(r.local)} />}
-                    {r.task && <Act icon={Pencil} tone="violet" tip={r.status === 'scheduled' ? 'Open: see or change the text, picture and time of this scheduled post.' : 'Edit and approve: change the text, picture or time, then approve it for its time or publish it.'} onClick={() => setReview(r.task)}>{r.status === 'scheduled' ? 'Open' : 'Edit & approve'}</Act>}
-                    {r.local && r.status !== 'live' && linkedProfile && <Act tone="green" busy={busy === `p${r.local.id}`} tip={r.status === 'scheduled' ? 'Post now: send it at once instead of at the scheduled time.' : 'Post now: put it on Google at once.'} onClick={() => publish(r.local.id)}>Post now</Act>}
-                    {r.local && r.status !== 'live' && linkedProfile && <Act tone="indigo" tip={r.status === 'scheduled' ? 'Change time: move the time it goes live.' : 'Schedule: choose when it goes live.'} onClick={() => setReschedule({ id: r.local.id, date: dayStr(1), time: '09:00' })}>{r.status === 'scheduled' ? 'Change time' : 'Schedule'}</Act>}
-                    {r.status === 'scheduled' && <Act tone="amber" busy={busy === `u${r.local.id}`} tip="Unschedule: take it back to a draft; nothing is sent." onClick={() => unschedule(r.local.id)}>Unschedule</Act>}
-                    {r.live ? <Act icon={Trash2} tone="rose" busy={busy === `d${r.live.id}`} tip="Delete: remove this post from your Google profile." onClick={() => delLive(r.live)} />
-                      : r.local && <Act icon={Trash2} tone="rose" tip="Delete: remove this post." onClick={() => del(r.local.id)} />}
-                  </span>)
-              }
-            ]} />
-        )}
-      </Card>
+      <div className="space-y-4">
+        <AutopilotPanel bid={b.id} feature="posts" hideItems onChanged={() => { auto.reload(true); posts.reload(true); }} />
+        <GbpPostBoard rows={tableRows} loading={!posts.data} loadError={posts.error?.message} error={!edit && !reschedule ? error : ''}
+          pics={pics} drawing={Boolean(pics && !pics.error && pics.left !== 0)} clicksNote={clicks.data && !clicks.data.available ? clicks.data.reason : ''}
+          linked={linkedProfile} busy={busy} ctaNames={CTA} onNew={open} onAiDraft={aiDraft} onPictures={() => draftPics()}
+          on={{
+            preview: setPreview, review: setReview, editDraft, publish, unschedule, del, deleteLive: delLive,
+            schedule: (id) => setReschedule({ id, date: dayStr(1), time: '09:00' }),
+            editLive: (r) => editLive(r.live || { id: r.local.external_id, summary: r.local.body, cta: r.local.cta_type, cta_url: r.local.cta_url, title: r.local.title, type: String(r.local.post_type || 'STANDARD').toUpperCase() })
+          }} />
+      </div>
       <Modal open={Boolean(review)} title="Review post" onClose={() => setReview(null)} width="max-w-3xl">
         {review && <ItemCard key={review.id} it={review} bid={b.id} onChanged={async () => { setReview(null); await Promise.all([auto.reload(true), posts.reload(true), live.reload(true)]); }} />}
       </Modal>
@@ -1143,7 +1050,7 @@ function PostsTab({ b, toast }) {
             <div className="rounded-xl bg-slate-100 p-4">
               <div className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden mx-auto w-full ${pView === 'mobile' ? 'max-w-[340px]' : 'max-w-none'}`}>
                 <div className="flex items-center gap-2.5 p-3"><BusinessAvatar name={b.name} src={b.logo} size="w-9 h-9" /><div className="min-w-0"><div className="text-13 font-medium text-slate-900 truncate">{b.name}</div><div className="text-11.5 text-slate-500">{preview.when ? fmtDateTime(preview.when) : 'Just now'} · {preview.type}</div></div></div>
-                {preview.image ? <img src={localPic(preview.image)} alt="" referrerPolicy="no-referrer" className="w-full aspect-[4/3] object-cover bg-slate-100" /> : <div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex items-center justify-center text-12 text-slate-400">No picture on this post</div>}
+                <PostImg key={preview.key} src={preview.image} className="w-full aspect-[4/3] object-cover bg-slate-100"><div className="w-full aspect-[4/3] bg-gradient-to-br from-sky-100 to-emerald-100 flex items-center justify-center text-12 text-slate-600">{preview.image ? 'The picture could not be loaded here' : 'No picture on this post'}</div></PostImg>
                 <div className="p-3.5">
                   <p className="text-13 text-slate-700 whitespace-pre-line break-words">{preview.text || <span className="text-slate-400">No text.</span>}</p>
                   {preview.cta && <div className="mt-3"><span className="inline-flex h-8 px-4 items-center rounded-full ring-1 ring-slate-300 text-13 font-medium text-blue-700">{CTA[preview.cta] || preview.cta}</span></div>}
@@ -1168,37 +1075,6 @@ function PostsTab({ b, toast }) {
         </div>}
       </Modal>
     </>
-  );
-}
-
-function PhotosTab({ b, toast, onQueued }) {
-  const [cover, setCover] = useState(b.cover_photo || '');
-  const [logo, setLogo] = useState(b.logo || '');
-  const [busy, error, run] = useAction();
-  const save = () => run('save', async () => { await api(`/businesses/${b.id}`, { method: 'PATCH', body: { cover_photo: cover || null, logo: logo || null } }); await refreshBusinesses(); toast('Saved'); });
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-3 items-start">
-      <MediaManager b={b} toast={toast} onQueued={onQueued} />
-      <div className="space-y-3">
-        <Card title="Photo checklist" subtitle="What Google likes to see">
-          <div className="flex items-baseline gap-2"><span className="text-3xl font-semibold text-slate-900 tabular-nums">{b.photo_count ?? '—'}</span><span className="text-12 text-slate-500">{b.photo_count == null ? 'Connect Google to count photos.' : 'photos on Google'}</span></div>
-          <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${Math.min(100, ((b.photo_count || 0) / 10) * 100)}%` }} /></div>
-          <div className="text-12 text-slate-500 mt-1.5">{(b.photo_count || 0) >= 10 ? 'Good: keep adding real photos weekly.' : 'Aim for 10 or more real photos: outside, inside, team, work. No stock images.'}</div>
-          <div className="mt-3 space-y-1.5 text-13">
-            {[['10 or more photos', (b.photo_count || 0) >= 10], ['Cover photo set', Boolean(b.cover_photo)], ['Logo set', Boolean(b.logo)]].map(([l, ok]) => <div key={l} className="flex items-center gap-2">{ok ? <CheckCircle2 size={15} className="text-emerald-600" /> : <Circle size={15} className="text-slate-300" />}<span className={ok ? 'text-slate-700' : 'text-slate-500'}>{l}</span></div>)}
-          </div>
-          <p className="text-11.5 text-slate-500 mt-3">Name files with the place, e.g. {`${(b.primaryCategory || 'business').toLowerCase().replace(/\s/g, '-')}-${(b.area || 'area').toLowerCase()}.webp`}.</p>
-        </Card>
-        {!isLinked(b) && <Card title="Cover photo and logo">
-          <div className="space-y-3">
-            <Field label="Cover photo URL"><input className={inputCls} value={cover} onChange={e => setCover(e.target.value)} placeholder="https://" /></Field>
-            <Field label="Logo URL"><input className={inputCls} value={logo} onChange={e => setLogo(e.target.value)} placeholder="https://" /></Field>
-            <ErrorNote>{error}</ErrorNote>
-            <Button variant="primary" icon={Save} busy={busy === 'save'} onClick={save}>Save</Button>
-          </div>
-        </Card>}
-      </div>
-    </div>
   );
 }
 
@@ -1290,8 +1166,8 @@ function InsightsTab({ b }) {
               <XAxis dataKey="week" tick={{ fontSize: 11, fill: INK.muted }} tickLine={false} axisLine={{ stroke: INK.axis }} />
               <YAxis tick={{ fontSize: 11, fill: INK.muted }} tickLine={false} axisLine={false} />
               <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f3f4f6' }} />
-              <Bar dataKey="Search" name="Google Search" stackId="v" fill={SERIES[0]} stroke="#fff" strokeWidth={2} />
-              <Bar dataKey="Maps" name="Google Maps" stackId="v" fill={SERIES[1]} radius={[4, 4, 0, 0]} stroke="#fff" strokeWidth={2} />
+              <Bar dataKey="Search" name="Google Search" stackId="v" fill={SERIES[0]} stroke="#fff" strokeWidth={2} isAnimationActive={false} />
+              <Bar dataKey="Maps" name="Google Maps" stackId="v" isAnimationActive={false} fill={SERIES[1]} radius={[4, 4, 0, 0]} stroke="#fff" strokeWidth={2} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -1340,9 +1216,8 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
   if (allProjects) return <GbpPortfolio onOpen={openProject} />;
   return (
     <div className="space-y-4">
-      {section === 'overview' && <button type="button" onClick={() => navigate('/gmb-profile/overview')} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer inline-flex items-center gap-1">← All projects</button>}
-      {!(section === 'profile' && sub === 'edit') && <ClientBar b={b} onConnect={onConnect} onSync={sync} syncing={syncing} version={version} onCreate={isLinked(b) ? onCreate : undefined} />}
-      <SyncNote business={b} />
+      {section === 'overview' && <PageTools><Link to="/gmb-profile/overview" className="text-12.5 font-semibold text-indigo-600 hover:underline">← All projects</Link></PageTools>}
+      {section === 'profile' && sub === 'edit' ? <SyncNote business={b} problems /> : <ClientBar b={b} onConnect={onConnect} onSync={sync} syncing={syncing} version={version} />}
       {!(b.gbp_location && b.connection_id) && <ListingStatus b={b} toast={toast} onFind={() => { onConnect('email'); setTimeout(() => document.querySelector('input[aria-label="Business email"]')?.focus(), 400); }} />}
       <div className="grid grid-cols-1 gap-5 items-start">
         <div className="min-w-0" key={version}>
@@ -1376,15 +1251,15 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
           {section === 'reviews' && !(b.gbp_location && b.connection_id) && <PublicReviews b={b} />}
           {section === 'reviews' && (b.gbp_location && b.connection_id) && <AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel bid={b.id} feature="replies" /><ReviewsSection b={b} toast={toast} /></div></AccessGate>}
           {section === 'posts' && <><AccessGate b={b} kind="gmb"><div className="space-y-5"><PostsTab b={b} toast={toast} /></div></AccessGate></>}
-          {section === 'photos' && <><SectionHead title="Photos & Media" subtitle="Logo, cover, photos and missing-media checks" sources={['google', 'calc']} /><AccessGate b={b} kind="gmb"><div className="space-y-5"><AutopilotPanel key={`ph${version}`} bid={b.id} feature="photos" /><PhotosTab b={b} toast={toast} onQueued={() => setVersion(v => v + 1)} /></div></AccessGate></>}
+          {section === 'photos' && (isLinked(b) ? <AccessGate b={b} kind="gmb"><GbpPhotos b={b} toast={toast} /></AccessGate> : <GbpPhotos b={b} toast={toast} />)}
           {section === 'competitors' && <CompetitorSection b={b} />}
           {section === 'gmb-audit' && <><AccessGate b={b} kind="gmb"><GbpAudit b={b} /></AccessGate></>}
           {section === 'local-seo' && <LocalSeoSection b={b} />}
           {section === 'reports' && <GbpReportsSection b={b} toast={toast} />}
           {['aeo', 'geo'].includes(section) && <ToolSection id={section} go={go} />}
-          {section === 'ai' && <><SectionHead title="AI Recommendations" subtitle="Profile audit, health score and what to fix first" sources={['calc', 'ai']} /><AuditTab b={b} onEditProfile={() => go('profile', 'edit')} /></>}
-          {section === 'tasks' && <TasksSection b={b} />}
-          {section === 'sync' && <SyncSection b={b} onSync={sync} syncing={syncing} />}
+          {section === 'ai' && <GbpAiPlan b={b} savedText={pushedMsg} />}
+          {section === 'tasks' && <GbpTasks b={b} />}
+          {section === 'sync' && <GbpSync b={b} />}
           {section === 'settings' && <SettingsSection b={b} onConnect={onConnect} toast={toast} />}
         </div>
       </div>
@@ -1395,7 +1270,7 @@ function Manager({ b, tab, setTab, toast, onConnect, onCreate }) {
         <div className="gbp-compact"><PostsTab b={b} toast={toast} /></div>
       </Drawer>
       <Drawer open={panel === 'photos'} onClose={closePanel} width="max-w-4xl" title="Photos and media" subtitle="Uploads go straight to your Google Business Profile">
-        <div className="gbp-compact"><MediaManager b={b} toast={toast} /></div>
+        <GbpPhotos b={b} toast={toast} compact />
       </Drawer>
       <Drawer open={panel === 'reviews'} onClose={closePanel} width="max-w-4xl" title="Reviews" subtitle="Replies you post here appear on Google">
         <div className="gbp-compact"><ReviewsSection b={b} toast={toast} /></div>
@@ -1417,6 +1292,7 @@ export default function GbpManagerPage({ initialTab = 'overview' }) {
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const allProjectsView = (TAB_ALIAS[tab] || tab) === 'overview' && !sp.get('project'); // the all-projects dashboard has no single project in its header
+  const everyProject = allProjectsView && tab !== 'project'; // drawn without a chosen project; every other page asks for one first
   const [addOpen, setAddOpen] = useState(false); // find by email (public Maps data)
   const [createOpen, setCreateOpen] = useState(false); // create a new Google profile from the project's details
   const addRef = useRef(null);
@@ -1429,14 +1305,14 @@ export default function GbpManagerPage({ initialTab = 'overview' }) {
   const account = Number(new URLSearchParams(location.search).get('account')) || null; // just connected (from Google sign-in)
   return (
     <>
-      <SeoShell step={["posts", "photos"].includes(tab) ? "publish" : tab === "reviews" ? "reviews" : "google"} title="Google Business Profile" subtitle="Every business linked to Google, with its monthly results and a way into its dashboard, audit and reviews" needsBusiness={false} portfolio={allProjectsView} hideSwitcher={allProjectsView}>
+      <SeoShell step={["posts", "photos"].includes(tab) ? "publish" : tab === "reviews" ? "reviews" : "google"} title="Google Business Profile" subtitle="Every business linked to Google, with its monthly results and a way into its dashboard, audit and reviews" needsBusiness={!everyProject} portfolio={everyProject} hideSwitcher={everyProject}>
         {(b) => (
           <div className="space-y-5">
-            <div ref={addRef} className="scroll-mt-24">
+            {addOpen && <div ref={addRef} className="scroll-mt-24">
               <GbpAccounts business={b} toast={toast} open={addOpen} onToggle={() => setAddOpen(false)}
                 onOpenBusiness={(id) => { setBusiness(id); setTab('overview'); setAddOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-            </div>
-            {b && <Manager key={b.id} b={b} tab={tab} setTab={setTab} toast={toast} onCreate={() => setCreateOpen(true)} onConnect={(mode) => (mode === 'email' ? openAdd() : navigate('/gmb-profile/onboarding'))} />}
+            </div>}
+            {(b || everyProject) && <Manager key={b?.id ?? 'all'} b={b} tab={tab} setTab={setTab} toast={toast} onCreate={() => setCreateOpen(true)} onConnect={(mode) => (mode === 'email' ? openAdd() : navigate('/gmb-profile/onboarding'))} />}
           </div>
         )}
       </SeoShell>

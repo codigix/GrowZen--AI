@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import AgentTask, Business, GoogleConnection, InsightDay, Review
+from ..models import AgentTask, AppUser, Business, GoogleConnection, InsightDay, Review
 from . import crypto, site_guard
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -47,6 +47,11 @@ STAR = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5}
 
 class GbpError(RuntimeError):
     status: int | None = None  # Google's answer code, when the error came from Google
+
+
+class SignInLost(GbpError):
+    """Google no longer accepts the stored sign-in: nothing was sent, and nothing can be until the account is connected again."""
+    status = 401
 
 
 def _redirect_uri() -> str:
@@ -153,12 +158,23 @@ def _access_lost(connection_id: int, why: str) -> None:
     from ..db import SessionLocal
     from ..models import Business, Notification
     with SessionLocal() as db:  # its own session: nothing the caller has half done is saved
+        from . import failures
+        told: dict[str, list[str]] = {}
         first = db.execute(update(GoogleConnection).where(GoogleConnection.id == connection_id, GoogleConnection.status == "active").values(status="error", last_error=why[:500])).rowcount
         if first:
             for b in db.scalars(select(Business).where(Business.connection_id == connection_id)):
                 db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="publish_failed", title=f"Reconnect Google: {b.name}",
                                     body="Google no longer accepts the sign-in, so nothing can be read or published until the account is connected again.", link="/google-integrations"))
+                to = failures._owner_email(db, b)
+                if to:
+                    told.setdefault(to, []).append(b.name)
         db.commit()
+    for to, names in told.items():  # one email per person, however many projects use the account
+        failures.mail(to, f"Reconnect Google: {names[0]}" + (f" and {len(names) - 1} more" if len(names) > 1 else ""),
+                      f"Google no longer accepts the sign-in for {', '.join(names)}. Nothing can be read or published until the account is connected again.", "/google-integrations", "GOOGLE_SIGN_IN")
+
+
+MAX_REVIEWS = 5000
 
 
 class GbpClient:
@@ -180,7 +196,9 @@ class GbpClient:
                     _access_lost(self.conn.id, str(tok.get("error_description") or tok["error"]))
                 except Exception:  # noqa: BLE001 - the error below is what the caller needs
                     pass
-            raise GbpError(f"Google access for {self.conn.email} was revoked or expired: {tok.get('error_description') or tok.get('error')}")
+            error = (SignInLost if tok.get("error") == "invalid_grant" else GbpError)(f"Google access for {self.conn.email} was revoked or expired: {tok.get('error_description') or tok.get('error')}")
+            error.status = 401
+            raise error
         _tokens[self.conn.id] = (time.time() + int(tok.get("expires_in", 3000)) - 60, tok["access_token"])
         return tok["access_token"]
 
@@ -241,7 +259,7 @@ class GbpClient:
             d = self._req("GET", f"{V4}/{account}/{location}/reviews", params={"pageSize": 50, **({"pageToken": token} if token else {})})
             out += d.get("reviews", [])
             token = d.get("nextPageToken")
-            if not token or len(out) >= 500:
+            if not token or len(out) >= MAX_REVIEWS:
                 return out
 
     def media_count(self, account: str, location: str) -> int:
@@ -250,7 +268,7 @@ class GbpClient:
     def attributes(self, location: str) -> list[dict[str, Any]]:
         return self._req("GET", f"{INFO}/{location}/attributes").get("attributes", [])
 
-    def media(self, account: str, location: str, limit: int = 100) -> list[dict[str, Any]]:
+    def media(self, account: str, location: str, limit: int = 500) -> list[dict[str, Any]]:
         out, token = [], None
         while True:
             d = self._req("GET", f"{V4}/{account}/{location}/media", params={"pageSize": 100, **({"pageToken": token} if token else {})})
@@ -259,7 +277,7 @@ class GbpClient:
             if not token or len(out) >= limit:
                 return out[:limit]
 
-    def customer_media(self, account: str, location: str, limit: int = 100) -> list[dict[str, Any]]:
+    def customer_media(self, account: str, location: str, limit: int = 500) -> list[dict[str, Any]]:
         """Photos and videos customers added to the listing (the ones shown under \"Photos & videos\" on Google); the plain media list holds only what the owner uploaded."""
         out, token = [], None
         while True:
@@ -269,7 +287,7 @@ class GbpClient:
             if not token or len(out) >= limit:
                 return out[:limit]
 
-    def local_posts(self, account: str, location: str, limit: int = 50) -> list[dict[str, Any]]:
+    def local_posts(self, account: str, location: str, limit: int = 300) -> list[dict[str, Any]]:
         out, token = [], None
         while True:
             d = self._req("GET", f"{V4}/{account}/{location}/localPosts", params={"pageSize": 100, **({"pageToken": token} if token else {})})
@@ -608,8 +626,8 @@ def explain_google_error(status: int, msg: str, url: str = "") -> str:
     if "has not been used" in low or "is disabled" in low or "service_disabled" in low:
         return f"{api} is not enabled in the Google Cloud project. Enable it (APIs & Services > Library), wait a few minutes, then try again."
     if status == 429 or "quota" in low:
-        return ("Google has not approved Business Profile API access for this Google Cloud project yet (its quota is 0). "
-                f"Request access: {ACCESS_FORM} (approval usually takes a few days).")
+        return ("Google is not taking more requests right now (its request limit was reached). Try again in a few minutes. "
+                f"If this happens every time, the Google Cloud project has no Business Profile API access yet: request it at {ACCESS_FORM}.")
     if status == 403:
         return (f"Google refused access ({msg}). The signed-in account must own or manage the profile, "
                 f"and the project needs approved Business Profile API access ({ACCESS_FORM}).")
@@ -860,12 +878,15 @@ def address_body(current: dict[str, Any] | None, a: dict[str, Any]) -> dict[str,
     return cur
 
 
-def service_items_body(services: list[dict[str, Any]], category: str | None) -> dict[str, Any]:
+def service_items_body(services: list[dict[str, Any]], category: str | None, current: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The whole list, as Google takes it. `current` is what the profile has now: a service Google defines itself ("job_type_id:...") stays one, because Google matches those to searches; as plain text that is lost."""
+    defined = {found[0]["name"].lower(): i["structuredServiceItem"]["serviceTypeId"] for i in current or [] if (i.get("structuredServiceItem") or {}).get("serviceTypeId") and (found := services_from_items([i]))}
     items = []
     for s in services:
         if not (s.get("name") or "").strip():
             continue
-        item: dict[str, Any] = {"freeFormServiceItem": {"category": category, "label": {"displayName": s["name"].strip()[:140], "languageCode": "en", **({"description": s["description"][:300]} if s.get("description") else {})}}}
+        known = defined.get(s["name"].strip().lower())
+        item: dict[str, Any] = {"structuredServiceItem": {"serviceTypeId": known, **({"description": s["description"][:300]} if s.get("description") else {})}} if known else {"freeFormServiceItem": {"category": category, "label": {"displayName": s["name"].strip()[:140], "languageCode": "en", **({"description": s["description"][:300]} if s.get("description") else {})}}}
         digits = "".join(ch for ch in str(s.get("price") or "") if ch.isdigit() or ch == ".")
         if digits and digits != ".":
             units, _, frac = digits.partition(".")
@@ -896,7 +917,7 @@ def services_from_items(items: list[dict[str, Any]] | None) -> list[dict[str, An
         if price.get("units") is not None or price.get("nanos"):
             frac = str(int(price.get("nanos") or 0)).zfill(9).rstrip("0")
             amount = f"{int(price.get('units') or 0)}" + (f".{frac}" if frac else "")
-        out.append({"name": name[:140], "description": (label.get("description") or "")[:300], **({"price": amount, "currency": price.get("currencyCode")} if amount else {})})
+        out.append({"name": name[:140], "description": (label.get("description") or (i.get("structuredServiceItem") or {}).get("description") or "")[:300], **({"price": amount, "currency": price.get("currencyCode")} if amount else {})})
     return out
 
 
@@ -962,14 +983,26 @@ def matching_project(db: Session, fields: dict[str, Any], owner_id: str | None) 
             continue  # a project with its own, different location: that is another branch, not this one
         if is_same_business(cand, fields.get("place_id"), fields.get("name"), fields.get("phone"), fields.get("website")):
             return cand
-    return None
+    return _only_project_of_signup(db, owner_id)
 
 
-def import_location(db: Session, conn: GoogleConnection, loc: dict[str, Any], actor: str, owner_id: str | None = None) -> Business:
+def _only_project_of_signup(db: Session, owner_id: str | None) -> Business | None:
+    """A self-signed-up account has one business: the profile it picks on Google is added to that one, whatever name Google holds."""
+    u = db.get(AppUser, int(owner_id)) if owner_id and str(owner_id).isdigit() else None
+    if not (u and u.self_signup):
+        return None
+    return db.scalar(select(Business).where(Business.owner_id == str(owner_id), Business.gbp_location.is_(None)).order_by(Business.id))
+
+
+def import_location(db: Session, conn: GoogleConnection, loc: dict[str, Any], actor: str, owner_id: str | None = None, target: Business | None = None) -> Business:
     fields = location_to_fields(loc)
     b = db.scalar(select(Business).where(Business.gbp_location == fields["gbp_location"]))
     adopted = False  # a project the owner already had, now getting its Business Profile
-    if b is None:
+    if target is not None:
+        if (b is not None and b.id != target.id) or (target.gbp_location and target.gbp_location != fields["gbp_location"]):
+            raise GbpError("This Google profile or this business is already linked to another one.")
+        b, adopted = target, True
+    elif b is None:
         b = matching_project(db, fields, owner_id)
         adopted = b is not None
         b = b or Business(source="google", created_by=actor, owner_id=owner_id)
@@ -1124,6 +1157,21 @@ def _drop_reply_drafts(db: Session, b: Business, review: Review, why: str, statu
             t.status, t.result = "rejected", {"note": why}
 
 
+def _posts_refused(db: Session, b: Business, listed: list[dict[str, Any]]) -> None:
+    """Google can reject a post after it took it: the post is then not shown, so it is not counted as published and the owner is told."""
+    from ..models import Post
+    from . import failures
+    refused = [p["id"] for p in listed if p.get("state") == "REJECTED" and p.get("id")]
+    if not refused:
+        return
+    for p in db.scalars(select(Post).where(Post.business_id == b.id, Post.status == "published", Post.external_id.in_(refused))):
+        p.status, p.external_id, p.published_at = "failed", None, None  # it can be changed and sent again
+        failures.tell(db, b, f"Google rejected your post: {(p.title or p.body or 'Post')[:70]}", "Customers cannot see it. Change the text, the button link or the photo, then publish it again.", "/google-posts", "GOOGLE_REJECTED")
+
+
+FULL_HISTORY_DAYS = 540  # Google keeps about 18 months of performance figures
+
+
 def sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     """One sync per project at a time: two at once (the page loading and the button) both saw a review as new and saved it twice."""
     import threading
@@ -1161,10 +1209,15 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
         google_changes.report_overwritten(db, b, before)
     fill_pin_from_maps(b)
     status = listing_status(loc) | {k: (b.gbp_status or {}).get(k) for k in ("account_name", "account_role", "account_type")}
+    google_changes.report_state(db, b, b.gbp_status or {}, status)
+    known = (b.gbp_status or {}).get("live") or {}
     live = fetch_live(client, b, loc)
+    had = {k.get("keyword") for k in known.get("search_keywords") or []}
+    new_searches = [k["keyword"] for k in live["search_keywords"] if k["keyword"] and k["keyword"] not in had][:50] if had else []  # nothing to compare with on the first read, or after one that failed
     if live["special_hours"]:
         b.special_hours = live["special_hours"]
     b.verification, b.duplicate_listing, b.gbp_status = status["verification"], status["duplicate"], status | {"live": live}
+    _posts_refused(db, b, live.get("posts") or [])
     db.commit()
     reviews = client.reviews(b.gbp_account, b.gbp_location)
     added = 0
@@ -1204,7 +1257,7 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     db.flush()
     listed = {rv.get("reviewId") or rv.get("name") for rv in reviews}
     for old in db.scalars(select(Review).where(Review.business_id == b.id, Review.external_id.is_not(None))):  # Google answered: a saved review it does not list is not on the profile now
-        if old.external_id not in listed and old.gone_at is None:
+        if len(reviews) < MAX_REVIEWS and old.external_id not in listed and old.gone_at is None:  # not when only the first part of a very long list was read
             old.gone_at = datetime.now(timezone.utc)
     if fresh:
         db.flush()  # the new rows get their ids, so each notification can point at its review
@@ -1248,9 +1301,10 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
         if cover:
             b.cover_photo = cover
     end = date.today() - timedelta(days=2)  # performance data lags a few days
+    saved = {r.day: r for r in db.scalars(select(InsightDay).where(InsightDay.business_id == b.id, InsightDay.day >= end - timedelta(days=days)))}
     for day, m in client.daily_metrics(b.gbp_location, end - timedelta(days=days), end).items():
         d = date.fromisoformat(day)
-        row = db.get(InsightDay, (b.id, d)) or InsightDay(business_id=b.id, day=d)
+        row = saved.get(d) or InsightDay(business_id=b.id, day=d)
         row.calls = m.get("CALL_CLICKS", 0)
         row.directions = m.get("BUSINESS_DIRECTION_REQUESTS", 0)
         row.website_clicks = m.get("WEBSITE_CLICKS", 0)
@@ -1261,4 +1315,4 @@ def _sync_business(db: Session, b: Business, days: int = 60) -> dict[str, Any]:
     b.connection.last_sync_at = datetime.now(timezone.utc)
     db.commit()
     return {"reviews": len(reviews), "new_reviews": added, "photos": b.photo_count, "posts": len(live["posts"]), "keywords": len(live["search_keywords"]),
-            "verification": status["verification"], "open_status": status["open_status"], "errors": live["errors"]}
+            "verification": status["verification"], "open_status": status["open_status"], "errors": live["errors"], "new_searches": new_searches}

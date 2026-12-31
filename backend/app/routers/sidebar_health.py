@@ -346,8 +346,11 @@ def _gbp_audit(db: Session, b: Business) -> dict[str, Any] | None:
 
 
 def _citations_audit(db: Session, b: Business) -> dict[str, Any] | None:
-    a = db.scalars(select(Audit).where(Audit.business_id == b.id, Audit.kind == "citations", Audit.status == "done").order_by(Audit.id.desc()).limit(1)).first()
-    return _score("Score", a.score if a else None, "The listings check has not been run yet.")
+    from .citations_manage import overview  # noqa: PLC0415
+    s = overview(b, db)["summary"]
+    if s["inconsistent"]:
+        return {"tone": "bad", "label": f"{s['inconsistent']} to fix", "tip": f"{s['inconsistent']} listing{'' if s['inconsistent'] == 1 else 's'} with details that differ from the profile."}
+    return {"tone": "good" if s["verified"] == s["total"] else "warn", "label": f"{s['verified']}/{s['total']}", "tip": f"{s['verified']} of {s['total']} listing sites confirmed on the listing page."}
 
 
 def _reviews(db: Session, b: Business) -> dict[str, Any] | None:

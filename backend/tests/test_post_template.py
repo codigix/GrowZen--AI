@@ -1,0 +1,86 @@
+"""The designed post picture: the logo, the search, the services and the area come from the profile and nothing else (offline)."""
+import io
+
+import pytest
+from PIL import Image, ImageDraw
+
+from app.services import post_image as pi, post_template as pt
+
+
+class Shop:
+    name, primary_category, website = "Rental House", "Dress rental service", None
+    city, area, address = "pune", None, "RK Studio kesnand road wagholi pune, Pune, 412207"
+    services = [{"name": "Lehenga Rental"}, {"name": "rental cloths"}, {"name": "cloths on rent in wagholi"}, {"name": "Bridal Wear Rental"}, {"name": "Party Wear Rental"}]
+    logo = None
+
+
+def _jpg(color=(120, 60, 80)):
+    out = io.BytesIO()
+    Image.new("RGB", (1200, 900), color).save(out, "JPEG")
+    return out.getvalue()
+
+
+def _logo():
+    im = Image.new("RGB", (400, 300), (255, 255, 255))
+    ImageDraw.Draw(im).rectangle((100, 100, 300, 180), fill=(26, 16, 83))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("layout", pi.AUTO_PHOTO)
+@pytest.mark.parametrize("title", ["Choosing the Right Lehenga for Rent", "word " * 40, "", "शादी के लिए लहंगा किराए पर"])
+def test_every_design_renders_for_short_long_and_hindi_headings(layout, title):
+    for logo in (_logo(), None, b"broken"):
+        data = pi.for_business(Shop, title=title, body="Try a lehenga on at our studio. It takes an hour. " * 4, background=_jpg(), points=["Bridal Wear Rental"], logo=logo, layout=layout)
+        im = Image.open(io.BytesIO(data))
+        assert im.size == (1200, 900) and im.format == "JPEG" and len(data) < pi.MAX_BYTES
+
+
+def test_only_the_locality_and_city_are_printed():
+    assert pt.short_place(Shop) == "Wagholi, Pune"
+
+    class Other(Shop):
+        area, city, address = "Pimpri-Chinchwad, Pune,", "Pimpri-Chinchwad", "Office 514, MIDC"
+    assert pt.short_place(Other) == "Pimpri-Chinchwad, Pune"
+
+    class Bare(Shop):
+        address = "12 Main Road, Pune"
+    assert pt.short_place(Bare) == "Pune"
+
+
+def test_the_subject_and_the_services_come_from_the_profile():
+    about = pt.subject(Shop, "Choosing the Right Lehenga for Rent", "Lehenga rental for weddings.")
+    assert about == "Lehenga Rental"
+    tags = pt.chips(Shop, about, None)
+    assert about not in tags and "Bridal Wear Rental" in tags and len(tags) == len(set(tags)) <= 3
+    assert pt.subject(Shop, "Hello", "Nothing in common") == "Dress Rental Service"
+
+
+def test_the_logo_is_cut_out_and_a_photo_is_refused():
+    im = pt._clean_logo(_logo())
+    assert im.size[0] <= 210 and im.size[1] <= 90
+    out = io.BytesIO()
+    Image.merge("RGB", [Image.effect_noise((300, 300), 120).resize((300, 300)) for _ in range(3)]).resize((64, 64), Image.NEAREST).resize((300, 300), Image.NEAREST).save(out, "PNG")
+    assert pt._clean_logo(out.getvalue()) is None
+
+
+def test_the_websites_logo_is_found_once_and_a_dead_site_is_no_error(monkeypatch):
+    import httpx
+    from app.services import net
+    asked = []
+
+    def serve(req):
+        asked.append(str(req.url))
+        if req.url.path == "/logo.png":
+            return httpx.Response(200, content=_logo())
+        return httpx.Response(200, text='<img src="/a.jpg" alt="shop"><img src="/logo.png" class="site-logo">')
+    monkeypatch.setattr(net, "site_client", lambda *a, **k: httpx.Client(transport=httpx.MockTransport(serve)))
+    assert pt.site_logo("https://logo-test.example")
+    n = len(asked)
+    assert pt.site_logo("https://logo-test.example") and len(asked) == n == 2
+
+    def dead(*a, **k):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(net, "site_client", dead)
+    assert pt.site_logo("https://dead.example") is None and pt.site_logo(None) is None

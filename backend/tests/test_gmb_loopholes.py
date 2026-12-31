@@ -292,7 +292,7 @@ def test_a_rejected_reply_is_drafted_again_but_not_for_ever(project, monkeypatch
 
 
 # 8 ------------------------------------------------------------------------------------------------------ old drafts make room
-def test_a_post_nobody_approved_in_time_makes_room_and_a_waiting_photo_gets_a_new_day(project):
+def test_a_post_or_photo_nobody_approved_in_time_gets_a_new_day_and_a_month_old_post_is_closed(project):
     db = SessionLocal()
     try:
         b = link(db, project)
@@ -304,11 +304,15 @@ def test_a_post_nobody_approved_in_time_makes_room_and_a_waiting_photo_gets_a_ne
         photo = AgentTask(business_id=project, agent="gbp", kind="gbp_photo", title="Photo", status="pending", requires_approval=True,
                           detail={"source": "autopilot", "file": "x.jpg", "publish_at": past.isoformat()})
         db.add(photo)
+        stale, sp = _post_task(db, project, past, "pending")
+        stale.detail, stale.created_at = {**stale.detail, "source": "autopilot"}, datetime.now(timezone.utc) - timedelta(days=40)
         db.commit()
         ap.tidy_waiting(db, b)
-        for row in (old, fresh, photo, p):
+        for row in (old, fresh, photo, p, stale, sp):
             db.refresh(row)
-        assert old.status == "rejected" and p.status == "draft" and fresh.status == "pending"
+        assert stale.status == "rejected" and sp.status == "draft"
+        days = [ap.parse_when(t.detail["publish_at"]) for t in (old, fresh)]
+        assert old.status == fresh.status == "pending" and p.status == "draft" and min(days) > datetime.now(timezone.utc) and days[0] != days[1]
         assert photo.status == "pending" and ap.parse_when(photo.detail["publish_at"]) > datetime.now(timezone.utc)
     finally:
         db.close()

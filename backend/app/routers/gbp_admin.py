@@ -31,6 +31,12 @@ def _google(fn, *a, **kw):
         raise HTTPException(502, f"Google did not accept this: {exc}") from exc
 
 
+def _owner_only(b: Business, user: User) -> None:
+    """Who controls the listing on Google is decided by the project's owner or an admin, not by everyone the project is shared with (the client's contact email opens it too)."""
+    if not (user.sees_all or b.owner_id == user.id):
+        raise HTTPException(403, "Only the project's owner or an admin can do this.")
+
+
 # Verification
 @router.get("/verification")
 def verification(b: Business = Depends(get_business)):
@@ -107,6 +113,7 @@ class ManagerIn(BaseModel):
 
 @router.post("/managers", status_code=201)
 def add_manager(body: ManagerIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    _owner_only(b, user)
     email = body.email.strip().lower()
     if "@" not in email or " " in email:
         raise HTTPException(400, "Enter a valid email address.")
@@ -118,6 +125,7 @@ def add_manager(body: ManagerIn, b: Business = Depends(get_business), db: Sessio
 
 @router.delete("/managers", status_code=204)
 def remove_manager(name: str, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    _owner_only(b, user)
     c = _client(b)
     if not name.startswith(f"{b.gbp_location}/admins/"):
         raise HTTPException(400, "That person does not belong to this client's profile.")
@@ -141,6 +149,7 @@ class DeleteProfileIn(BaseModel):
 @router.delete("/profile")
 def delete_profile(body: DeleteProfileIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Delete the listing on Google, then unlink this project from it. The project itself stays."""
+    _owner_only(b, user)
     c = _client(b)
     if body.confirm_name.strip() != b.name.strip():
         raise HTTPException(400, "Type the business name exactly to confirm.")

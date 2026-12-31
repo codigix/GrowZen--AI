@@ -1,200 +1,202 @@
-import React, { useState } from 'react';
+import React, { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Plus, ArrowRight, AlertTriangle, CheckCircle2, Info, MapPinned, Star, Globe, Store, ListChecks, TrendingUp, TrendingDown, Minus, Trophy } from 'lucide-react';
-import { Card, Button, ErrorNote, useAction, SkList } from './SeoUi';
-import { api, useApi, fmtDateTime } from './seoApi';
-import { SectionHead } from './GbpWorkspace';
-import { usePager, Pager, useSorted, SortTh } from './DataTable';
+import { ArrowRight, Check, CheckCircle2, ChevronDown, Info, Minus, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { Button, ErrorNote, Modal, PageTools, SkPage, inputCls, useAction, useDoubleConfirm, useToast } from './SeoUi';
+import { api, useApi, fmt, fmtDate, fmtDateTime } from './seoApi';
+import { CsvButton } from './PositionExtras';
+import { downloadCsv } from './DataTable';
 
-const LEVEL = {
-  good: { ring: '#10b981', chip: 'bg-emerald-50 text-emerald-700', label: 'Strong' },
-  warning: { ring: '#f59e0b', chip: 'bg-amber-50 text-amber-700', label: 'Needs work' },
-  critical: { ring: '#ef4444', chip: 'bg-red-50 text-red-700', label: 'Weak' },
-  none: { ring: '#cbd5e1', chip: 'bg-slate-100 text-slate-500', label: 'Not measured' }
-};
-const ACTION_TONE = { critical: [AlertTriangle, 'bg-red-50 ring-red-200 text-red-900', 'text-red-500'], warning: [AlertTriangle, 'bg-amber-50 ring-amber-200 text-amber-900', 'text-amber-500'], info: [Info, 'bg-sky-50 ring-sky-200 text-sky-900', 'text-sky-500'] };
-const PARTS = [['profile', 'Google profile', Store], ['reviews', 'Reviews', Star], ['citations', 'Listings & NAP', ListChecks], ['website', 'Website', Globe], ['rankings', 'Rankings', MapPinned]];
+/**
+ * Local SEO for the Google profile: every real keyword of the business with its Google Maps position and where on the profile its words are used,
+ * one score with what it is made of, and the next steps. Google has no keyword box: a profile shows for a search through these places.
+ */
 
-function Ring({ score, level, size = 132 }) {
-  const r = (size - 16) / 2, c = 2 * Math.PI * r, s = score == null ? 0 : score;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={score == null ? 'No score yet' : `Local SEO score ${score} out of 100`}>
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#e2e8f0" strokeWidth="10" />
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={LEVEL[level]?.ring || LEVEL.none.ring} strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(s / 100) * c} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-      <text x="50%" y="48%" textAnchor="middle" className="fill-slate-900" style={{ fontSize: size * 0.28, fontWeight: 700 }}>{score == null ? '—' : score}</text>
-      <text x="50%" y="66%" textAnchor="middle" className="fill-slate-500" style={{ fontSize: 12 }}>out of 100</text>
-    </svg>
-  );
+const EDIT = '/gmb-profile/profile?sub=edit';
+const PARTS = [['profile', 'Google profile'], ['reviews', 'Reviews'], ['citations', 'Listings'], ['website', 'Website'], ['rankings', 'Rankings']];
+const LEVEL = { good: ['bg-emerald-500', 'Strong'], warning: ['bg-amber-500', 'Needs work'], critical: ['bg-rose-500', 'Weak'], none: ['bg-slate-300', 'Not measured'] };
+const DOT = { critical: 'bg-rose-500', warning: 'bg-amber-500', info: 'bg-slate-400' };
+const GROUPS = [
+  ['tracked', 'Your keywords', 'Tracked: positions are kept, so you can see them change.'],
+  ['google', 'People searched these', 'Reported by Google: your profile was shown for them.'],
+  ['looked_up', 'Already looked up on Google Maps', 'From the Map Rank Tracker and Maps Competitors.'],
+  ['idea', 'Ideas from your services', 'Made from your profile. Not measured by Google.']];
+const PLACES = [['services', 'Services'], ['description', 'Description'], ['category', 'Category'], ['posts', 'Posts'], ['reviews', 'Reviews']];
+const FIRST = 6;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const quote = (xs) => xs.map(x => `“${x}”`).join(', ');
+
+/** The one thing to do next for a keyword: where it is offered first, then where it is talked about. */
+const nextStep = (r) => (!r.services ? ['Add it as a service', EDIT] : !r.posts ? ['Write a post about it', `/google-posts?topic=${encodeURIComponent(r.keyword)}`]
+  : !r.description ? ['Mention it in the description', EDIT] : !r.reviews ? ['Get reviews that mention it', '/reviews'] : null);
+
+function Maps({ m }) {
+  if (!m) return <span className="text-12.5 text-slate-500">Not checked</span>;
+  const cls = m.position == null ? 'bg-rose-100 text-rose-800' : m.position <= 3 ? 'bg-emerald-100 text-emerald-800' : m.position <= 10 ? 'bg-amber-100 text-amber-900' : 'bg-orange-100 text-orange-900';
+  return <span title={`${m.position == null ? 'Not in the first 20' : `Number ${m.position}`} from your address, ${fmtDate(m.at)}`} className={`inline-flex h-7 min-w-[2.25rem] items-center justify-center rounded-md px-1.5 text-12.5 font-bold tabular-nums ${cls}`}>{m.position ?? '20+'}</span>;
 }
 
-const Change = ({ v }) => (v == null || v === 0 ? <Minus size={13} className="text-slate-300" /> : v > 0 ? <span className="inline-flex items-center text-emerald-600 text-12 font-medium"><TrendingUp size={13} className="mr-0.5" />{v}</span> : <span className="inline-flex items-center text-red-600 text-12 font-medium"><TrendingDown size={13} className="mr-0.5" />{Math.abs(v)}</span>);
+const Used = ({ value, label }) => (value
+  ? <span className="inline-flex items-center justify-center gap-1 font-semibold tabular-nums text-emerald-700" title={`Used: ${label}`}>{typeof value === 'number' ? value : <Check size={16} strokeWidth={2.5} aria-hidden="true" />}<span className="sr-only">Used in {label}</span></span>
+  : <span className="inline-flex text-slate-400" title={`Not used: ${label}`}><Minus size={15} aria-hidden="true" /><span className="sr-only">Not used in {label}</span></span>);
 
-/** Local SEO for the Google profile: one score, what is holding it back, and where the tracked local searches stand in Maps and Google. */
-const localValue = (r, k) => (k === 'keyword' ? r.keyword : !r.checked ? null : k === 'maps' ? (r.maps?.found ? r.maps.position : null) : k === 'search' ? (r.organic?.found ? r.organic.position ?? null : null) : k === 'change' ? r.organic?.change_vs_previous ?? null : k === 'first' ? r.who_is_first?.maps || null : null);
-
-function LocalRankTable({ rows: all, noSite }) {
-  const { sorted, sort, onSort } = useSorted(all, localValue);
-  const pager = usePager(sorted, { size: 10 });
+/** Everything known about one keyword: each place on the profile, what is missing there, and where to change it. */
+function Details({ r, web, onRemove }) {
+  const typed = r.keyword.split(/\s+/);
+  const asTyped = (xs) => quote(xs.map(x => typed.find(w => w.startsWith(x)) || x)); // compared by word stem, shown as the customer types it
+  const lines = [
+    ['Services', r.services ? `In “${r.services}”` : `No service has ${asTyped(r.service_words) || 'these words'} together. Add one if you offer it.`, r.services, ['Edit services', EDIT]],
+    ['Description', r.description ? 'Has the words of this search' : `Missing ${asTyped(r.missing)}. Work it into a normal sentence, not a list of keywords.`, r.description, ['Edit description', EDIT]],
+    ['Category', r.category ? 'Your categories match this search' : 'None of your categories matches. Change it only if another one describes you better.', r.category, ['Edit categories', EDIT]],
+    ['Posts', r.posts ? `Used in ${plural(r.posts, 'post')}` : 'No post is about this yet', r.posts, ['Write a post', `/google-posts?topic=${encodeURIComponent(r.keyword)}`]],
+    ['Reviews', r.reviews ? `Mentioned in ${plural(r.reviews, 'review')}` : 'No customer mentions it yet. Ask customers to say what they came for, in their own words.', r.reviews, ['Open reviews', '/reviews']]
+  ];
   return (
-    <>
-      <div className="overflow-x-auto">
-        <table className="w-full text-13">
-          <thead className="text-12 text-slate-500 border-b border-slate-200"><tr><SortTh id="keyword" sort={sort} onSort={onSort} className="p-2">Search</SortTh><SortTh id="maps" sort={sort} onSort={onSort} className="p-2">Google Maps</SortTh><SortTh id="search" sort={sort} onSort={onSort} className="p-2">Google Search</SortTh><SortTh id="change" sort={sort} onSort={onSort} first="desc" className="p-2">Change</SortTh><SortTh id="first" sort={sort} onSort={onSort} className="p-2">First in Maps</SortTh></tr></thead>
-          <tbody className="divide-y divide-slate-100">
-                    {pager.rows.map(r => (
-                      <tr key={r.keyword}>
-                        <td className="p-2.5 font-medium text-slate-900">{r.keyword}</td>
-                        <td className="p-2.5">{!r.checked || !r.maps.checked ? <span className="text-slate-400">Not checked</span> : r.maps.found ? <span className={`inline-flex items-center gap-1 font-semibold ${r.maps.in_pack ? 'text-emerald-600' : 'text-slate-800'}`}>{r.maps.in_pack && <Trophy size={13} />}#{r.maps.position}</span> : <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-12 text-slate-600" title="Not in the first 20 places Google Maps listed">Outside top 20</span>}</td>
-                        <td className="p-2.5">{noSite ? <span className="text-slate-400" title="This business has no website, so Google Search positions are not measured">Not measured</span> : !r.checked ? <span className="text-slate-400">Not checked</span> : r.organic.found ? <span className="text-slate-800">{r.organic.label}</span> : <span className="text-slate-500">{r.organic.label}</span>}</td>
-                        <td className="p-2.5">{noSite ? <span className="text-slate-300">—</span> : <Change v={r.organic.change_vs_previous} />}</td>
-                        <td className="p-2.5 text-12 text-slate-500 max-w-[200px] truncate" title={r.who_is_first?.maps || ''}>{r.who_is_first?.maps || '—'}</td>
-                      </tr>
-                    ))}
-          </tbody>
-        </table>
+    <div className="px-4 pb-4 pt-1">
+      <ul className="divide-y divide-slate-200 rounded-lg bg-white ring-1 ring-slate-200">
+        {lines.map(([name, text, ok, [label, to]]) => (
+          <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 text-13">
+            <span className="flex w-28 shrink-0 items-center gap-2 font-semibold text-slate-900">{ok ? <Check size={15} strokeWidth={2.5} className="text-emerald-700" /> : <Minus size={15} className="text-slate-400" />}{name}</span>
+            <span className="min-w-0 flex-1 basis-56 text-slate-700">{text}</span>
+            <Link to={to} className="text-12.5 font-semibold text-indigo-600 hover:underline">{label}</Link>
+          </li>))}
+      </ul>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-12.5 text-slate-600">
+        {r.maps && <span>{r.maps.position != null ? `Number ${r.maps.position} on Google Maps` : 'Not in the first 20 on Google Maps'} from your address, {fmtDate(r.maps.at)}{r.maps.first && r.maps.position !== 1 ? `. First: ${r.maps.first}` : ''}</span>}
+        {web && <span>Google Search: {web}</span>}
+        {onRemove && <button type="button" onClick={onRemove} className="ml-auto inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-rose-700 cursor-pointer"><Trash2 size={13} />Stop tracking</button>}
       </div>
-      <Pager p={pager} label="searches" />
-    </>
-  );
+    </div>);
+}
+
+function Keywords({ b, plan, positions, busy, onTrack, onCheck, onRemove }) {
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(null);
+  const [all, setAll] = useState({});
+  const [other, setOther] = useState(false);
+  const web = Object.fromEntries((positions?.rows || []).filter(r => r.checked && b.website).map(r => [r.keyword, r.organic.label]));
+  const tracked = plan.rows.filter(r => r.group === 'tracked');
+  const typed = [...new Set(text.split(/[\n,]+/).map(x => x.trim()).filter(Boolean))].slice(0, 20);
+  const submit = (e) => { e.preventDefault(); if (typed.length) onTrack(typed, 'add').then(() => setText('')); };
+  const exportCsv = () => downloadCsv(`local-keywords-${b.name}`, ['Keyword', 'Where it comes from', 'Position on Google Maps (from your address)', 'Checked', ...PLACES.map(([, l]) => l), 'Next step'],
+    plan.rows.map(r => [r.keyword, GROUPS.find(g => g[0] === r.group)[1], r.maps ? r.maps.position ?? 'not in the first 20' : '', r.maps ? fmtDate(r.maps.at) : '', ...PLACES.map(([k]) => (typeof r[k] === 'number' ? r[k] : r[k] ? 'yes' : 'no')), nextStep(r)?.[0] || 'covered']));
+  return (
+    <section aria-label="Keywords" className="overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+        <div className="min-w-0 flex-1 basis-64"><h2 className="text-16 font-bold text-slate-900">Keywords and where you use them</h2><p className="text-12.5 text-slate-500">Google has no keyword box. It matches a search to the words in these five places.</p></div>
+        <form onSubmit={submit} className="flex w-full gap-1.5 sm:w-auto"><input value={text} onChange={e => setText(e.target.value)} maxLength={600} placeholder="Add keywords, separated by commas" aria-label="Keywords to track" className={`${inputCls} !h-9 min-w-0 flex-1 text-13 sm:w-72`} /><Button type="submit" variant="primary" busy={busy === 'add'} disabled={!typed.length || !!busy}>Track</Button></form>
+        {plan.rows.length > 0 && <CsvButton label="Export" title="Download the keywords as a CSV file" onClick={exportCsv} />}
+      </div>
+      <table className="w-full text-13">
+        <thead className="border-y border-slate-100 bg-slate-50 text-12 text-slate-600"><tr>
+          <th className="w-full px-4 py-2 text-left font-semibold">Keyword</th><th className="whitespace-nowrap px-2 py-2 text-left font-semibold">Google Maps</th>
+          {PLACES.map(([k, l]) => <th key={k} className="hidden min-w-[78px] px-2 py-2 text-center font-semibold lg:table-cell">{l}</th>)}
+          <th className="hidden min-w-[190px] px-3 py-2 text-left font-semibold md:table-cell">Next step</th><th className="px-2 py-2"><span className="sr-only">Actions</span></th>
+        </tr></thead>
+        {GROUPS.map(([id, title, note]) => {
+          const rows = plan.rows.filter(r => r.group === id);
+          if (!rows.length && id !== 'tracked') return null;
+          const shown = id === 'tracked' || all[id] ? rows : rows.slice(0, FIRST);
+          return (
+            <tbody key={id} className="divide-y divide-slate-100 border-b border-slate-200 last:border-b-0">
+              <tr><th colSpan={9} scope="rowgroup" className="px-4 pb-1.5 pt-3 text-left font-normal"><span className="text-13 font-bold text-slate-900">{title}</span> <span className="tabular-nums text-12.5 text-slate-500">{rows.length}</span><span className="block text-12 text-slate-500">{note}</span></th></tr>
+              {!rows.length && <tr><td colSpan={9} className="px-4 pb-3.5 pt-1.5 text-13 text-slate-600">Nothing tracked yet. Press <b>Track</b> beside a keyword below, or type your own above.</td></tr>}
+              {shown.map(r => {
+                const step = nextStep(r), on = open === r.keyword;
+                return (
+                  <Fragment key={r.keyword}>
+                    <tr className={on ? 'bg-slate-50' : 'hover:bg-slate-50'}>
+                      <td className="px-4 py-2.5"><button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : r.keyword)} className="group flex w-full items-start gap-2 text-left cursor-pointer"><ChevronDown size={15} className={`mt-0.5 shrink-0 text-slate-400 transition-transform ${on ? '' : '-rotate-90'}`} /><span className="min-w-0"><span className="block break-words font-semibold text-slate-900 group-hover:text-indigo-700">{r.keyword}</span><span className="block text-11.5 text-slate-500">{[r.impressions != null ? `Shown ${fmt(r.impressions)} times` : r.below ? `Shown fewer than ${r.below} times` : null].filter(Boolean).join('')}<span className="lg:hidden">{r.impressions != null || r.below ? ' · ' : ''}Used in {r.used} of 5</span></span></span></button></td>
+                      <td className="whitespace-nowrap px-2 py-2.5"><Maps m={r.maps} /></td>
+                      {PLACES.map(([k, l]) => <td key={k} className="hidden px-1 py-2.5 text-center lg:table-cell"><Used value={r[k]} label={l} /></td>)}
+                      <td className="hidden whitespace-nowrap px-3 py-2.5 md:table-cell">{step ? <Link to={step[1]} className="text-12.5 font-semibold text-indigo-600 hover:underline">{step[0]}</Link> : <span className="text-12.5 font-semibold text-emerald-700">Used everywhere</span>}</td>
+                      <td className="py-1.5 pl-1 pr-3 text-right">{id === 'tracked'
+                        ? <button type="button" disabled={!!busy} onClick={() => onCheck([r.keyword], r.keyword)} aria-label={`Check ${r.keyword} now`} title="Check the position now" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-indigo-600 hover:bg-indigo-50 cursor-pointer disabled:opacity-40"><RotateCw size={15} className={busy === r.keyword ? 'animate-spin' : ''} /></button>
+                        : <Button size="sm" icon={Plus} busy={busy === r.keyword} disabled={!!busy} onClick={() => onTrack([r.keyword], r.keyword)} title="Track this keyword and check its position">Track</Button>}</td>
+                    </tr>
+                    {on && <tr className="bg-slate-50 !border-t-0"><td colSpan={9} className="p-0"><Details r={r} web={web[r.keyword]} onRemove={r.id ? () => onRemove(r) : null} /></td></tr>}
+                  </Fragment>);
+              })}
+              {id !== 'tracked' && rows.length > FIRST && <tr><td colSpan={9} className="px-4 py-2"><button type="button" onClick={() => setAll(a => ({ ...a, [id]: !a[id] }))} className="text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">{all[id] ? 'Show fewer' : `Show all ${rows.length}`}</button></td></tr>}
+            </tbody>);
+        })}
+      </table>
+      <div className="space-y-1 border-t border-slate-100 px-4 py-2.5 text-12.5 text-slate-600">
+        <p>Compared with your saved profile, {plural(plan.profile.posts, 'post')} and {plural(plan.profile.reviews, 'review')}. A number is how many posts or reviews use the words.{tracked.length > 0 && positions?.last_checked_at ? ` Last check ${fmtDateTime(positions.last_checked_at)}.` : ''}</p>
+        {plan.other.length > 0 && <p><button type="button" aria-expanded={other} onClick={() => setOther(o => !o)} className="font-semibold text-indigo-600 hover:underline cursor-pointer">{other ? 'Hide' : 'Show'} {plan.other.length} {plan.other.length === 1 ? 'search' : 'searches'} left out</button>: not about what you offer.{other && <span className="mt-1 block break-words text-slate-700">{plan.other.join(' · ')}</span>}</p>}
+      </div>
+    </section>);
 }
 
 export default function LocalSeoSection({ b }) {
-  const [how, setHow] = useState(false);
-  const data = useApi(`/businesses/${b.id}/gbp/local-seo`);
+  const base = `/businesses/${b.id}`;
+  const data = useApi(`${base}/gbp/local-seo`);
+  const plan = useApi(`${base}/gbp/local-seo/keyword-plan`);
   const [busy, error, run] = useAction();
-  const [note, setNote] = useState('');
-  const d = data.data;
-  const reload = () => data.reload(true);
-  const check = () => run('check', async () => { const r = await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }); setNote(`Checked ${r.checked ?? 'the'} search${r.checked === 1 ? '' : 'es'} on Google Maps and Google Search.`); reload(); });
-  const seed = () => run('seed', async () => { const r = await api(`/businesses/${b.id}/seo/seed-keywords`, { method: 'POST' }); setNote(`Now tracking ${r.added} local search${r.added === 1 ? '' : 'es'}. Checking where you rank…`); await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }).then(() => setNote('Tracking started and checked.')).catch(e => setNote(`Tracking started. ${e.message}`)); reload(); });
-  const track = (k) => run(`t${k}`, async () => { await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: [{ keyword: k }] }); reload(); });
-  const plan = useApi(`/businesses/${b.id}/gbp/local-seo/keyword-plan`);
-  const [kw, setKw] = useState('');
-  // Add your own searches (one per line or comma-separated), then read their Google Maps positions straight away. No website is needed.
-  const addOwn = () => run('add', async () => {
-    const list = [...new Set(kw.split(/[\n,]+/).map(x => x.trim()).filter(Boolean))].slice(0, 20);
-    if (!list.length) return;
-    await api(`/businesses/${b.id}/keywords`, { method: 'POST', body: list.map(keyword => ({ keyword })) });
-    setKw(''); setNote(`Added ${list.length} search${list.length === 1 ? '' : 'es'}. Checking where you rank…`);
-    await api(`/businesses/${b.id}/seo/check-ranks`, { method: 'POST', body: {} }).then(() => setNote(`Added and checked ${list.length} search${list.length === 1 ? '' : 'es'}.`)).catch(e => setNote(`Added. ${e.message}`));
-    reload();
+  const [how, setHow] = useState(false);
+  const [every, setEvery] = useState(false);
+  const [toast, toastNode] = useToast();
+  const [ask, confirmNode] = useDoubleConfirm();
+  const d = data.data, p = plan.data;
+  const failed = data.error || plan.error;
+  if (!d || !p) return failed ? <ErrorNote>{failed.message || String(failed)}</ErrorNote> : <SkPage header={false} />;
+
+  const reload = () => Promise.all([data.reload(true), plan.reload(true)]);
+  const read = (keywords) => api(`${base}/seo/check-ranks`, { method: 'POST', body: keywords ? { keywords } : {}, timeout: 180000 });
+  const check = (keywords, tag) => run(tag, async () => { const r = await read(keywords); await reload(); toast(r.already_running ? r.message || 'A check is already running' : `${plural(r.checked, 'keyword')} checked`); });
+  // Tracking is kept even when the check cannot run: the reason is shown.
+  const track = (list, tag) => run(tag, async () => {
+    const clean = list.map(k => k.toLowerCase().split(/\s+/).join(' '));
+    await api(`${base}/keywords`, { method: 'POST', body: clean.map(keyword => ({ keyword })) });
+    try { await read(clean); toast(`${plural(clean.length, 'keyword')} tracked and checked`); } catch (e) { throw new Error(`${plural(clean.length, 'keyword')} tracked, but the position could not be read: ${e.message}`); } finally { await reload(); }
   });
-  const act = (a) => (a.action === 'seed' ? seed() : check());
-  const pos = d?.positions;
+  const remove = (r) => ask({ what: r.keyword, effect: 'It is removed from your saved keywords everywhere in this project. You can track it again later.', onConfirm: () => run('remove', async () => { await api(`${base}/keywords/${r.id}`, { method: 'DELETE' }); await reload(); }) });
+  const tracked = p.rows.filter(r => r.group === 'tracked').length;
+  const steps = d.actions.filter(a => !a.action); // tracking and checking are done in the keyword list itself
+  const [, word] = LEVEL[d.level] || LEVEL.none;
 
   return (
-    <div className="space-y-4">
-      <SectionHead title="Local SEO" subtitle="How well this business can be found on Google Maps and Google Search, and what to do next" sources={['google', 'external', 'calc']} />
-      <ErrorNote>{error || data.error?.message}</ErrorNote>
-      {note && <p className="text-13 text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2">{note}</p>}
+    <div className="min-w-0 space-y-4">
+      {confirmNode}
+      {tracked > 0 && <PageTools><Button size="sm" icon={RotateCw} busy={busy === 'all'} disabled={!!busy} onClick={() => check(null, 'all')} title="One Google Maps request for each tracked keyword, up to 25">Check positions ({Math.min(25, tracked)})</Button></PageTools>}
+      <ErrorNote>{error}</ErrorNote>
 
-      {!d ? <Card><SkList rows={5} /></Card> : (
-        <>
-          <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-4 items-stretch">
-            <Card>
-              <div className="flex flex-col items-center py-2">
-                <Ring score={d.score} level={d.level} />
-                <span className={`mt-2 text-12 font-semibold rounded-full px-3 py-1 ${LEVEL[d.level]?.chip}`}>{LEVEL[d.level]?.label}</span>
-                <p className="text-12 text-slate-500 text-center mt-3">Our own local SEO score for {b.name}. Google does not publish one.</p>
-                <button type="button" onClick={() => setHow(h => !h)} aria-expanded={how} className="mt-2 text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">{how ? 'Hide how it is worked out' : 'How is this worked out?'}</button>
-              </div>
-            </Card>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              {PARTS.map(([k, label, Icon]) => { const p = d.parts[k]; const lv = LEVEL[p.level]; return (
-                <Link key={k} to={p.to} className="ai-glass-card rounded p-3.5 hover:ring-2 hover:ring-indigo-200 transition cursor-pointer block">
-                  <div className="flex items-center justify-between"><span className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center"><Icon size={16} /></span><span className={`text-11 font-semibold rounded-full px-2 py-0.5 ${lv.chip}`}>{lv.label}</span></div>
-                  <div className="mt-2 text-12 font-semibold text-slate-400">{label}</div>
-                  <div className="text-20 font-bold text-slate-900 tabular-nums leading-tight">{p.score == null ? '—' : p.score}<span className="text-12 font-medium text-slate-400"> /100</span></div>
-                  <div className="text-11.5 text-slate-500 mt-0.5 line-clamp-2">{p.detail}</div>
-                  <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${p.score || 0}%`, background: lv.ring }} /></div>
-                </Link>
-              ); })}
-            </div>
+      <section aria-label="Local SEO score" className="overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+        <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 xl:grid-cols-6">
+          <div className="bg-white px-4 py-3">
+            <div className="flex items-center gap-1 text-12 font-medium text-slate-500">Local SEO score<button type="button" onClick={() => setHow(true)} aria-label="How the score is worked out" title="How the score is worked out" className="-my-1 flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:text-indigo-600 cursor-pointer"><Info size={14} /></button></div>
+            <div className="text-26 font-bold leading-tight tabular-nums text-slate-900">{d.score ?? '—'}<span className="text-13 font-medium text-slate-500"> of 100</span></div>
+            <div className="text-11.5 text-slate-600">{word}</div>
           </div>
+          {PARTS.map(([k, label]) => { const x = d.parts[k], [dot, w] = LEVEL[x.level]; return (
+            <Link key={k} to={x.to} className="group bg-white px-4 py-3 hover:bg-slate-50">
+              <div className="flex items-center gap-1.5 text-12 font-medium text-slate-500"><span className={`h-2 w-2 rounded-full ${dot}`} title={w} />{label}</div>
+              <div className="text-20 font-bold leading-tight tabular-nums text-slate-900 group-hover:text-indigo-700">{x.score ?? '—'}</div>
+              <div className="text-11.5 text-slate-500">{x.detail}</div>
+            </Link>); })}
+        </div>
+      </section>
 
-          {how && (
-            <Card title="How the score is worked out" subtitle={d.note}>
-              <ul className="divide-y divide-slate-100">{(d.method || []).map(m => <li key={m.part} className="py-2.5 flex gap-3 text-13"><span className="w-14 shrink-0 text-right font-semibold text-slate-800 tabular-nums">{m.weight}%</span><span><b className="capitalize text-slate-900">{m.part}</b><span className="text-slate-600"> · {m.based_on}</span></span></li>)}</ul>
-            </Card>
-          )}
+      <Keywords b={b} plan={p} positions={d.positions} busy={busy} onTrack={track} onCheck={check} onRemove={remove} />
 
-          <Card title="Do these next" subtitle="The biggest gaps first. Each one is a single step.">
-            {d.actions.length === 0 ? <p className="text-13 text-emerald-700 flex items-center gap-2 py-3"><CheckCircle2 size={16} />Nothing urgent. Keep collecting reviews and posting.</p> : (
-              <ul className="space-y-2.5">
-                {d.actions.map(a => { const [Icon, cls, ic] = ACTION_TONE[a.level] || ACTION_TONE.info; return (
-                  <li key={a.key} className={`rounded-lg ring-1 px-4 py-3 flex items-center gap-3 flex-wrap ${cls}`}>
-                    <Icon size={17} className={`${ic} shrink-0`} />
-                    <div className="flex-1 min-w-[220px]"><div className="text-13.5 font-semibold">{a.title}</div><div className="text-12.5 opacity-90 mt-0.5">{a.fix}</div></div>
-                    {a.action ? <Button size="sm" variant="primary" icon={a.action === 'seed' ? Plus : Play} busy={busy === 'seed' || busy === 'check'} onClick={() => act(a)}>{a.action === 'seed' ? 'Start tracking' : 'Check now'}</Button>
-                      : a.to && <Link to={a.to}><Button size="sm">Open <ArrowRight size={13} className="ml-1" /></Button></Link>}
-                  </li>
-                ); })}
-              </ul>
-            )}
-          </Card>
+      <section aria-label="Next steps" className="overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+        <h2 className="px-4 py-3 text-16 font-bold text-slate-900">Do these next</h2>
+        {steps.length === 0 ? <p className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-13 text-emerald-800"><CheckCircle2 size={16} />Nothing urgent. Keep posting and collecting reviews.</p> : (
+          <ul className="divide-y divide-slate-100 border-t border-slate-100">
+            {(every ? steps : steps.slice(0, 5)).map(a => (
+              <li key={a.key} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-4 py-2.5">
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[a.level] || DOT.info}`} aria-hidden="true" />
+                <div className="min-w-0 flex-1 basis-64"><p className="text-13 font-semibold text-slate-900">{a.title}</p><p className="text-12.5 text-slate-600">{a.fix}</p></div>
+                {a.to && <Link to={a.to} className="inline-flex items-center gap-1 text-12.5 font-semibold text-indigo-600 hover:underline">Open<span className="sr-only"> {a.title}</span><ArrowRight size={13} /></Link>}
+              </li>))}
+          </ul>)}
+        {steps.length > 5 && <button type="button" onClick={() => setEvery(v => !v)} className="w-full border-t border-slate-100 px-4 py-2 text-left text-12.5 font-semibold text-indigo-600 hover:underline cursor-pointer">{every ? 'Show fewer' : `Show all ${steps.length}`}</button>}
+      </section>
 
-          <Card title="Where you rank for local searches" subtitle={pos?.area?.label ? `Checked for ${pos.area.label}` : 'Position in Google Maps and Google Search for each tracked search'}
-            action={<Button size="sm" variant="primary" icon={Play} busy={busy === 'check'} disabled={!pos?.summary?.keywords} onClick={check}>Check rankings now</Button>}>
-            {pos?.state === 'needs_google' && !!b.website && <p className="text-12.5 text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mb-3">Rank checks read Google Search Console: link the Google account that owns the website to this project.</p>}
-            {pos?.summary?.keywords > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-                {[['Tracked searches', pos.summary.keywords], ['In the Maps top 3', pos.summary.in_pack], (b.website ? ['On Google page 1', pos.summary.page1] : ['Best Maps position', (() => { const m = (pos.rows || []).filter(r => r.maps?.found).map(r => r.maps.position); return m.length ? `#${Math.min(...m)}` : 'None yet'; })()]), ['Outside top 20', pos.summary.not_found]].map(([l, v]) => <div key={l} className="rounded-lg bg-slate-50 px-3 py-2.5"><div className="text-11.5 font-medium text-slate-500">{l}</div><div className="text-18 font-bold text-slate-900 tabular-nums">{v}</div></div>)}
-              </div>
-            )}
-            <div className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-3.5 mb-4">
-              <div className="text-13 font-semibold text-slate-800">Add searches to track</div>
-              <p className="text-12 text-slate-500 mt-0.5 mb-2">What would a customer type to find you? One per line, or separated by commas. {b.website ? 'Positions are read from Google Maps and Search Console.' : 'No website needed: positions are read from Google Maps around your address.'}</p>
-              <div className="flex flex-wrap gap-2 items-start">
-                <textarea rows={2} value={kw} onChange={e => setKw(e.target.value)} placeholder={'e.g. bridal makeup in Wagholi\nmakeup artist near me'} className="flex-1 min-w-[240px] rounded-lg ring-1 ring-slate-300 bg-white px-3 py-2 text-13 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
-                <Button variant="primary" icon={Plus} busy={busy === 'add'} disabled={!kw.trim()} onClick={addOwn}>Add and check</Button>
-              </div>
-            </div>
-            {!pos?.rows?.length ? <p className="text-13 text-slate-500 py-4 text-center">No searches are tracked yet. Add your own above, or use “Start tracking” for suggested ones.</p> : (
-              <LocalRankTable rows={pos.rows} noSite={!b.website} />
-            )}
-            {pos?.last_checked_at && <p className="text-11.5 text-slate-400 mt-2">Last checked {fmtDateTime(pos.last_checked_at)}. Results are live from Google.{!b.website && ' This business has no website, so only Google Maps positions are measured.'}</p>}
-            {d.suggestions.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-slate-100">
-                <div className="text-12.5 font-semibold text-slate-700 mb-2">Searches customers may use. Track one:</div>
-                <div className="flex flex-wrap gap-2">{d.suggestions.map(k => <button key={k} type="button" disabled={busy === `t${k}`} onClick={() => track(k)} className="h-8 px-3 rounded-full ring-1 ring-slate-300 hover:ring-indigo-400 hover:bg-indigo-50 text-12.5 text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"><Plus size={12} />{k}</button>)}</div>
-              </div>
-            )}
-          </Card>
-
-          <Card title="How to rank for each search" subtitle="Google has no keyword box. A profile shows up for a search through the places below, so each search needs its words in them."
-            action={<Link to="/gmb-automation"><Button size="sm" icon={Play}>Automate posts</Button></Link>}>
-            {!plan.data ? <p className="text-13 text-slate-500 py-3">Reading your profile…</p> : !plan.data.rows.length ? <p className="text-13 text-slate-500 py-3 text-center">Add a search above to see where to use it.</p> : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-13">
-                  <thead className="text-12 text-slate-500 border-b border-slate-200"><tr><th className="p-2 text-left font-semibold">Search</th>{['Category', 'Description', 'Services', 'Posts', 'Reviews'].map(h => <th key={h} className="p-2 text-center font-semibold">{h}</th>)}<th className="p-2 text-right font-semibold">Next step</th></tr></thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {plan.data.rows.map(r => {
-                      const cell = (ok, n) => <td className="p-2 text-center">{ok || n > 0 ? <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-emerald-50 text-emerald-700 text-12 font-semibold" title="Used here">{n > 0 ? n : '✓'}</span> : <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-100 text-slate-400 text-12" title="Not used here yet">–</span>}</td>;
-                      const next = !r.description ? ['Add it to the description', '/gmb-profile/profile?sub=edit'] : !r.services ? ['Add it as a service', '/gmb-profile/profile?sub=edit'] : r.posts < 2 ? ['Write a post about it', `/google-posts?topic=${encodeURIComponent(r.keyword)}`] : !r.reviews ? ['Ask customers to mention it', '/reviews'] : null;
-                      return (
-                        <tr key={r.keyword}>
-                          <td className="p-2 font-medium text-slate-900">{r.keyword}</td>
-                          {cell(r.category, 0)}{cell(r.description, 0)}{cell(r.services, 0)}{cell(false, r.posts)}{cell(false, r.reviews)}
-                          <td className="p-2 text-right">{next ? <Link to={next[1]} className="text-12.5 font-semibold text-indigo-700 hover:underline whitespace-nowrap">{next[0]}</Link> : <span className="text-12.5 text-emerald-700 font-semibold">Covered</span>}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <p className="text-11.5 text-slate-400 mt-3">Read from your saved profile, posts and reviews. The number is how many posts or reviews use the words. With Automate posts on, the weekly drafts start with these searches.</p>
-          </Card>
-
-          <Card title="Go deeper" subtitle="More local SEO tools">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-2">
-              {[['Map rank tracker', 'Geo-grid of your Maps position', '/rank-tracking/geo'], ['Listings & NAP', 'Name, address and phone on other sites', '/off-page-seo/citations']].map(([t, s, to]) => (
-                <Link key={t} to={to} className="rounded-lg ring-1 ring-slate-200 hover:ring-indigo-300 hover:bg-indigo-50/40 px-3.5 py-3 flex items-center gap-2 cursor-pointer"><div className="flex-1 min-w-0"><div className="text-13 font-semibold text-slate-800">{t}</div><div className="text-11.5 text-slate-500 truncate">{s}</div></div><ArrowRight size={14} className="text-slate-400 shrink-0" /></Link>
-              ))}
-            </div>
-          </Card>
-        </>
-      )}
+      <Modal open={how} onClose={() => setHow(false)} title="How the score is worked out" width="max-w-xl">
+        <p className="text-13 text-slate-700">{d.note}</p>
+        <ul className="mt-3 divide-y divide-slate-100">{d.method.map(m => <li key={m.part} className="flex gap-3 py-2.5 text-13"><span className="w-10 shrink-0 font-bold tabular-nums text-slate-900">{m.weight}%</span><span className="text-slate-700"><b className="text-slate-900">{Object.fromEntries(PARTS)[m.part]}.</b> {m.based_on}</span></li>)}</ul>
+      </Modal>
+      {toastNode}
     </div>
   );
 }

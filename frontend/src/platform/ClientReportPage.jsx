@@ -9,18 +9,19 @@ import { Segmented } from './SeoUi';
 const monthName = (m) => { const [y, mo] = String(m).split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); };
 const short = (m) => { const [y, mo] = String(m).split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'short' }) + (mo === 1 ? ` ${String(y).slice(2)}` : ''); };
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-const pct = (n) => (n == null ? '' : `${n > 0 ? '+' : ''}${n}%`);
 
 /** One number: its value this month, how it moved against the month before, and a graph of the months. */
-export function Tile({ icon: Icon, label, color, rows, k }) {
+export function Tile({ icon: Icon, label, color, rows, k, m, running }) {
   const cur = rows[rows.length - 1], prev = rows[rows.length - 2];
+  const now = m ? m.now : cur?.[k] || 0, before = m ? m.before : prev ? prev[k] : null; // `m`: a month still running is measured against the same days of the month before
   return (
     <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4 min-w-0">
       <div className="flex items-center gap-2 text-12 font-semibold text-slate-500"><span className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: `${color}1a`, color }}><Icon size={14} /></span>{label}</div>
       <div className="mt-2 flex items-end justify-between gap-2">
-        <div className="min-w-0"><div className="text-28 leading-none font-bold text-slate-900 tabular-nums">{fmt(cur?.[k])}</div><div className="mt-1.5"><Delta now={cur?.[k] || 0} before={prev ? prev[k] : null} since="vs last month" /></div></div>
+        <div className="min-w-0"><div className="text-28 leading-none font-bold text-slate-900 tabular-nums">{fmt(now)}</div></div>
         <Spark values={rows.map(r => r[k] || 0)} tone={color} width={96} height={40} />
       </div>
+      {before != null && <div className="mt-1.5"><Delta now={now} before={before} since={running ? 'vs same days last month' : 'vs last month'} /></div>}
     </div>
   );
 }
@@ -64,7 +65,7 @@ export function Growth({ rows: all, current }) {
             { id: 'month', header: 'Month', value: r => r.month, className: 'px-3 py-2 whitespace-nowrap font-medium text-slate-900', cell: r => monthName(r.month) },
             ...[['views', 'Profile views'], ['calls', 'Calls'], ['directions', 'Directions'], ['website_clicks', 'Website clicks'], ['actions', 'All actions']].map(([k, label]) => ({
               id: k, header: label, right: true, value: r => r[k], className: 'px-3 py-2  tabular-nums', cell: r => (
-                <span>{fmt(r[k])}{r.change && <span className={`ml-1.5 text-11.5 font-semibold ${r.change[k] > 0 ? 'text-emerald-600' : r.change[k] < 0 ? 'text-rose-600' : 'text-slate-400'}`}>{r.change[k] > 0 ? '▲' : r.change[k] < 0 ? '▼' : '–'} {pct(Math.abs(r.change[k]))}</span>}</span>)
+                <span>{fmt(r[k])}{r.change?.[k] != null && <span className={`ml-1.5 text-11.5 font-semibold ${r.change[k] > 0 ? 'text-emerald-600' : r.change[k] < 0 ? 'text-rose-600' : 'text-slate-400'}`}>{r.change[k] > 0 ? '▲' : r.change[k] < 0 ? '▼' : '–'} {Math.abs(r.change[k])}%</span>}</span>)
             })),
             { id: 'new_reviews', header: 'New reviews', right: true, value: r => r.new_reviews, className: 'px-3 py-2  tabular-nums', cell: r => r.new_reviews },
             { id: 'rating', header: 'Rating', right: true, value: r => r.rating ?? null, className: 'px-3 py-2  tabular-nums', cell: r => (r.rating ? `${r.rating} ★` : '—') },
@@ -75,35 +76,56 @@ export function Growth({ rows: all, current }) {
   );
 }
 
-const DID = { post: 'Google posts published', review: 'Review actions', photo: 'Photo changes', profile: 'Profile updates', sync: 'Data refreshes from Google' };
+
+/** The place on Google Maps in each target area. Shown on the reports page and on the client's own page. */
+export function AreasTable({ areas }) {
+  return (
+    <table className="w-full text-13"><thead className="border-y border-slate-100 bg-slate-50 text-12 text-slate-600"><tr><th className="w-full px-4 py-2 text-left font-semibold">Area</th><th className="whitespace-nowrap px-2 py-2 text-right font-semibold">In the first 3</th><th className="whitespace-nowrap px-4 py-2 text-right font-semibold">Best place</th></tr></thead>
+      <tbody className="divide-y divide-slate-100">{areas.rows.map(a => (
+        <tr key={a.name}><td className="px-4 py-2.5"><span className="break-words font-semibold text-slate-900">{a.name}</span>{a.km != null && <span className="whitespace-nowrap text-slate-600"> {a.km} km</span>}</td><td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-900">{a.first3} of {a.of} searches</td>
+          <td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-700">{a.best ? `Number ${a.best}` : 'Not in first 20'}</td></tr>))}</tbody></table>);
+}
+export const areasNote = (areas) => `Your place as people in each area see it${areas.at ? `, last checked ${new Date(areas.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}` : ''}.`;
 
 /** The whole client report for one month. */
 export function ReportBody({ d }) {
-  const rows = d.months || [];
   const cur = d.current;
+  const all = d.months || [];
+  const start = all.findIndex(r => r.views || r.actions || r.new_reviews || r.posts || r.leads);
+  const rows = start > 0 ? all.slice(start) : all; // the months before anything was recorded are not zeros, they are unknown
+  const tile = (k) => ({ rows, k, m: d.metrics?.[k], running: d.running });
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Tile icon={Eye} label="Profile views" color="#6366f1" rows={rows} k="views" />
-        <Tile icon={Phone} label="Calls" color="#10b981" rows={rows} k="calls" />
-        <Tile icon={Navigation} label="Directions" color="#f59e0b" rows={rows} k="directions" />
-        <Tile icon={MousePointerClick} label="Website clicks" color="#0ea5e9" rows={rows} k="website_clicks" />
+        <Tile icon={Eye} label="Profile views" color="#6366f1" {...tile('views')} />
+        <Tile icon={Phone} label="Calls" color="#10b981" {...tile('calls')} />
+        <Tile icon={Navigation} label="Directions" color="#f59e0b" {...tile('directions')} />
+        <Tile icon={MousePointerClick} label="Website clicks" color="#0ea5e9" {...tile('website_clicks')} />
       </div>
       <div className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
-        <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4"><h3 className="text-14 font-semibold text-slate-900 mb-1">{monthName(d.month)} in plain words</h3><p className="text-14 text-slate-700 leading-relaxed">{d.plain_words}</p></div>
+        <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4"><h3 className="text-14 font-semibold text-slate-900 mb-1">{monthName(d.month)} in plain words</h3><p className="text-14 text-slate-700 leading-relaxed">{d.plain_words}</p>{d.running && d.dates && <p className="mt-2 text-12 text-slate-500">This month is not finished: Google's figures reach {d.dates.to}.</p>}</div>
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4"><div className="flex items-center gap-1.5 text-12 font-semibold text-slate-500"><Star size={13} className="text-amber-400" />Rating</div><div className="text-28 leading-none font-bold text-slate-900 mt-2 tabular-nums">{cur?.rating ?? '—'}</div><div className="text-12 text-slate-500 mt-1">{fmt(cur?.reviews_total)} reviews in all</div></div>
-          <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4"><div className="flex items-center gap-1.5 text-12 font-semibold text-slate-500"><FileText size={13} className="text-indigo-500" />This month</div><div className="text-12.5 text-slate-700 mt-2 space-y-0.5"><div><b className="tabular-nums">{cur?.new_reviews ?? 0}</b> new reviews</div><div><b className="tabular-nums">{cur?.posts ?? 0}</b> posts published</div><div><b className="tabular-nums">{cur?.leads ?? 0}</b> leads</div></div></div>
+          <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4"><div className="flex items-center gap-1.5 text-12 font-semibold text-slate-500"><FileText size={13} className="text-indigo-500" />This month</div><div className="text-12.5 text-slate-700 mt-2 space-y-0.5"><div><b className="tabular-nums">{cur?.new_reviews ?? 0}</b> new review{cur?.new_reviews === 1 ? '' : 's'}</div><div><b className="tabular-nums">{cur?.posts ?? 0}</b> post{cur?.posts === 1 ? '' : 's'} published</div><div><b className="tabular-nums">{cur?.leads ?? 0}</b> leads</div></div></div>
         </div>
       </div>
       <Growth rows={rows} current={d.month} />
       <div className="grid lg:grid-cols-2 gap-3">
         <div className="rounded-xl bg-white ring-1 ring-slate-200 p-4">
           <h3 className="text-14 font-semibold text-slate-900 mb-2">What we did in {monthName(d.month)}</h3>
-          {Object.keys(d.did || {}).length === 0 ? <p className="text-13 text-slate-500">No work was recorded this month.</p> : (
-            <ul className="divide-y divide-slate-100">{Object.entries(d.did).map(([k, n]) => <li key={k} className="py-1.5 flex items-center justify-between text-13"><span className="text-slate-700">{DID[k] || k}</span><b className="tabular-nums text-slate-900">{n}</b></li>)}</ul>)}
+          {(d.done || []).length === 0 ? <p className="text-13 text-slate-500">No work was recorded this month.</p> : (
+            <ul className="divide-y divide-slate-100">{d.done.map(x => <li key={x} className="py-1.5 text-13 text-slate-900">{x}</li>)}</ul>)}
         </div>
-        <div className="bg-white ring-1 ring-slate-200 overflow-hidden">
+        {(d.searches || []).length > 0 && <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+          <div className="px-4 pt-3 pb-1"><h3 className="text-14 font-semibold text-slate-900">Searches that showed the profile</h3>{d.search_months && <p className="text-12 text-slate-500">From Google, {monthName(d.search_months.from)} to {monthName(d.search_months.to)}.</p>}</div>
+          <table className="w-full text-13"><thead className="bg-slate-100 text-12 text-slate-700"><tr><th className="w-full px-4 py-2 text-left font-semibold">Search</th><th className="whitespace-nowrap px-3 py-2 text-right font-semibold">Times shown</th><th className="whitespace-nowrap px-4 py-2 text-right font-semibold">Google Maps</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{d.searches.map(x => <tr key={x.keyword}><td className="px-4 py-2 text-slate-900">{x.keyword}</td><td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{x.impressions != null ? fmt(x.impressions) : x.below ? `Under ${x.below}` : '—'}</td><td className="whitespace-nowrap px-4 py-2 text-right tabular-nums">{!x.maps ? 'Not checked' : x.maps.position ? `Number ${x.maps.position}` : 'Not in first 20'}</td></tr>)}</tbody></table>
+        </div>}
+        {d.areas?.rows.length > 0 && <div className="rounded-xl bg-white ring-1 ring-slate-200 overflow-hidden">
+          <div className="px-4 pt-3 pb-2"><h3 className="text-14 font-semibold text-slate-900">Your areas on Google Maps</h3><p className="text-12 text-slate-500">{areasNote(d.areas)}</p></div>
+          <AreasTable areas={d.areas} />
+        </div>}
+        <div className={`bg-white ring-1 ring-slate-200 overflow-hidden ${(d.searches || []).length > 0 && !(d.keywords || []).length ? 'hidden' : ''}`}>
           <div className="px-4 pt-3 pb-1"><h3 className="text-14 font-semibold text-slate-900">Search positions</h3><p className="text-12 text-slate-500">Where the tracked searches stand on Google.</p></div>
           {(d.keywords || []).length === 0 ? <p className="px-4 pb-4 text-13 text-slate-500">No search positions have been measured yet.</p> : (
             <DataTable bare rows={d.keywords} rowKey={k => k.keyword} pageSize={6} sizes={[6]} search={false} columnsMenu={false} serial={false} headClass="bg-slate-100 text-slate-700"

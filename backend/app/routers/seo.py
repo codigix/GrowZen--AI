@@ -591,7 +591,7 @@ def get_track_config(b: Business = Depends(get_business), db: Session = Depends(
 @router.put("/track-campaign")
 def track_campaign(body: TrackCampaignIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Save the targeting, track the chosen keywords and, when asked, check their positions now."""
-    b.track_config = {"engines": body.engines, "device": body.device, "location": (body.location or "").strip() or None, "language": body.language or "en", "map_name": (body.map_name or "").strip() or None}
+    b.track_config = {**(b.track_config or {}), "engines": body.engines, "device": body.device, "location": (body.location or "").strip() or None, "language": body.language or "en", "map_name": (body.map_name or "").strip() or None}
     added = 0
     for text in body.keywords:
         text = " ".join(text.lower().split())

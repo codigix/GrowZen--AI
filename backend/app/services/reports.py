@@ -39,7 +39,7 @@ def monthly_summary(db: Session, b: Business, month: str | None = None, ai_words
     start, end, pstart, pend = _month_range(month)
     cur, prev = _sums(db, b, start, end), _sums(db, b, pstart, pend)
     leads = db.scalar(select(func.count(Lead.id)).where(Lead.business_id == b.id, Lead.lead_date.between(start, end))) or 0
-    new_reviews = db.scalar(select(func.count(Review.id)).where(Review.business_id == b.id, Review.review_date.between(start, end))) or 0
+    new_reviews = db.scalar(select(func.count(Review.id)).where(Review.business_id == b.id, Review.gone_at.is_(None), Review.review_date.between(start, end))) or 0
     latest = audits.latest(db, b, with_result=False)
     scores = {k: a.score for k, a in latest.items()}
     fixes = sorted((i for a in latest.values() for i in a.issues), key=lambda i: {"critical": 0, "serious": 1, "warning": 2}.get(i.get("level"), 3))[:5]
@@ -71,8 +71,8 @@ def plain_words_text(name: str, business_id: int, s: dict[str, Any], use_ai: boo
     """The plain-words summary of a report, from plain values only (so it can run in a worker thread). The AI's text is kept for an hour for the same project and the same figures:
     the report's page, its PDF and its CSV ask for it one after another and need not each pay for an AI call."""
     calls, prev = s["insights"]["calls"], s["previous"]["calls"]
-    fallback = (f"This month {calls} people called {name} from Google ({'up' if calls >= prev else 'down'} from {prev}) and "
-                f"{s['insights']['directions']} asked for directions. Overall score: {s['overall'] if s['overall'] is not None else 'not audited yet'}/100. "
+    fallback = (f"This month {calls} people called {name} from Google ({'the same as last month' if calls == prev else f'up from {prev}' if calls > prev else f'down from {prev}'}) and "
+                f"{s['insights']['directions']} asked for directions. " + (f"Overall score: {s['overall']}/100. " if s['overall'] is not None else "") +
                 f"Next step: {s['top_fixes'][0]['title'] if s['top_fixes'] else 'keep posting weekly and replying to reviews'}.")
     if not use_ai or not ai.is_configured():
         return fallback

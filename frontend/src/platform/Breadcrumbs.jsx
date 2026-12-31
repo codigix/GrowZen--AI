@@ -7,7 +7,7 @@ import { useCrumbLabel } from './crumbs';
 const split = (to) => { const [path, query = ''] = to.split('?'); return [path, new URLSearchParams(query).get('tab')]; };
 
 /** The page's place in the app: Home › the sidebar section › the page › (the tab or view it is showing). Read from the sidebar's own map. */
-export default function Breadcrumbs({ title }) {
+export default function Breadcrumbs({ title, inline = false }) { // inline: the page heading is this line, so the page's own name is larger
   const { pathname, search } = useLocation();
   const sub = useCrumbLabel();
   const tab = new URLSearchParams(search).get('tab');
@@ -25,14 +25,14 @@ export default function Breadcrumbs({ title }) {
   if (sub && sub !== (item?.label || title)) trail.push({ label: sub, to: null });
   if (pathname === '/dashboard' || trail.length < 2) return null;
   return (
-    <nav aria-label="Breadcrumb" className="mb-1.5">
+    <nav aria-label="Breadcrumb" className={inline ? '' : 'mb-1.5'}>
       <ol className="flex flex-wrap items-center gap-1 text-12.5 text-slate-500">
         {trail.map((c, i) => (
           <li key={`${c.label}-${i}`} className="inline-flex items-center gap-1">
             {i > 0 && <ChevronRight size={12} className="text-slate-300" aria-hidden="true" />}
             {c.to && i < trail.length - 1
               ? <Link to={c.to} className="inline-flex items-center gap-1 hover:text-indigo-600 hover:underline">{c.home && <Home size={12} />}{c.label}</Link>
-              : <span aria-current={i === trail.length - 1 ? 'page' : undefined} className={i === trail.length - 1 ? 'font-semibold text-slate-800' : ''}>{c.label}</span>}
+              : <span aria-current={i === trail.length - 1 ? 'page' : undefined} className={i === trail.length - 1 ? (inline ? 'text-16 font-semibold text-slate-900' : 'font-semibold text-slate-800') : ''}>{c.label}</span>}
           </li>))}
       </ol>
     </nav>

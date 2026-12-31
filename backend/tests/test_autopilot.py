@@ -64,6 +64,12 @@ def fake_google(monkeypatch):
     monkeypatch.setattr(post_image_host, "source_url", lambda db, b, p: "https://pub.example/post.jpg")  # where Google would fetch the picture
 
 
+@pytest.fixture(autouse=True)
+def readable_pictures(monkeypatch):
+    from app.services import post_image_host
+    monkeypatch.setattr(post_image_host, "picture_bytes", lambda b, p: b"jpegbytes")
+
+
 def fake_ai(monkeypatch, posts=3):
     monkeypatch.setattr(ai, "is_configured", lambda: True)
     monkeypatch.setattr(ai, "profile_text", lambda b: "Rental Co rents designer lehengas in Pune")
@@ -75,7 +81,7 @@ def fake_ai(monkeypatch, posts=3):
     monkeypatch.setattr(ai, "complete_json", complete_json)
 
 
-def png(w=200, h=120):
+def png(w=400, h=300):
     out = io.BytesIO()
     Image.new("RGB", (w, h), (200, 30, 90)).save(out, "PNG")
     return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()

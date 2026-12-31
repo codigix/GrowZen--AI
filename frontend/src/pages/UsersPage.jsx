@@ -194,6 +194,11 @@ They can no longer sign in and lose access to every shared project. Projects the
                             Projects
                           </Button>
                         )}
+                        {u.self_signup && (
+                          <Button size="sm" variant="secondary" title="This person signed up on their own: one business and capped daily use" onClick={() => patch(u, { self_signup: false }, `${u.name} can now add more businesses`)}>
+                            Lift limit
+                          </Button>
+                        )}
                         <Button size="sm" variant="ghost" icon={Key} onClick={() => resetPassword(u)}>
                           Reset Password
                         </Button>

@@ -86,7 +86,7 @@ export function buildPlan({ form, res, source, planName, jobs }) {
     {
       title: 'Month 2: Reviews & listings', why: 'Reviews and consistent listings are the strongest Google Maps signals after relevance.',
       steps: [
-        { text: `Ask every happy customer for a review: about ${Math.max(5, Math.ceil((reviewTarget - reviews) / 3))} a month`, owner: 'client', detail: source?.review_url ? 'Share the direct review link by WhatsApp or SMS after each visit' : 'Share the profile\'s review link after each visit', done: false, to: '/reviews' },
+        { text: `Ask every customer for a review: about ${Math.max(5, Math.ceil((reviewTarget - reviews) / 3))} a month`, owner: 'client', detail: source?.review_url ? 'Share the direct review link by WhatsApp or SMS after each visit' : 'Share the profile\'s review link after each visit', done: false, to: '/reviews' },
         { text: has('reviews') ? `Reply to every review (${EVERY[jobs.reviews] || jobs.reviews})` : 'Reply to every review within 48 hours', owner: has('reviews') ? 'ai' : 'you', detail: has('reviews') ? 'Replies drafted in the owner\'s tone; low ratings wait for your approval' : null, done: false, to: '/reviews' },
         { text: `List the business on ${listings.join(', ')}`, owner: 'you', detail: 'Same name, address and phone as Google, letter for letter', done: false, to: '/off-page-seo' },
         { text: 'Clean up old listings with a wrong phone or address', owner: 'you', done: false, to: '/off-page-seo' }

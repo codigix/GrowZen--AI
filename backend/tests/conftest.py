@@ -16,7 +16,7 @@ os.environ.update({
     "CRM_API_URL": "",
     "SCHEDULER_ENABLED": "false", "BACKLINK_AUTOSTART": "false",
     **{k: "" for k in ["APIFY_KEY"] + [f"APIFY_KEY_{n}" for n in range(1, 16)]},  # the real Apify tokens in .env must never make a test spend credit
-    "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", **{f"GEMINI_API_KEY_{n}": "" for n in range(1, 11)}, "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "", "NVIDIA_API_KEY": "", "CLOUDFLARE_API_TOKEN": "",
+    "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", **{f"GEMINI_API_KEY_{n}": "" for n in range(1, 11)}, "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "", "NVIDIA_API_KEY": "", "OPENAI_IMAGE_API_KEY": "", "CLOUDFLARE_API_TOKEN": "",
     "CRAWLER_URL": "", "CRAWLER_API_KEY": "",  # the real backlink crawler in .env must never be called by a test (the crawler tests switch a fake one on themselves)
     "PUBLIC_BASE_URL": "", "FRONTEND_URL": "http://localhost:3100", "COOKIE_SECURE": "false",  # the test client speaks plain http: a Secure cookie from the developer's .env would never be sent back
     "INTAKE_ALLOWED_SENDERS": "codigixinfotech.com", "INTAKE_WEBHOOK_TOKEN": "hook-token",
@@ -31,6 +31,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import models  # noqa: E402,F401
 from app.db import Base, engine  # noqa: E402
+
+# The suite DROPS every table when it finishes. If anything imported the app before this file, the engine still points at the database in .env: refuse before a single test runs.
+if engine.url.render_as_string(hide_password=False) != os.environ["DATABASE_URL"]:
+    raise RuntimeError(f"Refusing to run: the app is connected to {engine.url.render_as_string(hide_password=True)}, not to the test database.")
+
 from app.main import app  # noqa: E402
 
 

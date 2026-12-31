@@ -35,9 +35,17 @@ def risk_flags(text: str | None) -> list[str]:
 
 
 # A person decides about money, promises, links and numbers.
-SENSITIVE = re.compile(r"₹|\$|\brs\.?\s?\d|\binr\b|\d\s?%|https?://|www\.|\d{7,}|\b(offer\w*|discount\w*|free|sale|price\w*|cashback|coupon\w*|deal\w*|guarantee\w*|cure\w*)\b", re.I)
+SENSITIVE = re.compile(r"₹|\$|\brs\.?\s?\d|\binr\b|\d\s?%|https?://|www\.|\d{7,}|\b(offer\w*|discount\w*|free|sale|price\w*|cashback|coupon\w*|deal\w*|guarantee\w*|cure\w*|muft|chhoot)\b|मुफ़?्त|मोफत|छूट|सवलत|ऑफ़?र|फ्री|रुपय", re.I)
 # A happy rating can still carry a complaint.
-COMPLAINT = re.compile(r"\b(but|however|not|no|never|issue\w*|problem\w*|late|delay\w*|rude|worst|bad|poor|disappoint\w*|refund\w*|complain\w*)\b|n't\b", re.I)
+COMPLAINT = re.compile(r"\b(but|however|not|no|never|issue\w*|problem\w*|late|delay\w*|rude|worst|bad|poor|disappoint\w*|refund\w*|complain\w*|bakwa+s|beka+r|ghatiya|khara+b|nahi+n?|barba+d|dhok(h)?a|faltu|wahiyat|gand[aie]|vait|loot\w*)\b|n't\b|खराब|बेकार|घटिया|नहीं|नाही|धोखा|फसव|वाईट|बकवास|गंदा|महाग|महंगा|लूट", re.I)
+# The lists above cannot catch everything, so a review is answered without asking only when it is empty or plain praise in English. Any other language goes to a person.
+PRAISE = re.compile(r"\b(good|great|excellent|nice\w*|lov(e|ed|ely|ing)|best|amazing|awesome|superb|fantastic|wonderful|perfect\w*|beautiful\w*|happy|thank\w*|recommend\w*|friendly|helpful|satisfied|professional\w*)\b", re.I)
+OTHER_SCRIPT = re.compile("[^\u0000-\u024f\u2000-\u2bff\ufe00-\ufe0f\U0001f000-\U0001faff]")
+
+
+def plain_praise(body: str | None) -> bool:
+    return not (body or "").strip() or bool(PRAISE.search(body) and not OTHER_SCRIPT.search(body))
+
 
 
 def blocked(b: Business) -> str | None:
@@ -58,9 +66,14 @@ def mark(db: Session) -> int:
 
 def _qualifies(db: Session, b: Business, t: AgentTask, since: datetime) -> bool:
     d = t.detail or {}
+    from .preflight import Guard
+    if Guard(db, b).risk(t)[0] != "low":
+        return False  # high risk is always decided by a person
     if t.kind == "gbp_post":
         return not SENSITIVE.search(str(d.get("body") or ""))
     r = db.get(Review, d.get("review_id"))
+    if r is not None and not plain_praise(r.body):
+        return False
     if r is None or r.gone_at or r.rating != 5 or risk_flags(r.body) or COMPLAINT.search(r.body or "") or SENSITIVE.search(str(d.get("text") or "")):
         return False
     written = autopilot._aware(r.review_at) if r.review_at else None

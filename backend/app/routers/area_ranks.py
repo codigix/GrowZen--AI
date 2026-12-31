@@ -35,18 +35,34 @@ def _seed_names(b: Business) -> list[str]:
     return names[:8]
 
 
-def _seed(db: Session, b: Business) -> None:
-    """The first time: the areas the project already targets (target areas, service area, its own area and city), each found on the map."""
-    from ..services import suggest
-    near = (b.city or "").strip()
-    for name in _seed_names(b):
-        try:
-            found = suggest.areas(name.split(",")[0], "IN" if not b.country else b.country, near)
-        except Exception:  # noqa: BLE001 - the map service may not answer: the area can be added by hand later
-            continue
-        if found:
-            db.add(RankArea(business_id=b.id, name=name[:120], lat=found[0]["lat"], lng=found[0]["lng"], source="project"))
-    db.commit()
+def _words(text: str) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def google_searches(b: Business) -> list[dict]:
+    """The searches Google says showed this Business Profile (read at the last sync), most shown first. Google gives a number only above a threshold; below it, "fewer than N".
+    A search for the business's own name is marked: ranking first for it says nothing about being found by new customers."""
+    live = (b.gbp_status or {}).get("live") or {}
+    name = _words(b.name)
+    first = name.split(" ")[0] if name else ""
+    out: dict[str, dict] = {}
+    for k in (live.get("search_keywords") or (b.gbp_status or {}).get("search_keywords") or []):
+        text = _words(k.get("keyword"))
+        if text and text not in out:
+            out[text] = {"keyword": text, "impressions": k.get("impressions"), "below": k.get("below"), "brand": bool(name) and (name in text or (len(first) >= 6 and first in text))}
+    return sorted(out.values(), key=lambda x: (x["brand"], -(x["impressions"] or 0)))[:40]
+
+
+def profile_searches(b: Business) -> list[str]:
+    """Searches worked out from the profile's own category and services, with the place in them. Ideas to try, not something Google measured."""
+    from ..competitors.intel import default_keywords
+    city = _words(b.city)
+    out = [_words(k) for k in default_keywords(b)]
+    for s in b.services or []:
+        text = _words(s.get("name") if isinstance(s, dict) else s)
+        if text and len(text.split()) <= 5:
+            out.append(text if not city or " in " in f" {text} " or city in text else f"{text} in {city}")
+    return list(dict.fromkeys(k for k in out if k))[:12]
 
 
 def _cell(r: AreaRank | None) -> dict | None:
@@ -55,12 +71,10 @@ def _cell(r: AreaRank | None) -> dict | None:
 
 @router.get("")
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    from ..services import gmb_strategy
     areas = list(db.scalars(select(RankArea).where(RankArea.business_id == b.id).order_by(RankArea.id)))
-    cfg = dict(b.track_config or {})
-    if not areas and not cfg.get("areas_seeded"):  # once: removing every area later does not bring them back
-        _seed(db, b)
-        b.track_config = {**cfg, "areas_seeded": True}
-        db.commit()
+    if not areas and not (b.track_config or {}).get("areas_seeded"):  # the first time: the areas the project targets already. Removing every area later does not bring them back
+        gmb_strategy.add_missing(db, b)
         areas = list(db.scalars(select(RankArea).where(RankArea.business_id == b.id).order_by(RankArea.id)))
     records = list(db.scalars(select(AreaRank).where(AreaRank.business_id == b.id).order_by(AreaRank.created_at.desc(), AreaRank.id.desc()).limit(5000)))
     latest: dict[tuple[int, str], list[AreaRank]] = {}
@@ -70,7 +84,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     tracked = [k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)).order_by(Keyword.volume.desc().nulls_last(), Keyword.keyword))]
     candidates = [k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_not(True)).order_by(Keyword.volume.desc().nulls_last()).limit(60))]
     from ..competitors import service
-    return {"areas": [row(a) for a in areas], "cells": cells, "keywords": tracked, "more_keywords": candidates, "ready": service.competitors_enabled(),
+    return {"areas": [row(a) for a in areas], "cells": cells, "keywords": tracked, "more_keywords": candidates, "google_searches": google_searches(b), "profile_searches": profile_searches(b), "ready": service.competitors_enabled(),
             "region": (b.city or "")}
 
 
@@ -98,9 +112,12 @@ def remove_area(area_id: int, b: Business = Depends(get_business), db: Session =
     a = db.get(RankArea, area_id)
     if a is None or a.business_id != b.id:
         raise HTTPException(404, "Area not found")
+    from ..services import gmb_strategy as strategy
     for r in db.scalars(select(AreaRank).where(AreaRank.area_id == a.id)):
         db.delete(r)
     db.delete(a)
+    c = strategy.config(b)
+    strategy.keep(b, areas_offered=sorted({*c["offered"], strategy.key(a.name)}), area_ids=[i for i in c["area_ids"] if i != a.id])  # the weekly check does not bring it back
     db.commit()
 
 

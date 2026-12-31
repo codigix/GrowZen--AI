@@ -30,4 +30,8 @@ def picture(token: str, db: Session = Depends(get_db)):
     b = db.get(Business, p.business_id) if p else None
     if p is None or b is None:
         raise HTTPException(404, "Not found")
-    return Response(content=host.picture_bytes(b, p), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
+    try:
+        data = host.picture_bytes(b, p)
+    except host.HostError as exc:
+        raise HTTPException(404, "Not found") from exc
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})

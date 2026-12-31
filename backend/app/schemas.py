@@ -482,6 +482,7 @@ class LighthouseSiteAuditIn(BaseModel):
 
 
 class ImportLocationsIn(BaseModel):
+    business_id: int | None = None  # attach the one chosen profile to this business (onboarding), instead of matching by name
     locations: list[str] = Field(min_length=1)  # "locations/123"
 
 

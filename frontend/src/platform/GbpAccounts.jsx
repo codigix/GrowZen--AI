@@ -166,7 +166,7 @@ function Listings({ connection, onOpenBusiness, toast, onChanged }) {
                 <span title={st.verification_text}><VerifyPill state={l.verification} /></span><OpenPill status={st.open_status} />
                 {l.duplicate_listing && <Flag tone="bg-amber-50 text-amber-700 ring-amber-200">Duplicate</Flag>}{st.pending_edits && <Flag>Edits pending</Flag>}{st.google_updated && <Flag tone="bg-sky-50 text-sky-700 ring-sky-200">Google updates</Flag>}
                 {st.maps_url && <a href={st.maps_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-11.5 font-medium text-indigo-700 hover:underline">Maps <ExternalLink size={10} /></a>}
-                {l.imported ? <Button size="sm" onClick={() => onOpenBusiness(l.business_id)}>Manage</Button> : <Button size="sm" variant="primary" icon={Plus} busy={busy === `i${l.gbp_location}`} onClick={() => add(l)} title={l.joins ? `Adds this Business Profile to your project ${l.joins.name}: no second project is made.` : 'Makes a project for this Business Profile'}>{l.joins ? 'Connect to project' : 'Add'}</Button>}
+                {l.imported ? (l.business_id ? <Button size="sm" onClick={() => onOpenBusiness(l.business_id)}>Manage</Button> : <span className="text-11.5 text-slate-500">Added by another account</span>) : <Button size="sm" variant="primary" icon={Plus} busy={busy === `i${l.gbp_location}`} onClick={() => add(l)} title={l.joins ? `Adds this Business Profile to your project ${l.joins.name}: no second project is made.` : 'Makes a project for this Business Profile'}>{l.joins ? 'Connect to project' : 'Add'}</Button>}
               </div>
             </div>
           );

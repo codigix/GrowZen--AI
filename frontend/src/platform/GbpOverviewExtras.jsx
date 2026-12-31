@@ -216,7 +216,9 @@ export function NewReviewBanner({ b }) {
     return rows.sort((a, c) => new Date(c.review_at || c.review_date || 0) - new Date(a.review_at || a.review_date || 0))[0] || null;
   }, [reviews.data, dismissed]);
 
-  const item = note ? { key: `n${note.id}`, rating: note.rating, author: note.author || note.reviewer || '', notification: note } : fromReviews ? { key: `r${fromReviews.id}`, rating: fromReviews.rating, author: fromReviews.author } : null;
+  // a notification stays unread after the reply went out: it is news only while its review still waits
+  const waits = !note?.review_id || (reviews.data?.reviews || []).some(r => r.id === note.review_id && r.reply_status !== 'posted' && !r.gone_at);
+  const item = note && waits ? { key: `n${note.id}`, rating: note.rating, author: note.author || note.reviewer || '', notification: note } : fromReviews ? { key: `r${fromReviews.id}`, rating: fromReviews.rating, author: fromReviews.author } : null;
   if (!item || dismissed.includes(item.key)) return null;
   const stars = Number(item.rating) || 0;
   const good = stars >= 4;

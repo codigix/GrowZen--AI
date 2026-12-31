@@ -302,7 +302,7 @@ def issues(db: Session, b: Business, report: dict[str, Any] | None) -> list[dict
             target = min(lead, mine_reviews + max(10, (lead - mine_reviews) // 4))  # a realistic next step, not the leader's total
             out.append(make("comp.reviews", "local", "competitors", "serious" if lead > 2 * max(mine_reviews, 1) else "warning", f"Close the review gap with {top.get('name') or 'the Maps leader'} ({mine_reviews} vs {lead:,} reviews)",
                             f"{top.get('name') or 'The leader in Google Maps'} has {lead:,} reviews and you have {mine_reviews:,}. Reviews are one of the strongest Maps ranking signals.",
-                            [f"Ask recent happy customers for a review: share your Google review link by message or at the counter (aim for {target:,} reviews).", "Reply to every review, good or bad.", "Never buy or trade reviews: Google removes them and can suspend the profile."], 30, "/reviews",
+                            [f"Ask every recent customer for a review: share your Google review link by message or at the counter (aim for {target:,} reviews).", "Reply to every review, good or bad.", "Never buy or trade reviews: Google removes them and can suspend the profile."], 30, "/reviews",
                             {"type": "comp_reviews", "target": target}, found_at="competitor research"))
         listing_gaps = [g["domain"] for g in ((research.get("gaps") or {}).get("listings") or [])][:5]
         if listing_gaps:

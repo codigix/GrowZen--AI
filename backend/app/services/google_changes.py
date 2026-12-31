@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Business, Notification
-from . import gbp
+from . import activity, gbp
 
 log = logging.getLogger("seo.google_changes")
 
@@ -81,9 +81,26 @@ def report_overwritten(db: Session, b: Business, before: dict) -> list[str]:
     """Tell the owner which saved details Google's copy has just replaced. The caller commits."""
     changed = [f for f, old in before.items() if old not in (None, "", {}) and not _same(f, old, getattr(b, f))]
     if changed:
+        from . import change_log
+        activity.log(db, "Google", "google_replaced", b.id, **change_log.detail({f: {"before": before[f], "after": getattr(b, f)} for f in changed}))
         what = "; ".join(WATCHED[f] if f == "hours" else f"{WATCHED[f]}: \"{before[f]}\" is now \"{getattr(b, f)}\"" for f in changed)
         _notify(db, b, f"Google shows different details: {b.name}", f"The profile on Google differs from what was saved here, and Google's version has been taken ({what}). If you did not make this change, open the profile and correct it.")
     return changed
+
+
+STATES = {"suspended": "Google suspended the profile", "disabled": "Google disabled the profile", "conflict": "Someone else verified the profile", "unverified": "The profile is no longer verified"}
+
+
+def report_state(db: Session, b: Business, old: dict, new: dict) -> None:
+    """Tell the owner when the profile lost its verification, or when Google shows the business as closed. Compared with the last sync; nothing on the first one. The caller commits."""
+    was, now = old.get("verification"), new.get("verification")
+    if was and was != now and now in STATES and (now != "unverified" or was == "verified"):
+        activity.log(db, "Google", "gbp_state_changed", b.id, what="verification", before=was, after=now)
+        _notify(db, b, f"{STATES[now]}: {b.name}", gbp.VERIFICATION_TEXT[now])
+    was, now = old.get("open_status"), new.get("open_status")
+    if was and was != now and now in ("closed_temporarily", "closed_permanently"):
+        activity.log(db, "Google", "gbp_state_changed", b.id, what="open_status", before=was, after=now)
+        _notify(db, b, f"Google shows {b.name} as {now.replace('_', ' ')}", "Customers now see the business as closed. If that is wrong, change the opening status on the profile.")
 
 
 def record(b: Business, pushed: list[str], sent: dict | None = None) -> None:

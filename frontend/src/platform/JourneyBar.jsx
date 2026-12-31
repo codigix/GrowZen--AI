@@ -112,28 +112,3 @@ export function JourneyButton({ bid, name, stage, link = false }) {
     </>
   );
 }
-
-/** A slim bar at the top of a page: which step this page belongs to, what it needs first, and what comes next. */
-export function StepBar({ bid, step }) {
-  const f = useFlow(bid);
-  const [panel, setPanel] = useState(false);
-  const keys = String(step || '').split('|'); // "connect|track": the page serves the first of them that is not done yet
-  const side = sideOf(keys[0]);
-  const d = scope(f.data, side);
-  const here = d && (keys.map(k => arr(d.steps).find(x => x.key === k)).find(x => x && x.status !== 'done') || arr(d.steps).find(x => x.key === keys[keys.length - 1]));
-  step = here?.key || keys[0];
-  const s = d && arr(d.steps).find(x => x.key === step);
-  if (!s) return null;
-  const upNext = d.next && d.next.key !== step ? d.next : null;
-  const tone = s.status === 'done' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : s.status === 'blocked' ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100';
-  return (
-    <>
-      <button type="button" onClick={() => setPanel(true)} aria-haspopup="dialog" title={`${s.detail || ''} Open this project's journey and status.`}
-        className={`h-8 px-3 rounded-lg border inline-flex items-center gap-1.5 text-12.5 font-semibold cursor-pointer ${tone}`}>
-        <MapIcon size={13} />Step {s.order} of {d.total}: {s.title}
-      </button>
-      {upNext && <Link to={upNext.link} title={upNext.detail} className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-12.5 font-semibold text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50">Next: {upNext.title}<ArrowRight size={13} /></Link>}
-      {panel && <JourneyDrawer bid={bid} open onClose={() => setPanel(false)} side={side} />}
-    </>
-  );
-}

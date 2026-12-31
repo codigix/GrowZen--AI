@@ -1,7 +1,8 @@
 """Asking customers for a Google review by email.
 
-The rules: only customers who agreed to be written to; everyone gets the same link whatever they may think (no review gating, no reward); one reminder at most; a stop link in every email,
-and an address that used it is never written to again. Emails are queued and sent by the scheduler, a few at a time.
+The rules: only customers who agreed to be written to; everyone gets the same link, to Google's own form, whatever they may think (no review gating, no reward); one reminder at most; a stop link
+in every email, and an address that used it is never written to again. Emails are queued and the scheduler sends a few a day (`pace`), so that reviews come in steadily: many at once can look bought,
+and Google removes those.
 """
 import hashlib
 import hmac
@@ -23,8 +24,14 @@ REMIND_AFTER = timedelta(days=3)
 ASK_AGAIN_AFTER = timedelta(days=90)
 DAILY_LIMIT = 100  # emails a business may send in 24 hours
 PER_PASS = 20
+PACE, PACE_KNOWN, KNOWN = 5, 10, 50  # first requests in 24 hours, and how many once the profile has KNOWN reviews
 EMAIL = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+")
 PRIVATE = ("localhost", "127.0.0.1", "192.168.", "//10.", "172.16.")
+
+
+def pace(b: Business) -> int:
+    """How many customers are asked in a day."""
+    return PACE_KNOWN if int(b.review_count or 0) >= KNOWN else PACE
 
 
 def not_ready() -> str | None:
@@ -33,7 +40,7 @@ def not_ready() -> str | None:
     if not (s.smtp_host and s.smtp_from):
         return "Email is not set up on the server yet (SMTP_HOST and SMTP_FROM)."
     if any(x in s.site_url for x in PRIVATE):
-        return "The review link points to a private address, so customers could not open it. Set PUBLIC_SITE_URL to your live website."
+        return "The link to stop these emails points to a private address, so customers could not open it. Set PUBLIC_SITE_URL to your live website."
     return None
 
 
@@ -77,9 +84,9 @@ def add(db: Session, b: Business, people: list[dict[str, str]], actor: str) -> d
 
 
 def message(b: Business, row: ReviewRequest, reminder: bool) -> tuple[str, str]:
-    from ..routers.review_link import token_for
+    from ..routers.review_link import share_url
     s = get_settings()
-    link = f"{s.site_url}/r/{token_for(b.id)}"
+    link = share_url(b)
     stop = f"{s.site_url}{s.api_prefix}/public/review/stop/{stop_token(row.id)}"
     hello = f"Hi {row.name}," if row.name else "Hi,"
     ask = "A gentle reminder: if you have a minute, we would be glad to hear how it went." if reminder else "Thank you for choosing us. Would you share your experience in a short Google review? It takes about a minute."
@@ -104,7 +111,12 @@ def send_due(db: Session, limit: int = PER_PASS) -> int:
     if not_ready():
         return 0
     now = datetime.now(timezone.utc)
-    first = list(db.scalars(select(ReviewRequest).where(ReviewRequest.status == "queued").order_by(ReviewRequest.id).limit(limit)))
+    first: list[ReviewRequest] = []
+    for bid in list(db.scalars(select(ReviewRequest.business_id).where(ReviewRequest.status == "queued").group_by(ReviewRequest.business_id).order_by(func.min(ReviewRequest.id)))):
+        b = db.get(Business, bid)
+        asked = db.scalar(select(func.count(ReviewRequest.id)).where(ReviewRequest.business_id == bid, ReviewRequest.sent_at >= now - timedelta(hours=24))) or 0
+        if b is not None and (room := pace(b) - asked) > 0:  # the others wait for tomorrow, and hold up no other business
+            first += db.scalars(select(ReviewRequest).where(ReviewRequest.business_id == bid, ReviewRequest.status == "queued").order_by(ReviewRequest.id).limit(room))
     again = list(db.scalars(select(ReviewRequest).where(ReviewRequest.status == "sent", ReviewRequest.sent_at <= now - REMIND_AFTER).order_by(ReviewRequest.sent_at).limit(limit)))
     n = 0
     for row in [*first, *again][:limit]:

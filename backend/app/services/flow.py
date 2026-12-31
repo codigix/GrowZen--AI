@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..models import AgentTask, Article, Audit, BacklinkCheck, Business, Competitor, GoogleConnection, GrowthAction, GrowthReport, GeoResult, IndexPage, Keyword, PagePlan, Post, Review
 from .review_counts import UNANSWERED
+from .task_kinds import DECISION
 
 STEPS: list[dict[str, Any]] = [
     # The order of a project's SEO: details, Search Console, website audit and fixes, competitors, keywords, mapping, the main pages one by one, then content, links and the weekly report.
@@ -113,7 +114,7 @@ def evaluate(db: Session, b: Business) -> dict[str, Any]:
         select(func.count(BacklinkCheck.id)).where(BacklinkCheck.business_id == b.id, BacklinkCheck.state == "working").scalar_subquery(),
         select(func.count(Keyword.id)).where(Keyword.business_id == b.id, Keyword.role == "primary").scalar_subquery(),
         select(func.count(Article.id)).where(Article.business_id == b.id).scalar_subquery(),
-        select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.status == "pending", AgentTask.requires_approval.is_(True), AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add"))).scalar_subquery(),
+        select(func.count(AgentTask.id)).where(AgentTask.business_id == b.id, AgentTask.status == "pending", AgentTask.requires_approval.is_(True), AgentTask.kind.in_(("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add")), DECISION).scalar_subquery(),
         # the same round trip also carries what the later steps need: finished page plans, the indexing totals, fresh position checks, AI answers, whether a report exists and was emailed,
         # and the newest change of each thing the rhythm list looks at
         select(func.count(PagePlan.id)).where(PagePlan.business_id == b.id, PagePlan.status == "done").scalar_subquery(),

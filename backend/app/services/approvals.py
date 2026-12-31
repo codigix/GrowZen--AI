@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..models import AgentTask, Approval, Business, Post, Review
 
 KINDS = ("gbp_post", "gbp_photo", "review_reply", "profile_edit")
-CONSENT = "v1: Publish exactly this content on Google for this business."
+CONSENT = "v2: Publish exactly this content on Google for this business. A post's picture is also added to the profile's Photos."
 GRACE = timedelta(days=2)
 POST_FIELDS = ("post_type", "title", "body", "cta_type", "cta_url", "image_url", "starts_on", "ends_on", "start_time", "end_time", "coupon_code", "redeem_url", "terms")
 
@@ -28,6 +28,9 @@ def content(db: Session, task: AgentTask) -> dict[str, Any]:
     if task.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
         out |= {k: (None if (v := getattr(p, k, None)) in (None, "") else str(v)) for k in POST_FIELDS}
+        hosted = d.get("hosted") or {}
+        if hosted and out["image_url"] == hosted.get("to"):  # the same picture, moved to an address Google can read while it was being sent
+            out["image_url"] = hosted.get("from")
     elif task.kind == "review_reply":
         r = db.get(Review, d.get("review_id"))
         out |= {"review_id": d.get("review_id"), "text": d.get("text") or (r.reply_text if r else None)}

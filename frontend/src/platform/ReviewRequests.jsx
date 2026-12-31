@@ -25,7 +25,7 @@ export default function ReviewRequestsCard({ b }) {
   });
   const d = list.data;
   return (
-    <Card title="Email review requests" subtitle="bevisibe sends your review link, reminds once after 3 days, and never writes to anyone who opted out">
+    <Card title="Email review requests" subtitle={`bevisibe sends your review link to ${d?.per_day || 'a few'} customers a day, so reviews arrive steadily. It reminds once after 3 days and never writes to anyone who opted out`}>
       <div className="space-y-3">
         {d?.not_ready && <p className="text-12.5 text-amber-800 bg-amber-50 rounded-lg px-3 py-2">{d.not_ready} Requests you add now wait until this is fixed.</p>}
         <textarea className={`${inputCls} min-h-24`} value={text} onChange={e => setText(e.target.value)} aria-label="Customers, one per line" placeholder={'One customer per line: name, email\nAsha Patil, asha@example.com'} />

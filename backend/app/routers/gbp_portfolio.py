@@ -18,6 +18,7 @@ from ..deps import only_mine
 from ..models import ActivityLog, AgentTask, Business, InsightDay, Post, Review
 from ..services import localtime
 from ..services.review_counts import UNANSWERED
+from ..services.task_kinds import DECISION
 
 router = APIRouter(prefix="/gbp", tags=["gbp-portfolio"])
 
@@ -102,7 +103,7 @@ def row_for(db: Session, b: Business) -> dict:
     photos30 = _count(db, ActivityLog, ActivityLog.business_id == b.id, ActivityLog.action == "gbp_media_added", ActivityLog.created_at >= since)
     updates30 = _count(db, ActivityLog, ActivityLog.business_id == b.id, ActivityLog.action == "business_updated", ActivityLog.created_at >= since)
     last_update = db.scalar(select(func.max(ActivityLog.created_at)).where(ActivityLog.business_id == b.id, ActivityLog.action == "business_updated"))
-    pending = _count(db, AgentTask, AgentTask.business_id == b.id, AgentTask.status == "pending", AgentTask.agent.in_(("gbp", "review")))  # what the profile's Approval Queue lists
+    pending = _count(db, AgentTask, AgentTask.business_id == b.id, AgentTask.status == "pending", DECISION)  # what the profile's Approval Queue lists
     attention: list[str] = []
     if not linked:
         attention.append("Not connected to Google")
@@ -117,7 +118,7 @@ def row_for(db: Session, b: Business) -> dict:
     if b.google_watch:
         attention.append("A change is under Google's review")
     if pending:
-        attention.append(f"{pending} item{'s' if pending != 1 else ''} wait for approval")
+        attention.append(f"{pending} item{'s wait' if pending != 1 else ' waits'} for approval")
     return {
         "id": b.id, "name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city, "website": b.website,
         "address": b.address, "phone": b.phone, "hours": _hours_line(b.hours, localtime.today(b)),
@@ -137,7 +138,9 @@ def row_for(db: Session, b: Business) -> dict:
 @router.get("/portfolio")
 def portfolio(db: Session = Depends(get_db), user: User = Depends(current_user)):
     # only projects whose Google Business Profile is connected: a linked profile is a GMB project, whatever the service list says (SEO-only and not-yet-connected ones are not part of this dashboard)
-    rows = [r for r in (row_for(db, b) for b in db.scalars(only_mine(select(Business).where(Business.status != "paused"), user).order_by(Business.name))) if r["google"]["linked"]]
+    mine = db.scalars(only_mine(select(Business).where(Business.status != "paused"), user).order_by(Business.name))
+    # can_manage: only the owner or an admin may offboard or delete (the same rule the delete endpoints apply), so the page does not offer it to anyone else
+    rows = [r for r in ({**row_for(db, b), "can_manage": bool(user.sees_all or b.owner_id == user.id)} for b in mine) if r["google"]["linked"]]
     tot = {
         "projects": len(rows), "connected": sum(1 for r in rows if r["google"]["linked"]),
         "reviews_waiting": sum(r["reviews"]["waiting"] for r in rows), "replied_30d": sum(r["reviews"]["replied_30d"] for r in rows),
@@ -152,14 +155,19 @@ def portfolio(db: Session = Depends(get_db), user: User = Depends(current_user))
 
 def _sync_one(bid: int) -> dict:
     from ..services import gbp
+    from ..services.activity import log
     db = SessionLocal()
     try:
         b = db.get(Business, bid)
         try:
-            gbp.sync_business(db, b)
+            out = gbp.sync_business(db, b)
+            log(db, "automatic", "gbp_synced", bid, **out)
+            db.commit()
             return {"id": bid, "ok": True}
         except Exception as exc:  # one project's Google error must not stop the others
             db.rollback()
+            from ..services import failures
+            failures.sync_failed(db, db.get(Business, bid), "automatic", exc)
             return {"id": bid, "ok": False, "error": str(exc)[:200]}
     finally:
         db.close()

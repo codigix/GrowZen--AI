@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import { Sk, SkPage, resetBusinessesStore } from './platform/SeoUi';
+import { Sk, SkPage, resetBusinessesStore, useBusinesses } from './platform/SeoUi';
 import { api, clearApiCache } from './platform/seoApi';
 import ProjectCodeHost from './platform/ProjectCodeModal';
 import { resetProjectCode } from './platform/projectCode';
@@ -32,10 +32,18 @@ const SeoAutopilotPage = lazy(() => import('./platform/SeoAutopilotPage'));
 const ProjectSettingsPage = lazy(() => import('./platform/ProjectSettingsPage'));
 const DataSourcesPage = lazy(() => import('./platform/DataSourcesPage'));
 const UsersPage = lazy(() => import('./pages/UsersPage'));
+const GetStartedPage = lazy(() => import('./pages/GetStartedPage'));
+
+
+/** A self-signed-up account with no business yet is taken to the set-up steps. */
+function FirstRun() {
+  const { list } = useBusinesses();
+  const { pathname } = useLocation();
+  return list && list.length === 0 && pathname !== '/connect-result' ? <Navigate to="/get-started" replace /> : null;
+}
 const SeoOverviewPage = lazy(() => import('./platform/SeoOverviewPage'));
 const AutomationPipelinePage = lazy(() => import('./platform/AutomationPipelinePage'));
 const GbpManagerPage = lazy(() => import('./platform/GbpManagerPage'));
-const GmbOnboardingPage = lazy(() => import('./platform/GmbOnboardingPage'));
 const ReviewManagerPage = lazy(() => import('./platform/ReviewManagerPage'));
 const LocalRankTrackerPage = lazy(() => import('./platform/LocalRankTrackerPage'));
 const KeywordResearchPage = lazy(() => import('./platform/KeywordResearchPage'));
@@ -159,6 +167,8 @@ export default function App() {
   // A trailing slash (/privacy/) must not turn a public page into the login screen.
   const publicPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (publicPath === '/') return <Suspense fallback={<PageLoading />}><LandingPage user={user} /></Suspense>;
+  if (publicPath === '/get-started') return user === undefined ? <PageLoading /> : user && !user.self_signup && String(user.role || '').toLowerCase() !== 'free' ? <Navigate to="/gmb-profile/onboarding" replace /> : <Suspense fallback={<PageLoading />}><GetStartedPage user={user} onSignedIn={loadMe} onLogout={logout} /></Suspense>; // sign-up and first set-up
+  if (publicPath === '/reset-password') return <LoginPage onSignedIn={async () => { await loadMe(); window.location.assign('/dashboard'); }} />; // the link in the password email
   if (publicPath === '/privacy') return <Suspense fallback={<PageLoading />}><LegalPage kind="privacy" /></Suspense>;
   if (/^\/report\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><ClientReportPage token={decodeURIComponent(publicPath.slice(8))} /></Suspense>; // a client's live report: no sign-in
   if (/^\/dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><DevAuditPage token={decodeURIComponent(publicPath.slice(11))} /></Suspense>; // the developer's audit page: no sign-in
@@ -184,6 +194,7 @@ export default function App() {
   return (
     <>
     <ProjectCodeHost />
+    {user.self_signup && <FirstRun />}
     {showChangePassword && (
       <PasswordGate
         user={user}
@@ -207,7 +218,8 @@ export default function App() {
         <Route path="automation-pipeline" element={<Navigate to="/seo-automation" replace />} />
         <Route path="gmb-profile" element={<GbpManagerPage />} />
         <Route path="gmb-profile/reviews" element={<Navigate to="/reviews?tab=google" replace />} />
-        <Route path="gmb-profile/onboarding" element={<GmbOnboardingPage />} />
+        <Route path="gmb-profile/onboarding" element={<GetStartedPage embedded user={user} />} />
+        <Route path="gmb-profile/onboarding/accounts" element={<Navigate to="/gmb-profile/onboarding" replace />} />
         <Route path="gmb-profile/:tab" element={<GbpManagerPage />} />
         <Route path="google-posts" element={<GbpManagerPage initialTab="posts" />} />
         <Route path="media-management" element={<GbpManagerPage initialTab="photos" />} />

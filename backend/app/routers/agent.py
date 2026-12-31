@@ -6,14 +6,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..auth import User, current_user
+from ..auth import User, current_user, require_admin
 from ..db import get_db
 from ..deps import get_business, my_business_ids, owned_business
-from ..models import ActivityLog, AgentTask, Business
+from ..models import ActivityLog, AgentTask, Business, Review
 from ..schemas import DecisionIn, PlaybookIn
 from ..serialize import row, rows
-from ..services import activity as activity_log, agent, copilot
+from ..services import activity as activity_log, agent, copilot, preflight
 from ..services.playbook import get_playbook
+from ..services.task_kinds import DECISION, GMB_KINDS
 
 router = APIRouter(tags=["agent"])
 
@@ -30,23 +31,27 @@ def _scope(db: Session, user: User, q, col, business_id: int | None = None):
 
 
 @router.get("/tasks/counts")
-def task_counts(business_id: int | None = None, agents: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def task_counts(business_id: int | None = None, agents: str | None = None, decisions: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """How many tasks there are in each status. The list is loaded in slabs, so its length is no longer the total."""
     q = select(AgentTask.status, func.count(AgentTask.id)).group_by(AgentTask.status)
     q = _scope(db, user, q, AgentTask.business_id, business_id)
     if agents:
         q = q.where(AgentTask.agent.in_(agents.split(",")))
+    if decisions:
+        q = q.where(DECISION)
     return {s: n for s, n in db.execute(q).all()}
 
 
 @router.get("/tasks")
-def list_tasks(status: str | None = "pending", business_id: int | None = None, agents: str | None = None, offset: int = 0, limit: int = 300, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_tasks(status: str | None = "pending", business_id: int | None = None, agents: str | None = None, decisions: bool = False, offset: int = 0, limit: int = 300, db: Session = Depends(get_db), user: User = Depends(current_user)):
     q = select(AgentTask).order_by(AgentTask.created_at.desc()).offset(max(0, offset)).limit(max(1, min(limit, 300)))
     if status:
         q = q.where(AgentTask.status == status)
     q = _scope(db, user, q, AgentTask.business_id, business_id)
     if agents:  # e.g. "gbp,review": only those assistants' tasks
         q = q.where(AgentTask.agent.in_(agents.split(",")))
+    if decisions:  # only what can really be approved, not the findings of an audit
+        q = q.where(DECISION)
     found = list(db.scalars(q))
     # Tasks planned before drafts existed get the rule-based draft (no AI call here, so the list stays fast).
     missing = [t for t in found if t.status == "pending" and not (t.detail or {}).get("draft")]
@@ -54,7 +59,15 @@ def list_tasks(status: str | None = "pending", business_id: int | None = None, a
         copilot.draft_for(db, db.get(Business, t.business_id), t, use_ai=False)
     if missing:
         db.commit()
-    return rows(found)
+    out = rows(found)
+    guards: dict[int, preflight.Guard] = {}
+    for t, r in zip(found, out):  # what goes to Google carries its risk as it is now, not as it was when it was written
+        if t.kind in GMB_KINDS and t.status in ("pending", "scheduled", "failed") and not (t.kind == "profile_edit" and (t.detail or {}).get("source") != "autopilot"):
+            guard = guards.get(t.business_id) or guards.setdefault(t.business_id, preflight.Guard(db, db.get(Business, t.business_id)))
+            r["risk"], r["risk_why"] = guard.risk(t)
+            if t.kind == "review_reply" and (rev := db.get(Review, (t.detail or {}).get("review_id"))) is not None:
+                r["review"] = {"author": rev.author, "rating": rev.rating, "text": rev.body}  # a reply is judged beside its review
+    return out
 
 
 class FollowUpIn(BaseModel):
@@ -168,16 +181,20 @@ def _task(db: Session, task_id: int, user: User) -> AgentTask:
 
 @router.post("/tasks/{task_id}/approve")
 def approve(task_id: int, body: DecisionIn | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return row(agent.decide(db, _task(db, task_id, user), True, user.name))
+    from ..services.autopilot import AutopilotError
+    t = _task(db, task_id, user)
+    try:
+        return row(agent.decide(db, t, True, user.name))
+    except AutopilotError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/tasks/{task_id}/reject")
 def reject(task_id: int, body: DecisionIn | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = agent.decide(db, _task(db, task_id, user), False, user.name)
-    if body and body.note:
-        # A rejection with a reason is something the AI should learn from.
-        pb = get_playbook(db)
-        pb.learnt = [{"task": t.title, "kind": t.kind, "note": body.note, "by": user.name}, *(pb.learnt or [])][:50]
+    if body and body.note:  # read by the AI before it writes the next one for this project
+        from ..services import lessons
+        lessons.keep(t, body.note)
         db.commit()
     return row(t)
 
@@ -200,12 +217,13 @@ def activity(business_id: int | None = None, limit: int = 100, since: str | None
 
 
 @router.get("/playbook")
-def read_playbook(db: Session = Depends(get_db), _: User = Depends(current_user)):
-    return row(get_playbook(db))
+def read_playbook(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    out = row(get_playbook(db))
+    return out if user.is_admin else {**out, "learnt": []}  # old notes name the reviewers and items of every owner's projects; the new ones stay with their project (services/lessons.py)
 
 
 @router.put("/playbook")
-def write_playbook(body: PlaybookIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def write_playbook(body: PlaybookIn, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     pb = get_playbook(db)
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(pb, k, v)

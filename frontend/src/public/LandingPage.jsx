@@ -521,7 +521,7 @@ export default function LandingPage({ user }) {
   const [menu, setMenu] = useState(false);
   const signedIn = Boolean(user);
   const free = String(user?.role || '').toLowerCase() === 'free';
-  const start = signedIn && !free ? '/dashboard' : free ? '/free-audit/seo' : '/login';
+  const start = signedIn && !free ? '/dashboard' : free ? '/free-audit/seo' : '/get-started';
   const startLabel = signedIn ? (free ? 'Free audits' : 'Command Center') : 'Get Started';
   const nav = [['#free-audit', 'Free Audit'], ['#features', 'Features'], ['#autopilot', 'Autopilot'], ['#how-it-works', 'How It Works'], ['#security', 'Google Safety'], ['#pricing', 'Pricing'], ['#faq', 'FAQ']];
 

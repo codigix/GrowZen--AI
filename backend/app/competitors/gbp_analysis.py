@@ -19,13 +19,13 @@ from . import listing_audit as la
 MAX_COMPETITORS = 12
 # What each check asks for on the profile, for the advice
 ADVICE = {
-    "category": "Set the main category the competitors use (Categories step).",
+    "category": "Set the main category the competitors use.",
     "summary": "Write a full description of 400 to 750 characters: what you do, for whom, where.",
     "phone": "Add the phone number customers can call.",
     "website": "Add the website link: most competitors show one.",
     "hours": "Add opening hours for every day, and special hours for holidays.",
     "photos": "Add real photos every week: outside, inside, your work and your team.",
-    "reviews": "Ask every happy customer for a review with your review link or QR code.",
+    "reviews": "Ask every customer for a review with your review link or QR code.",
     "rating": "Reply to every review and fix what unhappy customers name.",
     "recent": "Ask for new reviews: competitors get them more often than you.",
     "attributes": "Turn on every attribute that is true for you (payment, accessibility, amenities).",
@@ -66,15 +66,45 @@ def _read(item: dict[str, Any], b: Business, region: str) -> dict[str, Any]:
         return out | {"error": "Its Google listing could not be read."}
 
 
+def category_insight(b: Any, cats: list[tuple[str, int]], n: int, shown: str | None = None) -> dict[str, str] | None:
+    """What most competitors have as their main category, against this profile's. Google Maps shows only a short public name for many categories ("Store", "Services"), so for a linked profile
+    its own real category is compared; one that says what the services are is kept, whatever the others use. `shown` is the public name, for a profile that is not linked."""
+    from ..services.gmb_strategy import category_fits
+    linked = bool(getattr(b, "gbp_location", None))
+    mine = (getattr(b, "primary_category", None) if linked else shown or getattr(b, "primary_category", None)) or ""
+    if not cats or not mine:
+        return None
+    top, count = cats[0]
+    if count * 2 < n or top.lower() == mine.lower() or la.same_thing(top, mine):
+        return None
+    if linked and category_fits(b):
+        return {"key": "category", "level": "info", "title": f"{count} of {n} competitors show as \"{top}\"; your main category is \"{mine}\"",
+                "fix": f"Keep \"{mine}\": it says what you do. Add \"{top}\" as another category only if it is true for you."}
+    return {"key": "category", "level": "warning", "title": f"{count} of {n} competitors use \"{top}\" as the main category; yours is \"{mine}\"",
+            "fix": "The main category tells Google what you are. If \"" + top + "\" describes your business better, make it the primary category."}
+
+
+ORDER = {"critical": 0, "warning": 1, "info": 2, "good": 3}
+
+
+def with_category(b: Any, saved: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A saved analysis with the category advice worked out again: the category may have changed since, and older ones compared Google's short public names."""
+    if not saved:
+        return saved
+    rest = [i for i in saved.get("insights") or [] if i.get("key") != "category" and "as the main category; yours is" not in str(i.get("title"))]
+    now = category_insight(b, [(c["category"], c["count"]) for c in saved.get("categories") or []], int(saved.get("read") or 0), ((saved.get("you") or {}).get("facts") or {}).get("category"))
+    return {**saved, "insights": sorted([*rest, *([now] if now else [])], key=lambda i: ORDER.get(i["level"], 2))}
+
+
 def _median(xs: list[float]) -> float | None:
     return float(statistics.median(xs)) if xs else None
 
 
-def analyse(db: Session, b: Business, comps: list[dict[str, Any]], region: str = "IN") -> dict[str, Any]:
+def analyse(db: Session, b: Business, comps: list[dict[str, Any]], region: str = "IN", own_place: str | None = None) -> dict[str, Any]:
     """Read every competitor's listing and this business's own, and say where the profile is behind."""
     from ..db import release_connection
     release_connection(db)  # the Google reads below take seconds: no connection is held while they run
-    own_place = getattr(b, "place_id", None)
+    own_place = own_place or getattr(b, "place_id", None)
     with ThreadPoolExecutor(max_workers=5) as pool:
         own = pool.submit(la.audit_one, own_place) if own_place else None  # this business's own listing is read at the same time as the competitors', not after them
         reads = list(pool.map(lambda it: _read(it, b, region), comps[:MAX_COMPETITORS]))
@@ -99,16 +129,12 @@ def analyse(db: Session, b: Business, comps: list[dict[str, Any]], region: str =
     if you and n:
         med = _median([r["score"] for r in ok]) or 0
         gap = round(med - you["score"])
-        insights.append({"level": "critical" if gap >= 25 else "warning" if gap > 0 else "good", "title": (f"Your Google listing scores {you['score']}; the typical competitor scores {round(med)}" if gap > 0
+        insights.append({"key": "score", "level": "critical" if gap >= 25 else "warning" if gap > 0 else "good", "title": (f"Your Google listing scores {you['score']}; the typical competitor scores {round(med)}" if gap > 0
                                                                                                   else f"Your Google listing scores {you['score']}, level with or above the typical competitor ({round(med)})"),
                          "fix": "The checks below show exactly where you are behind." if gap > 0 else "Keep adding photos and reviews to stay ahead."})
     cats = Counter((r["facts"].get("category") or "").strip() for r in ok if r["facts"].get("category"))
-    mine_cat = ((you or {}).get("facts") or {}).get("category") or getattr(b, "primary_category", None) or ""
-    if cats:
-        top, count = cats.most_common(1)[0]
-        if count * 2 >= n and mine_cat and la.same_thing(top, mine_cat) is False and top.lower() != mine_cat.lower():
-            insights.append({"level": "warning", "title": f"{count} of {n} competitors use \"{top}\" as the main category; yours is \"{mine_cat}\"",
-                             "fix": "The main category tells Google what you are. If \"" + top + "\" describes your business, make it the primary category (Categories step)."})
+    if found := category_insight(b, cats.most_common(1), n, ((you or {}).get("facts") or {}).get("category")):
+        insights.append(found)
     photos = _median([r["facts"].get("photos") or 0 for r in ok])
     if you and photos is not None and (you["facts"].get("photos") or 0) < photos:
         insights.append({"level": "warning", "title": f"{you['facts'].get('photos') or 0} photos on your listing; the typical competitor shows {round(photos)}", "fix": ADVICE["photos"]})
@@ -119,7 +145,7 @@ def analyse(db: Session, b: Business, comps: list[dict[str, Any]], region: str =
                          "fix": ADVICE["recent"]})
     for c in checks:
         if c["behind"] and c["key"] not in ("photos", "category", "recent"):
-            insights.append({"level": "info", "title": f"{c['competitors_good']} of {c['competitors_total']} competitors are good on \"{c['label']}\"; you are not", "fix": ADVICE[c["key"]]})
+            insights.append({"level": "info", "title": f"{c['competitors_good']} of {c['competitors_total']} competitors are good on \"{c['label']}\"; you are not", "key": c["key"], "fix": ADVICE[c["key"]]})
     no_site = sum(1 for r in reads if not r.get("website"))
     if no_site:
         insights.append({"level": "info", "title": f"{no_site} of {len(reads)} competitors have no website: their Google profile is their only presence", "fix": "They compete with you on the profile alone: reviews, photos and posts decide who wins."})
@@ -134,10 +160,9 @@ def analyse(db: Session, b: Business, comps: list[dict[str, Any]], region: str =
     services_gap = la.overlap(ours_services, list(dict.fromkeys(theirs)))["only_them"][:8]
     if services_gap:
         insights.append({"level": "info", "title": f"Competitors list services you do not: {', '.join(services_gap[:3])}{' and more' if len(services_gap) > 3 else ''}",
-                         "fix": "If you offer them, add them under Services on the profile (the Services step). Only add what you really provide."})
-    order = {"critical": 0, "warning": 1, "info": 2, "good": 3}
-    insights.sort(key=lambda i: order.get(i["level"], 2))
-    return {"you": you and {"score": you["score"], "facts": you["facts"], "rows": you["rows"]}, "competitors": [{"name": r["name"], "website": r.get("website"), "source": r.get("source"), "score": r.get("score"), "facts": r.get("facts"),
+                         "fix": "If you offer them, add them under Services on the profile. Only add what you really provide."})
+    insights.sort(key=lambda i: ORDER.get(i["level"], 2))
+    return {"you": you and {"score": you["score"], "facts": you["facts"], "rows": you["rows"]}, "competitors": [{"name": r["name"], "website": r.get("website"), "source": r.get("source"), "score": r.get("score"), "facts": r.get("facts"), "status": {x["key"]: x["status"] for x in r.get("rows") or []},
                                                                                                                  "error": r.get("error")} for r in reads],
             "checks": checks, "categories": [{"category": k, "count": v} for k, v in cats.most_common(5)], "services_gap": services_gap, "insights": insights, "read": n, "asked": len(reads),
             "read_at": datetime.now(timezone.utc).isoformat(),

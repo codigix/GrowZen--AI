@@ -4,6 +4,8 @@ import { Button } from './SeoUi';
 import Select from '../components/Select';
 import { api, useApi, SEO_API } from './seoApi';
 import DataTable from './DataTable';
+import { RiskBadge, failureNote } from './GmbBadges';
+import { PostImg } from './PostStudio';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const when = (iso) => { if (!iso) return 'no time set'; const t = new Date(iso); return Number.isNaN(t.getTime()) ? '—' : t.toLocaleString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }); };
@@ -61,14 +63,15 @@ export function ItemCard({ it, bid, onChanged }) {
             <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-13.5 text-slate-900 truncate">{it.review.author || 'A customer'}</span><span className="inline-flex items-center text-amber-500">{Array.from({ length: stars }).map((_, i) => <Star key={i} size={12} fill="currentColor" />)}</span>
               {it.source === 'autopilot' && <Chip cls="bg-violet-50 text-violet-700"><Sparkles size={11} />Autopilot draft</Chip>}
               {it.status === 'scheduled' && <Chip cls="bg-emerald-50 text-emerald-700"><Clock size={11} />Approved · {when(it.publish_at)}</Chip>}
-              {it.status === 'failed' && <Chip cls="bg-red-50 text-red-700">Failed</Chip>}</div>
+              {it.status === 'failed' && <Chip cls="bg-red-50 text-red-700">Failed</Chip>}{pending && <RiskBadge risk={it.risk} />}</div>
+            {pending && it.risk === 'high' && <p className="mt-1 text-12.5 text-rose-700">{it.risk_why}</p>}
             <p className="mt-1.5 text-13 text-slate-600 line-clamp-6">{it.review.text || '(rating only, no text)'}</p>
           </div>
           <div className="min-w-0">
             <div className="text-12 font-semibold text-slate-500 mb-1">Your reply</div>
             <textarea value={text} onChange={e => setText(e.target.value.slice(0, 1500))} disabled={!pending} rows={4} aria-label="Reply text" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-13 text-slate-900 leading-relaxed disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
             {err && <p className="mt-1 text-12.5 text-red-700" role="alert">{err}</p>}
-            {it.status === 'failed' && <p className="mt-1 text-12.5 text-red-700">{it.result?.error || 'It could not be sent.'}</p>}
+            {it.status === 'failed' && <p className="mt-1 text-12.5 text-red-700">{it.result?.error || 'It could not be sent.'} {failureNote(it.result, when)}</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {pending && <Button size="sm" variant="primary" icon={busy === 'a' ? Loader2 : Check} disabled={!!busy} onClick={() => run('approve', {}, 'a')}>Approve and post</Button>}
               {(pending || it.status === 'failed') && <Button size="sm" icon={busy === 'r' ? Loader2 : XCircle} disabled={!!busy} onClick={() => run('reject', {}, 'r')}>{pending ? 'Reject' : 'Dismiss'}</Button>}
@@ -86,6 +89,7 @@ export function ItemCard({ it, bid, onChanged }) {
         {it.source === 'autopilot' && <Chip cls="bg-violet-50 text-violet-700"><Sparkles size={11} />Prepared by Autopilot</Chip>}
         {it.status === 'scheduled' && <Chip cls="bg-emerald-50 text-emerald-700"><Clock size={11} />Approved by {it.approved_by} · goes out {when(it.publish_at)}</Chip>}
         {it.status === 'failed' && <Chip cls="bg-red-50 text-red-700">Failed</Chip>}
+        {pending && <RiskBadge risk={it.risk} />}{pending && it.risk === 'high' && <span className="text-12.5 text-rose-700">{it.risk_why}</span>}
         {it.topic && <span className="text-12 text-slate-500">Topic: {it.topic}</span>}</div>
 
       {it.kind === 'review_reply' && it.review && (
@@ -114,7 +118,7 @@ export function ItemCard({ it, bid, onChanged }) {
         <div className="mt-3">
           <div className="text-12 font-semibold text-slate-700 mb-1">Photo</div>
           <div className="flex flex-wrap items-start gap-3">
-            {photo ? <img src={photo} alt="Post photo" className="w-36 h-28 object-cover rounded-lg border border-slate-200 bg-slate-50" loading="lazy" /> : <div className="w-36 h-28 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-12 text-slate-400 text-center px-2">No photo: the post goes out as text</div>}
+            {photo ? <PostImg src={photo} alt="Post photo" className="w-36 h-28 object-cover rounded-lg border border-slate-200 bg-slate-50" loading="lazy" /> : <div className="w-36 h-28 rounded-lg border border-dashed border-slate-300 flex items-center justify-center text-12 text-slate-400 text-center px-2">No photo: the post goes out as text</div>}
             {pending && (
               <div className="space-y-1.5">
                 <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
@@ -124,7 +128,7 @@ export function ItemCard({ it, bid, onChanged }) {
                   {photo && <Button size="sm" disabled={!!busy} icon={busy === 'rm' ? Loader2 : XCircle} onClick={() => setImage('', 'rm')}>Remove photo</Button>}
                 </div>
                 {mapsPhoto && <p className="text-12 text-amber-700 max-w-md">This is a Google Maps photo link. Google often refuses it for posts. Upload your own photo or choose one from the profile.</p>}
-                <p className="text-11.5 text-slate-500">JPG or PNG. An uploaded photo is also added to the profile's photos.</p>
+                <p className="text-11.5 text-slate-500">JPG or PNG. The post's photo is also added to the profile's Photos.</p>
               </div>
             )}
           </div>
@@ -184,7 +188,7 @@ function KeywordItemsTable({ items, bid, onChanged }) {
 }
 
 const FEATURES = {
-  posts: { title: 'Scheduled Google posts', kinds: ['gbp_post'], what: 'posts', hint: 'Drafts are written for the days and time you choose. You edit, approve and schedule each one; it goes out only at its time.' },
+  posts: { title: 'Scheduled Google posts', kinds: ['gbp_post'], what: 'posts', hint: 'Drafts are written for the days and time you choose. You edit, approve and schedule each one; it goes out only at its time. Its photo is also added to the profile\'s Photos.' },
   replies: { title: 'Review replies', kinds: ['review_reply'], what: 'replies', hint: 'A reply is drafted for every review that waits. A reply is posted only after you approve it.' },
   photos: { title: 'Photo scheduler', kinds: ['gbp_photo'], what: null, hint: 'Upload your own photos: each gets the next free photo day and is uploaded to Google only after you approve it.' },
   profile: { title: 'Profile improvements', kinds: ['profile_edit'], what: 'profile', hint: 'Once a month a better description and extra services are suggested. Nothing changes until you approve, and your own services are never removed.' },
@@ -212,7 +216,7 @@ function PanelSettings({ feature, d, bid, onChanged }) {
           <div><label className="text-12 font-semibold text-slate-700 block mb-1" htmlFor="pt">Proposed time</label><input id="pt" type="time" value={f.post_time} onChange={e => set('post_time', e.target.value)} className="h-10 rounded-lg border border-slate-300 px-3 text-14" /></div>
         </div>
         <div><div className="text-12 font-semibold text-slate-700 mb-1">Proposed days</div><Days k="post_days" /></div>
-        <p className="text-12 text-slate-500">Three a week is the most. Times are in {d.timezone}.</p></>}
+        <p className="text-12 text-slate-500">One or two a week are enough: more do not move your place on Google. Times are in {d.timezone}.</p></>}
       {feature === 'replies' && <><Check1 k="replies" label="Write a reply draft for every review that waits" />
         <div className="max-w-xs"><label className="text-12 font-semibold text-slate-700 block mb-1" htmlFor="lang">Language of replies</label><input id="lang" value={f.language} onChange={e => set('language', e.target.value)} maxLength={30} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-14" /></div></>}
       {feature === 'photos' && <>
@@ -259,10 +263,11 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
     try { const r = await api(`/businesses/${bid}/autopilot/generate`, { method: 'POST', body: { what: cfg.what }, timeout: 170000 }); onChanged?.(); setNote(Object.values(r).map(v => (v.made ? `${v.made} new draft${v.made === 1 ? '' : 's'} ready below.` : v.note || 'Nothing new right now.')).join(' ')); await load(); }
     catch (e) { setNote(e.message || 'Could not prepare drafts.'); } finally { setGenerating(false); }
   };
+  const routine = posts.filter(p => p.risk === 'low'); // the others are opened and approved one by one
   const approveAll = async () => {
-    if (!window.confirm(`Approve these ${posts.length} posts, each for its own time? They go out only at those times, and you can take any back before then.`)) return;
+    if (!window.confirm(`Approve these ${routine.length} low-risk posts, each for its own time? They go out only at those times, and you can take any back before then.`)) return;
     setBulk(true);
-    try { await api(`/businesses/${bid}/autopilot/approve-posts`, { method: 'POST', body: { ids: posts.map(p => p.id) } }); await load(); } finally { setBulk(false); }
+    try { const r = await api(`/businesses/${bid}/autopilot/approve-posts`, { method: 'POST', body: { ids: routine.map(p => p.id) } }); if (r.errors.length) setNote(r.errors.map(x => x.error).join(' ')); await load(); } catch (e) { setNote(e.message); } finally { setBulk(false); }
   };
   return (
     <section className="space-y-3" aria-label={cfg.title}>
@@ -285,7 +290,7 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
         {showSet && <PanelSettings feature={feature} d={d} bid={bid} onChanged={load} />}
       </Card>
       {hideItems ? null : <>
-      {posts.length > 1 && d.linked && <div><Button size="sm" icon={bulk ? Loader2 : Check} disabled={bulk} onClick={approveAll}>Approve all {posts.length} posts at their times</Button></div>}
+      {routine.length > 1 && d.linked && <div><Button size="sm" icon={bulk ? Loader2 : Check} disabled={bulk} onClick={approveAll}>Approve {routine.length} low-risk posts at their times</Button></div>}
       {feature === 'keywords' ? ((inbox.length + scheduled.length + failed.length + recent.length) > 0 && <KeywordItemsTable items={[...inbox, ...scheduled, ...failed, ...d.recent.filter(mine)]} bid={bid} onChanged={load} />) : <>
       {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{(allWaiting || inbox.length <= 6 ? inbox : inbox.slice(0, 5)).map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}{inbox.length > 6 && <button type="button" onClick={() => setAllWaiting(v => !v)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer">{allWaiting ? 'Show fewer' : `Show all ${inbox.length}`}</button>}</div>}
       {scheduled.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">Approved and scheduled</div>{scheduled.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}

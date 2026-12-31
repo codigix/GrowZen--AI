@@ -7,7 +7,8 @@ of any URL stand on their own (no business needed).
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from fastapi import HTTPException
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, event, func, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, SessionLocal, TimestampMixin, UTCDateTime, audit_engine, utcnow
@@ -27,6 +28,7 @@ class AppUser(TimestampMixin, Base):
     totp_secret: Mapped[str | None] = mapped_column(Text)
     totp_enabled: Mapped[bool | None] = mapped_column(Boolean, default=False)
     totp_last_step: Mapped[int | None] = mapped_column(Integer)  # the last accepted 30-second step: a code works once
+    self_signup: Mapped[bool | None] = mapped_column(Boolean, default=False)  # made on the public sign-up page: one business and capped use until an admin lifts it
 
 
 class GoogleConnection(TimestampMixin, Base):
@@ -1193,3 +1195,16 @@ class Approval(Base):
     publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consent: Mapped[str] = mapped_column(String(200))
+
+
+SIGNUP_BUSINESS_LIMIT = 1
+
+
+@event.listens_for(Business, "before_insert")
+def _limit_businesses(_mapper, connection, target) -> None:
+    """A self-signed-up account holds one business. Checked here so that every way of making a business obeys it."""
+    owner = str(target.owner_id or "")
+    if not owner.isdigit() or not connection.scalar(select(AppUser.self_signup).where(AppUser.id == int(owner))):
+        return
+    if connection.scalar(select(func.count()).select_from(Business).where(Business.owner_id == owner)) >= SIGNUP_BUSINESS_LIMIT:
+        raise HTTPException(403, "Your account includes one business. Contact us to add more.")

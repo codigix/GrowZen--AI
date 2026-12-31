@@ -14,9 +14,9 @@ import io
 import re
 import logging
 from datetime import date, datetime, time as dtime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..models import AgentTask, Business, Post, Review
@@ -27,11 +27,12 @@ logger = logging.getLogger("seo.autopilot")
 
 GATED_KINDS = ("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add")
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-DEFAULTS = {"enabled": False, "posts_per_week": 3, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
+DEFAULTS = {"enabled": False, "posts_per_week": 2, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
             "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
-            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": ""}  # publishing without asking: services/auto_publish.py
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": ""}  # publishing without asking: services/auto_publish.py
 MAX_PENDING_POSTS = 6
 MAX_PENDING_PHOTOS = 12
+MIN_PHOTO = 250  # pixels on the short side: Google refuses smaller photos
 RULE = "Nothing is posted, replied, uploaded or changed on Google until you approve that exact item."
 
 
@@ -69,6 +70,8 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], actor: str = "
         cur["client_notice"] = bool(body["client_notice"])
     if "enabled" in body and body["enabled"] is not None:
         cur["enabled"] = bool(body["enabled"])
+    if body.get("approval_email") is not None:
+        cur["approval_email"] = bool(body["approval_email"])
     if body.get("paused") is not None:
         if cur["paused"] and not body["paused"]:
             hold_overdue(db, b)  # before the pause is lifted: what is late must not all go out at once
@@ -159,21 +162,41 @@ def parse_when(v: Any) -> datetime | None:
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def _free_slots(b: Business, days: list[str], hhmm: str, count: int, taken: set[str], start: date | None = None, horizon: int = 14) -> list[datetime]:
-    """The next `count` times on the chosen weekdays (in the business's own time) that are still in the future and not already used."""
+def _free_slots(b: Business, days: list[str], hhmm: str, count: int, taken: set[str], start: date | None = None, horizon: int = 14,
+                per_week: int | None = None, weeks: dict[tuple[int, int], int] | None = None) -> list[datetime]:
+    """The next `count` times on the chosen weekdays (in the business's own time) that are still in the future, on days that have none yet
+    (`taken`: the times in use; a day counts as used at whatever hour a person moved its item to).
+    With `per_week`, a calendar week that already has that many (`weeks`, see _by_week) gets no more."""
+    used = dict(weeks or {})
     now = datetime.now(timezone.utc)
     day = start or localtime.today(b)
+    busy = {at.astimezone(localtime.tz_of(b)).date() for x in taken if (at := parse_when(x))}
     out: list[datetime] = []
     for i in range(horizon):
         d = day + timedelta(days=i)
         if DAYS[d.weekday()] not in days:
             continue
         s = slot_utc(b, d, hhmm)
-        if s <= now + timedelta(minutes=30) or s.isoformat() in taken:
+        if s <= now + timedelta(minutes=30) or d in busy:
             continue
+        week = d.isocalendar()[:2]
+        if per_week is not None and used.get(week, 0) >= per_week:
+            continue
+        used[week] = used.get(week, 0) + 1
         out.append(s)
         if len(out) >= count:
             break
+    return out
+
+
+def _by_week(db: Session, b: Business, kind: str) -> dict[tuple[int, int], int]:
+    """How many items of this kind each calendar week has: waiting, planned or sent."""
+    out: dict[tuple[int, int], int] = {}
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == kind, AgentTask.status.in_(("pending", "scheduled", "approved", "unknown", "applied")))):
+        at = parse_when((t.detail or {}).get("publish_at")) or _aware(t.applied_at)
+        if at:
+            week = at.astimezone(localtime.tz_of(b)).date().isocalendar()[:2]
+            out[week] = out.get(week, 0) + 1
     return out
 
 
@@ -192,34 +215,55 @@ def _count_pending(db: Session, b: Business, kind: str) -> int:
     return db.query(AgentTask).filter(AgentTask.business_id == b.id, AgentTask.kind == kind, AgentTask.status == "pending", AgentTask.detail["source"].as_string() == "autopilot").count()
 
 
-STALE_AFTER = timedelta(days=2)
+STALE_AFTER = timedelta(days=30)
+
+
+def next_day(db: Session, b: Business, t: AgentTask) -> datetime | None:
+    """The next free day for a waiting post or photo whose own day has passed (its old day no longer counts)."""
+    st = settings(b)
+    post = t.kind == "gbp_post"
+    days, at, per = (st["post_days"] or ["mon", "wed", "fri"], st["post_time"], st["posts_per_week"]) if post else (st["photo_days"] or ["tue", "sat"], st["photo_time"], st["photos_per_week"])
+    weeks = _by_week(db, b, t.kind)
+    if old := parse_when((t.detail or {}).get("publish_at")):
+        week = old.astimezone(localtime.tz_of(b)).date().isocalendar()[:2]
+        weeks[week] = weeks.get(week, 1) - 1
+    taken = {(x.detail or {}).get("publish_at") for x in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == t.kind, AgentTask.status.in_(("pending", "scheduled")), AgentTask.id != t.id))}
+    return next(iter(_free_slots(b, days, at, 1, taken, horizon=120, per_week=max(1, int(per or 0)), weeks=weeks)), None)
+
+
+def _move(db: Session, b: Business, t: AgentTask, slot: datetime) -> None:
+    t.detail = {**(t.detail or {}), "publish_at": slot.isoformat()}
+    if t.kind == "gbp_post":
+        t.title = re.sub(r"^Post for \w{3} \d\d \w{3}:", f"Post for {slot.astimezone(localtime.tz_of(b)):%a %d %b}:", t.title or "")
+        p = db.get(Post, t.detail.get("post_id"))
+        if p is not None and p.status != "published":
+            p.scheduled_for = slot
+    db.flush()
 
 
 def tidy_waiting(db: Session, b: Business) -> None:
-    """Drafts nobody decided in time must not block new ones: a post whose day has passed is closed (the post itself stays as a draft), and a waiting photo, which does not age, gets the next free photo day."""
+    """Drafts nobody decided in time: a post or photo whose day has passed gets the next free day, so what was written (and its picture) is not lost and no other is paid for in its place.
+    A post is closed instead when it is over a month old, or its offer or event has ended; the post itself stays in the drafts."""
     now = datetime.now(timezone.utc)
     waiting = [t for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "gbp_photo")), AgentTask.status.in_(("pending", "scheduled"))))]
-    taken = {(t.detail or {}).get("publish_at") for t in waiting}
-    st = settings(b)
-    for t in waiting:
+    for t in sorted(waiting, key=lambda x: str((x.detail or {}).get("publish_at") or "")):
         d = t.detail or {}
         due = parse_when(d.get("publish_at"))
         if t.status != "pending" or d.get("source") != "autopilot" or due is None or due > now:
             continue
-        if t.kind == "gbp_photo":
-            slot = next(iter(_free_slots(b, st["photo_days"] or ["tue", "sat"], st["photo_time"], 1, taken, horizon=120)), None)
-            if slot:
-                taken.add(slot.isoformat())
-                t.detail = {**d, "publish_at": slot.isoformat()}
-        elif now - due > STALE_AFTER:
-            t.status, t.result = "rejected", {"note": "Its day passed without approval, so it was set aside. The post is still in your drafts."}
-            p = db.get(Post, d.get("post_id"))
+        p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+        slot = next_day(db, b, t)
+        ended = p is not None and p.ends_on is not None and slot is not None and slot.astimezone(localtime.tz_of(b)).date() > p.ends_on
+        if t.kind == "gbp_post" and (ended or now - (_aware(t.created_at) or now) > STALE_AFTER):
+            t.status, t.result = "rejected", {"note": "It ended before it was approved, so it was set aside. The post is still in your drafts." if ended else "It waited over a month without approval, so it was set aside. The post is still in your drafts."}
             if p is not None and p.status != "published":
                 p.scheduled_for = None
+        elif slot:
+            _move(db, b, t, slot)
     db.commit()
 
 
-def plan_posts(db: Session, b: Business) -> dict[str, Any]:
+def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: None) -> dict[str, Any]:
     """Draft the posts for the coming days (one per chosen weekday, at most posts_per_week). Drafts only: each waits for approval."""
     tidy_waiting(db, b)
     st = settings(b)
@@ -232,27 +276,45 @@ def plan_posts(db: Session, b: Business) -> dict[str, Any]:
     want = min(int(st["posts_per_week"]), MAX_PENDING_POSTS - waiting)
     if want <= 0:
         return {"made": 0, "note": f"{waiting} posts already wait for your approval: approve or reject them first."}
-    slots = _free_slots(b, st["post_days"], st["post_time"], want, taken)
+    slots = _free_slots(b, st["post_days"], st["post_time"], want, taken, per_week=int(st["posts_per_week"]), weeks=_by_week(db, b, "gbp_post"))
     if not slots:
-        return {"made": 0, "note": "No free posting day in the next two weeks."}
+        return {"made": 0, "note": f"The next two weeks already have their {st['posts_per_week']} a week."}
     posts = list(db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc()).limit(12)))
-    topics = _topics(db, b, [f"{p.title or ''} {p.body[:80]}" for p in posts])
-    if not topics:
+    from . import gmb_strategy, lessons, post_plan
+    recent = [f"{p.title or ''} {p.body[:80]}" for p in posts]
+    turn = db.scalar(select(func.count(Post.id)).where(Post.business_id == b.id)) or 0
+    briefs = post_plan.briefs(db, b, len(slots), recent, _topics(db, b, recent), turn=turn, areas=gmb_strategy.post_areas(db, b, len(slots), turn))  # each works on one search and one area
+    if not briefs:
         return {"made": 0, "note": "Add services or keywords to the project first, so the posts have something real to talk about."}
+    say("Writing " + ("a post" if len(briefs) == 1 else f"{len(briefs)} posts"))
     try:
         out = ai.complete_json(f"You write Google Business Profile posts.\n{ai.RULES}\nUse only facts in the business profile. Never invent prices, offers, discounts, awards, statistics, reviews or events. No phone numbers or links in the text. "
-                               "Each post is helpful, specific and different from the others, 40 to 120 words, with one clear call to action.",
-                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(slots)} different Update posts, one per topic, in {st['language']}: {', '.join(topics[:len(slots) + 2])}.\n"
+                               "Each post is helpful, specific and different from the others, 40 to 120 words, with one clear call to action. Start with what the reader gets. No hashtags, and never \"best\", \"No. 1\", \"leading\" or \"guaranteed\". Do not use the words offer, free, price, deal or sale: say \"provide\" or \"have\". Write place names with capital letters.",
+                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(briefs)} different Update posts in {st['language']}, one for each line, in this order:\n{post_plan.lines(briefs)}{lessons.for_prompt(db, b.id, 'gbp_post')}\n"
                                'Return JSON {"posts": [{"topic": "", "title": "", "body": "", "cta_type": "BOOK"|"LEARN_MORE"|"CALL"}]}', max_tokens=2200)
     except Exception as exc:  # noqa: BLE001
         return {"made": 0, "note": f"The AI service did not answer ({type(exc).__name__}). It will try again at the next run."}
+    from .preflight import Guard
+    guard, refused = Guard(db, b), None
     made = 0
     drafted: list[Post] = []
+    cards: dict[int, AgentTask] = {}
     existing = {p.body[:60].lower() for p in posts}
-    for slot, item in zip(slots, (out.get("posts") if isinstance(out, dict) else None) or []):
+    for slot, brief, item in zip(slots, briefs, (out.get("posts") if isinstance(out, dict) else None) or []):
         body = " ".join(str(item.get("body") or "").split())[:1500]
         if len(body) < 40 or body[:60].lower() in existing or re.search(r"\[[^\]]{2,}\]|\{[^}]{2,}\}|lorem ipsum", body, re.I):  # a template placeholder in the text means the model had no facts: never offer it
             continue
+        if why := guard.foreign(str(item.get("title") or ""), body):  # never queued
+            refused = why
+            log(db, "assistant", "draft_blocked", b.id, kind="gbp_post", why=why)
+            continue
+        area = brief["area"]
+        if post_plan.claims_place(f"{item.get('title') or ''} {body}", area):
+            refused = f"The text said the business has a place in {area['name']}, where it only has customers."
+            log(db, "assistant", "draft_blocked", b.id, kind="gbp_post", why=refused)
+            continue
+        tags = post_plan.hashtags(b, brief["topic"])
+        body = post_plan.with_hashtags(body, tags)
         cta = item.get("cta_type") if item.get("cta_type") in ("BOOK", "LEARN_MORE", "CALL") else "LEARN_MORE"
         p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=b.booking_url or b.website, scheduled_for=slot, status="draft", ai_generated=True)
         from . import post_image_host
@@ -261,15 +323,21 @@ def plan_posts(db: Session, b: Business) -> dict[str, Any]:
         db.flush()
         local = slot.astimezone(localtime.tz_of(b))
         t = AgentTask(business_id=b.id, agent="gbp", kind="gbp_post", title=f"Post for {local:%a %d %b}: {(p.title or body)[:60]}", impact="Medium", requires_approval=True,
-                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": str(item.get("topic") or "")[:80], "source": "autopilot"})
+                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": brief["topic"], "keyword": brief["keyword"], "hashtags": tags, "source": "autopilot", **({"area": area["name"], "area_home": area["home"]} if area else {})})
         db.add(t)
         drafted.append(p)
+        cards[p.id] = t
         existing.add(body[:60].lower())
         made += 1
-    db.commit()
     from . import post_pictures
-    post_pictures.attach(db, b, drafted)
-    return {"made": made, "note": None if made else "The AI answer had no usable post."}
+    if post_pictures.available():
+        for i, t in enumerate(cards.values()):
+            post_pictures.hold(t, minutes=4 + 2 * i)
+    db.commit()
+    if drafted:
+        say("Drawing the picture" if len(drafted) == 1 else f"Drawing {len(drafted)} pictures")
+    post_pictures.attach(db, b, drafted, cards)
+    return {"made": made, "note": None if made else refused or "The AI answer had no usable post."}
 
 
 def draft_replies(db: Session, b: Business) -> dict[str, Any]:
@@ -337,7 +405,7 @@ def profile_state(b: Business) -> dict[str, Any]:
 
 
 def propose_profile(db: Session, b: Business, force: bool = False) -> dict[str, Any]:
-    """One rewrite of the description and services at a time, at most once every 28 days unless asked for. It only adds services: nothing the owner wrote is removed."""
+    """One rewrite of the description and services at a time, at most once every 28 days unless asked for, and only of what is weak. It only adds services: nothing the owner wrote is removed."""
     if not settings(b)["profile"] and not force:
         return {"made": 0, "note": "The profile rewrite is switched off in the settings."}
     if not ai.is_configured():
@@ -348,19 +416,23 @@ def propose_profile(db: Session, b: Business, force: bool = False) -> dict[str, 
     last = db.scalar(select(AgentTask.created_at).where(AgentTask.business_id == b.id, AgentTask.kind == "profile_edit", AgentTask.detail["source"].as_string() == "autopilot").order_by(AgentTask.created_at.desc()).limit(1))
     if last and not force and datetime.now(timezone.utc) - _aware(last) < timedelta(days=28):
         return {"made": 0, "note": "The last rewrite was made less than 28 days ago."}
-    from . import growth_content as gc
+    from . import gmb_strategy, growth_content as gc, lessons, post_plan
+    weak_text, few_services = (True, True) if force else gmb_strategy.profile_gaps(db, b)
+    if not (weak_text or few_services):
+        return {"made": 0, "note": "The description says what you do and where, and the services are listed. Nothing to rewrite."}
     kws = gc._main_keywords(b, gc.tracked(db, b), 4)
     try:
         out = ai.complete_json(f"You improve a Google Business Profile.\n{ai.RULES}\nUse only facts in the existing profile. Never invent services, prices, awards, years or claims. No links, phone numbers or promotions in the description. "
                                "Never put keywords in the business name. Use a keyword only if it truly describes what the business sells.",
-                               f"Business profile:\n{ai.profile_text(b)}\n\nKeywords (may contain mistakes): {', '.join(kws)}\n\nWrite a clear description of 600 to 740 characters and suggest up to 5 services the profile shows the business really offers (name under 80 characters, description under 200). "
+                               f"Business profile:\n{ai.profile_text(b)}\n\nKeywords (may contain mistakes): {', '.join(kws)}\n{gmb_strategy.for_profile(db, b)}\n\nWrite a clear description of 600 to 740 characters and suggest up to 5 services the profile shows the business really offers (name under 80 characters, description under 200).{lessons.for_prompt(db, b.id, 'profile_edit')}\n"
                                'Return JSON {"description": "", "services": [{"name": "", "description": ""}]}', max_tokens=1400)
     except Exception as exc:  # noqa: BLE001
         return {"made": 0, "note": f"The AI service did not answer ({type(exc).__name__})."}
     desc = " ".join(str(out.get("description") or "").split())[:750] if isinstance(out, dict) else ""
     have = {str(s.get("name")).strip().lower() for s in (b.services or []) if isinstance(s, dict)}
     add = [{"name": " ".join(str(s.get("name")).split())[:80], "description": " ".join(str(s.get("description") or "").split())[:200]} for s in (out.get("services") or []) if isinstance(s, dict) and s.get("name")] if isinstance(out, dict) else []
-    add = [s for s in add if s["name"].lower() not in have][:5]
+    add = [s for s in add if s["name"].lower() not in have][:5] if few_services else []
+    desc = desc if weak_text else ""
     if len(desc) < 200 and not add:
         return {"made": 0, "note": "The AI answer had no usable rewrite."}
     after_services = [s for s in (b.services or []) if isinstance(s, dict)] + add
@@ -371,10 +443,30 @@ def propose_profile(db: Session, b: Business, force: bool = False) -> dict[str, 
         changes["services"] = after_services
     if not changes:
         return {"made": 0, "note": "Nothing to improve right now."}
+    from .preflight import Guard
+    untrue = next((a["name"] for a in gmb_strategy.saved(db, b) if post_plan.claims_place(changes.get("description"), a)), None)
+    if why := (f"The text said the business has a place in {untrue}, where it only has customers." if untrue else None) or Guard(db, b).fields({**changes, **({"services": add} if add else {})}):
+        log(db, "assistant", "draft_blocked", b.id, kind="profile_edit", why=why)
+        db.commit()
+        return {"made": 0, "note": why}
     db.add(AgentTask(business_id=b.id, agent="gbp", kind="profile_edit", title="Profile rewrite: " + ("description" if "description" in changes else "") + (" and " if len(changes) > 1 else "") + (f"{len(add)} new service{'s' if len(add) != 1 else ''}" if add else ""),
                      impact="High", requires_approval=True, detail={"source": "autopilot", "changes": changes, "before": profile_state(b), "added_services": add}))
     db.commit()
     return {"made": 1, "note": None}
+
+
+def current_changes(b: Business, d: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """An approved rewrite against the profile as it is now, which may have changed since it was written: new services are added to today's list,
+    and a description somebody has changed since is not replaced (the second value says why)."""
+    changes = {k: v for k, v in (d.get("changes") or {}).items() if k in ("description", "services")}
+    before, now = d.get("before") or {}, profile_state(b)
+    name = lambda s: str(s.get("name") or "").strip().lower()  # noqa: E731
+    if "services" in changes and "services" in before:
+        old, have = {name(s) for s in before["services"]}, {name(s) for s in now["services"]}
+        changes["services"] = now["services"] + [s for s in changes["services"] or [] if isinstance(s, dict) and name(s) not in old | have]
+    if "description" in changes and "description" in before and (before["description"] or "").strip() != now["description"].strip():
+        return changes, "The description was changed after this rewrite was written, so it was not replaced. Compare the two and approve again if you still want it."
+    return changes, None
 
 
 def apply_profile(db: Session, b: Business, changes: dict[str, Any]) -> list[str]:
@@ -386,12 +478,15 @@ def apply_profile(db: Session, b: Business, changes: dict[str, Any]) -> list[str
     patch = gbp.fields_to_location(allowed, b)
     if linked(b):
         if "services" in allowed:
-            primary = ((gbp.GbpClient(b.connection).location(b.gbp_location).get("categories") or {}).get("primaryCategory") or {}).get("name")
+            now = gbp.GbpClient(b.connection).location(b.gbp_location)
+            primary = ((now.get("categories") or {}).get("primaryCategory") or {}).get("name")
             if primary:
-                patch |= gbp.service_items_body(allowed["services"] or [], primary)
+                patch |= gbp.service_items_body(allowed["services"] or [], primary, now.get("serviceItems"))
         if patch:
             gbp.GbpClient(b.connection).update_location(b.gbp_location, patch)
             pushed = sorted(patch)
+            from . import google_changes
+            google_changes.record(b, pushed, sent=patch)  # a sync leaves it alone while Google reviews it, and the owner is told the outcome
     for k, v in allowed.items():
         setattr(b, k, v)
     db.add(b)
@@ -426,7 +521,7 @@ def add_photos(db: Session, b: Business, files: list[dict[str, Any]]) -> dict[st
         raise AutopilotError(f"At most {MAX_PENDING_PHOTOS} photos can wait at once ({waiting} wait now). Approve or reject some first.")
     taken = {t.detail.get("publish_at") for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled")))) if (t.detail or {}).get("publish_at")}
     days = st["photo_days"] or ["tue", "sat"]
-    slots = _free_slots(b, days, st["photo_time"], len(files) + len(taken) + 2, taken, horizon=60)
+    slots = _free_slots(b, days, st["photo_time"], len(files) + len(taken) + 2, taken, horizon=180, per_week=st["photos_per_week"], weeks=_by_week(db, b, "gbp_photo"))
     made, errors = [], []
     folder = fi.UPLOAD_ROOT / "autopilot" / str(int(b.id))
     folder.mkdir(parents=True, exist_ok=True)
@@ -441,9 +536,12 @@ def add_photos(db: Session, b: Business, files: list[dict[str, Any]]) -> dict[st
         except fi.ImageError as exc:
             errors.append(f"{name}: {exc}")
             continue
+        if min(info.get("width") or 0, info.get("height") or 0) < MIN_PHOTO:
+            errors.append(f"{name}: {info.get('width')} x {info.get('height')} pixels is too small. Google needs at least {MIN_PHOTO} x {MIN_PHOTO}.")
+            continue
         digest = hashlib.sha256(data).hexdigest()[:24]
-        if db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled")), AgentTask.detail["hash"].as_string() == digest)):
-            errors.append(f"{name}: the same photo is already in the queue.")
+        if db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled", "applied", "unknown")), AgentTask.detail["hash"].as_string() == digest)):
+            errors.append(f"{name}: the same photo is already in the queue or was already sent to Google.")
             continue
         (folder / f"{digest}.jpg").write_bytes(data)
         slot = slots.pop(0) if slots else None
@@ -464,7 +562,9 @@ def apply_photo(db: Session, b: Business, task: AgentTask) -> dict[str, Any]:
         raise AutopilotError("The photo file is missing on the server.")
     if not linked(b):
         raise AutopilotError("The Google profile is not linked.")
-    created = gbp.GbpClient(b.connection).add_media(b.gbp_account, b.gbp_location, (task.detail or {}).get("category") or "ADDITIONAL", None, path.read_bytes(), "image/jpeg")
+    data = path.read_bytes()
+    agent._sending(db, task)
+    created = gbp.GbpClient(b.connection).add_media(b.gbp_account, b.gbp_location, (task.detail or {}).get("category") or "ADDITIONAL", None, data, "image/jpeg")
     b.photo_count = (b.photo_count or 0) + 1
     shown = created.get("googleUrl")
     cat = (task.detail or {}).get("category")
@@ -476,19 +576,38 @@ def apply_photo(db: Session, b: Business, task: AgentTask) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------------------- the decisions
-def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: datetime | None = None, now: bool = False) -> AgentTask:
-    """Approve ONE item. Posts and photos are scheduled for their time (or sent at once with `now`); replies and profile rewrites go out at once."""
+DECIDED = {"scheduled": "approved", "approved": "approved and is being sent", "applied": "sent", "rejected": "rejected", "unknown": "sent, and Google's answer is being checked", "handoff": "approved", "failed": "tried and could not be sent"}
+
+
+def decided(task: AgentTask) -> str:
+    return f"This one was already {DECIDED.get(task.status, task.status)}."
+
+
+def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: datetime | None = None, now: bool = False, free: bool = False) -> AgentTask:
+    """Approve ONE item. Posts and photos are scheduled for their time (or sent at once with `now`, or on the next free posting day with `free`); replies and profile rewrites go out at once."""
     if task.business_id != b.id or task.kind not in GATED_KINDS:
         raise AutopilotError("This item cannot be approved here.")
     if task.status != "pending":
-        raise AutopilotError(f"This item is already {task.status}.")
+        raise AutopilotError(decided(task))
+    from .post_pictures import WAIT, being_drawn
+    if being_drawn(task):
+        raise AutopilotError(WAIT)
+    from .preflight import Guard
+    if why := Guard(db, b).task(task):
+        raise AutopilotError(why)
     when = datetime.now(timezone.utc)
     if task.kind in ("gbp_post", "gbp_photo"):
         if not linked(b):
             raise AutopilotError("Link the Google Business Profile first: nothing can be published without it.")
-        slot = when if now else (publish_at or parse_when((task.detail or {}).get("publish_at")))
+        slot = when if now else next_day(db, b, task) if free else (publish_at or parse_when((task.detail or {}).get("publish_at")))
+        if free and not now and slot:
+            _move(db, b, task, slot)
         if slot is None:
             raise AutopilotError("Choose a date and time for it, or press Publish now.")
+        if not now and publish_at is None and slot <= when + timedelta(minutes=2) and (task.detail or {}).get("source") == "autopilot":
+            if later := next_day(db, b, task):  # approved after its day: it goes out on the next free one
+                slot = later
+                _move(db, b, task, slot)
         if not now and slot <= when + timedelta(minutes=2):
             raise AutopilotError("Choose a time in the future, or press Publish now.")
         task.detail = {**(task.detail or {}), "publish_at": slot.isoformat(), "approved_by": user, "approved_at": when.isoformat(), "auto": user.startswith("auto: ")}
@@ -496,6 +615,8 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
             p = db.get(Post, (task.detail or {}).get("post_id"))
             if p is None or p.business_id != b.id:
                 raise AutopilotError("The post no longer exists.")
+            if p.ends_on and p.post_type in ("Offer", "Event") and slot.astimezone(localtime.tz_of(b)).date() > p.ends_on:
+                raise AutopilotError(f"It would go out after it has ended ({p.ends_on:%d %b %Y}). Choose an earlier time or change its dates.")
             p.approved_by, p.approved_at, p.scheduled_for = user, when, slot
             p.status = "scheduled"
             db.add(p)
@@ -512,6 +633,12 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
     return task
 
 
+def needs_day(task: AgentTask) -> bool:
+    """A post or photo with no day of its own, or whose day has passed."""
+    due = parse_when((task.detail or {}).get("publish_at"))
+    return task.kind in ("gbp_post", "gbp_photo") and (due is None or due <= datetime.now(timezone.utc) + timedelta(minutes=2))
+
+
 def cancel_for_post(db: Session, post_id: int) -> int:
     """A post was deleted: the approval card that was waiting to send it is closed too (otherwise it shows as scheduled and fails at its time). The caller commits."""
     n = 0
@@ -522,23 +649,29 @@ def cancel_for_post(db: Session, post_id: int) -> int:
     return n
 
 
+def _refuse(db: Session, t: AgentTask, b: Business | None, why: str) -> int:
+    """An approved item that cannot be sent: it is marked failed with a code and the time, kept in the history, and the owner is told."""
+    from . import failures
+    t.status, t.result = "failed", {"error": why, "code": "NOT_SENT", "at": datetime.now(timezone.utc).isoformat()}
+    log(db, "scheduler", "task_failed", t.business_id, task_id=t.id, kind=t.kind, error=why, code="NOT_SENT")
+    if b is not None:
+        failures.tell(db, b, f"Not sent: {t.title[:120]}", why, "/gmb-profile/tasks", "NOT_SENT")
+    return 0
+
+
 def _publish_one(db: Session, t: AgentTask, d: dict[str, Any], now: datetime) -> int:
     """One approved item whose time has come: refuse it when it has no approval or its profile is gone, otherwise send it. 1 when it was sent (or tried)."""
     b = db.get(Business, t.business_id)
     if not d.get("approved_by") or not d.get("approved_at") or b is None:
-        t.status, t.result = "failed", {"error": "No approval is recorded for this item, so it was not sent."}  # never publish on a guess
-        return 0
+        return _refuse(db, t, b, "No approval is recorded for this item, so it was not sent.")  # never publish on a guess
     if t.kind == "gbp_post":
         p = db.get(Post, d.get("post_id"))
         if p is None:
-            t.status, t.result = "failed", {"error": "The post was deleted before its time, so nothing was sent."}
-            return 0
+            return _refuse(db, t, b, "The post was deleted before its time, so nothing was sent.")
         if p.approved_at is None:
-            t.status, t.result = "failed", {"error": "The post has no approval record, so it was not sent."}
-            return 0
+            return _refuse(db, t, b, "The post has no approval record, so it was not sent.")
     if not linked(b):
-        t.status, t.result = "failed", {"error": "The Google profile is no longer linked."}
-        return 0
+        return _refuse(db, t, b, "The Google profile is no longer linked.")
     if d.get("auto"):
         from . import auto_publish
         if not auto_publish.allowed(b, t.kind):  # switched off since it was scheduled: it waits for a person again
@@ -567,20 +700,30 @@ def publish_due(db: Session, limit: int = 20) -> int:
     reconcile.run(db)  # sends whose answer was lost are looked up first
     now = datetime.now(timezone.utc)
     n = 0
-    tasks = list(db.scalars(select(AgentTask).where(AgentTask.status == "scheduled", AgentTask.kind.in_(("gbp_post", "gbp_photo"))).order_by(AgentTask.id).limit(200)))
-    for t in tasks:
-        d = t.detail or {}
-        due = parse_when(d.get("publish_at"))
+    waiting = []
+    for tid, d in db.execute(select(AgentTask.id, AgentTask.detail).where(AgentTask.status == "scheduled", AgentTask.kind.in_(("gbp_post", "gbp_photo")))):
+        try:
+            due = parse_when((d or {}).get("publish_at"))
+        except AutopilotError:
+            logger.warning("Item %s has a time that cannot be read", tid)
+            continue
+        if due is not None and due <= now:
+            waiting.append((due, tid))
+    for _, tid in sorted(waiting):  # every item that is due, the longest waiting first
         if n >= limit:
             break
-        if due is None or due > now:
+        t = db.get(AgentTask, tid)
+        if t is None or t.status != "scheduled":
             continue
+        d = t.detail or {}
         retry_at = parse_when(d.get("retry_at"))
         if retry_at is not None and retry_at > now:
             continue  # a picture that could not be hosted is tried again a little later
         owner = db.get(Business, t.business_id)
         if owner is not None and settings(owner)["paused"]:
             continue  # paused: it stays scheduled and nothing goes to Google
+        if owner is not None and owner.connection is not None and owner.connection.status != "active":
+            continue  # Google sign-in lost: the owner was told, and it goes out once the account is connected again (after two days it asks for approval again)
         n += _publish_one(db, t, d, now)
         db.commit()
     db.commit()
@@ -588,7 +731,7 @@ def publish_due(db: Session, limit: int = 20) -> int:
 
 
 # ------------------------------------------------------------------------------------------------------------------- the daily job
-def run_job(db: Session, b: Business) -> dict[str, Any]:
+def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None) -> dict[str, Any]:
     """Prepare drafts (only when Autopilot is on) and tell the owner what waits. Never publishes anything."""
     st = settings(b)
     out: dict[str, Any] = {}
@@ -596,15 +739,48 @@ def run_job(db: Session, b: Business) -> dict[str, Any]:
         return {"skipped": "Autopilot is off"}
     from . import auto_publish
     before = auto_publish.mark(db)
-    out["posts"] = plan_posts(db, b)
+    say("Planning the next posts")
+    out["posts"] = plan_posts(db, b, say)
+    say("Answering new reviews")
     out["replies"] = draft_replies(db, b)
+    say("Looking for profile details to fix")
     out["profile"] = propose_profile(db, b)
+    say("Looking for searches to follow")
     out["keywords"] = plan_keywords(db, b) if datetime.now(timezone.utc).weekday() == 0 or not db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add")) else {"made": 0}
     made = sum(int(v.get("made") or 0) for v in out.values() if isinstance(v, dict))
     made -= auto_publish.run(db, b, before)  # those need nothing from the owner
     if made > 0:
         from ..models import Notification
-        db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="autopilot", title=f"{made} new item{'s' if made != 1 else ''} wait for your approval",
-                            body="Autopilot prepared posts, replies or profile changes. Nothing is published until you approve it.", link="/google-posts"))
+        n = Notification(business_id=b.id, owner_id=b.owner_id, kind="autopilot", title=f"{made} new item{'s wait' if made != 1 else ' waits'} for your approval",
+                         body="Autopilot prepared posts, replies or profile changes. Nothing is published until you approve it.", link=QUEUE)
+        db.add(n)
+        db.commit()  # the bell stays whatever happens to the email
+        n.emailed = ask_by_email(db, b, before)
     db.commit()
+    from . import gmb_strategy
+    gmb_strategy.ask_for_reviews(db, b)
     return out
+
+
+QUEUE = "/gmb-automation?tab=queue"
+ASK = {"gbp_post": "Google post", "gbp_photo": "Photo", "review_reply": "Reply to a review", "profile_edit": "Profile change", "keyword_add": "Search to follow"}
+
+
+def ask_by_email(db: Session, b: Business, after: int) -> bool:
+    """Ask the project's owner (their sign-in email, never the client's) to approve what was prepared since task `after`. Opening the link approves nothing."""
+    from . import failures
+    from .task_kinds import DECISION  # an audit's finding is not something to approve
+    if not settings(b)["approval_email"]:
+        return False
+    lines = []
+    for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.id > after, AgentTask.status == "pending", DECISION).order_by(AgentTask.id).limit(12)):
+        d = t.detail or {}
+        p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+        at = parse_when(d.get("publish_at"))
+        text = " ".join(str((p.body if p else None) or d.get("body") or d.get("text") or "").split())
+        lines.append(f"- {ASK.get(t.kind, 'Item')}: {(p.title if p and p.title else t.title)}" + (f"\n  Goes out: {at.astimezone(localtime.tz_of(b)):%a %d %b, %H:%M}" if at else "") + (f"\n  {text[:220]}{'…' if len(text) > 220 else ''}" if text else ""))
+    if not lines:
+        return False
+    many = len(lines) != 1
+    return failures.mail(failures.alerts_to(db, b), f"{b.name}: {len(lines)} item{'s wait' if many else ' waits'} for your approval",
+                         "\n\n".join(lines) + "\n\nNothing goes to Google until you approve it. A post that is not approved in time moves to the next free day.", QUEUE)

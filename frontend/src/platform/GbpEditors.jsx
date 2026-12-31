@@ -1,13 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, X, Upload, Trash2, Save, Loader2, MapPin, Play } from 'lucide-react';
-import { Card, Button, Field, ErrorNote, inputCls, areaCls, Modal, Badge, useAction, refreshBusinesses, useDoubleConfirm, Sk, SkList, Segmented } from './SeoUi';
+import { Search, X, Save, Loader2, MapPin } from 'lucide-react';
+import { Card, Button, Field, ErrorNote, inputCls, areaCls, Modal, Badge, useAction, refreshBusinesses, Sk, SkList } from './SeoUi';
 import { api, useApi } from './seoApi';
 import Select from '../components/Select';
 
 /** True when the client's profile is linked to Google, so edits here are written to Google. */
 export const isLinked = (b) => Boolean(b.gbp_location && b.connection_id);
 
-const MEDIA = [['EXTERIOR', 'Exterior'], ['INTERIOR', 'Interior'], ['TEAMS', 'Team'], ['PRODUCT', 'Product'], ['AT_WORK', 'At work'], ['COVER', 'Cover photo'], ['PROFILE', 'Logo / profile'], ['ADDITIONAL', 'Other']];
 
 export const readBase64 = (file) => new Promise((resolve, reject) => {
   const r = new FileReader();
@@ -208,105 +207,6 @@ export function AttributesEditor({ b, toast }) {
         )}
         <ErrorNote>{error}</ErrorNote>
         {list.data?.length > 0 && <Button className="mt-3" variant="primary" icon={Save} busy={busy === 'save'} disabled={!Object.keys(vals).length} onClick={save}>Save attributes to Google</Button>}
-      </Linked>
-    </Card>
-  );
-}
-
-/** A photo thumbnail that tries Google's thumbnail, then the full image, then shows a neutral tile instead of raw alt text. */
-function Thumb({ m }) {
-  const sources = [m.thumb, m.url].filter(Boolean);
-  const [i, setI] = useState(0);
-  if (i >= sources.length) return <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 text-11 text-center px-2"><Upload size={16} />Photo not available to preview</div>;
-  return <img src={sources[i]} alt="" referrerPolicy="no-referrer" loading="lazy" className="w-full h-full object-cover" onError={() => setI(i + 1)} />;
-}
-
-/** A video on the profile: plays in place; if the browser cannot play Google's address, the poster opens it in a new tab instead. */
-function VideoTile({ m }) {
-  const [failed, setFailed] = useState(false);
-  if (failed || !m.url) {
-    return (
-      <a href={m.url || undefined} target="_blank" rel="noreferrer" className="block w-full h-full relative" title="Open the video">
-        <Thumb m={m} />
-        <span className="absolute inset-0 flex items-center justify-center"><span className="w-10 h-10 rounded-full bg-slate-900/70 text-white flex items-center justify-center"><Play size={18} className="ml-0.5" /></span></span>
-      </a>
-    );
-  }
-  return <video controls preload="metadata" playsInline poster={m.thumb || undefined} src={m.url} className="w-full h-full object-cover bg-slate-900" onError={() => setFailed(true)} />;
-}
-
-/** Photos on the profile: upload a file, or a public image link, in a Google category; delete any photo. */
-export function MediaManager({ b, toast, onQueued }) {
-  const [when, setWhen] = useState('now'); // now: straight to Google | queue: waits as a draft for approval, sent on the next free photo day
-  const live = useApi(isLinked(b) ? `/businesses/${b.id}/gbp/live` : null);
-  const [category, setCategory] = useState('EXTERIOR');
-  const [url, setUrl] = useState('');
-  const [busy, error, run] = useAction();
-  const fileRef = useRef(null);
-  const allMedia = live.data?.live?.media || [];
-  const [kind, setKind] = useState('all'); // all | photos | videos
-  const videos = allMedia.filter(m => m.type === 'VIDEO');
-  const media = kind === 'videos' ? videos : kind === 'photos' ? allMedia.filter(m => m.type !== 'VIDEO') : allMedia;
-  // A new photo only has its Google address after a sync, so pull the profile again to show it in the grid.
-  const refresh = async () => { try { await api(`/businesses/${b.id}/sync`, { method: 'POST' }); } catch (e) { /* the list still reloads */ } live.reload(true); await refreshBusinesses(); };
-  const upload = (file) => file && run('up', async () => {
-    const video = file.type.startsWith('video/');
-    if (!video && !/^image\/(jpeg|png)$/.test(file.type)) throw new Error('Use a JPG or PNG photo, or an MP4 video.');
-    if (video && file.type !== 'video/mp4') throw new Error('Videos must be MP4 files.');
-    if (file.size > 25 * 1024 * 1024) throw new Error(`${video ? 'Videos' : 'Photos'} must be under 25 MB here. Google itself accepts videos up to 75 MB: compress it, or upload it in Google Maps.`);
-    if (when === 'queue') {
-      if (video) throw new Error('Videos cannot be scheduled here: choose Upload now for a video.');
-      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
-      const out = await api(`/businesses/${b.id}/autopilot/photos`, { method: 'POST', body: { files: [{ name: file.name, data, category }] }, timeout: 180000 });
-      if (!out.added?.length) throw new Error((out.errors || []).join(' ') || 'The photo was not queued.');
-      toast('Photo queued: it waits for your approval below, then goes to Google on its photo day'); onQueued?.(); return;
-    }
-    await api(`/businesses/${b.id}/gbp/media`, { method: 'POST', body: { category, data_base64: await readBase64(file), content_type: file.type || 'image/jpeg' } });
-    toast(video ? 'Video sent to your Google Business Profile. Google checks videos before showing them.' : 'Photo uploaded to your Google Business Profile'); await refresh();
-  });
-  const addUrl = () => run('url', async () => { await api(`/businesses/${b.id}/gbp/media`, { method: 'POST', body: { category, url: url.trim() } }); setUrl(''); toast('Photo sent to Google'); await refresh(); });
-  const [ask, confirmNode] = useDoubleConfirm();
-  const del = (m) => ask({ what: m.type === 'VIDEO' ? 'this video' : `this ${String(m.category || 'photo').replace(/_/g, ' ').toLowerCase()} photo`, effect: 'It is removed from your Google Business Profile and can no longer be shown on Google Search or Maps.', onConfirm: () => run(`d${m.id}`, async () => { await api(`/businesses/${b.id}/gbp/media?name=${encodeURIComponent(m.id)}`, { method: 'DELETE' }); toast('Photo deleted from your Google Business Profile'); live.reload(true); await refreshBusinesses(); }) });
-  return (
-    <Card pad={false} title={`Photos and videos (${allMedia.length})`} subtitle="Uploads go straight to your Google profile. Google may review new ones before showing them."
-      action={<Segmented size="sm" label="Show" value={kind} onChange={setKind} options={[['all', `All ${allMedia.length}`], ['photos', `Photos ${allMedia.length - videos.length}`], ['videos', `Videos ${videos.length}`]]} />}>
-      <Linked b={b}>
-        {confirmNode}
-        <div className="px-5 pb-3 flex flex-wrap gap-2 items-center">
-          <Select className={`${inputCls} w-40`} value={category} onChange={e => setCategory(e.target.value)} aria-label="Photo category">{MEDIA.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
-          <input ref={fileRef} type="file" accept="image/jpeg,image/png,video/mp4" className="hidden" onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
-          <Select className={`${inputCls} w-52`} value={when} onChange={e => setWhen(e.target.value)} aria-label="When to send">
-            <option value="now">Upload now</option><option value="queue">Schedule: I approve first</option></Select>
-          <Button variant="primary" icon={Upload} busy={busy === 'up'} onClick={() => fileRef.current?.click()}>{when === 'queue' ? 'Choose photo to schedule' : 'Upload photo or video'}</Button>
-          <span className="text-12 text-slate-400 hidden md:inline">or</span>
-          <input className={`${inputCls} flex-1 min-w-[200px]`} placeholder="Paste a public image link (https://…)" value={url} onChange={e => setUrl(e.target.value)} />
-          <Button busy={busy === 'url'} disabled={!/^https?:\/\//.test(url.trim())} onClick={addUrl}>Add link</Button>
-          <span title="Photos: JPG or PNG, 10 KB to 5 MB, at least 250 × 250 px. Videos: MP4, up to 30 seconds, 720p or higher, up to 75 MB on Google (this page uploads up to 25 MB)." className="text-12 text-slate-400 underline decoration-dotted cursor-help">Size rules</span>
-        </div>
-        {error && <div className="px-5 pb-3"><ErrorNote>{error}</ErrorNote></div>}
-        {media.length === 0 ? <p className="text-13 text-slate-500 py-8 text-center border-t border-slate-100">{kind === 'videos' ? 'No videos on the profile yet.' : kind === 'photos' ? 'No photos on the profile yet.' : 'No photos or videos on the profile yet.'}</p> : (
-          <div className="px-5 pb-5 pt-1 grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 gap-2.5">
-            {media.map(m => (
-              <div key={m.id} className="group relative aspect-square rounded-lg overflow-hidden bg-slate-100 ring-1 ring-slate-200">
-                {m.type === 'VIDEO' ? <VideoTile m={m} /> : <Thumb m={m} />}
-                {m.type === 'VIDEO' && <span className="absolute left-1 top-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900/70 text-white text-10 font-semibold pointer-events-none"><Play size={9} />Video</span>}
-                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded bg-slate-900/70 text-white text-10 font-semibold pointer-events-none">{String(m.category || (m.type === 'VIDEO' ? 'video' : 'photo')).replace(/_/g, ' ').toLowerCase()}</span>
-                <button type="button" aria-label={m.type === 'VIDEO' ? 'Delete video' : 'Delete photo'} title="Delete this from Google" onClick={() => del(m)} className="absolute right-1 top-1 w-7 h-7 rounded-full bg-white shadow text-slate-600 hover:text-red-600 flex items-center justify-center cursor-pointer">{busy === `d${m.id}` ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}</button>
-              </div>
-            ))}
-          </div>
-        )}
-        {(live.data?.live?.customer_media || []).length > 0 && (
-          <div className="border-t border-slate-100 px-5 pb-5 pt-3">
-            <div className="mb-2 flex items-baseline gap-2"><h4 className="text-13 font-semibold text-slate-900">Photos from customers ({live.data.live.customer_media.length})</h4><span className="text-12 text-slate-500">Added by people who visited, newest first. You cannot edit these; Google can remove them.</span></div>
-            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
-              {[...live.data.live.customer_media].sort((x, y) => new Date(y.created || 0) - new Date(x.created || 0)).map(m => (
-                <a key={m.id} href={m.url} target="_blank" rel="noreferrer" className="group relative block aspect-square overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200">
-                  <img src={m.thumb || m.url} alt="Customer photo" loading="lazy" className="h-full w-full object-cover transition-transform group-hover:scale-105" />
-                  <span className="absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-slate-900/70 px-1.5 py-0.5 text-10 font-semibold text-white">{m.by || 'customer'}</span>
-                </a>))}
-            </div>
-          </div>)}
       </Linked>
     </Card>
   );

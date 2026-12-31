@@ -65,9 +65,12 @@ def _find(client: Any, account: str, location: str, kind: str, want: dict[str, A
 
 def run(db: Session) -> int:
     """Look up every unresolved item that is due. Returns how many were settled."""
+    from . import agent
     now = datetime.now(timezone.utc)
     settled = 0
     for t in list(db.scalars(select(AgentTask).where(AgentTask.status == "unknown", AgentTask.kind.in_(KINDS)).order_by(AgentTask.id).limit(50))):
+        if t.id in agent._SENDING:
+            continue  # this server is sending it right now
         res, d = dict(t.result or {}), t.detail or {}
         since, looked = datetime.fromisoformat(res.get("since") or now.isoformat()), datetime.fromisoformat(res.get("looked_at") or now.isoformat())
         if now - looked < (FIRST_LOOK if not res.get("looks") else BETWEEN):

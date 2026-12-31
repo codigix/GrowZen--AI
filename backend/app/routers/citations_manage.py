@@ -35,13 +35,15 @@ def _nap(b: Business) -> dict[str, Any]:
 @router.get("/overview")
 def overview(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     audit = audits.latest(db, b).get("citations")
+    if audit and audit.data_source == "sample":  # sample rows are never mixed with real listings
+        audit = None
     auto = {sites.key_of(r.get("directory")): r for r in ((audit.result or {}).get("directories") if audit else None) or []}
     manual: dict[str, dict[str, Any]] = b.citation_listings or {}
     rows: list[dict[str, Any]] = []
     for d in sites.catalog_for(b.country, list(auto.values())):
         key = d["key"]
         a, m = auto.get(key), manual.get(key)
-        row = {**d, "kind_label": sites.KINDS.get(d["kind"], "Directory"), "status": "missing", "source": None, "url": None, "found": None, "note": None, "checked_at": None, "managed": False,
+        row = {**d, "kind_label": sites.KINDS.get(d["kind"], "Directory"), "status": "missing", "source": None, "url": None, "found": None, "note": None, "checked_at": None, "managed": False, "account_page": False,
                "confidence": "unchecked", "evidence": "Not checked yet."}
         if key == "google":
             linked = bool(b.gbp_location)
@@ -64,6 +66,10 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
                     row["status"] = "unchecked"
                 if m.get("found"):
                     row["found"] = m["found"]
+                if row["url"] and sites.link_problem(key, row["url"]):  # a private or wrong page proves nothing about the public listing, whatever was read there before
+                    row |= {"account_page": True, "found": None, "confidence": "self_reported", "note": sites.link_problem(key, row["url"]), "evidence": "The saved link is not the public listing."}
+                    if row["status"] != "pending":
+                        row["status"] = "unchecked"  # marked as correct or not, nobody has seen the public listing yet
         rows.append(row)
     for r in rows:
         r["issues"] = _issues(r)
@@ -72,7 +78,7 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     return {
         "nap": _nap(b),
         "directories": rows,
-        "summary": {"total": len(rows), "listed": listed, "verified": verified, "inconsistent": sum(1 for r in rows if r["status"] == "inconsistent"),
+        "summary": {"total": len(rows), "listed": listed, "verified": verified, "told": sum(1 for r in rows if r["status"] == "listed" and r["confidence"] == "self_reported"), "inconsistent": sum(1 for r in rows if r["status"] == "inconsistent"),
                     "missing": sum(1 for r in rows if r["status"] == "missing"), "pending": sum(1 for r in rows if r["status"] == "pending"),
                     "unchecked": sum(1 for r in rows if r["status"] == "unchecked"),
                     "score": round(listed / len(rows) * 100) if rows else 0},
@@ -149,6 +155,9 @@ def set_listing(key: str, body: ListingIn, b: Business = Depends(get_business), 
                 validate_url_shape(url)
             except Exception as exc:  # noqa: BLE001 - the shape check raises its own readable error
                 raise HTTPException(422, str(exc)) from exc
+            problem = sites.link_problem(key, url)
+            if problem and url != entry.get("url"):
+                raise HTTPException(422, problem)
         if url != (entry.get("url") or ""):  # what was known belongs to the old link
             for k in ("status", "found", "verified_url"):
                 entry.pop(k, None)

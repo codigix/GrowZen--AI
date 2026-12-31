@@ -3,7 +3,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import DataTable from './DataTable';
 
 // The rank tracker is a large page: it is only loaded when this section is opened.
-const MapsRanking = lazy(() => import('./LocalRankTrackerPage').then(m => ({ default: m.MapsRanking })));
+const MapsRanking = lazy(() => import('./MapRanks'));
 
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 const km = (m) => (m == null ? null : m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
