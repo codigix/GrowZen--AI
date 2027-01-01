@@ -124,10 +124,7 @@ def _pages(body: dict[str, Any], headers: dict[str, str], want: int, stats: dict
 def find_competitors(business_type: str, location: str, own_firm_name: str = "", top_n: int = 10, region: str = "IN", language: str = "en", stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Search for `business_type` in `location` and return up to `top_n` results,
     excluding `own_firm_name`. Uses Serper /places with multi-query aggregation; no Google Places fallback."""
-    terms = derive_terms(business_type, location)
-    if not terms:
-        terms = [business_type.strip()]
-    terms = _expand_terms(terms)
+    terms = [business_type.strip()]
     if not serper_enabled():
         raise CompetitorSearchError("Competitor search requires Serper: set SERPER_API_KEY on the SEO backend.")
     found: dict[str, dict[str, Any]] = {}

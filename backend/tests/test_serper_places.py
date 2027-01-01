@@ -113,24 +113,22 @@ class TestSerperPlaces:
         assert service.derive_terms("bakery, custom cakes, fresh bread", "Baner") == ["bakery", "custom cakes", "fresh bread"]
         assert service.derive_terms("we are the best company") == []
 
-    def test_find_competitors_aggregates_multi_term(self, monkeypatch):
+    def test_find_competitors_single_query(self, monkeypatch):
         from app.config import get_settings
         monkeypatch.setattr(get_settings(), "serper_api_key_1", "key-one")
         service._serper_cooldown.clear()
         queries = []
-        resp_a = {"places": [{"title": "A", "address": "x", "placeId": "p1", "rating": 4.0, "ratingCount": 50, "latitude": 18.5, "longitude": 73.8, "position": 1}]}
-        resp_b = {"places": [
+        resp = {"places": [
             {"title": "A", "address": "x", "placeId": "p1", "rating": 4.0, "ratingCount": 50, "latitude": 18.5, "longitude": 73.8, "position": 1},
             {"title": "B", "address": "y", "placeId": "p2", "rating": 4.5, "ratingCount": 100, "latitude": 18.6, "longitude": 73.9, "position": 2},
         ]}
         def fake_post(url, headers=None, json=None, timeout=None):
             queries.append(json["q"])
-            return httpx.Response(200, json=resp_a if len(queries) == 1 else resp_b)
+            return httpx.Response(200, json=resp)
         monkeypatch.setattr(httpx, "post", fake_post)
         result = service.find_competitors("bakery, custom cakes", "Pune", top_n=10)
-        assert len(queries) == 2  # two terms derived
+        assert len(queries) == 1  # single Serper call
         assert len(result) == 2
-        assert result[0]["name"] == "A"  # matched both terms, ranks first
 
     def test_empty_response(self, monkeypatch):
         from app.config import get_settings
@@ -151,7 +149,7 @@ class TestSerperPlaces:
 
 
 class TestMonthlyLimit:
-    def test_monthly_limit_blocks_second_research(self, client, monkeypatch):
+    def test_monthly_limit_warns_but_allows_rerun(self, client, monkeypatch):
         bid = _project(client)
         from app.config import get_settings
         monkeypatch.setattr(get_settings(), "serper_api_key_1", "key-one")
@@ -165,9 +163,13 @@ class TestMonthlyLimit:
         b.competitor_research_at = datetime.now(timezone.utc)
         db.commit()
         db.close()
+        # GET still shows the warning
+        r = client.get(f"/api/v1/businesses/{bid}/competitor-research")
+        assert r.status_code == 200
+        assert r.json()["monthly_limit"]["used"] is True
+        # POST still succeeds (warning only, not blocked)
         r = client.post(f"/api/v1/businesses/{bid}/competitor-research", json={"keywords": ["dentist in Pune"]})
-        assert r.status_code == 429
-        assert "already completed this month" in r.json()["detail"]
+        assert r.status_code == 202
 
     def test_new_month_allows_research(self, client, monkeypatch):
         bid = _project(client)

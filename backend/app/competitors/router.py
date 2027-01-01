@@ -141,7 +141,7 @@ def discover(b: Business | None, body: CompetitorRegisterIn) -> tuple[list[dict]
     place = body.location.strip()
     region = (body.country or (countries.gl(market.serp_country(b)) if b is not None else "") or "IN").upper()[:2]
     lang = (body.language or "en").lower()
-    queries = list(dict.fromkeys([body.business_type.strip(), *[x.strip() for x in body.services if x.strip()][:3]]))
+    queries = [body.business_type.strip()]
     centre = None
     if body.radius_km and b is not None:
         from . import intel_router  # noqa: PLC0415

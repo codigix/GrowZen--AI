@@ -12,22 +12,20 @@ def _p(name, site, pid, addr="MG Road"):
     return {"name": name, "rating": 4.5, "reviews": 50, "address": addr, "phone": "", "website": site, "maps_link": f"https://maps.example/{pid}", "place_id": pid, "category": "Rental"}
 
 
-def test_services_are_searched_too_and_merged_by_place(client, monkeypatch):
+def test_single_query_no_services_expansion(client, monkeypatch):
     bid = _project(client)
     seen = []
     def fake(q, place, own, top_n, region="IN", language="en", stats=None):
         if stats is not None: stats["requests"] = stats.get("requests", 0) + 1
         seen.append((q, place, region, language))
-        return {"clothing rental": [_p("A Rentals", "https://www.a.example/", "p1"), _p("B Rentals", "https://b.example", "p2")],
-                "saree rental": [_p("A Rentals", "https://a.example", "p1"), _p("C Sarees", "https://c.example", "p3")]}[q]
+        return [_p("A Rentals", "https://www.a.example/", "p1"), _p("B Rentals", "https://b.example", "p2")]
     monkeypatch.setattr(service, "find_competitors", fake)
-    r = client.post("/api/v1/competitors", json={"business_type": "clothing rental", "location": "Pune", "business_id": bid, "services": ["saree rental", "saree rental"], "country": "ae", "language": "HI", "top_n": 10})
+    r = client.post("/api/v1/competitors", json={"business_type": "clothing rental", "location": "Pune", "business_id": bid, "services": ["saree rental"], "country": "ae", "language": "HI", "top_n": 10})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert [q[0] for q in seen] == ["clothing rental", "saree rental"] and seen[0][2:] == ("AE", "hi")
-    assert out["requests"] == 2 and out["count"] == 3  # A Rentals once
-    assert {c["name"] for c in out["competitors"]} == {"A Rentals", "B Rentals", "C Sarees"}
-    assert next(c for c in out["competitors"] if c["name"] == "C Sarees")["found_by"] == "saree rental"
+    assert [q[0] for q in seen] == ["clothing rental"]  # single query, services ignored
+    assert seen[0][2:] == ("AE", "hi")
+    assert out["requests"] == 1 and out["count"] == 2
     saved = client.get("/api/v1/competitors", params={"business_id": bid}).json()
     assert saved == []  # finding saves nothing: only the ones chosen are kept
     # choosing, with www / trailing slash spelled differently: still one row per domain

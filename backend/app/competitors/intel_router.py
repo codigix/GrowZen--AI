@@ -233,8 +233,7 @@ def _next_eligible(dt: datetime | None) -> str | None:
 def start(body: ResearchIn, tasks: BackgroundTasks, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     if not intel.places_enabled():
         raise HTTPException(400, "Competitor research requires Serper: set SERPER_API_KEY on the SEO backend.")
-    if _same_calendar_month(b.competitor_research_at):
-        raise HTTPException(429, f"Competitor research already completed this month. Next refresh available from {_next_eligible(b.competitor_research_at)}.")
+    # Monthly limit is informational only — warn in GET, don't block the run.
     busy = _expire_stale(db, db.scalar(select(Audit).where(Audit.kind == "intel", Audit.target == _target(b.id), Audit.status.in_(("queued", "running")))))
     if busy and busy.status in ("queued", "running"):
         return row(busy)
