@@ -60,7 +60,10 @@ def _item(db: Session, b: Business, t: AgentTask, guard: preflight.Guard | None 
                 "post_type": p.post_type if p else None, "cta_url": p.cta_url if p else None, "coupon_code": p.coupon_code if p else None,
                 "starts_on": p.starts_on.isoformat() if p and p.starts_on else None, "ends_on": p.ends_on.isoformat() if p and p.ends_on else None,
                 "published_at": p.published_at.isoformat() if p and p.published_at else None}
-        if p and not p.image_url and t.status not in ("applied", "rejected", "handoff") and not out["drawing"]:  # sent like this it carries a card made from its own words: the person sees that card
+        out["needs_picture"] = t.status == "pending" and not out["drawing"] and post_pictures.needs_picture(t, p)
+        out["photo_from"] = d.get("photo_from")
+        out["picture_local"] = bool(p) and t.status in OPEN and post_image_host.only_on_one_computer(b, p.image_url)
+        if p and not p.image_url and not out["needs_picture"] and t.status not in ("applied", "rejected", "handoff") and not out["drawing"]:  # sent like this it carries a card made from its own words: the person sees that card
             words = "|".join(str(x) for x in (p.title, p.body, p.post_type, p.coupon_code, p.starts_on, p.ends_on))
             out["card"] = f"/public/gbp-post-image/{post_image_host.token_for(p.id)}.jpg?v={zlib.crc32(words.encode()):08x}"
     elif t.kind == "review_reply":
@@ -235,6 +238,8 @@ def edit_item(task_id: int, body: EditIn, b: Business = Depends(get_business), d
         d["publish_at"] = when.isoformat()
     t.detail = d
     db.add(t)
+    if when and t.kind in ("gbp_post", "gbp_photo"):
+        ap._move(db, b, t, when)
     db.flush()
     preflight.require(preflight.Guard(db, b).task(t))  # nothing is saved: the edit names another project
     log(db, user.name, "autopilot_edited", b.id, task_id=t.id)
@@ -258,6 +263,27 @@ def approve_item(task_id: int, body: ApproveIn, b: Business = Depends(get_busine
         raise HTTPException(409, str(exc)) from exc
     db.refresh(t)
     return _item(db, b, t)
+
+
+class MoveIn(BaseModel):
+    publish_at: str
+    swap: bool = False  # when that day already has one: the two change places
+
+
+@router.post("/items/{task_id}/move")
+def move_item(task_id: int, body: MoveIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Another day for a waiting or approved post or photo."""
+    t = _task(db, b, task_id)
+    try:
+        when = ap.parse_when(body.publish_at)
+        if when is None:
+            raise ap.AutopilotError("Choose a day and time.")
+        other = ap.reschedule(db, b, t, user.name, when, body.swap)
+    except ap.AutopilotError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return {"item": _item(db, b, t), "swapped": _item(db, b, other) if other else None}
 
 
 class ManyIn(BaseModel):

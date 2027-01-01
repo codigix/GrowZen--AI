@@ -12,7 +12,7 @@ KIND = {"gbp_post": "Post", "gbp_photo": "Photo", "review_reply": "Review reply"
 STEP = {"sync": "Read Google", "audit": "Checked the profile", "maps": "Read Maps positions", "areas": "Looked at your areas", "competitors": "Compared competitors", "citations": "Checked citations", "website": "Read the website", "drafts": "Wrote what is missing", "photos": "Looked for missing photos", "ask": "Looked whom to ask for a review", "report": "Prepared the report"}
 TONE = {"ok": "ok", "waiting": "wait", "failed": "bad"}
 TASK = {"task_approved": ("ok", "Approved"), "task_rejected": ("info", "Rejected"), "task_applied": ("ok", "Done on Google"), "task_failed": ("bad", "Could not be sent"), "autopilot_scheduled": ("ok", "Approved"),
-        "auto_approved": ("ok", "Approved by your rule"), "autopilot_unscheduled": ("info", "Taken back"), "task_needs_approval_again": ("wait", "Needs approval again"), "task_blocked": ("bad", "Held back"),
+        "auto_approved": ("ok", "Approved by your rule"), "autopilot_unscheduled": ("info", "Taken back"), "autopilot_moved": ("info", "Moved to another day"), "task_needs_approval_again": ("wait", "Needs approval again"), "task_blocked": ("bad", "Held back"),
         "task_outcome_unknown": ("wait", "Google did not answer, checking")}
 OTHER = ("gmb_run", "gmb_step", "post_drafted", "post_created", "post_picture_changed", "keywords_followed", "autopilot_settings", "gmb_strategy_changed", "draft_blocked", "gbp_sync_failed", "gbp_synced", "review_customers_added", "review_requests_changed")
 
@@ -46,7 +46,7 @@ def _line(a: ActivityLog, t: AgentTask | None) -> tuple[str, str, str | None] | 
     if a.action == "keywords_followed":
         words = d.get("keywords") or []
         return "info", f"Following {len(words)} new search{'es' if len(words) != 1 else ''}", ", ".join(words)[:160]
-    return {"post_drafted": ("info", "Post written", None), "post_created": ("info", "Post written", None), "post_picture_changed": ("info", "Picture drawn for a post", None), "draft_blocked": ("wait", "A draft was not used", d.get("why")),
+    return {"post_drafted": ("info", "Post written", None), "post_created": ("info", "Post written", None), "post_picture_changed": ("info", "Picture changed for a post", None), "draft_blocked": ("wait", "A draft was not used", d.get("why")),
             "gbp_sync_failed": ("bad", "Google could not be read", d.get("error"))}.get(a.action)
 
 

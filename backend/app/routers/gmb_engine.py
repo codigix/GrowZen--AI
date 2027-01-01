@@ -1,6 +1,7 @@
 """The GMB Automation page: what runs by itself, what it did, what comes next, what a person has to do, and the strategy to be found in the target areas.
 
 GET  /businesses/{id}/gmb-engine            the steps with their last result and next time, the calendar, the needs, the improvements and the strategy in short
+GET  /businesses/{id}/gmb-engine/month      {month=YYYY-MM}  the month's plan: where it stands, the goals and every day (services/gmb_month.py)
 GET  /businesses/{id}/gmb-engine/strategy   the position in every target area, how each is won, the area worked on, and what moves the position (services/gmb_strategy.py)
 PUT  /businesses/{id}/gmb-engine/strategy   {area_ids?, searches?, confirm?}  choose the areas and searches; an empty list goes back to choosing by itself
 GET  /businesses/{id}/gmb-engine/live       what is happening this moment: the run, the counts and the newest events (light: the page asks every few seconds)
@@ -11,7 +12,7 @@ Every figure is read from what is saved. Nothing here publishes to Google."""
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,7 +21,7 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, Post, Schedule
-from ..services import ai, auto_publish, autopilot as ap, gmb_engine as engine, gmb_feed, gmb_strategy as strategy, growth_plan, localtime, photo_requests, review_requests
+from ..services import ai, auto_publish, autopilot as ap, gmb_engine as engine, gmb_feed, gmb_month, gmb_strategy as strategy, growth_plan, localtime, photo_requests, review_requests
 from ..services.activity import log
 from ..services.task_kinds import DECISION
 from . import gbp_local_seo as local
@@ -34,15 +35,6 @@ KIND = {"gbp_post": "Post", "gbp_photo": "Photo", "review_reply": "Review reply"
 def _iso(d: datetime | None) -> str | None:
     d = ap._aware(d)
     return d.isoformat() if d else None
-
-
-def _align(due: datetime, job: datetime | None) -> datetime:
-    """The first daily run at or after the step is due."""
-    now = datetime.now(timezone.utc)
-    if job is None:
-        return max(due, now)
-    at = max(job, now)
-    return at if due <= at else at + timedelta(days=-(-(due - at).total_seconds() // 86400))
 
 
 def _steps(db: Session, b: Business, st: dict[str, Any], job: datetime | None) -> list[dict[str, Any]]:
@@ -59,7 +51,7 @@ def _steps(db: Session, b: Business, st: dict[str, Any], job: datetime | None) -
         if key == "photos" and d.get("status") != "failed" and ap.linked(b):
             d = photo_requests.state(db, b)  # likewise: a photo can come in at any moment
         out.append({"key": key, "name": name, "what": what, "every": engine.EVERY[days], "status": d.get("status") or "never", "note": d.get("note"), "last": _iso(at), "code": d.get("code"), "parts": d.get("parts"),
-                    "next": _iso(_align(engine.due_at(key, b, runs[key]), job)) if st["enabled"] and ap.linked(b) else None})
+                    "next": _iso(engine.align(engine.due_at(key, b, runs[key]), job)) if st["enabled"] and ap.linked(b) else None})
     return out
 
 
@@ -91,17 +83,17 @@ def _done(db: Session, b: Business) -> list[dict[str, Any]]:
     return [{"at": _iso(t.applied_at), "kind": KIND.get(t.kind, "Change"), "title": t.title, "by": t.decided_by} for t in rows]
 
 
-def _needs(db: Session, b: Business, st: dict[str, Any], counts: dict[str, int]) -> list[dict[str, str]]:
-    """What only a person can do, most important first."""
-    out: list[dict[str, str]] = []
+def _needs(db: Session, b: Business, st: dict[str, Any], counts: dict[str, int]) -> list[dict[str, Any]]:
+    """What only a person can do, most important first. `urgent` is what stops the work or has lost something: the Overview warns of it at the top."""
+    out: list[dict[str, Any]] = []
 
-    def add(title: str, why: str, to: str, do: str) -> None:
-        out.append({"title": title, "why": why, "to": to, "do": do})
+    def add(title: str, why: str, to: str, do: str, urgent: bool = False) -> None:
+        out.append({"title": title, "why": why, "to": to, "do": do, "urgent": urgent})
     if not ap.linked(b):
         add("Connect this profile to Google", "Nothing can run by itself until it is connected.", "/gmb-profile/onboarding", "Connect")
         return out
     if b.connection is not None and b.connection.status != "active":
-        add("Sign in to Google again", "Google ended the sign-in, so nothing can be read or sent.", "/gmb-profile/onboarding", "Sign in")
+        add("Sign in to Google again", "Google ended the sign-in, so nothing can be read or sent.", "/gmb-profile/onboarding", "Sign in", urgent=True)
     if b.verification not in ("verified", "unknown"):
         add("Verify the profile with Google", f"Google shows it as {b.verification}, so customers may not see it.", "/gmb-profile/profile", "Open")
     if not st["enabled"]:
@@ -109,9 +101,9 @@ def _needs(db: Session, b: Business, st: dict[str, Any], counts: dict[str, int])
     if st["paused"]:
         add("Sending to Google is paused", "Approved posts are held until you resume it.", "?tab=settings", "Settings")
     if not ai.is_configured():
-        add("Set up the AI on the server", "Without it no post or reply can be written.", "?tab=settings", "Settings")
+        add("Set up the AI on the server", "Without it no post or reply can be written.", "?tab=settings", "Settings", urgent=True)
     if counts["failed"]:
-        add(f"{counts['failed']} item{'s' if counts['failed'] != 1 else ''} could not be sent", "Read the reason, then try again or dismiss.", "/google-posts", "Open")
+        add(f"{counts['failed']} item{'s' if counts['failed'] != 1 else ''} could not be sent", "Read the reason, then try again or dismiss.", "/google-posts", "Open", urgent=True)
     if counts["waiting"]:
         add(f"Approve {counts['waiting']} waiting item{'s' if counts['waiting'] != 1 else ''}", "They go to Google only after you say yes.", "?tab=queue", "Review")
     if not st["posts_per_week"]:
@@ -160,6 +152,12 @@ def live(b: Business = Depends(get_business), db: Session = Depends(get_db)):
             "next_run": _iso(_job(db, b)) if st["enabled"] else None, "feed": gmb_feed.feed(db, b)}
 
 
+@router.get("/feed")
+def history_feed(b: Business = Depends(get_business), db: Session = Depends(get_db), limit: int = Query(default=200, ge=1, le=300)):
+    """What happened on this profile, newest first, in plain sentences: the History tab."""
+    return gmb_feed.feed(db, b, limit)
+
+
 @router.get("")
 def plan(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     st = ap.settings(b)
@@ -173,6 +171,12 @@ def plan(b: Business = Depends(get_business), db: Session = Depends(get_db)):
             "timezone": str(localtime.tz_of(b)), "next_run": _iso(job) if st["enabled"] else None, "counts": {**counts, "done": len(done)}, "steps": steps, "coming": _coming(db, b, st, steps), "done": done,
             "needs": _needs(db, b, st, counts), "improve": [{k: a.get(k) for k in ("key", "area", "level", "title", "fix", "to")} for a in seo["actions"]], "score": seo["score"],
             "strategy": {**{k: d[k] for k in ("won", "first3", "cells", "read", "at", "focus")}, "of": len(d["areas"]), "moves": [{k: m[k] for k in ("key", "title", "state", "done", "of")} for m in moves]}}
+
+
+@router.get("/month")
+def month_plan(month: str | None = Query(default=None, pattern=r"^20\d\d-(0[1-9]|1[0-2])$"), b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """One month: where the profile stands, the goals, and each day with what was done or is planned (services/gmb_month.py)."""
+    return gmb_month.build(db, b, month)
 
 
 @router.get("/strategy/ideas")

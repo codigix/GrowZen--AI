@@ -11,6 +11,8 @@ import hashlib
 import io
 import re
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -27,13 +29,33 @@ STYLES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, i
     "berry": ((131, 24, 67), (219, 39, 119), (255, 255, 255), (254, 240, 138), (249, 168, 212)),
     "light": ((248, 250, 252), (226, 232, 240), (15, 23, 42), (79, 70, 229), (199, 210, 254)),
 }
-FONTS_BOLD = ("C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+# Barlow is the font of the app itself. It is kept with the app, so a picture looks the same on every server. The others are only for letters it does not have.
+ASSETS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+FONTS_BOLD = (str(ASSETS / "Barlow-Bold.ttf"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf")
-FONTS_REG = ("C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+FONTS_REG = (str(ASSETS / "Barlow-Regular.ttf"), "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
              "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf")
 
 
-def _font(paths: tuple[str, ...], size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+FONTS_SEMI = (str(ASSETS / "Barlow-SemiBold.ttf"), *FONTS_BOLD[1:])
+INDIC = ("C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf")
+
+
+@lru_cache(maxsize=2048)
+def _in_barlow(ch: str) -> bool:
+    try:
+        f = ImageFont.truetype(FONTS_REG[0], 40)
+    except OSError:
+        return False
+    return bytes(f.getmask(ch)) != bytes(f.getmask("\U000f0000"))  # a letter it does not have is drawn as an empty box
+
+
+def _font(paths: tuple[str, ...], size: int, text: str = "") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """`text`: what will be printed. When Barlow does not have all its letters, a font that does is used."""
+    if re.search("[\u0900-\u0dff]", text):  # Hindi, Marathi and the other Indian scripts
+        paths = INDIC + paths[1:]
+    elif not all(c.isspace() or _in_barlow(c) for c in set(text)):
+        paths = paths[1:] + paths[:1]
     for p in paths:
         try:
             return ImageFont.truetype(p, size)
@@ -48,7 +70,8 @@ def clean_text(text: str | None) -> str:
     t = re.sub(r"https?://\S+|www\.\S+", " ", t)
     t = re.sub(r"(?<!\d)\+?\d[\d\s().-]{7,}\d(?!\d)", " ", t)
     t = re.sub(r"#\w+", " ", t)
-    t = re.sub(r"[^\w\s.,!?'’&%:;()\-–/₹$€£@]", " ", t)
+    t = re.sub(r"₹\s*", "Rs.", t)  # Barlow has no rupee sign
+    t = re.sub(r"[^\w\s\u0900-\u0dff.,!?'’&%:;()\-–/$€£@]", " ", t)
     return " ".join(t.split())
 
 
@@ -91,7 +114,7 @@ def looks_like_photo(im: Image.Image) -> bool:
 def _fit_line(draw: ImageDraw.ImageDraw, text: str, paths: tuple[str, ...], size: int, smallest: int, width: int) -> tuple[str, Any]:
     """One line that always stays inside `width`: a smaller letter first, then fewer words."""
     for s in range(size, smallest - 1, -2):
-        f = _font(paths, s)
+        f = _font(paths, s, text)
         if draw.textlength(text, font=f) <= width:
             return text, f
     while " " in text and draw.textlength(text + "…", font=f) > width:
@@ -127,11 +150,11 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
 
 def _fit_headline(draw: ImageDraw.ImageDraw, text: str, width: int, max_lines: int = 4) -> tuple[list[str], Any]:
     for size in range(96, 41, -4):
-        f = _font(FONTS_BOLD, size)
+        f = _font(FONTS_BOLD, size, text)
         lines = _wrap(draw, text, f, width)
         if len(lines) <= max_lines:
             return lines, f
-    f = _font(FONTS_BOLD, 44)
+    f = _font(FONTS_BOLD, 44, text)
     lines = _wrap(draw, _trim(text, 90), f, width)
     return lines[:max_lines], f
 
@@ -246,7 +269,7 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
     lines, hf = _fit_headline(d, headline, width, max_lines=max_lines)
     size = getattr(hf, "size", 60)
     lh = int(size * 1.18)
-    sf = _font(FONTS_REG, 40 if layout != "split" else 34)
+    sf = _font(FONTS_REG, 40 if layout != "split" else 34, sub or "")
     sub_lines = _wrap(d, sub, sf, width)[:2 if photo_img is not None and layout != "split" else 3] if sub else []
     use_points = bool(photo_img is not None and points and layout in ("left", "right", "split"))
     block = len(lines) * lh + 26 + (len(sub_lines) * 52 + 4 if sub_lines else 0)
@@ -265,7 +288,7 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
             d.text((tx, y + 56), ln, font=sf, fill=ink, anchor=anchor)
             y += 52
     if use_points:  # the services this post talks about, as short ticked lines under the text
-        pf = _font(FONTS_BOLD, 34 if layout != "split" else 28)
+        pf = _font(FONTS_BOLD, 34 if layout != "split" else 28, " ".join(points[:3]))
         py = y + 70 if sub_lines else y + 56
         for pt in points[:3]:
             if py + 44 > H - 150:
@@ -294,9 +317,9 @@ def render(*, business_name: str, place: str | None, title: str | None, body: st
             img.paste(lg, (lx, ly), lg)
         except Exception:  # noqa: BLE001 - a logo that cannot be read is simply left off
             pass
-    ff = _font(FONTS_BOLD, 36 if layout != "split" else 30)
     sfont = _font(FONTS_REG, 30 if layout != "split" else 26)
     name = _trim(clean_text(business_name), 48 if layout != "split" else 26)
+    ff = _font(FONTS_BOLD, 36 if layout != "split" else 30, name)
     if layout == "bottom":
         nx = bx + tw + 48 + 28
         if photo_img is not None:  # the photo can be light here

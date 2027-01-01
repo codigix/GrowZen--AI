@@ -233,7 +233,7 @@ def next_day(db: Session, b: Business, t: AgentTask) -> datetime | None:
 
 
 def _move(db: Session, b: Business, t: AgentTask, slot: datetime) -> None:
-    t.detail = {**(t.detail or {}), "publish_at": slot.isoformat()}
+    t.detail = {**(t.detail or {}), "publish_at": slot.astimezone(timezone.utc).isoformat()}
     if t.kind == "gbp_post":
         t.title = re.sub(r"^Post for \w{3} \d\d \w{3}:", f"Post for {slot.astimezone(localtime.tz_of(b)):%a %d %b}:", t.title or "")
         p = db.get(Post, t.detail.get("post_id"))
@@ -318,8 +318,6 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
         body = post_plan.with_hashtags(body, tags)
         cta = item.get("cta_type") if item.get("cta_type") in ("BOOK", "LEARN_MORE", "CALL") else "LEARN_MORE"
         p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=b.booking_url or b.website, scheduled_for=slot, status="draft", ai_generated=True)
-        from . import post_image_host
-        p.image_url = post_image_host.pick_profile_photo(db, b)
         db.add(p)
         db.flush()
         local = slot.astimezone(localtime.tz_of(b))
@@ -594,9 +592,9 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
         raise AutopilotError("This item cannot be approved here.")
     if task.status != "pending":
         raise AutopilotError(decided(task))
-    from .post_pictures import WAIT, being_drawn
-    if being_drawn(task):
-        raise AutopilotError(WAIT)
+    from .post_pictures import not_ready
+    if why := not_ready(db, task):
+        raise AutopilotError(why)
     from .preflight import Guard
     if why := Guard(db, b).task(task):
         raise AutopilotError(why)
@@ -615,6 +613,8 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
                 _move(db, b, task, slot)
         if not now and slot <= when + timedelta(minutes=2):
             raise AutopilotError("Choose a time in the future, or press Publish now.")
+        if publish_at is not None and not now:
+            _move(db, b, task, slot)  # its name carries the day too
         task.detail = {**(task.detail or {}), "publish_at": slot.isoformat(), "approved_by": user, "approved_at": when.isoformat(), "auto": user.startswith("auto: ")}
         if task.kind == "gbp_post":
             p = db.get(Post, (task.detail or {}).get("post_id"))
@@ -636,6 +636,53 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
         return task
     agent.decide(db, task, True, user)
     return task
+
+
+def reschedule(db: Session, b: Business, task: AgentTask, user: str, when: datetime, swap: bool = False) -> AgentTask | None:
+    """Move a waiting or approved post or photo to another time. An approved one stays approved: the person who moves it approves the new time.
+    A day takes one of each kind: with `swap`, the one already there takes this one's day, and that one is returned. The caller commits."""
+    db.refresh(task, with_for_update=True)  # the publisher may be sending it at this moment
+    if task.business_id != b.id or task.kind not in ("gbp_post", "gbp_photo") or task.status not in ("pending", "scheduled"):
+        raise AutopilotError("Only a post or photo that has not gone out yet can be moved.")
+    zone = localtime.tz_of(b)
+    rows = db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == task.kind, AgentTask.status.in_(("pending", "scheduled")), AgentTask.id != task.id))
+    other = next((t for t in rows if (at := parse_when((t.detail or {}).get("publish_at"))) and at.astimezone(zone).date() == when.astimezone(zone).date()), None)
+    if other is None:
+        _retime(db, b, task, user, when)
+        return None
+    if not swap:
+        raise AutopilotError("Another one already goes out on that day. Choose a free day, or swap the two.")
+    mine, theirs = parse_when((task.detail or {}).get("publish_at")), parse_when(other.detail["publish_at"])
+    if mine is None:
+        raise AutopilotError("This one has no day of its own to swap. Choose a free day.")
+    _retime(db, b, other, user, mine)
+    _retime(db, b, task, user, theirs)
+    return other
+
+
+def _retime(db: Session, b: Business, t: AgentTask, user: str, when: datetime) -> None:
+    from . import approvals
+    now = datetime.now(timezone.utc)
+    if when <= now + timedelta(minutes=2):
+        raise AutopilotError("Choose a time in the future.")
+    p = db.get(Post, (t.detail or {}).get("post_id") or 0) if t.kind == "gbp_post" else None
+    if p is not None and p.ends_on and p.post_type in ("Offer", "Event") and when.astimezone(localtime.tz_of(b)).date() > p.ends_on:
+        raise AutopilotError(f"It would go out after it has ended ({p.ends_on:%d %b %Y}).")
+    if t.status == "scheduled" and (why := approvals.problem(db, t, False)):
+        raise AutopilotError(why)  # a move never approves a changed text or picture
+    _move(db, b, t, when)
+    if t.status == "scheduled":
+        t.detail = {**{k: v for k, v in t.detail.items() if k not in ("retry_at", "tries")}, "approved_by": user, "approved_at": now.isoformat(), "auto": False}
+        t.decided_by, t.decided_at = user, now
+        if p is not None:
+            p.approved_by, p.approved_at = user, now
+        approvals.record(db, t, user, when)
+    log(db, user, "autopilot_moved", b.id, task_id=t.id, kind=t.kind, at=when.isoformat())
+
+
+def a_week(st: dict[str, Any], word: str) -> int:
+    """How many posts or photos (`word`) really go out a week: one a day at most, so never more than the days chosen."""
+    return min(int(st[f"{word}s_per_week"] or 0), len(st[f"{word}_days"] or []))
 
 
 def needs_day(task: AgentTask) -> bool:
@@ -723,6 +770,10 @@ def publish_due(db: Session, limit: int = 20) -> int:
         d = t.detail or {}
         if t.kind == "gbp_photo" and d.get("file") and now - due < OTHER_SERVER and photo_path(d["file"]) is None:
             continue  # two servers can share one database: the one that holds the picture sends it
+        if t.kind == "gbp_post" and now - due < OTHER_SERVER and (o := db.get(Business, t.business_id)) is not None and (p := db.get(Post, d.get("post_id"))) is not None:
+            from . import post_image_host
+            if post_image_host.on_other_server(o, p.image_url):
+                continue  # the same for a post whose picture was made on the other one
         retry_at = parse_when(d.get("retry_at"))
         if retry_at is not None and retry_at > now:
             continue  # a picture that could not be hosted is tried again a little later
@@ -748,6 +799,9 @@ def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None
     before = auto_publish.mark(db)
     say("Planning the next posts")
     out["posts"] = plan_posts(db, b, say)
+    say("Making pictures that are still missing")
+    from . import post_pictures
+    post_pictures.fill(db, b)
     say("Answering new reviews")
     out["replies"] = draft_replies(db, b)
     say("Looking for profile details to fix")

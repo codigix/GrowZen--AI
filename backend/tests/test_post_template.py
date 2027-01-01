@@ -84,3 +84,13 @@ def test_the_websites_logo_is_found_once_and_a_dead_site_is_no_error(monkeypatch
         raise httpx.ConnectError("down")
     monkeypatch.setattr(net, "site_client", dead)
     assert pt.site_logo("https://dead.example") is None and pt.site_logo(None) is None
+
+
+def test_the_words_are_printed_in_the_font_of_the_app():
+    for paths in (pi.FONTS_BOLD, pi.FONTS_SEMI, pi.FONTS_REG):
+        assert pi.Path(paths[0]).is_file()  # kept with the app: no server needs it installed
+        assert pi._font(paths, 30, "Designer Lehenga Rentals – Wagholi’s café, 20% & more").getname()[0].startswith("Barlow")
+    assert [pt._font("Lehenga", w, 30).getname() for w in (700, 600, 500)] == [("Barlow", "Bold"), ("Barlow SemiBold", "Regular"), ("Barlow", "Regular")]
+    assert pi.clean_text("Bridal wear from ₹500 a day") == "Bridal wear from Rs.500 a day"  # a sign Barlow does not have would be an empty box
+    assert pi.clean_text("शादी के लिए लहंगा") == "शादी के लिए लहंगा"  # with its vowel signs
+    assert not pi._in_barlow("₹") and not pi._in_barlow("श")

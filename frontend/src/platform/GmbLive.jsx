@@ -52,8 +52,14 @@ const until = (ms) => { const m = Math.ceil(ms / 60000); return m <= 1 ? 'in a m
 /* ------------------------------------------------------------------------------------------------ the status strip */
 export const Bar = ({ value, tone = 'bg-indigo-500' }) => <span className="block h-1.5 w-full overflow-hidden rounded-full bg-slate-100"><span className={`block h-full rounded-full ${tone} motion-safe:transition-[width] motion-safe:duration-700`} style={{ width: `${Math.max(3, Math.min(100, value))}%` }} /></span>;
 
-export function LiveStatus({ live, steps }) {
+const STRIP = { ok: 'bg-emerald-500', failed: 'bg-rose-500', waiting: 'bg-amber-500', running: 'bg-indigo-500 motion-safe:animate-pulse', queued: 'bg-indigo-200', never: 'bg-slate-300' };
+
+/** How it stands now, with one line for the daily steps. The steps themselves (Flow) open under it. */
+export function LiveStatus({ live, steps, open, onOpen }) {
   const d = live.data;
+  const marks = withLive(steps, d.run);
+  const many = (look) => marks.filter(s => s.look === look).length;
+  const said = [`${many('ok')} of ${marks.length} steps done`, many('failed') && `${many('failed')} did not finish`, many('waiting') && `${many('waiting')} need${many('waiting') === 1 ? 's' : ''} you`].filter(Boolean).join(', ');
   const run = d.run;
   const going = run?.state === 'running';
   const now = useNow(live.skew);
@@ -62,7 +68,7 @@ export function LiveStatus({ live, steps }) {
   const next = d.next_run ? new Date(d.next_run) - now : null;
   const [Icon, tone, title, text] = !d.linked ? [PowerOff, 'bg-slate-100 text-slate-600', 'Not connected to Google', 'Connect this profile and the steps start by themselves.']
     : going ? [Loader2, 'bg-indigo-50 text-indigo-600', run.now ? name(run.now) : 'Starting', run.stopping ? 'Stops when this step is finished' : run.stage ? `${run.stage.text}${run.stage.of ? ` (${run.stage.n} of ${run.stage.of})` : ''}` : steps.find(s => s.key === run.now)?.what || 'Preparing the steps']
-      : !d.enabled ? [PowerOff, 'bg-slate-100 text-slate-600', 'Automation is off', 'Nothing runs by itself until you switch it on.']
+      : !d.enabled ? [PowerOff, 'bg-slate-100 text-slate-600', 'Automation is off', d.counts.scheduled && !d.paused ? 'Nothing new is written. What you approved already still goes out.' : 'Nothing new is written until you switch it on.']
         : d.paused ? [PauseCircle, 'bg-amber-50 text-amber-800', 'Sending to Google is paused', 'Reading and writing go on. Approved items are held.']
           : [ShieldCheck, 'bg-emerald-50 text-emerald-700', 'Automation is on', run?.state === 'interrupted' ? `The last run was interrupted${run.now ? ` at ${name(run.now)}` : ''}. The rest runs next time.` : 'It works by itself and asks you before anything goes to Google.'];
   return (
@@ -74,10 +80,15 @@ export function LiveStatus({ live, steps }) {
         </div>
         {going ? (
           <div className="w-full sm:w-72"><p className="mb-1.5 flex justify-between text-12.5 font-semibold tabular-nums text-slate-700"><span>Step {Math.min(finished + 1, run.plan.length)} of {run.plan.length}</span><span>{took(now - new Date(run.started))}</span></p><Bar value={((finished + (run.stage?.of ? (run.stage.n - 1) / run.stage.of : 0.15)) / run.plan.length) * 100} /></div>
-        ) : next != null && d.linked && (
+        ) : !d.linked ? <Link to="/gmb-profile/onboarding" className={link}>Connect</Link> : next != null && (
           <dl className="flex gap-6"><div><dt className="text-12.5 text-slate-600">Next run</dt><dd className="text-16 font-bold tabular-nums text-slate-900">{next > 0 ? until(next) : 'Starting soon'}</dd>{next > 0 && <dd className="text-12.5 tabular-nums text-slate-600">{day(d.next_run)}, {clock(d.next_run)}</dd>}</div>
             {run?.ended && <div><dt className="text-12.5 text-slate-600">Last run</dt><dd className="text-16 font-bold tabular-nums text-slate-900">{fmtDateTime(run.ended)}</dd></div>}</dl>)}
         <p className={`flex items-center gap-1.5 text-12.5 font-semibold ${live.lost ? 'text-amber-800' : 'text-emerald-700'}`}>{live.lost ? <><WifiOff size={14} aria-hidden="true" />Connecting again</> : <><span className="relative flex h-2 w-2" aria-hidden="true"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" /></span>Live</>}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2">
+        <span aria-hidden="true" className="flex w-full max-w-[220px] gap-1">{marks.map(s => <span key={s.key} title={s.name} className={`h-1.5 min-w-0 flex-1 rounded-full ${STRIP[s.look] || STRIP.never}`} />)}</span>
+        <p className="min-w-0 flex-1 basis-40 text-13 text-slate-700">{said}</p>
+        <button type="button" aria-expanded={open} onClick={onOpen} className={`inline-flex items-center gap-1 cursor-pointer ${link}`}>{open ? 'Hide the steps' : 'See the steps'}<ChevronDown size={15} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>
       </div>
     </section>);
 }
@@ -187,7 +198,7 @@ export function Flow({ live, plan, busy, onRun }) {
   const row = 'grid gap-2 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6';
   return (
     <section aria-label="Automation flow" className={card}>
-      <Head title="Automation flow" note={going ? 'The steps run one after another. You can close this page, the run goes on.' : 'Every day it goes through these steps in order. Press a step to see its result.'} />
+      <Head title="The daily steps" note={going ? 'The steps run one after another. You can close this page, the run goes on.' : 'It goes through these in order every day. Press one to see its result.'} />
       <div className="border-t border-slate-200 bg-slate-50 p-4 bg-[radial-gradient(#dbe0e5_1px,transparent_1px)] bg-[length:16px_16px]">
         {rows.map((r, n) => <React.Fragment key={n}><ol className={`${row} ${n ? 'mt-2 xl:mt-0' : ''}`} start={n * 4 + 1}>{r.map((s, i) => stepCard(s, i === r.length - 1))}</ol><Turn done={r.at(-1)?.look === 'ok'} /></React.Fragment>)}
         <ol className={`${row} mt-2 xl:mt-0 ${pics ? 'xl:!grid-cols-5' : ''}`} start={work.length + 1}>
@@ -205,8 +216,11 @@ export function Flow({ live, plan, busy, onRun }) {
 /* ------------------------------------------------------------------------------------------------ approvals, right here */
 export const KIND = { gbp_post: 'Google post', gbp_photo: 'Photo', review_reply: 'Review reply', profile_edit: 'Profile change', keyword_add: 'Search to follow' };
 export const KIND_ICON = { gbp_post: Newspaper, gbp_photo: ImageIcon, review_reply: MessageSquare, profile_edit: Store, keyword_add: Search };
+export const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+/** “Mon, Wed or Fri” when more days are allowed than are used. */
+export const dayText = (l, n) => { const d = DAYS.filter(([k]) => (l || []).includes(k)).map(([, name]) => name); return d.length < 2 ? d.join('') : `${d.slice(0, -1).join(', ')} ${d.length > n ? 'or' : 'and'} ${d.at(-1)}`; };
 /** The picture of an item, for PostImg. */
-export const pictureOf = (it) => (it.kind === 'gbp_photo' ? `${SEO_API}${it.preview}` : it.card ? `${SEO_API}${it.card}` : it.image_url);
+export const pictureOf = (it) => (it.kind === 'gbp_photo' ? `${SEO_API}${it.preview}` : it.card ? `${SEO_API}${it.card}` : it.needs_picture ? null : it.image_url); // the logo is not the picture of a post
 export const servicesOf = (it) => (it.added_services || []).map(s => (typeof s === 'string' ? { name: s } : s)).filter(s => s.name);
 export const nameOf = (it) => {
   if (it.kind === 'gbp_post') return it.headline || (it.text ? `${it.text.slice(0, 70)}…` : it.title);
@@ -242,7 +256,7 @@ function Waiting({ it, bid, onDone }) {
     <li>
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 cursor-pointer">
         <PostImg src={pic} alt="" loading="lazy" className="h-12 w-16 shrink-0 rounded-lg bg-slate-100 object-contain"><span className="flex h-12 w-16 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500"><Icon size={18} aria-hidden="true" /></span></PostImg>
-        <span className="min-w-0 flex-1"><span className="line-clamp-2 text-13.5 font-semibold text-slate-900">{name}</span><span className="block text-12.5 text-slate-600">{KIND[it.kind] || 'Item'}{it.publish_at ? late ? ', its day has passed' : `, ${day(it.publish_at)} ${clock(it.publish_at)}` : ''}{it.risk === 'high' ? <b className="font-semibold text-rose-700">, read it carefully</b> : ''}</span></span>
+        <span className="min-w-0 flex-1"><span className="line-clamp-2 text-13.5 font-semibold text-slate-900">{name}</span><span className="block text-12.5 text-slate-600">{KIND[it.kind] || 'Item'}{it.publish_at ? late ? ', its day has passed' : `, ${day(it.publish_at)} ${clock(it.publish_at)}` : ''}{it.needs_picture ? <b className="font-semibold text-amber-800">, needs a picture</b> : it.risk === 'high' ? <b className="font-semibold text-rose-700">, read it carefully</b> : ''}</span></span>
         <span className="hidden shrink-0 text-13 font-semibold text-indigo-700 sm:block">{open ? 'Close' : 'Review'}</span><ChevronDown size={16} aria-hidden="true" className={`shrink-0 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && <div className="space-y-3 px-4 pb-4">
@@ -255,19 +269,19 @@ function Waiting({ it, bid, onDone }) {
         {it.risk === 'high' && it.risk_why && <p className="text-12.5 text-rose-700">{it.risk_why}</p>}
         <ErrorNote>{error}</ErrorNote>
         <div className="flex flex-wrap items-center gap-2">
-          {YES[it.kind] && <Button size="sm" variant="primary" icon={Check} busy={busy === 'approve'} disabled={off} onClick={() => act('approve')}>{free ? 'Approve for the next free day' : it.kind === 'gbp_post' || it.kind === 'gbp_photo' ? `Approve for ${day(it.publish_at)}` : YES[it.kind]}</Button>}
+          {it.needs_picture ? <Link to={`?tab=queue&item=${it.id}`} className={link}>Create its picture first</Link> : YES[it.kind] && <Button size="sm" variant="primary" icon={Check} busy={busy === 'approve'} disabled={off} onClick={() => act('approve')}>{free ? 'Approve for the next free day' : it.kind === 'gbp_post' || it.kind === 'gbp_photo' ? `Approve for ${day(it.publish_at)}` : YES[it.kind]}</Button>}
           <Button size="sm" busy={busy === 'reject'} disabled={off} onClick={() => act('reject')}>Reject</Button>
           {it.drawing && <span className="text-12.5 text-slate-600">Its picture is being drawn</span>}
-          <Link to={`?tab=queue&item=${it.id}`} className={`${link} ml-auto`}>Edit in the queue</Link></div>
+          {!it.needs_picture && <Link to={`?tab=queue&item=${it.id}`} className={`${link} ml-auto`}>Edit in the queue</Link>}</div>
       </div>}
     </li>);
 }
 
 export function Approvals({ bid, items, onDone, message }) {
-  const rows = (items || []).slice(0, 5);
+  const rows = (items || []).slice(0, 4);
   return (
     <section aria-label="Waiting for your approval" className={card}>
-      <Head title="Waiting for your approval" note="Nothing goes to Google before you say yes.">{(items || []).length > 5 && <Link to="?tab=queue" className={link}>All {items.length}</Link>}</Head>
+      <Head title={items?.length ? `${items.length} waiting for your approval` : 'Waiting for your approval'} note="Nothing goes to Google before you say yes.">{(items || []).length > 0 && <Link to="?tab=queue" className={link}>{items.length > 4 ? `See all ${items.length}` : 'Open approvals'}</Link>}</Head>
       {message && <p role="status" className="flex items-center gap-2 border-t border-emerald-100 bg-emerald-50 px-4 py-2 text-13 font-semibold text-emerald-800"><CheckCircle2 size={15} aria-hidden="true" />{message}</p>}
       {!items ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-600">Loading</p> : !rows.length ? <p className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-13 text-slate-700"><CheckCircle2 size={15} className="text-emerald-600" aria-hidden="true" />You are up to date. New items appear here as soon as they are written.</p>
         : <ul className="divide-y divide-slate-100 border-t border-slate-100">{rows.map(it => <Waiting key={it.id} it={it} bid={bid} onDone={onDone} />)}</ul>}
@@ -278,16 +292,16 @@ export function Approvals({ bid, items, onDone, message }) {
 const DOT = { ok: 'bg-emerald-500', wait: 'bg-amber-500', bad: 'bg-rose-500', info: 'bg-slate-400' };
 
 export function Feed({ live }) {
-  const rows = live.data.feed;
+  const rows = live.data.feed.slice(0, 6);
   const seen = useRef(null);
-  if (!seen.current) seen.current = new Set(rows.map(r => r.id)); // only what arrives while the page is open is marked as new
+  if (!seen.current) seen.current = new Set(live.data.feed.map(r => r.id)); // only what arrives while the page is open is marked as new
   const now = useNow(live.skew);
   const ago = (iso) => { const m = Math.floor((now - new Date(iso)) / 60000); return m < 1 ? 'Now' : m < 60 ? `${m} min` : new Date(iso).toDateString() === new Date(now).toDateString() ? clock(iso) : fmtDateTime(iso); };
   return (
     <section aria-label="Live activity" className={card}>
-      <Head title="Live activity"><Link to="?tab=log" className={link}>Full log</Link></Head>
+      <Head title="Latest activity"><Link to="?tab=history" className={link}>See all</Link></Head>
       {!rows.length ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-700">Nothing has happened yet. Every step shows here the moment it runs.</p> : (
-        <ol tabIndex={0} aria-label="Newest first" className="max-h-[420px] overflow-y-auto border-t border-slate-100 px-4 py-2">{rows.map((r, i) => (
+        <ol aria-label="Newest first" className="border-t border-slate-100 px-4 py-2">{rows.map((r, i) => (
           <li key={r.id} className={`relative flex gap-3 rounded-lg py-2 pr-2 transition-colors ${seen.current.has(r.id) ? '' : 'bg-indigo-50'}`}>
             <span className="relative flex w-3 shrink-0 justify-center" aria-hidden="true">{i < rows.length - 1 && <span className="absolute top-3 -bottom-3 w-px bg-slate-200" />}<span className={`relative mt-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${DOT[r.tone]}`} /></span>
             <div className="min-w-0 flex-1"><p className="text-13 font-semibold text-slate-900">{r.title}{r.by && <span className="font-normal text-slate-600"> by {r.by}</span>}</p>{r.text && <p className="line-clamp-2 break-words text-12.5 text-slate-600">{r.text}</p>}</div>

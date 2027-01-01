@@ -47,6 +47,7 @@ const SAY = {
   ranks_checked: d => ['keyword', 'Checked positions', d.keywords ? plural(d.keywords, 'keyword') : ''],
   gbp_competitors_found: d => ['keyword', 'Searched Google Maps for competitors', d.count != null ? `${plural(d.count, 'business').replace(/ss(s)$/, 'sses')} found` : ''],
   post_created: () => ['post', 'Wrote a post'], post_edited: () => ['post', 'Edited a post'], post_published: d => ['post', 'Published a post', '', d.url], gbp_post_edited: () => ['post', 'Edited a post on Google'], gbp_post_deleted: () => ['post', 'Deleted a post from Google'], post_unscheduled: () => ['post', 'Took back a scheduled post'],
+  autopilot_moved: d => ['post', 'Moved a post', d.at ? `Goes out ${fmtDateTime(d.at)}` : ''],
   autopilot_scheduled: d => ['post', 'Approved a post', d.at ? `Goes out ${fmtDateTime(d.at)}` : ''], autopilot_unscheduled: () => ['post', 'Took back a scheduled post'], autopilot_photos_queued: d => ['photo', 'Added photos to the plan', d.count ? plural(d.count, 'photo') : ''],
   gbp_media_added: () => ['photo', 'Added a photo to Google'], gbp_media_deleted: () => ['photo', 'Deleted a photo from Google'], gbp_reply_deleted: () => ['review', 'Deleted a review reply'], review_requests_added: () => ['review', 'Asked customers for a review'],
   task_applied: d => [kindArea(d.kind), `Sent an approved ${kindName(d.kind)} to Google`, d.result?.note || (d.result?.published ? 'It is published' : d.result?.posted ? 'It is posted' : ''), d.result?.url],

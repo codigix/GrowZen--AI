@@ -94,13 +94,13 @@ def with_title(raw: bytes, title: str, brand: str = "", size: tuple[int, int] = 
     k = W / 1280
     pad, width = int(64 * k), W - int(128 * k)
     for fs in range(int(64 * k), int(31 * k), -2):
-        f = _font(FONTS_BOLD, fs)
+        f = _font(FONTS_BOLD, fs, title)
         lines = _wrap(d, title, f, width)
         if len(lines) <= 3:
             break
     lines = lines[:3]
     lh = int(fs * 1.22)
-    bf = _font(FONTS_REG, int(26 * k))
+    bf = _font(FONTS_REG, int(26 * k), brand)
     y = H - pad - (int(34 * k) if brand else 0) - lh * len(lines)
     d.rectangle((pad, y - 22, pad + int(72 * k), y - 16), fill=(250, 204, 21))  # small accent bar above the title
     for ln in lines:

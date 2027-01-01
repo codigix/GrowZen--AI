@@ -1,7 +1,7 @@
 """The designed post picture (1200 x 900): the business's logo, the search the post is about, its heading, its first line, the services it goes with and the area, set around the photo.
 
-Colours and fonts follow the kind of business and its own logo. Three designs: `split` (the photo in an arch), `left` (a card on the full photo) and `bottom` (the photo above, the words below).
-Every word comes from the post or the profile. The fonts are kept with the app (app/assets/fonts, SIL Open Font License), so a picture looks the same on every server."""
+Colours follow the kind of business and its own logo. Three designs: `split` (the photo in an arch), `left` (a card on the full photo) and `bottom` (the photo above, the words below).
+Every word comes from the post or the profile. They are printed in Barlow, the font of the app (app/assets/fonts, SIL Open Font License), so a picture looks the same on every server."""
 from __future__ import annotations
 
 import colorsys
@@ -9,36 +9,26 @@ import io
 import re
 import time
 from collections import Counter
-from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from . import post_image as pi
 
 W, H = pi.W, pi.H
-FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
-INDIC = ("C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/Nirmala.ttf", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf")
-# kind: (words in the category, paper, heading colour, text colour, accent, heading in serif)
-THEMES: tuple[tuple[str, str, tuple, tuple, tuple, tuple, bool], ...] = (
-    ("fashion", r"dress|cloth|rental|bridal|wedding|boutique|saree|tailor|fashion|jewel|costume|tuxedo", (252, 247, 239), (84, 16, 38), (92, 72, 66), (178, 126, 48), True),
-    ("beauty", r"beauty|salon|makeup|spa|nail|hair", (253, 244, 243), (98, 24, 52), (98, 74, 80), (196, 110, 120), True),
-    ("food", r"restaurant|cafe|bakery|food|cater|sweet|hotel", (255, 248, 238), (92, 32, 14), (96, 74, 62), (204, 108, 34), True),
-    ("health", r"doctor|clinic|hospital|dent|medical|surgeon|onco|physio|health|pharm|diagnos", (243, 250, 249), (12, 62, 72), (66, 92, 98), (22, 148, 140), False),
-    ("other", r"", (247, 247, 252), (30, 27, 75), (76, 76, 100), (79, 70, 229), False))
+# kind: (words in the category, paper, heading colour, text colour, accent)
+THEMES: tuple[tuple[str, str, tuple, tuple, tuple, tuple], ...] = (
+    ("fashion", r"dress|cloth|rental|bridal|wedding|boutique|saree|tailor|fashion|jewel|costume|tuxedo", (252, 247, 239), (84, 16, 38), (92, 72, 66), (178, 126, 48)),
+    ("beauty", r"beauty|salon|makeup|spa|nail|hair", (253, 244, 243), (98, 24, 52), (98, 74, 80), (196, 110, 120)),
+    ("food", r"restaurant|cafe|bakery|food|cater|sweet|hotel", (255, 248, 238), (92, 32, 14), (96, 74, 62), (204, 108, 34)),
+    ("health", r"doctor|clinic|hospital|dent|medical|surgeon|onco|physio|health|pharm|diagnos", (243, 250, 249), (12, 62, 72), (66, 92, 98), (22, 148, 140)),
+    ("other", r"", (247, 247, 252), (30, 27, 75), (76, 76, 100), (79, 70, 229)))
 SMALL = {"in", "at", "on", "of", "for", "and", "the", "a", "an", "to", "near", "me"}
 
 
-def _font(text: str, serif: bool, weight: int, size: int) -> Any:
-    if re.search("[\u0900-\u0dff]", text):  # Hindi, Marathi and the other Indian scripts: the design fonts do not have them
-        return pi._font(INDIC + (pi.FONTS_BOLD if weight >= 600 else pi.FONTS_REG), size)
-    try:
-        f = ImageFont.truetype(str(FONTS / ("PlayfairDisplay.ttf" if serif else "PlusJakartaSans.ttf")), size)
-        f.set_variation_by_axes([weight])
-        return f
-    except (OSError, NotImplementedError):
-        return pi._font(pi.FONTS_BOLD if weight >= 600 else pi.FONTS_REG, size)
+def _font(text: str, weight: int, size: int) -> Any:
+    return pi._font(pi.FONTS_BOLD if weight >= 700 else pi.FONTS_SEMI if weight >= 600 else pi.FONTS_REG, size, text)
 
 
 # ------------------------------------------------------------------------------------------------------------------- the logo
@@ -221,7 +211,7 @@ def _balanced(d: ImageDraw.ImageDraw, text: str, font: Any, w: int) -> list[str]
 class _Look:
     def __init__(self, b: Any, mark: Image.Image | None):
         cat = str(getattr(b, "primary_category", None) or "")
-        self.kind, _, self.paper, self.head, self.text, self.accent, self.serif = next(t for t in THEMES if re.search(t[1], cat, re.I))
+        self.kind, _, self.paper, self.head, self.text, self.accent = next(t for t in THEMES if re.search(t[1], cat, re.I))
         if self.kind == "other":
             dark, other = _brand_colours(mark)
             self.head, self.accent = dark or self.head, other or dark or self.accent
@@ -232,10 +222,10 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
     d = ImageDraw.Draw(img)
     eb = eyebrow.upper()
     es, gap = 23, 3.0
-    while es > 15 and _spaced_w(d, eb, _font(eb, False, 700, es), gap) > w - (36 if badge else 0):
+    while es > 15 and _spaced_w(d, eb, _font(eb, 700, es), gap) > w - (36 if badge else 0):
         es, gap = es - 1, max(1.0, gap - 0.3)
-    ef = _font(eb, False, 700, es)
-    cf = _font("".join(tags), False, 600, 22)
+    ef = _font(eb, 700, es)
+    cf = _font("".join(tags), 600, 22)
 
     def rows() -> list[list[tuple[str, float]]]:
         out: list[list[tuple[str, float]]] = []
@@ -256,11 +246,11 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
     for drop in range(3):  # when it is too full: first one row of services less, then the first line of the post goes
         cr = chip_rows[:max(1, len(chip_rows) - 1)] if drop and chip_rows else chip_rows
         for size in range(most, 39, -2):
-            hf = _font(headline, look.serif, 700, size)
+            hf = _font(headline, 700, size)
             lines = _balanced(d, headline, hf, w)
             if len(lines) > 4 or any(d.textlength(ln, font=hf) > w for ln in lines):
                 continue
-            sf = _font(sub, False, 500, 27)
+            sf = _font(sub, 500, 27)
             sl = pi._wrap(d, sub, sf, w)[:3] if sub and drop < 2 else []
             lh = round(size * 1.16)
             total = (es + 24 if eb else 0) + len(lines) * lh + 42 + (len(sl) * 38 + 20 if sl else 0) + (len(cr) * 58 if cr else 0)
@@ -270,7 +260,7 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
         if best:
             break
     if best is None:
-        hf = _font(headline, look.serif, 700, 40)
+        hf = _font(headline, 700, 40)
         best = (hf, pi._wrap(d, headline, hf, w)[:3], 46, hf, [], [], y1 - y0)
     hf, lines, lh, sf, sl, cr, total = best
     y = y0 + max(0, (y1 - y0 - total) // 2)
@@ -303,7 +293,7 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
 
 def _foot(img: Image.Image, look: _Look, x: int, y: int, w: int, place: str, site: str) -> None:
     d = ImageDraw.Draw(img)
-    f, g = _font(place, False, 600, 23), _font(site, False, 500, 23)
+    f, g = _font(place, 600, 23), _font(site, 500, 23)
     if place:
         d.ellipse((x, y - 17, x + 16, y - 1), fill=look.accent)
         d.polygon(((x + 2, y - 5), (x + 14, y - 5), (x + 8, y + 7)), fill=look.accent)
@@ -323,9 +313,9 @@ def _mark(img: Image.Image, look: _Look, b: Any, mark: Image.Image | None, x: in
     d = ImageDraw.Draw(img)
     name = pi.clean_text(getattr(b, "name", "") or "")
     size = 40
-    while size > 20 and d.textlength(name, font=_font(name, look.serif, 700, size)) > w * 1.6:
+    while size > 20 and d.textlength(name, font=_font(name, 700, size)) > min(w * 1.6, img.width - x):
         size -= 2
-    d.text((x, y + h // 2), name, font=_font(name, look.serif, 700, size), fill=look.head, anchor="lm")
+    d.text((x, y + h // 2), name, font=_font(name, 700, size), fill=look.head, anchor="lm")
 
 
 def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_type: str = "Update", coupon: str | None = None, starts_on: Any = None, ends_on: Any = None, start_time: str | None = None,
@@ -383,7 +373,8 @@ def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_ty
         inner.paste(_arch(aw + 30, ah + 15), (3, 3))
         img.paste(look.accent, (ax - 18, ay - 18), ring)
         img.paste(look.paper, (ax - 18, ay - 18), inner)
-        img.paste(_cover(pic, aw, ah, 0.67), (ax, ay), _arch(aw, ah))
+        upright = pic.width <= pic.height * 1.2  # a real photo, its subject in the middle and the head near the top; a drawn one has its subject on the right
+        img.paste(_cover(pic, aw, ah, 0.5, 0.25) if upright else _cover(pic, aw, ah, 0.67), (ax, ay), _arch(aw, ah))
         _mark(img, look, b, mark, 70, 54, 280, 160)
         _words(img, look, 70, 530, 236, H - 100, **say, most=74)
         _foot(img, look, 70, H - 48, 530, place, site)

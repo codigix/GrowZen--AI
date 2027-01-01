@@ -65,8 +65,8 @@ export function AskPhone({ b, info, error: loadError, reload, onClose, onArrived
 const CHOICES = [['PRODUCT', 'Products'], ['AT_WORK', 'At work'], ['EXTERIOR', 'Outside'], ['INTERIOR', 'Inside'], ['TEAMS', 'Team'], ['COVER', 'Cover photo'], ['PROFILE', 'Logo'], ['ADDITIONAL', 'Other']];
 const AT_ONCE = 6;
 
-/** The pictures on the business's own website: tick the ones that are really theirs, and they join the approval queue. */
-export function FromWebsite({ b, onClose, onAdded, toast }) {
+/** The pictures on the business's own website: tick the ones that are really theirs, and they join the approval queue. With `onPick`, one is chosen for a post instead. */
+export function FromWebsite({ b, onClose, onAdded, toast, onPick }) {
   const [page, setPage] = useState('');
   const [data, setData] = useState(null);
   const [picked, setPicked] = useState([]); // addresses
@@ -76,7 +76,7 @@ export function FromWebsite({ b, onClose, onAdded, toast }) {
   const [shown, setShown] = useState(''); // '' is the home page
   const [extra, setExtra] = useState(false); // also the logos, drawings and screenshots
   const [busy, error, run] = useAction();
-  const one = category === 'COVER' || category === 'PROFILE'; // a profile has one of each
+  const one = Boolean(onPick) || category === 'COVER' || category === 'PROFILE'; // a profile has one of each
   const most = one ? 1 : AT_ONCE;
 
   const get = (other) => api(`/businesses/${b.id}/photo-requests/website${other ? `?page=${encodeURIComponent(other)}` : ''}`, { timeout: 150000 });
@@ -118,17 +118,17 @@ export function FromWebsite({ b, onClose, onAdded, toast }) {
   const skipped = left ? [[left.stock, 'stock picture'], [left.small, 'small picture'], [left.unread, 'picture that did not load', 'pictures that did not load']].filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many || `${one}s`}`).join(', ') : '';
   return (
     <Modal open title={`Pictures from ${b.name}'s website`} onClose={busy === 'add' ? () => {} : onClose} width="max-w-3xl"
-      footer={<><span className="mr-auto self-center text-12.5 text-slate-500">{picked.length ? `${picked.length} ticked` : 'Tick the pictures that are your own'}</span><Button onClick={onClose} disabled={busy === 'add'}>Close</Button><Button variant="primary" busy={busy === 'add'} disabled={!picked.length || Boolean(busy)} onClick={add}>Add {picked.length || ''} for approval</Button></>}>
+      footer={<><span className="mr-auto self-center text-12.5 text-slate-500">{onPick ? 'Choose one photo' : picked.length ? `${picked.length} ticked` : 'Tick the pictures that are your own'}</span><Button onClick={onClose} disabled={busy === 'add'}>Close</Button><Button variant="primary" busy={busy === 'add'} disabled={!picked.length || Boolean(busy)} onClick={onPick ? () => onPick(picked[0]) : add}>{onPick ? 'Use this photo' : `Add ${picked.length || ''} for approval`}</Button></>}>
       <div className="space-y-4">
-        <p className="text-13 text-slate-700">Tick only pictures of your own products, work and place: Google removes pictures that are not real.</p>
+        <p className="text-13 text-slate-700">{onPick ? 'The words of the post are set beside the photo you choose.' : 'Tick only pictures of your own products, work and place: Google removes pictures that are not real.'}</p>
         <form className="flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); read(page.trim()); }}>
           <label className="min-w-0 basis-full sm:basis-0 sm:flex-1 text-12 font-semibold text-slate-600">Another page of your website
             <input className={`${inputCls} mt-1 w-full font-normal`} value={page} onChange={e => setPage(e.target.value)} placeholder="/collections" />
           </label>
           <Button type="submit" busy={busy === 'read'} disabled={Boolean(busy)}>Read page</Button>
-          <label className="text-12 font-semibold text-slate-600">What they show
+          {!onPick && <label className="text-12 font-semibold text-slate-600">What they show
             <select className={`${inputCls} mt-1 block !w-40 font-normal`} value={category} onChange={e => choose(e.target.value)}>{CHOICES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-          </label>
+          </label>}
         </form>
         {(pages.length > 0 || shown) && (
           <div className="flex flex-wrap items-center gap-1.5 text-12.5">
@@ -145,11 +145,11 @@ export function FromWebsite({ b, onClose, onAdded, toast }) {
             <ul className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               {list.map(p => { const on = picked.includes(p.url); return (
                 <li key={p.url}>
-                  <button type="button" aria-pressed={on} disabled={p.added} onClick={() => toggle(p.url)} title={p.alt || undefined}
+                  <button type="button" aria-pressed={on} disabled={p.added && !onPick} onClick={() => toggle(p.url)} title={p.alt || undefined}
                     className={`relative block w-full aspect-square overflow-hidden rounded-xl bg-slate-100 ring-2 cursor-pointer disabled:cursor-default ${on ? 'ring-indigo-500' : 'ring-transparent hover:ring-slate-300'}`}>
-                    <img src={p.url} alt={p.alt || 'Picture from the website'} loading="lazy" referrerPolicy="no-referrer" className={`w-full h-full object-cover ${p.added ? 'opacity-40' : ''}`} />
+                    <img src={p.url} alt={p.alt || 'Picture from the website'} loading="lazy" referrerPolicy="no-referrer" className={`w-full h-full object-cover ${p.added && !onPick ? 'opacity-40' : ''}`} />
                     {on && <span className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center"><Check size={14} /></span>}
-                    <span className="absolute left-1.5 bottom-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-11 font-semibold text-white">{p.added ? 'Already added' : `${p.width}×${p.height}`}</span>
+                    <span className="absolute left-1.5 bottom-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-11 font-semibold text-white">{p.added && !onPick ? 'Already added' : `${p.width}×${p.height}`}</span>
                   </button>
                 </li>); })}
             </ul>

@@ -127,3 +127,7 @@ def test_the_feed_leaves_out_other_departments_and_names_what_happened(project, 
     rows = gmb_feed.feed(db, db.get(type(link(db, project)), project))
     assert [(r["tone"], r["title"], r["text"], r["by"]) for r in rows if r["title"] != "Post written"] == [
         ("bad", "Could not be sent: post", "Google refused the photo", None), ("ok", "Approved: post", "Post for Mon 04 Jan: Lehengas", "Asha")]
+    said = client.get(f"/api/v1/businesses/{project}/gmb-engine/feed")  # the History tab reads the same lines, further back
+    assert said.status_code == 200 and said.json() == rows
+    assert len(client.get(f"/api/v1/businesses/{project}/gmb-engine/feed?limit=1").json()) == 1
+    assert client.get(f"/api/v1/businesses/{project}/gmb-engine/feed?limit=5000").status_code == 422

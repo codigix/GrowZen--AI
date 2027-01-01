@@ -64,6 +64,8 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
                     row["status"] = m["status"]
                 elif m.get("url") and row["status"] == "missing":
                     row["status"] = "unchecked"
+                if row["status"] == "listed" and sites.only_says_not_read(row["note"]):
+                    row["note"] = None  # marked correct, then checked again before such a check stopped replacing the note
                 if m.get("found"):
                     row["found"] = m["found"]
                 if row["url"] and sites.link_problem(key, row["url"]):  # a private or wrong page proves nothing about the public listing, whatever was read there before
@@ -124,12 +126,12 @@ class ListingIn(BaseModel):
 
 def _apply(entry: dict[str, Any], url: str, result: dict[str, Any]) -> dict[str, Any]:
     """The saved entry after a check. A page that could not be read does not undo what is already known about this link."""
-    entry = entry | {"note": result["note"], "checked_at": _now()}
     if result["status"] != "unchecked":
-        return entry | {"status": result["status"], "found": result["found"], "verified_url": url}
-    if entry.get("status") not in ("listed", "inconsistent"):
-        entry |= {"status": "unchecked", "found": None}
-        entry.pop("verified_url", None)
+        return entry | {"note": result["note"], "checked_at": _now(), "status": result["status"], "found": result["found"], "verified_url": url}
+    if entry.get("status") in ("listed", "inconsistent"):  # its note and date stay too: nothing was read, so there is nothing new to say
+        return entry
+    entry = entry | {"note": result["note"], "checked_at": _now(), "status": "unchecked", "found": None}
+    entry.pop("verified_url", None)
     return entry
 
 
@@ -188,10 +190,11 @@ def verify_listing(key: str, b: Business = Depends(get_business), db: Session = 
         raise
     except Exception as exc:  # noqa: BLE001 - network errors and blocked addresses both mean "could not open it"
         raise HTTPException(502, f"Could not open that page: {str(exc)[:160]}") from exc
+    kept = result["status"] == "unchecked" and entry.get("status") == "listed"
     _save(db, b, key, _apply(entry, url, result))
     log(db, user.name, "citation_verified", b.id, site=key, status=result["status"])
     db.commit()
-    return {"status": result["status"], "found": result["found"], "note": result["note"]}
+    return {"status": result["status"], "found": result["found"], "note": "We could not read the page this time. The listing stays as it was: correct." if kept else result["note"]}
 
 
 @router.post("/scan")

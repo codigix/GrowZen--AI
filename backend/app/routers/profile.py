@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -389,9 +389,11 @@ def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_bus
     if not photo:
         release_connection(db)
         try:
-            url = post_pictures.save(b, post_pictures.draw(b, p), str(request.base_url))
+            data, source = post_pictures.make(db, b, p)
+            url = post_pictures.save(b, data, str(request.base_url))
             if post_pictures.still_draft(db, p):
                 p.image_url = url
+                post_pictures.note_source(db, task, source)
                 db.commit()
         except Exception as exc:  # noqa: BLE001 - the post is kept; the picture can be drawn again from the list
             note = f"The post was written, but no picture could be drawn: {str(exc)[:150]}"
@@ -400,7 +402,9 @@ def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_bus
 
 
 class PictureIn(BaseModel):
-    image_url: str = ""       # an uploaded photo; empty = draw a new one from the post's words
+    image_url: str = ""       # an uploaded photo; empty = one is made from the post's words: with a photo of the business's website that fits, else a drawn one
+    website_url: str = Field(default="", max_length=2000)  # this photo of the business's website, with the post's words beside it
+    draw: bool = False        # drawn by AI, without looking on the website
     write_text: bool = False  # rewrite heading and text from the uploaded photo
 
 
@@ -414,20 +418,28 @@ def change_picture(post_id: int, body: PictureIn, request: Request, b: Business 
     if p.status in ("published", "scheduled") or p.external_id or _post_task(db, b, p.id, ("scheduled",)):
         raise HTTPException(409, "This post is already approved or on Google. Unschedule it first.")
     photo = _own_upload(body.image_url, b.id) if body.image_url else None
-    if photo is None and not post_pictures.available():
+    if photo is None and not body.website_url and not post_pictures.available():
         raise HTTPException(503, "Picture drawing is not set up on this server (OpenAI, NVIDIA or Cloudflare key).")
     task = _post_task(db, b, p.id, ("pending",))
     if task and (photo is None or body.write_text):  # this takes a while: it cannot be approved meanwhile, here or in another window
         post_pictures.hold(task)
         db.commit()
-    text = None
+    text = source = None
     try:
         if photo is None:
             release_connection(db)
             try:
-                photo = post_pictures.save(b, post_pictures.draw(b, p, card=not p.image_url), str(request.base_url))  # a picture that is there is never swapped for a plain card
+                if body.website_url:
+                    from ..services import photo_requests
+                    source = body.website_url
+                    data = post_pictures.from_photo(b, p, photo_requests.website_photo(source))
+                elif body.draw:
+                    data = post_pictures.draw(b, p)
+                else:
+                    data, source = post_pictures.make(db, b, p)
+                photo = post_pictures.save(b, data, str(request.base_url))
             except Exception as exc:  # noqa: BLE001
-                raise HTTPException(502, f"No picture could be drawn: {str(exc)[:150]}") from exc
+                raise HTTPException(502, f"No picture could be made: {str(exc)[:150]}") from exc
         elif body.write_text:
             text = compose_post(ComposeIn(image_url=photo, post_type=p.post_type or "Update"), b, db)
             if not text["used_picture"] or len(text["body"]) < 40:
@@ -435,6 +447,7 @@ def change_picture(post_id: int, body: PictureIn, request: Request, b: Business 
         if not post_pictures.still_draft(db, p):
             raise HTTPException(409, "This post was approved or deleted meanwhile, so it was left as it was.")
         p.image_url = photo
+        post_pictures.note_source(db, task, source)
         if text:
             p.title, p.body = text["title"] or p.title, text["body"]
             card = db.get(AgentTask, task.id, populate_existing=True) if task else None

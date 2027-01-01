@@ -261,6 +261,15 @@ def due_at(key: str, b: Business, runs: list[ActivityLog]) -> datetime:
     return done + timedelta(days=days) - timedelta(hours=8 if days == 1 else 12) if done else _now()  # a little early, so a run that starts minutes sooner than yesterday's is not skipped
 
 
+def align(due: datetime, job: datetime | None) -> datetime:
+    """The first daily run at or after the step is due."""
+    now = _now()
+    if job is None:
+        return max(due, now)
+    at = max(job, now)
+    return at if due <= at else at + timedelta(days=-(-(due - at).total_seconds() // 86400))
+
+
 # ------------------------------------------------------------------------------------------------------------------- running
 def _one(db: Session, b: Business, key: str, actor: str) -> dict[str, Any]:
     name = _BY[key][1]

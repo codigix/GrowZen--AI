@@ -43,7 +43,8 @@ def clear(db: Session, b: Business) -> dict[str, Any]:
     if (ap.get("live") or {}).get("running"):
         raise Busy("The SEO autopilot is running for this project. Wait until it finishes, then clear the cache.")
     out: dict[str, int] = {}
-    snaps = db.execute(delete(SearchSnapshot).where(SearchSnapshot.business_id == b.id)).rowcount or 0
+    from .gmb_month import KEEP
+    snaps = db.execute(delete(SearchSnapshot).where(SearchSnapshot.business_id == b.id, ~SearchSnapshot.kind.startswith(KEEP, autoescape=True))).rowcount or 0  # a saved month's plan is a record, not a reading
     out["google_readings"] = int(snaps)
     n = len(list(db.scalars(select(Audit.id).where(Audit.business_id == b.id, Audit.status.in_(("done", "failed"))))))
     if n:

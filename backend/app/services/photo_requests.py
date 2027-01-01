@@ -285,17 +285,29 @@ def _page(url: str, website: str) -> tuple[str, str]:
     return rendered or r.text, final
 
 
-def website_pictures(db: Session, b: Business, page: str | None = None) -> dict[str, Any]:
-    """The pictures on the business's website that could go to Google: big enough, and not stock pictures. Which ones are really theirs, a person says."""
+def _website(b: Business) -> str:
     website = (b.website or "").strip()
     if not website:
         raise autopilot.AutopilotError("This business has no website saved. Add it on the profile first.")
-    website = website if "://" in website else f"https://{website}"
-    url = _address(website, page)
+    return website if "://" in website else f"https://{website}"
+
+
+def website_pictures(db: Session, b: Business, page: str | None = None) -> dict[str, Any]:
+    """The pictures on the business's website that could go to Google: big enough, and not stock pictures. Which ones are really theirs, a person says."""
+    website = _website(b)
+    _address(website, page)
     sent = select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled", "unknown", "applied")))
     used = {(d or {}).get("from_url") for (d,) in db.execute(sent)}
     release_connection(db)  # reading a website takes a while
-    html, final = _page(url, website)
+    out = _look(website, page)
+    for p in out["pictures"]:
+        p["added"] = p["url"] in used
+    return out
+
+
+def _look(website: str, page: str | None) -> dict[str, Any]:
+    """One page of the website: its pictures, measured, and the other pages worth reading."""
+    html, final = _page(_address(website, page), website)
     found = _found(html, final)
     real = [(u, alt) for u, alt in found if not _stock(u)]
     with ThreadPoolExecutor(6) as pool:
@@ -312,9 +324,46 @@ def website_pictures(db: Session, b: Business, page: str | None = None) -> dict[
         digest = hashlib.sha256(data).digest()
         if digest not in seen:
             seen.add(digest)
-            pictures.append({"url": u, "alt": alt, "width": width, "height": height, "added": u in used, "drawn": _rank(u, alt) == 3})
+            pictures.append({"url": u, "alt": alt, "width": width, "height": height, "drawn": _rank(u, alt) == 3})
     pictures.sort(key=lambda p: _rank(p["url"], p["alt"]))  # their products first, banners then drawings last; otherwise as the page shows them
     return {"page": final, "pictures": pictures, "pages": _pages(html, final, website), "left_out": {"stock": len(found) - len(real), "small": small, "unread": unread}}
+
+
+_GALLERY: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
+GALLERY_KEPT = timedelta(hours=6)
+
+
+def gallery(b: Business) -> list[dict[str, Any]]:
+    """The named product and gallery photos of the home page and up to three other pages: the ones the website itself says what they show. Read once in six hours; empty when the website cannot be read."""
+    try:
+        website = _website(b)
+    except autopilot.AutopilotError:
+        return []
+    kept = _GALLERY.get(website)
+    if kept and datetime.now(timezone.utc) - kept[0] < GALLERY_KEPT:
+        return kept[1]
+
+    def look(page: str | None) -> dict[str, Any]:
+        try:
+            return _look(website, page)
+        except autopilot.AutopilotError:
+            return {"pictures": [], "pages": []}
+    home = look(None)
+    with ThreadPoolExecutor(3) as pool:
+        rest = list(pool.map(look, [p["path"] for p in home["pages"][:3]]))
+    found = {p["url"]: p for one in (home, *rest) for p in one["pictures"] if p["alt"] and _rank(p["url"], p["alt"]) == 0}
+    _GALLERY[website] = (datetime.now(timezone.utc), list(found.values()))
+    return _GALLERY[website][1]
+
+
+def website_photo(url: str) -> bytes:
+    """One picture of the website a person or the app chose for a post."""
+    if urlsplit(url).scheme not in ("http", "https") or _stock(url):
+        raise autopilot.AutopilotError("A stock picture is not used: choose a photo of your own work.")
+    got = _read(url)
+    if got is None:
+        raise autopilot.AutopilotError("This picture could not be read from the website. Choose another one.")
+    return got[0]
 
 
 def add_from_website(db: Session, b: Business, category: str, pictures: list[dict[str, str]]) -> dict[str, list[str]]:

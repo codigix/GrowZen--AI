@@ -261,3 +261,58 @@ def test_an_item_somebody_else_decided_says_so_in_plain_words(client, project, d
     assert again.status_code == 409 and again.json()["detail"] == "This one was already approved."
     assert client.post(f"{url}/reject", json={}).status_code == 200
     assert client.post(f"{url}/reject", json={}).json()["detail"] == "This one was already rejected."
+
+
+LOGO = "https://lh3.googleusercontent.com/grass-cs/logo=s0"
+
+
+def test_a_post_gets_its_own_picture_before_it_can_be_approved(client, project, db, monkeypatch):
+    b = link(db, project)
+    monkeypatch.setattr(post_pictures, "available", lambda: True)
+    monkeypatch.setattr(post_pictures, "draw", lambda b, p: b"picture")
+    url, soon = f"/api/v1/businesses/{project}/autopilot", (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    made = [_post(db, project, x, publish_at=soon) for x in ("Lehengas", "Sherwanis", "Blouses")]
+    for (p, _), pic in zip(made, (LOGO, None, LOGO)):
+        p.image_url, p.ai_generated = pic, True
+    made[2][0].ai_generated = False  # a person wrote this one and chose the photo
+    db.commit()
+    shown = {i["id"]: i for i in client.get(url).json()["inbox"]}
+    assert [shown[t.id]["needs_picture"] for _, t in made] == [True, True, False] and "card" not in shown[made[1][1].id]
+    p, t = made[0]
+    refused = [client.post(f"{url}/items/{t.id}/approve", json=x) for x in ({}, {"now": True}, {"free": True})] + [client.post(f"/api/v1/tasks/{t.id}/approve")]
+    assert [r.status_code for r in refused] == [409, 409, 409, 422] and all("no picture of its own" in r.json()["detail"] for r in refused) and FakeGoogle.calls == []
+    assert client.post(f"/api/v1/businesses/{project}/posts/{p.id}/picture", json={}).status_code == 200
+    now = {i["id"]: i for i in client.get(url).json()["inbox"]}[t.id]
+    assert now["needs_picture"] is False and now["publish_at"] == soon
+    done = client.post(f"{url}/items/{t.id}/approve", json={}).json()
+    assert done["status"] == "scheduled" and done["publish_at"] == soon  # the day it was planned for
+
+
+def test_a_round_draws_the_pictures_still_missing_the_soonest_first(project, db, monkeypatch):
+    b, drawn = link(db, project), []
+    monkeypatch.setattr(post_pictures, "available", lambda: True)
+    monkeypatch.setattr(post_pictures, "draw", lambda b, p: drawn.append(p.id) or b"picture")
+    when = lambda n: (datetime.now(timezone.utc) + timedelta(days=n)).isoformat()  # noqa: E731
+    (late, _), (soon, t), (own, _) = (_post(db, project, x, publish_at=when(n)) for x, n in (("Lehengas", 6), ("Sherwanis", 2), ("Blouses", 1)))
+    for p, pic in ((late, LOGO), (soon, None), (own, "https://pub.example/own.jpg")):
+        p.image_url, p.ai_generated = pic, True
+    db.commit()
+    monkeypatch.setattr(post_image_host, "_public_bases", lambda: [])
+    assert post_pictures.fill(db, b) == 0 and drawn == []  # nowhere to keep them
+    monkeypatch.setattr(post_image_host, "_public_bases", lambda: ["https://pub.example"])
+    assert post_pictures.fill(db, b) == 2 and drawn == [soon.id, late.id]
+    assert "/public/gbp-post-image/upload/" in soon.image_url and own.image_url == "https://pub.example/own.jpg"
+    assert not post_pictures.being_drawn(db.get(AgentTask, t.id)) and post_pictures.fill(db, b) == 0  # never paid for twice
+
+
+def test_a_post_waits_for_the_computer_that_has_its_picture(client, project, db):
+    link(db, project)
+    ago = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()  # noqa: E731
+    p, t = _post(db, project, publish_at=ago(1), approved_by="A person", approved_at=ago(5))
+    p.image_url = f"http://localhost:3100/api/v1/public/gbp-post-image/upload/{project}/{'b' * 24}.jpg"
+    p.status, p.approved_at, t.status = "scheduled", datetime.now(timezone.utc), "scheduled"
+    db.commit()
+    assert client.get(f"/api/v1/businesses/{project}/autopilot").json()["scheduled"][0]["picture_local"] is True
+    ap.publish_due(db)
+    db.refresh(t)
+    assert t.status == "scheduled" and not t.result and FakeGoogle.calls == []

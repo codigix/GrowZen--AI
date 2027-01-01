@@ -84,8 +84,13 @@ def run_job(db: Session, s: Schedule) -> None:
         from . import weekly_review
         weekly_review.send_digest(db, b)  # only to the addresses chosen on the SEO Autopilot page
     elif s.job == "autopilot":
-        from . import gmb_engine
+        from . import gmb_engine, gmb_month
         gmb_engine.run(db, b)  # reads Google, checks and drafts, each step at its own pace (only when automation is on); never publishes
+        try:
+            gmb_month.remember(db, b)  # the month's plan is saved, with how far it is
+        except Exception as exc:  # noqa: BLE001 - the day's work is done; the plan is read again tomorrow or when the page is opened
+            db.rollback()
+            log(db, "scheduler", "gmb_plan_skipped", b.id, error=str(exc)[:200])
     elif s.job == "full_audit":
         found = audits.run_all(db, b)
         agent.plan_from_audits(db, b, [i for a in found if a.status == "done" for i in a.issues], audited=[a.kind for a in found if a.status == "done"])
