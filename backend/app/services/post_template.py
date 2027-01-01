@@ -217,7 +217,7 @@ class _Look:
             self.head, self.accent = dark or self.head, other or dark or self.accent
 
 
-def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, eyebrow: str, headline: str, sub: str, tags: list[str], most: int = 76, badge: bool = False) -> None:
+def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, eyebrow: str, headline: str, sub: str, tags: list[str], most: int = 76, badge: bool = False, price: str = "") -> None:
     """Keyword line, heading, short rule, first line of the post and the services, between y0 and y1: the largest heading that leaves room for the rest."""
     d = ImageDraw.Draw(img)
     eb = eyebrow.upper()
@@ -242,6 +242,10 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
                 room = w - tw - 12
         return out
     chip_rows = rows()
+    ps = 36
+    while price and ps > 24 and d.textlength(price, font=_font(price, 700, ps)) > w - 48:
+        ps -= 2
+    pf = _font(price, 700, ps)
     best = None
     for drop in range(3):  # when it is too full: first one row of services less, then the first line of the post goes
         cr = chip_rows[:max(1, len(chip_rows) - 1)] if drop and chip_rows else chip_rows
@@ -253,7 +257,7 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
             sf = _font(sub, 500, 27)
             sl = pi._wrap(d, sub, sf, w)[:3] if sub and drop < 2 else []
             lh = round(size * 1.16)
-            total = (es + 24 if eb else 0) + len(lines) * lh + 42 + (len(sl) * 38 + 20 if sl else 0) + (len(cr) * 58 if cr else 0)
+            total = (es + 24 if eb else 0) + len(lines) * lh + 42 + (len(sl) * 38 + 20 if sl else 0) + (len(cr) * 58 if cr else 0) + (82 if price else 0)
             if total <= y1 - y0:
                 best = (hf, lines, lh, sf, sl, cr, total)
                 break
@@ -282,6 +286,10 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
         d.text((x, y), ln, font=sf, fill=look.text)
         y += 38
     y += 20 if sl else 0
+    if price:
+        d.rounded_rectangle((x, y, x + d.textlength(price, font=pf) + 48, y + 62), radius=12, fill=look.head)
+        d.text((x + 24, y + 31), price, font=pf, fill=(255, 255, 255), anchor="lm")
+        y += 82
     for row in cr:
         cx = float(x)
         for t, tw in row:
@@ -319,7 +327,7 @@ def _mark(img: Image.Image, look: _Look, b: Any, mark: Image.Image | None, x: in
 
 
 def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_type: str = "Update", coupon: str | None = None, starts_on: Any = None, ends_on: Any = None, start_time: str | None = None,
-           points: list[str] | None = None, logo: bytes | None = None, layout: str = "split") -> bytes:
+           points: list[str] | None = None, logo: bytes | None = None, layout: str = "split", price: str | None = None) -> bytes:
     text, head = pi.clean_text(body), pi.clean_text(title)
     sents = pi._sentences(text)
     headline = pi._trim(head or (sents[0] if sents else pi.clean_text(getattr(b, "name", ""))), 84).rstrip(".")
@@ -338,7 +346,7 @@ def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_ty
     tags = chips(b, about, points)
     site = re.sub(r"^www\.", "", re.sub(r"^https?://|/.*$", "", str(getattr(b, "website", None) or "").strip()))
     pic = Image.open(io.BytesIO(photo)).convert("RGB")
-    say = {"eyebrow": eyebrow, "headline": headline, "sub": sub, "tags": tags, "badge": bool(badge)}
+    say = {"eyebrow": eyebrow, "headline": headline, "sub": sub, "tags": tags, "badge": bool(badge), "price": pi.clean_text((price or "").replace("₹", "₹ "))}
 
     if layout == "left":  # a card on the full photo
         img = _cover(pic, W, H)

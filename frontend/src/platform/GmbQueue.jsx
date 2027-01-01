@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Globe, Hourglass, Image as ImageIcon, ImagePlus, Loader2, PenLine, Plus, RefreshCw, Send, ShieldAlert, Sparkles, Star, Undo2, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Globe, Hourglass, Image as ImageIcon, ImagePlus, Loader2, PenLine, Plus, RefreshCw, ScanSearch, Send, ShieldAlert, Sparkles, Star, Undo2, X } from 'lucide-react';
 import { Button, ErrorNote, Modal, PageTools, Segmented, SkPage, areaCls, inputCls, useAction } from './SeoUi';
 import { FromWebsite } from './PhotoAsk';
 import { FileInput, PostCreator, PostImg, uploadPhoto } from './PostStudio';
@@ -11,7 +11,7 @@ import { api, fmtDateTime } from './seoApi';
 const VIEWS = ['waiting', 'approved', 'failed', 'done'];
 const MANY = { gbp_post: 'Posts', review_reply: 'Replies', profile_edit: 'Profile', gbp_photo: 'Photos', keyword_add: 'Searches' };
 const CTA = { BOOK: 'Book', LEARN_MORE: 'Learn more', CALL: 'Call now', ORDER: 'Order online', SHOP: 'Buy', SIGN_UP: 'Sign up' };
-const REASONS = ['Wrong facts', 'Too much like an advert', 'Wrong tone for us', 'Not about our business', 'Too much like an earlier one'];
+const REASONS = ['Wrong facts', 'Too much like an advert', 'Wrong tone for us', 'Not about our business', 'Too much like an earlier one', 'The picture does not fit'];
 const TIMED = ['gbp_post', 'gbp_photo'];
 const at = (iso) => `${day(iso)}, ${clock(iso)}`;
 const past = (iso) => Boolean(iso) && new Date(iso) <= new Date();
@@ -22,7 +22,7 @@ const original = (it) => it.text ?? it.changes?.description ?? '';
 const changed = (it, e = {}) => ({ text: e.text != null && e.text !== original(it), day: TIMED.includes(it.kind) && Boolean(e.at) && e.at !== toInput(it.publish_at) });
 
 const said = { gbp_post: 'It was published on Google', review_reply: 'The reply was sent to Google', profile_edit: 'Your profile was changed', gbp_photo: 'It was added to your profile', keyword_add: 'This search is followed' };
-const PICTURE = { make: 'Making its picture: a photo from your website if one fits, or a drawn one. This takes about a minute.', draw: 'Drawing a picture from the text. This takes about a minute.', site: 'Making the picture with your website photo', photo: 'Adding your photo', write: 'Writing the post about your photo' };
+const PICTURE = { make: 'Making its picture: a photo from your website if one fits, or a drawn one. This takes about a minute.', draw: 'Drawing a picture from the text. This takes about a minute.', site: 'Making the picture with your website photo', photo: 'Adding your photo', write: 'Writing the post about your photo', check: 'Looking at the picture', save: 'Saving the price' };
 
 const Stars = ({ n = 0 }) => <span role="img" aria-label={`${n} of 5 stars`} className="inline-flex align-middle">{[1, 2, 3, 4, 5].map(i => <Star key={i} size={14} aria-hidden="true" className={i <= n ? 'fill-amber-400 text-amber-400' : 'text-slate-300'} />)}</span>;
 const Label = ({ children, htmlFor, note }) => <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3"><label htmlFor={htmlFor} className="text-13 font-bold text-slate-900">{children}</label>{note && <span className="text-12.5 tabular-nums text-slate-600">{note}</span>}</div>;
@@ -42,7 +42,7 @@ function Row({ it, on, edited, making, onPick }) {
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 break-words text-13.5 font-semibold text-slate-900">{nameOf(it)}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-12.5 text-slate-600">{it.kind === 'review_reply' && it.review && <Stars n={it.review.rating} />}{note}</span>
-          {edited ? <span className="block text-12.5 font-semibold text-indigo-700">Edited, not saved yet</span> : it.status === 'pending' && it.result?.note ? <span className="block text-12.5 font-semibold text-amber-800">Needs your yes again</span> : it.needs_picture && !making ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Needs a picture</span> : it.status === 'pending' && it.risk === 'high' && <span className="flex items-center gap-1 text-12.5 font-semibold text-rose-700"><ShieldAlert size={13} aria-hidden="true" />Read it carefully</span>}
+          {edited ? <span className="block text-12.5 font-semibold text-indigo-700">Edited, not saved yet</span> : it.status === 'pending' && it.result?.note ? <span className="block text-12.5 font-semibold text-amber-800">Needs your yes again</span> : it.needs_picture && !making ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Needs a picture</span> : it.picture_check?.ok === false ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Picture to fix</span> : it.status === 'pending' && it.risk === 'high' && <span className="flex items-center gap-1 text-12.5 font-semibold text-rose-700"><ShieldAlert size={13} aria-hidden="true" />Read it carefully</span>}
         </span>
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-slate-400 lg:hidden" />
       </button>
@@ -72,11 +72,60 @@ function PostPreview({ b, it, text, drawing }) {
           {it.cta && <p className="mt-2.5 text-13.5 font-semibold text-sky-700">{CTA[it.cta] || it.cta}</p>}
         </div>
       </div>
-      <figcaption className="mt-2 text-12.5 text-slate-600">About how it looks on Google{it.cta && it.cta !== 'CALL' && it.cta_url ? `. The button opens ${host(it.cta_url)}` : ''}.{it.card && !drawing ? ' It has no picture of its own, so this card is made from its words.' : it.photo_from && !drawing ? ' The photo is from your website.' : ''}</figcaption>
+      <figcaption className="mt-2 text-12.5 text-slate-600">About how it looks on Google{it.cta && it.cta !== 'CALL' && it.cta_url ? `. The button opens ${it.product ? `the page of “${it.product}”` : host(it.cta_url)}` : ''}.{it.card && !drawing ? ' It has no picture of its own, so this card is made from its words.' : it.photo_from && !drawing ? ' The photo is from your website.' : ''}</figcaption>
     </figure>);
 }
 
-function PictureTools({ b, work, disabled, missing, onPicture }) {
+/** What was found when the finished picture was looked at, or the button to have it looked at. Advice only: the post can be approved anyway. */
+function PictureCheck({ it, busy, disabled, onCheck }) {
+  const c = it.picture_check;
+  const again = (label) => <button type="button" disabled={disabled} onClick={onCheck} className="font-semibold underline cursor-pointer disabled:cursor-default disabled:opacity-50">{busy ? 'Looking…' : label}</button>;
+  if (!c) return <Button size="sm" icon={ScanSearch} busy={busy} disabled={disabled} onClick={onCheck}>Check this picture</Button>;
+  if (!c.ok) {
+    return (
+      <div className="rounded-lg bg-amber-50 px-3 py-2 text-13 text-amber-900"><p className="font-semibold">Fix this before you approve</p>
+        <ul className="mt-0.5 list-disc space-y-0.5 pl-4">{c.reasons.map(r => <li key={r} className="break-words">{r}</li>)}</ul>
+        {!c.seen && <p className="mt-1">AI could not look at the photo itself.</p>}
+        <p className="mt-1">{again('Check again')}</p></div>);
+  }
+  return (
+    <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-13 ${c.seen ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-800'}`}>{c.seen ? <CheckCircle2 size={16} aria-hidden="true" className="mt-px shrink-0" /> : <ImageIcon size={16} aria-hidden="true" className="mt-px shrink-0" />}
+      <span>{c.seen ? `Checked: the photo fits the post, and the heading is easy to read.${it.fixed?.length ? ` Put right by itself: ${it.fixed.join(', ')}.` : ''}` : <>Only its size and heading were checked. AI could not look at the photo. {again('Check again')}</>}</span></p>);
+}
+
+/** The heading printed on the picture. A new one is put on the same website photo; without one, a picture is drawn again. */
+function Heading({ it, disabled, onPicture }) {
+  const [value, setValue] = useState(it.headline || '');
+  useEffect(() => setValue(it.headline || ''), [it.headline]);
+  const words = value.trim() ? value.trim().split(/\s+/).length : 0;
+  const fresh = value.trim() !== (it.headline || '') && words > 0;
+  return (
+    <div>
+      <Label htmlFor={`head-${it.id}`} note={words > 6 ? `${words} words. Six or fewer read best` : null}>Heading on the picture</Label>
+      <input id={`head-${it.id}`} value={value} maxLength={90} disabled={disabled} onChange={e => setValue(e.target.value)} className={inputCls} />
+      {fresh && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5"><Button size="sm" icon={RefreshCw} disabled={disabled} onClick={() => onPicture(it.photo_from ? 'site' : 'make', it.photo_from, { headline: value.trim() })}>{it.needs_picture ? 'Create the picture with it' : 'Put it on the picture'}</Button><button type="button" onClick={() => setValue(it.headline || '')} className="text-12.5 font-semibold text-indigo-700 hover:underline cursor-pointer">Undo</button></div>}
+    </div>);
+}
+
+/** The price in the text and on the picture: the website's, or one typed here. */
+function Price({ it, disabled, onPicture }) {
+  const first = it.price?.amount ? String(it.price.amount) : '';
+  const [value, setValue] = useState(first);
+  const [label, setLabel] = useState(it.price?.label || 'Rent');
+  useEffect(() => { setValue(first); if (it.price) setLabel(it.price.label); }, [first, it.price?.label]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fresh = value !== first || (value && it.price && label !== it.price.label);
+  return (
+    <div>
+      <Label htmlFor={`price-${it.id}`} note={it.price && !it.price.own && !fresh ? 'Read from your website' : null}>Price</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Kind of price" value={label} disabled={disabled} onChange={e => setLabel(e.target.value)} className={`${inputCls} !w-auto`}><option value="Rent">Rent ₹</option><option value="Price">Price ₹</option></select>
+        <input id={`price-${it.id}`} inputMode="numeric" value={value} disabled={disabled} onChange={e => setValue(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="No price" className={`${inputCls} !w-32`} />
+        {fresh && <Button size="sm" icon={RefreshCw} disabled={disabled} onClick={() => onPicture(it.picture_own ? 'save' : it.photo_from ? 'site' : 'make', it.photo_from, { price: Number(value) || 0, price_label: label })}>{value ? 'Put it on the post' : 'Take it off'}</Button>}
+      </div>
+    </div>);
+}
+
+function PictureTools({ b, it, work, disabled, missing, onPicture }) {
   const [site, setSite] = useState(false);
   const swap = useRef(null);
   const write = useRef(null);
@@ -90,6 +139,7 @@ function PictureTools({ b, work, disabled, missing, onPicture }) {
         <Button size="sm" icon={ImagePlus} busy={work?.key === 'photo'} disabled={disabled} onClick={() => swap.current?.click()}>Use my photo</Button>
         <Button size="sm" icon={Sparkles} busy={work?.key === 'write'} disabled={disabled} title="Uploads your photo and writes the post again about what it shows" onClick={() => write.current?.click()}>Photo and new text</Button>
       </div>
+      {it.image_url && !disabled && <div className="mt-3"><PictureCheck it={it} busy={work?.key === 'check'} disabled={disabled} onCheck={() => onPicture('check')} /></div>}
       <FileInput inputRef={swap} onFile={f => onPicture('photo', f)} />
       <FileInput inputRef={write} onFile={f => onPicture('write', f)} />
       <ErrorNote>{work?.error}</ErrorNote>
@@ -137,7 +187,9 @@ function Body({ b, it, zone, others, text, when, open, work, drawing, onText, on
           {it.picture_local && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-13 text-amber-900"><Hourglass size={16} aria-hidden="true" className="mt-px shrink-0" /><span>Its picture is kept only on the computer where it was made. Keep the app running there at this time, or create the picture on the live site.</span></p>}
           {open && !typing && <Button size="sm" icon={PenLine} className="md:hidden" onClick={() => setTyping(true)}>Change the text</Button>}
           {open && <div className={typing ? '' : 'hidden md:block'}><TextBox id={`text-${it.id}`} label="Text" max={1500} value={text} first={original(it)} open onText={onText} /></div>}
-          {open && it.post_id && <PictureTools b={b} missing={it.needs_picture} work={work} disabled={Boolean(drawing)} onPicture={onPicture} />}
+          {open && it.post_id && !it.picture_own && <Heading it={it} disabled={Boolean(drawing)} onPicture={onPicture} />}
+          {open && it.post_id && it.post_type !== 'Offer' && <Price it={it} disabled={Boolean(drawing)} onPicture={onPicture} />}
+          {open && it.post_id && <PictureTools b={b} it={it} missing={it.needs_picture} work={work} disabled={Boolean(drawing)} onPicture={onPicture} />}
           {it.topic && <div><p className="text-13 font-bold text-slate-900">Written about</p><p className="text-13.5 text-slate-800">{it.topic}{it.area ? `, for people in ${it.area}` : ''}</p></div>}
         </div>
       </div>);
@@ -332,11 +384,13 @@ export default function GmbQueue({ b, state }) {
   });
   const pick = (next, push = true) => { opened.current = next; setMessage(null); setError(''); go({ item: next, show: view }, push); if (window.innerWidth < 1024) toTop(); };
 
-  const picture = async (x, key, file, words) => {
+  const picture = async (x, key, file, words, extra) => {
     const set = (v) => setWork(w => ({ ...w, [x.id]: v }));
     set({ key });
     try {
-      if (words) { await api(`/businesses/${b.id}/autopilot/items/${x.id}`, { method: 'PATCH', body: { text: words } }); onEdit(x.id, { text: undefined }); } // the picture is made for the text as it is now
+      if (key === 'check') { await api(`/businesses/${b.id}/autopilot/items/${x.id}/check-picture`, { method: 'POST', body: {}, timeout: 120000 }); await reload(); set(undefined); return true; }
+      if (words || extra) { await api(`/businesses/${b.id}/autopilot/items/${x.id}`, { method: 'PATCH', body: { ...(words ? { text: words } : {}), ...(extra || {}) } }); if (words) onEdit(x.id, { text: undefined }); } // the picture is made for the text as it is now
+      if (key === 'save') { await reload(); set(undefined); return true; }
       const body = key === 'site' ? { website_url: file } : key === 'draw' ? { draw: true } : file ? { image_url: await uploadPhoto(b.id, file), write_text: key === 'write' } : {};
       await api(`/businesses/${b.id}/posts/${x.post_id}/picture`, { method: 'POST', body, timeout: 240000 });
       await reload();
@@ -426,7 +480,7 @@ export default function GmbQueue({ b, state }) {
             <ul aria-label="Items" className="divide-y divide-slate-100 lg:max-h-[calc(100vh-110px)] lg:overflow-y-auto">{rows.map(x => <Row key={x.id} it={x} on={x === it} edited={Object.values(changed(x, edits[x.id])).includes(true)} making={Boolean(work[x.id]?.key)} onPick={(x2) => pick(x2)} />)}</ul>
           </div>
           <div className={`min-w-0 ${picked ? '' : 'hidden lg:block'}`}>
-            <Detail key={`${it.id}:${it.status}`} b={b} it={it} n={n} of={rows.length} data={data} edit={edits[it.id] || {}} work={work[it.id]} settled={opened.current === it.id} onEdit={(patch) => onEdit(it.id, patch)} onPicture={(key, file) => picture(it, key, file, ['make', 'draw', 'site'].includes(key) && changed(it, edits[it.id]).text && edits[it.id].text.trim() ? edits[it.id].text : null)} onStep={(d) => pick(rows[n + d].id, false)} onBack={() => go({ item: null })} onDone={done} onRefused={refused} onReload={reload} />
+            <Detail key={`${it.id}:${it.status}`} b={b} it={it} n={n} of={rows.length} data={data} edit={edits[it.id] || {}} work={work[it.id]} settled={opened.current === it.id} onEdit={(patch) => onEdit(it.id, patch)} onPicture={(key, file, extra) => picture(it, key, file, ['make', 'draw', 'site', 'save'].includes(key) && changed(it, edits[it.id]).text && edits[it.id].text.trim() ? edits[it.id].text : null, extra)} onStep={(d) => pick(rows[n + d].id, false)} onBack={() => go({ item: null })} onDone={done} onRefused={refused} onReload={reload} />
           </div>
         </div>)}
 

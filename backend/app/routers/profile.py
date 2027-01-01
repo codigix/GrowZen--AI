@@ -182,6 +182,7 @@ class ComposeIn(BaseModel):
     what: str = "all"  # all | text | hashtags
     title: str = ""        # a heading the person already wrote: the text is written to match it
     image_url: str = ""    # a picture the person already chose: the heading and text are written from what it shows
+    products: bool = False  # with a topic: also read the products on the business's website, so the text can be about one of them
 
 
 def _clean_tags(tags, limit: int = 8) -> list[str]:
@@ -229,7 +230,8 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
     """AI heading, text and hashtags for one post, grounded in the profile and in what the person already gave: a heading, a picture or a topic. Nothing is saved: the editor shows it for a person to check."""
     if not ai.is_configured():
         raise HTTPException(503, "AI is not set up on the SEO platform.")
-    from ..services import lessons
+    from ..services import lessons, post_products
+    products = post_products.offered(db, b) if body.products and body.topic.strip() else []
     profile, learnt = ai.profile_text(b), lessons.for_prompt(db, b.id, "gbp_post")
     bid = b.id
     b_address = (b.address or "").strip()
@@ -250,9 +252,9 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
         given.append("The post is about one main service.")
     system = f"You write Google Business Profile posts.\n{ai.RULES}\n- Do not put hashtags inside the text; return them separately."
     user = (f"Business profile:\n{profile}{learnt}\n\nWrite one {kind} post. " + " ".join(given) + " "
-            "Friendly, specific, 400 to 900 characters, short paragraphs, end with a clear next step. The heading is short (under 58 characters). "
+            "Friendly, specific, 400 to 900 characters, short paragraphs, end with a clear next step. " + post_products.HEADING + " "
             "Also give 5 to 8 relevant hashtags (local area, service, category), no spaces inside a hashtag. "
-            'Return JSON {"title": string, "body": string, "hashtags": [string]}.')
+            + post_products.lines(products) + ' Return JSON {"title": string, "body": string, "hashtags": [string]' + (', "product": number' if products else "") + "}.")
     try:
         out = ai.complete_json_with_image(system, user, pic[0], pic[1]) if pic else ai.complete_json(system, user)
     except ai.AiUnavailable:
@@ -260,7 +262,7 @@ def compose_post(body: ComposeIn, b: Business = Depends(get_business), db: Sessi
             raise
         out = ai.complete_json(system, user)  # the picture could not be read: write from the heading and topic alone
         pic = None
-    return {"title": (heading or out.get("title") or "")[:58], "body": str(out.get("body", ""))[:1200], "hashtags": _clean_tags(out.get("hashtags")), "used_picture": bool(pic)}
+    return {"title": (heading or out.get("title") or "")[:58], "body": str(out.get("body", ""))[:1200], "hashtags": _clean_tags(out.get("hashtags")), "used_picture": bool(pic), "product": post_products.take(products, out.get("product"))}
 
 
 class PostImageIn(BaseModel):
@@ -367,20 +369,20 @@ class IdeaIn(BaseModel):
 @router.post("/posts/from-idea", status_code=201)
 def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """One post from a topic or from the person's photo, with its picture, waiting for approval."""
-    from ..services import post_pictures
+    from ..services import picture_check, post_pictures, post_products
     photo = _own_upload(body.image_url, b.id) if body.image_url else ""
     if not photo and not body.topic.strip():
         raise HTTPException(422, "Choose a topic or add a photo.")
-    text = compose_post(ComposeIn(topic=body.topic, image_url=photo), b, db)
+    text = compose_post(ComposeIn(topic=body.topic, image_url=photo, products=True), b, db)
     if photo and not text["used_picture"]:
         raise HTTPException(502, "The photo could not be read just now, so no post was written. Try again.")
     if len(text["body"]) < 40:
         raise HTTPException(502, "The AI did not write a usable post. Try again.")
-    p = Post(business_id=b.id, post_type="Update", title=text["title"] or None, body=text["body"], cta_type="LEARN_MORE", cta_url=b.booking_url or b.website,
+    p = Post(business_id=b.id, post_type="Update", title=text["title"] or None, body=text["body"], cta_type="LEARN_MORE", cta_url=post_products.button(b, b.booking_url or b.website, text.get("product")),
              image_url=photo or None, status="draft", ai_generated=True)
     db.add(p)
     db.flush()
-    task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body)
+    task = agent._task(db, b, "gbp", "gbp_post", f"Post: {p.body[:60]}…", "Medium", post_id=p.id, body=p.body, **({"product": text["product"]} if text.get("product") else {}), **({"picture_own": True} if photo else {}))
     if not photo:
         post_pictures.hold(task)
     log(db, user.name, "post_created", b.id, post_id=p.id)
@@ -390,14 +392,18 @@ def post_from_idea(body: IdeaIn, request: Request, b: Business = Depends(get_bus
         release_connection(db)
         try:
             data, source = post_pictures.make(db, b, p)
+            product = post_products.of_photo(b, source)
             url = post_pictures.save(b, data, str(request.base_url))
             if post_pictures.still_draft(db, p):
                 p.image_url = url
-                post_pictures.note_source(db, task, source)
+                post_pictures.note_source(db, task, source, b, p, product)
                 db.commit()
+                picture_check.run(db, b, p, task)
         except Exception as exc:  # noqa: BLE001 - the post is kept; the picture can be drawn again from the list
             note = f"The post was written, but no picture could be drawn: {str(exc)[:150]}"
         post_pictures.release(db, task)
+    else:
+        picture_check.run(db, b, p, task)
     return {"task_id": task.id, "post_id": p.id, "note": note}
 
 
@@ -411,7 +417,7 @@ class PictureIn(BaseModel):
 @router.post("/posts/{post_id}/picture")
 def change_picture(post_id: int, body: PictureIn, request: Request, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Change the picture of a post that still waits for approval."""
-    from ..services import post_pictures
+    from ..services import picture_check, post_pictures, post_products
     p = db.get(Post, post_id)
     if not p or p.business_id != b.id:
         raise HTTPException(404, "Post not found")
@@ -424,7 +430,7 @@ def change_picture(post_id: int, body: PictureIn, request: Request, b: Business 
     if task and (photo is None or body.write_text):  # this takes a while: it cannot be approved meanwhile, here or in another window
         post_pictures.hold(task)
         db.commit()
-    text = source = None
+    text = source = product = None
     try:
         if photo is None:
             release_connection(db)
@@ -437,6 +443,7 @@ def change_picture(post_id: int, body: PictureIn, request: Request, b: Business 
                     data = post_pictures.draw(b, p)
                 else:
                     data, source = post_pictures.make(db, b, p)
+                product = post_products.of_photo(b, source)
                 photo = post_pictures.save(b, data, str(request.base_url))
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(502, f"No picture could be made: {str(exc)[:150]}") from exc
@@ -447,15 +454,18 @@ def change_picture(post_id: int, body: PictureIn, request: Request, b: Business 
         if not post_pictures.still_draft(db, p):
             raise HTTPException(409, "This post was approved or deleted meanwhile, so it was left as it was.")
         p.image_url = photo
-        post_pictures.note_source(db, task, source)
+        post_pictures.note_source(db, task, source, b, p, product, own=bool(body.image_url))
         if text:
             p.title, p.body = text["title"] or p.title, text["body"]
             card = db.get(AgentTask, task.id, populate_existing=True) if task else None
             if card:  # the old draft shown in the list belongs to the old text
-                card.detail = {**{k: v for k, v in (card.detail or {}).items() if k != "draft"}, "body": p.body}
+                if p.cta_url and p.cta_url == ((card.detail or {}).get("product") or {}).get("page"):  # the button led to the product of the old text
+                    p.cta_url = b.booking_url or b.website
+                card.detail = {**{k: v for k, v in (card.detail or {}).items() if k not in ("draft", "product")}, "body": p.body}
                 card.title = f"Post: {p.body[:60]}…"
-        log(db, user.name, "post_picture_changed", b.id, post_id=p.id)
+        log(db, user.name, "post_picture_changed", b.id, post_id=p.id, how="choice" if body.image_url or body.website_url or body.draw else "make")
         db.commit()
+        picture_check.run(db, b, p, task)
     finally:
         post_pictures.release(db, task)
     return row(p)

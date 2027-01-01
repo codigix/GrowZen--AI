@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -14,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import release_connection
 from ..models import AgentTask, Business, Post
-from . import cloudflare_image, featured_images as fi, nvidia_image, post_image as pi, post_image_host as ph
+from . import cloudflare_image, featured_images as fi, nvidia_image, picture_check, post_image as pi, post_image_host as ph, post_products
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +64,7 @@ def draw(b: Business, p: Post) -> bytes:
 
 def _design(b: Business, p: Post, photo: bytes, points: list[str] | None, layout: str) -> bytes:
     return pi.for_business(b, title=p.title, body=p.body, post_type=p.post_type or "Update", coupon=p.coupon_code, starts_on=p.starts_on, ends_on=p.ends_on,
-                           start_time=p.start_time, logo=pi.logo_bytes(b), background=photo, points=points, layout=layout)
+                           start_time=p.start_time, logo=pi.logo_bytes(b), price=post_products.on_picture(p.body), background=photo, points=points, layout=layout)
 
 
 def from_photo(b: Business, p: Post, raw: bytes) -> bytes:
@@ -78,30 +77,32 @@ def from_photo(b: Business, p: Post, raw: bytes) -> bytes:
     return _design(b, p, out.getvalue(), None, "bottom" if img.width > img.height * 1.2 else "split")
 
 
-def _product(name: str) -> str:
-    """Several photos of one product are numbered: "Pink Ghagra Set - 2"."""
-    return re.sub(r"\s*[-–]\s*\d+$", "", name).strip()
-
-
 def pick_from_website(db: Session, b: Business, p: Post) -> tuple[bytes, str] | None:
     """(the photo, its address) of the business's own website that shows what the post is about, one no other post uses. None when none fits.
     Not for health businesses: a photo of a patient is never chosen without a person."""
-    from . import ai, auto_publish, photo_requests
+    from . import ai, auto_publish, lessons, photo_requests
     from .post_plan import without_hashtags
     if not (b.website or "").strip() or not ai.is_configured() or auto_publish.blocked(b):
         return None
-    used = {(d or {}).get("photo_from") for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status != "rejected"))}
+    details = [d or {} for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status != "rejected"))]
+    used = {d.get("photo_from") for d in details} | {x for d in details if d.get("post_id") == p.id for x in d.get("photos_bad") or []}  # and the ones that did not fit this post
+    about = next((d["product"] for d in details if d.get("post_id") == p.id and (d.get("product") or {}).get("written")), None)
+    learnt = lessons.for_prompt(db, b.id, "gbp_post")
     release_connection(db)  # reading a website takes a while
     try:
         photos = photo_requests.gallery(b)
-        shown = {_product(x["alt"]) for x in photos if x["url"] in used}
-        fresh = sorted((x for x in photos if x["url"] not in used), key=lambda x: _product(x["alt"]) in shown)  # a product no post showed yet comes first
-        choice = list({_product(x["alt"]): x for x in reversed(fresh)}.items())[::-1][:40]  # one photo of each product
+        if about:  # the text is about this product: only a photo of it will do
+            url = next((x["url"] for x in photos if x.get("page") == about["page"] and x["url"] not in used), None)
+            return (photo_requests.website_photo(url), url) if url else None
+        shown = {post_products.plain(x["alt"]) for x in photos if x["url"] in used}
+        fresh = sorted((x for x in photos if x["url"] not in used), key=lambda x: post_products.plain(x["alt"]) in shown)  # a product no post showed yet comes first
+        choice = list({post_products.plain(x["alt"]): x for x in reversed(fresh)}.items())[::-1][:40]  # one photo of each product
         if not choice:
             return None
         out = ai.complete_json('You choose the photo for a Google Business Profile post from the photos on the business\'s own website. Reply with JSON {"photo": number}. '
-                               "Choose the one whose name fits what the post is about. 0 when none clearly fits: a man's suit does not fit a post about lehengas.",
-                               f"Post title: {p.title or '-'}\nPost text: {without_hashtags(p.body)[:700]}\n\nPhotos:\n" + "\n".join(f"{i}. {name[:100]}" for i, (name, _) in enumerate(choice, 1)), max_tokens=60)
+                               "Choose the one whose name and description fit what the post is about. 0 when none clearly fits: a man's suit does not fit a post about lehengas.",
+                               f"Post title: {p.title or '-'}\nPost text: {without_hashtags(p.body)[:700]}\n\nPhotos:\n"
+                               + "\n".join(f"{i}. {name[:100]}" + (f" ({x['about'][:160]})" if x.get("about") else "") for i, (name, x) in enumerate(choice, 1)) + learnt, max_tokens=60)
         n = int(out.get("photo") or 0)
         if not 1 <= n <= len(choice):
             return None
@@ -121,11 +122,19 @@ def make(db: Session, b: Business, p: Post) -> tuple[bytes, str | None]:
     return draw(b, p), None
 
 
-def note_source(db: Session, task: AgentTask | None, url: str | None) -> None:
-    """Remember which website photo a post shows, so the next post gets another one. The caller commits."""
+def note_source(db: Session, task: AgentTask | None, url: str | None, b: Business | None = None, p: Post | None = None, product: dict | None = None, own: bool = False) -> None:
+    """Remember which website photo a post shows, so the next post gets another one, and let its button open the page of the product in that photo (`product`).
+    `own`: the person's own photo, without the designed words. The caller commits."""
     fresh = db.get(AgentTask, task.id, populate_existing=True) if task is not None else None
-    if fresh is not None and (fresh.detail or {}).get("photo_from") != url:
-        fresh.detail = {k: v for k, v in (fresh.detail or {}).items() if k != "photo_from"} | ({"photo_from": url} if url else {})
+    if fresh is None:
+        return
+    d = {k: v for k, v in (fresh.detail or {}).items() if k not in ("photo_from", "picture_own")} | ({"photo_from": url} if url else {}) | ({"picture_own": True} if own else {})
+    before = d.get("product") or {}
+    if product and b is not None and p is not None and not before.get("written"):  # a text about one product keeps the button of that product
+        p.cta_url = post_products.button(b, p.cta_url, product, before)
+        d["product"] = {"name": product["name"], "page": product["page"]}
+    if d != (fresh.detail or {}):
+        fresh.detail = d
 
 
 WAIT = "Its picture is being drawn right now. You can approve it in a minute."
@@ -198,15 +207,17 @@ def attach(db: Session, b: Business, posts: list[Post], cards: dict[int, AgentTa
         release_connection(db)  # drawing takes a while: no database connection is held meanwhile
         try:
             data, source = make(db, b, p)
+            product = post_products.of_photo(b, source)
             url = save(b, data)
         except Exception as exc:  # noqa: BLE001
             log.warning("No picture drawn for post %s: %s", p.id, exc)
             break  # the next ones would fail for the same reason (key, quota, model gone)
         if url and still_draft(db, p):
             p.image_url = url
-            note_source(db, cards.get(p.id), source)
+            note_source(db, cards.get(p.id), source, b, p, product)
             db.commit()
             made += 1
+            picture_check.run(db, b, p, cards.get(p.id))
         release(db, cards.get(p.id))
     for t in cards.values():
         release(db, t)

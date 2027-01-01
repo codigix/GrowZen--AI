@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CheckCircle2, ChevronDown, Image as ImageIcon, Newspaper, MessageSquare, Pause, Play, PlugZap, Search, Sparkles, Star, Store } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, ChevronDown, Image as ImageIcon, IndianRupee, Newspaper, MessageSquare, Pause, Play, PlugZap, Search, Sparkles, Star, Store } from 'lucide-react';
 import { Badge, Button, ErrorNote, Modal, PageTools, SkPage, inputCls, useAction } from './SeoUi';
 import { DAYS, card, dayText, Head, link } from './GmbLive';
 import { api, fmtDateTime } from './seoApi';
+import GmbOffers from './GmbOffers';
+import GmbPrices from './GmbPrices';
 
 // How publishing to Google is decided, by risk. Only the two "Publish without asking" switches change any of it.
 const PUBLISH_RULES = [
   ['Low risk', 'Can be approved together', [
-    ['Posts with no price, offer, link, claim or repeat of a recent post', 'Asks you, or by itself if you allow it', 'green'],
+    ['Posts with a price from your website or none, and no offer, link, claim or repeat of a recent post', 'Asks you, or by itself if you allow it', 'green'],
     ['Replies to new 5★ reviews with no complaint', 'Asks you, or by itself if you allow it', 'green'],
     ['Replies to 4★ reviews with no complaint', 'Asks you', 'amber'],
     ['Photos for the gallery', 'Asks you', 'amber']]],
   ['High risk', 'Always read and approved by a person, one at a time', [
     ['Replies to 1★ to 3★ reviews, complaints, and anything about safety, money or law', 'Asks you', 'red'],
-    ['Offers, events, prices, and claims such as “best” or “guaranteed”', 'Asks you', 'red'],
+    ['Offers you saved under Festival offers', 'By itself: saving is your yes', 'green'],
+    ['Other offers, events, prices that are not from your website, and claims such as “best”', 'Asks you', 'red'],
     ['Posts that say you have a shop or office in an area you only serve', 'Asks you', 'red'],
     ['Profile description, services, cover photo and logo', 'Asks you', 'red'],
     ['Every item of a health business', 'Asks you', 'red'],
@@ -74,6 +77,8 @@ function Fold({ title, note, children }) {
 export default function GmbAutomationBoard({ business: b, state }) {
   const d = state.data;
   const [busy, error, run] = useAction();
+  const [params] = useSearchParams(); // ?open=prices or ?open=offer: where a notification leads
+  const [prices, setPrices] = useState(params.get('open') === 'prices');
   const [times, setTimes] = useState(null); // whose days are open: posts or photos
   const [allow, setAllow] = useState(null); // what would go out without asking, until it is confirmed
   const [everyone, setEveryone] = useState(false);
@@ -128,6 +133,8 @@ export default function GmbAutomationBoard({ business: b, state }) {
               {change('posts')}{times === 'posts' && s.posts_per_week > 0 && <><Times name="posts" s={s} per="posts_per_week" days="post_days" time="post_time" save={save} /><p className="mt-2 text-12.5 text-slate-600 sm:ml-12">One or two a week are enough: more do not move your place on Google.</p></>}</Row>
             <Row icon={ImageIcon} title="Photos" on={s.photos_per_week > 0} text={s.photos_per_week > 0 ? week(s.photos_per_week, s.photo_days, s.photo_time) : 'From your phone, your website or your uploads'} {...sw('photos', v => ({ photos_per_week: v ? 2 : 0 }))}>
               {change('photos')}{times === 'photos' && s.photos_per_week > 0 && <Times name="photos" s={s} per="photos_per_week" days="photo_days" time="photo_time" save={save} />}</Row>
+            <Row icon={IndianRupee} title="Prices in posts" on={s.post_prices} text="A post about a product says its price. It is read from your website, and again just before it is sent." {...sw('post_prices', v => ({ post_prices: v }))}>
+              {s.post_prices && <button type="button" aria-expanded={prices} onClick={() => setPrices(o => !o)} className={`mt-1 cursor-pointer sm:ml-12 ${link}`}>{prices ? 'Close' : 'See and add prices'}</button>}{s.post_prices && prices && <GmbPrices b={b} />}</Row>
             <Row icon={MessageSquare} title="Review replies" on={s.replies} text="A reply for every new review" {...sw('replies', v => ({ replies: v }))} />
             <Row icon={Star} title="Review requests" on={d.ask.on} text={d.ask.on ? `${d.ask.pace} customers a day, ${d.ask.days === 0 ? 'the same day' : d.ask.days === 1 ? 'the day after the order' : `${d.ask.days} days after the order`}. You press send in WhatsApp.` : 'Shows whom to ask each day. You press send in WhatsApp.'}
               busy={busy === 'ask'} onChange={(v) => run('ask', async () => { await api(`/businesses/${b.id}/review-requests/settings`, { method: 'PUT', body: { on: v }, repeat: true }); await state.reload(true); })} />
@@ -138,10 +145,11 @@ export default function GmbAutomationBoard({ business: b, state }) {
         </section>
 
         <div className="min-w-0 space-y-4">
+          {!d.auto_blocked && <GmbOffers b={b} start={params.get('open') === 'offer'} onChange={() => state.reload(true)} />}
           <section aria-label="Publish without asking" className={card}>
             <Head title="Publish without asking" note={d.auto_blocked ? null : 'Off is the safe choice. Switching it off also stops what was scheduled this way.'} />
             {d.auto_blocked ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-amber-800">{d.auto_blocked}</p> : (
-              <ul className="divide-y divide-slate-100 border-t border-slate-100">{[['auto_posts', 'Posts', 'Only with no price, offer, link or number. Each waits for its time, so you can take it back.'], ['auto_replies', '5★ review replies', 'Only new 5★ reviews with no complaint. Every other review waits for you.']].map(([k, title, text]) => (
+              <ul className="divide-y divide-slate-100 border-t border-slate-100">{[['auto_posts', 'Posts', 'Only with no offer or link, a price only when it matches your website, and a picture that passed its check. Each waits for its time, so you can take it back.'], ['auto_replies', '5★ review replies', 'Only new 5★ reviews with no complaint. Every other review waits for you.']].map(([k, title, text]) => (
                 <Row key={k} title={title} text={text} on={s[k]} busy={busy === k} disabled={!s[k] && !s.enabled} onChange={(v) => (v ? setAllow([k, title]) : save(k, { [k]: false }))} />))}</ul>)}
           </section>
 

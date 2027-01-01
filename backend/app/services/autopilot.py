@@ -27,9 +27,10 @@ logger = logging.getLogger("seo.autopilot")
 
 GATED_KINDS = ("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword_add")
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+GAP = re.compile(r"\[[^\]]{2,}\]|\{[^}]{2,}\}|lorem ipsum", re.I)  # a place left to fill in
 DEFAULTS = {"enabled": False, "posts_per_week": 2, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
             "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
-            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": "", "photo_link": 0}  # publishing without asking: services/auto_publish.py. photo_link: services/photo_requests.py
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": "", "photo_link": 0, "post_prices": True, "offers": [], "prices": {}}  # publishing without asking: services/auto_publish.py. photo_link: services/photo_requests.py
 MAX_PENDING_POSTS = 6
 MAX_PENDING_PHOTOS = 12
 MIN_PHOTO = 250  # pixels on the short side: Google refuses smaller photos
@@ -76,7 +77,7 @@ def save_settings(db: Session, b: Business, body: dict[str, Any], actor: str = "
         if cur["paused"] and not body["paused"]:
             hold_overdue(db, b)  # before the pause is lifted: what is late must not all go out at once
         cur["paused"] = bool(body["paused"])
-    for k in ("replies", "profile", "keywords"):
+    for k in ("replies", "profile", "keywords", "post_prices"):
         if body.get(k) is not None:
             cur[k] = bool(body[k])
     for k, hi in (("posts_per_week", 3), ("photos_per_week", 3)):  # three a week: more looks like spam to Google and to customers
@@ -108,6 +109,7 @@ def hold_overdue(db: Session, b: Business) -> int:
             continue
         for k in ("approved_by", "approved_at", "retry_at", "auto"):
             d.pop(k, None)
+        d["held"] = True  # a person decides about it now
         t.detail, t.status, t.decided_by, t.decided_at = d, "pending", None, None
         p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
         if p is not None and p.status != "published":
@@ -287,12 +289,17 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
     briefs = post_plan.briefs(db, b, len(slots), recent, _topics(db, b, recent), turn=turn, areas=gmb_strategy.post_areas(db, b, len(slots), turn))  # each works on one search and one area
     if not briefs:
         return {"made": 0, "note": "Add services or keywords to the project first, so the posts have something real to talk about."}
+    from . import post_products
+    say("Reading the products on your website")
+    products = post_products.offered(db, b)
     say("Writing " + ("a post" if len(briefs) == 1 else f"{len(briefs)} posts"))
     try:
         out = ai.complete_json(f"You write Google Business Profile posts.\n{ai.RULES}\nUse only facts in the business profile. Never invent prices, offers, discounts, awards, statistics, reviews or events. No phone numbers or links in the text. "
-                               "Each post is helpful, specific and different from the others, 40 to 120 words, with one clear call to action. Start with what the reader gets. No hashtags, and never \"best\", \"No. 1\", \"leading\" or \"guaranteed\". Do not use the words offer, free, price, deal or sale: say \"provide\" or \"have\". Write place names with capital letters.",
-                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(briefs)} different Update posts in {st['language']}, one for each line, in this order:\n{post_plan.lines(briefs)}{lessons.for_prompt(db, b.id, 'gbp_post')}\n"
-                               'Return JSON {"posts": [{"topic": "", "title": "", "body": "", "cta_type": "BOOK"|"LEARN_MORE"|"CALL"}]}', max_tokens=2200)
+                               "Each post is helpful, specific and different from the others, 40 to 120 words, with one clear call to action. Start with what the reader gets. No hashtags, and never \"best\", \"No. 1\", \"leading\" or \"guaranteed\". Do not use the words offer, free, price, deal or sale: say \"provide\" or \"have\". Write place names with capital letters. "
+                               "The post goes out as you write it: never leave a gap or a note in brackets such as [add timings]. When a fact is not given, write about something else. "
+                               + post_products.HEADING,
+                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(briefs)} different Update posts in {st['language']}, one for each line, in this order:\n{post_plan.lines(briefs)}{post_products.lines(products)}{lessons.for_prompt(db, b.id, 'gbp_post')}\n"
+                               'Return JSON {"posts": [{"topic": "", "title": "", "body": "", "cta_type": "BOOK"|"LEARN_MORE"|"CALL", "product": 0}]}', max_tokens=2200)
     except Exception as exc:  # noqa: BLE001
         return {"made": 0, "note": f"The AI service did not answer ({type(exc).__name__}). It will try again at the next run."}
     from .preflight import Guard
@@ -301,9 +308,11 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
     drafted: list[Post] = []
     cards: dict[int, AgentTask] = {}
     existing = {p.body[:60].lower() for p in posts}
+    prices = post_products.prices(b, [x["page"] for x in (post_products.take(products, i.get("product")) for i in (out.get("posts") if isinstance(out, dict) else None) or []) if x]) if st["post_prices"] else {}
+    told: set[str] = set()  # one post for each product
     for slot, brief, item in zip(slots, briefs, (out.get("posts") if isinstance(out, dict) else None) or []):
         body = " ".join(str(item.get("body") or "").split())[:1500]
-        if len(body) < 40 or body[:60].lower() in existing or re.search(r"\[[^\]]{2,}\]|\{[^}]{2,}\}|lorem ipsum", body, re.I):  # a template placeholder in the text means the model had no facts: never offer it
+        if len(body) < 40 or body[:60].lower() in existing or GAP.search(body):  # a template placeholder in the text means the model had no facts: never offer it
             continue
         if why := guard.foreign(str(item.get("title") or ""), body):  # never queued
             refused = why
@@ -317,12 +326,21 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
         tags = post_plan.hashtags(b, brief["topic"])
         body = post_plan.with_hashtags(body, tags)
         cta = item.get("cta_type") if item.get("cta_type") in ("BOOK", "LEARN_MORE", "CALL") else "LEARN_MORE"
-        p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=b.booking_url or b.website, scheduled_for=slot, status="draft", ai_generated=True)
+        product = post_products.take(products, item.get("product"))
+        if product and product["page"] in told:
+            product = None
+        price = None
+        if product:
+            told.add(product["page"])
+            if st["post_prices"] and (price := prices.get(product["page"])):
+                price = {**price, "line": post_products.price_line(price), "page": product["page"]}
+                body = post_products.with_price(body, price["line"])
+        p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=post_products.button(b, b.booking_url or b.website, product), scheduled_for=slot, status="draft", ai_generated=True)
         db.add(p)
         db.flush()
         local = slot.astimezone(localtime.tz_of(b))
         t = AgentTask(business_id=b.id, agent="gbp", kind="gbp_post", title=f"Post for {local:%a %d %b}: {(p.title or body)[:60]}", impact="Medium", requires_approval=True,
-                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": brief["topic"], "keyword": brief["keyword"], "hashtags": tags, "source": "autopilot", **({"area": area["name"], "area_home": area["home"]} if area else {})})
+                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": brief["topic"], "keyword": brief["keyword"], "hashtags": tags, "source": "autopilot", **({"product": product} if product else {}), **({"price": price} if price else {}), **({"area": area["name"], "area_home": area["home"]} if area else {})})
         db.add(t)
         drafted.append(p)
         cards[p.id] = t
@@ -711,6 +729,35 @@ def _refuse(db: Session, t: AgentTask, b: Business | None, why: str) -> int:
     return 0
 
 
+def _price_changed(db: Session, t: AgentTask, p: Post, d: dict[str, Any], now: datetime) -> int | None:
+    """The price in a post is read once more from the website before it is sent. None when it is still right; else the post is held: a wrong price is never sent."""
+    from . import post_products
+    x = d["price"]
+    if not x.get("page"):
+        return None  # a person typed it on this post
+    b = db.get(Business, t.business_id)
+    db.commit()  # no connection is held while the website answers
+    try:
+        real = post_products.price_for(b, x["page"])
+    except Exception:  # noqa: BLE001 - the website does not answer: a little later again
+        if int(d.get("price_tries") or 0) < 12:
+            t.detail = {**d, "price_tries": int(d.get("price_tries") or 0) + 1, "retry_at": (now + timedelta(minutes=30)).isoformat()}
+            return 0
+        real, why = None, "The website could not be read, so its price could not be checked."
+    else:
+        why = f"The price is now {post_products.rupees(real['amount'])}." if real else "The product's page shows no price any more."
+    if real and real["amount"] == x["amount"]:
+        return None
+    t.status, t.decided_by, t.decided_at = "pending", None, None
+    t.detail = {k: v for k, v in d.items() if k not in ("approved_by", "approved_at", "auto", "retry_at", "price_tries")}
+    if not d.get("auto"):  # a person decides about it now, and about its price
+        t.detail = {k: v for k, v in t.detail.items() if k != "price"}
+    t.result = {} if d.get("auto") else {"note": f"{why} Correct the post, then approve it again."}  # the daily round corrects the ones it approved itself
+    p.status, p.approved_at, p.approved_by = "draft", None, None
+    log(db, "automatic", "price_changed", t.business_id, task_id=t.id, why=why)
+    return 0
+
+
 def _publish_one(db: Session, t: AgentTask, d: dict[str, Any], now: datetime) -> int:
     """One approved item whose time has come: refuse it when it has no approval or its profile is gone, otherwise send it. 1 when it was sent (or tried)."""
     b = db.get(Business, t.business_id)
@@ -733,6 +780,8 @@ def _publish_one(db: Session, t: AgentTask, d: dict[str, Any], now: datetime) ->
             if p is not None:
                 p.status, p.approved_at, p.approved_by = "draft", None, None
             return 0
+    if t.kind == "gbp_post" and d.get("price") and (held := _price_changed(db, t, p, d, now)) is not None:
+        return held
     agent.apply(db, t, f"scheduled:{d.get('approved_by')}")
     if t.status == "failed" and (t.result or {}).get("retry"):
         # A passing problem (Google busy or unreachable, or the post's picture briefly not reachable): the item keeps its approval and is tried again every 10 minutes for an hour.
@@ -799,9 +848,23 @@ def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None
     before = auto_publish.mark(db)
     say("Planning the next posts")
     out["posts"] = plan_posts(db, b, say)
+    from . import post_offers
+    say("Writing the posts of your offers")
+    post_offers.write_due(db, b)
+    if auto_publish.blocked(b) is None and linked(b):
+        from . import post_products
+        try:
+            post_offers.remind(db, b)
+            if st["post_prices"]:
+                post_products.remind(db, b)
+        except Exception:  # noqa: BLE001 - a reminder never stops the round
+            db.rollback()
+            logger.exception("The price reminder of business %s did not work", b.id)
     say("Making pictures that are still missing")
     from . import post_pictures
     post_pictures.fill(db, b)
+    from . import post_care
+    good = post_care.finish(db, b, say)  # also the posts of earlier days that could not be finished then
     say("Answering new reviews")
     out["replies"] = draft_replies(db, b)
     say("Looking for profile details to fix")
@@ -810,6 +873,7 @@ def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None
     out["keywords"] = plan_keywords(db, b) if datetime.now(timezone.utc).weekday() == 0 or not db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "keyword_add")) else {"made": 0}
     made = sum(int(v.get("made") or 0) for v in out.values() if isinstance(v, dict))
     made -= auto_publish.run(db, b, before)  # those need nothing from the owner
+    auto_publish.run(db, b, before, [x for x in good if x <= before])
     if made > 0:
         from ..models import Notification
         n = Notification(business_id=b.id, owner_id=b.owner_id, kind="autopilot", title=f"{made} new item{'s wait' if made != 1 else ' waits'} for your approval",

@@ -356,7 +356,7 @@ def card_place(b: Any) -> str:
 def for_business(b: Any, *, title: str | None, body: str | None, post_type: str = "Update", style: str | None = None, **extra: Any) -> bytes:
     if extra.get("background"):  # a photo: the designed template with the logo, the services and the area
         from . import post_template
-        keep = {k: extra.get(k) for k in ("coupon", "starts_on", "ends_on", "start_time", "points", "logo")}
+        keep = {k: extra.get(k) for k in ("coupon", "starts_on", "ends_on", "start_time", "points", "logo", "price")}
         return post_template.render(b, photo=extra["background"], title=title, body=body, post_type=post_type, layout=extra.get("layout") or "split", **keep)
     place = card_place(b)
     return render(business_name=b.name or "", place=place or None, title=title, body=body, post_type=post_type, style=style, **extra)

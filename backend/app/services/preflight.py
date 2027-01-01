@@ -189,7 +189,8 @@ class Guard:
         p = self.db.get(Post, d.get("post_id"))
         if p is None:
             return "high", "The post could not be read."
-        text = f"{p.title or ''} {p.body or ''}"
+        from . import post_products
+        text = post_products.unproved(f"{p.title or ''} {p.body or ''}", d)  # a price the app read from the product's page itself is no risk: it is read again before it is sent
         if p.post_type in ("Offer", "Event"):
             return "high", f"An {p.post_type.lower()} is a promise with dates."
         from .post_plan import claims_place
@@ -204,8 +205,13 @@ class Guard:
         host = site_guard.host_of(p.cta_url)
         if host and not _shared(host) and not site_guard.belongs_to(host, self.b.website) and host != site_guard.host_of(self.b.booking_url):
             return "high", f"Its button opens {host}, which is not this business's website."
+        from . import picture_check
+        if picture_check.failed(t, p):
+            return "high", "Its picture has something to fix first."
         if self.similar(p):
             return "high", "Nearly the same as another post of the last 30 days."
+        if d.get("price"):
+            return "low", "A routine post. Its price was typed in by you." if not d["price"].get("page") or d["price"].get("typed") else "A routine post. Its price is the one on your website."
         return "low", "A routine post with no price, offer, link or claim."
 
 

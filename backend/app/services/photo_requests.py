@@ -195,6 +195,10 @@ def _largest(srcset: str) -> str | None:
     return best
 
 
+def _src(tag: Any) -> str | None:
+    return _largest(tag.get("srcset") or tag.get("data-srcset") or "") or tag.get("data-src") or tag.get("src")
+
+
 def _found(html: str, base: str) -> list[tuple[str, str]]:
     """Every picture the page shows, as (address, description), in the page's order and each once. Drawings (SVG), animations and icons are not photos."""
     out: dict[str, str] = {}
@@ -206,7 +210,7 @@ def _found(html: str, base: str) -> list[tuple[str, str]]:
         else:
             if tag.name == "source" and tag.parent.name != "picture":
                 continue
-            src = _largest(tag.get("srcset") or tag.get("data-srcset") or "") or tag.get("data-src") or tag.get("src")
+            src = _src(tag)
             alt = tag.get("alt") or ""
         if not src:
             continue
@@ -215,6 +219,44 @@ def _found(html: str, base: str) -> list[tuple[str, str]]:
         if parts.scheme in ("http", "https") and not parts.path.lower().endswith((".svg", ".gif", ".ico")):
             out.setdefault(url, " ".join(alt.split())[:120])
     return list(out.items())
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W\d_]{3,}", text.lower()))
+
+
+def _cards(html: str, base: str, website: str) -> dict[str, dict[str, str]]:
+    """For each product picture of the page: the product's own page on this website, and what its card says about it.
+    A card is the smallest part of the page around the picture with a link named like the product. A part that holds pictures of other products is not one card."""
+    out: dict[str, dict[str, str]] = {}
+    for img in BeautifulSoup(html or "", "html.parser").find_all("img", alt=True):
+        src, name = _src(img), re.sub(r"\s*[-–]\s*\d+$", "", " ".join(img["alt"].split()))
+        mine = _words(name)
+        if not src or not mine or urljoin(base, src.strip()) in out:
+            continue
+        for card in list(img.parents)[:8]:
+            if any(re.sub(r"\s*[-–]\s*\d+$", "", " ".join((x.get("alt") or "").split())) not in ("", name) for x in card.find_all("img")):
+                break
+            best, page = 0.0, None
+            for a in ([card] if card.name == "a" else []) + card.find_all("a", href=True):
+                url = urljoin(base, (a.get("href") or "").strip()).split("#")[0]
+                slug = _words(unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]))
+                share = len(slug & mine) / len(slug) if slug else 0
+                if len(slug & mine) >= min(2, len(mine)) and share >= 0.6 and share > best and site_guard.belongs_to(url, website):
+                    best, page = share, url
+            if page:
+                text = " ".join(card.get_text(" ", strip=True).split())
+                if len(text) < 200:  # the description is often beside the picture's own box, one or two steps out
+                    for wider in list(card.parents)[:3]:
+                        if any(re.sub(r"\s*[-–]\s*\d+$", "", " ".join((x.get("alt") or "").split())) not in ("", name) for x in wider.find_all("img")):
+                            break
+                        more = " ".join(wider.get_text(" ", strip=True).split())
+                        if len(more) > 1500:  # the whole page, not a card
+                            break
+                        text = more
+                out[urljoin(base, src.strip())] = {"page": page, "about": text[:600]}
+                break
+    return out
 
 
 def _rank(url: str, alt: str) -> int:
@@ -325,12 +367,16 @@ def _look(website: str, page: str | None) -> dict[str, Any]:
         if digest not in seen:
             seen.add(digest)
             pictures.append({"url": u, "alt": alt, "width": width, "height": height, "drawn": _rank(u, alt) == 3})
+    cards = _cards(html, final, website)
+    for p in pictures:
+        p |= cards.get(p["url"], {})
     pictures.sort(key=lambda p: _rank(p["url"], p["alt"]))  # their products first, banners then drawings last; otherwise as the page shows them
     return {"page": final, "pictures": pictures, "pages": _pages(html, final, website), "left_out": {"stock": len(found) - len(real), "small": small, "unread": unread}}
 
 
 _GALLERY: dict[str, tuple[datetime, list[dict[str, Any]]]] = {}
 GALLERY_KEPT = timedelta(hours=6)
+EMPTY_KEPT = timedelta(minutes=15)  # nothing found may only mean the website was down for a moment
 
 
 def gallery(b: Business) -> list[dict[str, Any]]:
@@ -340,7 +386,7 @@ def gallery(b: Business) -> list[dict[str, Any]]:
     except autopilot.AutopilotError:
         return []
     kept = _GALLERY.get(website)
-    if kept and datetime.now(timezone.utc) - kept[0] < GALLERY_KEPT:
+    if kept and datetime.now(timezone.utc) - kept[0] < (GALLERY_KEPT if kept[1] else EMPTY_KEPT):
         return kept[1]
 
     def look(page: str | None) -> dict[str, Any]:
