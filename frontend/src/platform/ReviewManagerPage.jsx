@@ -4,6 +4,7 @@ import AccessGate from './AccessGate';
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import GetReviews from './GetReviews';
+import ReviewLinkTab from './ReviewLinkTab';
 import { AutopilotPanel } from './AutopilotPanels';
 import { Star, Sparkles, Send, MessageCircle, Copy, Check, Pencil, RefreshCw, ExternalLink } from 'lucide-react';
 import { SeoShell, Tabs, Badge, StatusPill, Button, areaCls, ErrorNote, useToast, useAction, useDoubleConfirm, SkStats, SkList, SkCard, refreshBusinesses, PageTools } from './SeoUi';
@@ -222,15 +223,15 @@ function Reviews({ b, onAsk }) {
 
 export default function ReviewManagerPage() {
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (['inbox', 'requests', 'automation'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
-  useCrumb({ inbox: 'Review inbox', requests: 'Get reviews', automation: 'Auto replies' }[tab]);
+  const [tab, setTab] = useState(() => (['inbox', 'link', 'requests', 'automation'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
+  useCrumb({ inbox: 'Review inbox', link: 'Review link & QR', requests: 'Get reviews', automation: 'Auto replies' }[tab]);
   return (
     <SeoShell step="reviews" title="Reviews" subtitle="Reply to every review within 24 hours, ask every customer for one, and see what people talk about">
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'requests', label: 'Get reviews' }, { id: 'automation', label: 'Auto replies' }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'link', label: 'Review link & QR' }, { id: 'requests', label: 'Get reviews' }, { id: 'automation', label: 'Auto replies' }]} />
           {tab !== 'inbox' && <SyncNote business={b} problems />}
-          <AccessGate b={b} kind="gmb">{tab === 'automation' ? <AutopilotPanel bid={b.id} feature="replies" hideItems /> : tab === 'requests' ? <div className="mt-3"><GetReviews key={b.id} b={b} /></div> : <Reviews key={b.id} b={b} onAsk={() => { setTab('requests'); window.scrollTo({ top: 0 }); }} />}</AccessGate>
+          <AccessGate b={b} kind="gmb">{tab === 'automation' ? <AutopilotPanel bid={b.id} feature="replies" hideItems /> : tab === 'requests' ? <div className="mt-3"><GetReviews key={b.id} b={b} /></div> : tab === 'link' ? <div className="mt-3"><ReviewLinkTab key={b.id} b={b} /></div> : <Reviews key={b.id} b={b} onAsk={() => { setTab('requests'); window.scrollTo({ top: 0 }); }} />}</AccessGate>
         </>
       )}
     </SeoShell>

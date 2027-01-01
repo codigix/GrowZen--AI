@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, Search, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { Button, ErrorNote, Field, LoadMore, PageTools, Segmented, SkPage, areaCls, inputCls, useAction, useDoubleConfirm, useToast } from './SeoUi';
 import { Bar, card, clock, Head } from './GmbLive';
-import { ShareMini, WhatsAppIcon } from './ShareKit';
+import { WhatsAppIcon } from './ShareKit';
 import { api, fmt, useApi, usePaged } from './seoApi';
 
 /**
@@ -381,7 +381,7 @@ export default function GetReviews({ b, onCount }) {
       </PageTools>
       <Goal d={d} />
       {adding && <Add b={b} base={base} onAdded={added} onClose={d.counts.all ? () => setPanel(null) : null} />}
-      {panel === 'message' && <Message b={b} base={base} d={d} link={link.data?.share_url} onSaved={(out) => { v.setData(out); list.reload(true); setPanel(null); toast('Saved.'); }} onClose={() => setPanel(null)} />}
+      {panel === 'message' && <Message b={b} base={base} d={d} link={link.data?.message_url} onSaved={(out) => { v.setData(out); list.reload(true); setPanel(null); toast('Saved.'); }} onClose={() => setPanel(null)} />}
       <div className="grid items-start gap-4 lg:grid-cols-5">
         <div className="min-w-0 space-y-4 lg:col-span-3">
           <Today d={d} busy={busy} going={going} act={act} base={base} onSaved={took} problem={error} onSwitch={() => run('on', async () => v.setData(await api(`${base}/settings`, { method: 'PUT', body: { on: true }, repeat: true })))} />
@@ -389,7 +389,6 @@ export default function GetReviews({ b, onCount }) {
         </div>
         <div className="min-w-0 space-y-4 lg:col-span-2">
           <Results r={d.results} />
-          {link.data && <section aria-label="Your review link" className={`${card} p-4`}><ShareMini b={b} url={link.data.share_url} logo={link.data.icon} kind="review" title="Your review link and QR code" subtitle="Print the card for the counter, the bill or the parcel." message={`Thank you for choosing ${b.name}. Would you share your experience in a short Google review? ${link.data.share_url}`} subject={`How was your experience with ${b.name}?`} /></section>}
           <Rules />
         </div>
       </div>
