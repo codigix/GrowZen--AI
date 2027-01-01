@@ -19,23 +19,17 @@ const STEPS = [
 
 export function KeywordSteps({ b }) {
   const { pathname } = useLocation();
-  const kws = useApi(b ? `/businesses/${b.id}/keywords` : null);
   const sum = useApi(b ? `/businesses/${b.id}/keyword-workspace/summary` : null);
-  const all = Array.isArray(kws.data) ? kws.data : kws.data?.keywords;
-  const ready = Array.isArray(all);
-  const list = (all || []).filter(k => k.tracked !== false);
-  const noRole = list.filter(k => k.role !== 'primary' && k.role !== 'secondary').length;
-  const ungrouped = list.filter(k => !k.cluster).length;
-  const unmapped = list.filter(k => !k.target_url).length;
+  const mine = sum.data?.tracked ?? null; // the counts are worked out by the server: no keyword is downloaded to be counted
   const waiting = sum.data?.workspace ?? null;
   // what is left in each step: null = nothing to say, 0 = done
   const left = {
     find: waiting,
     prepare: null,
-    mine: ready ? list.length : null,
-    roles: ready && list.length ? noRole : null,
-    groups: ready && list.length ? ungrouped : null,
-    use: ready && list.length ? unmapped : null,
+    mine,
+    roles: mine ? sum.data.no_role : null,
+    groups: mine ? sum.data.ungrouped : null,
+    use: mine ? sum.data.unmapped : null,
   };
   const text = {
     find: (n) => (n === 0 ? 'nothing waiting' : `${n} to review`),

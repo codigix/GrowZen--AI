@@ -22,7 +22,7 @@ def test_status_missing_weak_shared_strong(monkeypatch):
     db.add(b)
     db.commit()
     monkeypatch.setattr(hygiene, "saved_competitor_domains", lambda db_, b_, limit=12: ["rival.example"])
-    monkeypatch.setattr(ck, "_own_positions", lambda db_, b_, kws: {"weak kw": 20, "shared kw": 7, "strong kw": 2})
+    monkeypatch.setattr(ck, "_own_positions", lambda db_, b_, kws, **kw: {"weak kw": 20, "shared kw": 7, "strong kw": 2})
     try:
         for kw, pos in (("missing kw", 3), ("weak kw", 5), ("shared kw", 5), ("strong kw", 9)):
             db.add(CompetitorKeyword(business_id=b.id, domain="rival.example", keyword=kw, position=pos, volume=500))

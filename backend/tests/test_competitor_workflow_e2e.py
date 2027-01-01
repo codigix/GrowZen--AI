@@ -44,7 +44,7 @@ def _fake_providers(monkeypatch, fail=()):
 
     monkeypatch.setattr(apify_metrics, "check", moz)
     monkeypatch.setattr(ck, "ranked", ranked)
-    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws: {})
+    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws, **kw: {})
     return calls
 
 
@@ -141,7 +141,7 @@ def test_missing_keys_and_a_provider_that_is_down_are_reported_not_hidden(client
 def test_a_large_keyword_set_stays_fast_and_is_capped(client, monkeypatch):
     bid = _project(client)
     monkeypatch.setattr(service, "find_competitors", lambda *a, **k: _found())
-    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws: {})
+    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws, **kw: {})
     from app.db import SessionLocal
     from app.competitors import hygiene
     monkeypatch.setattr(hygiene, "saved_competitor_domains", lambda db, b, limit=12: ["a.example"])

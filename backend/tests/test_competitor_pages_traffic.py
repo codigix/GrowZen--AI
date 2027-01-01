@@ -33,7 +33,7 @@ def _seed(bid):
 def test_pages_carry_keywords_with_our_position_and_say_what_is_not_read(client, monkeypatch):
     bid = _project(client)
     _seed(bid)
-    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws: {"saree rental pune": 12})
+    monkeypatch.setattr(ck, "_own_positions", lambda db, b, kws, **kw: {"saree rental pune": 12})
     pages = client.post(f"{KW.format(bid=bid)}/pages", json={"domains": ["www.rival.example"]}).json()["pages"]
     assert [p["url"] for p in pages] == ["https://rival.example/saree", "https://rival.example/shoes"]  # sorted by traffic, a keyword without a page is not a page
     top = pages[0]

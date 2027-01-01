@@ -270,7 +270,6 @@ function Research({ b }) {
   const defaults = useMemo(() => (current?.result?.keywords && !result ? { ...state?.defaults, keywords: current.result.keywords }
     : result ? { keywords: result.keywords, location: result.location || state?.defaults?.location } : state?.defaults || { keywords: [], location: '' }), [current, result, state?.defaults]);
 
-  const needsTable = ['competitors', 'maps'].includes(tab) || !tableData;
   const needsRating = tab === 'competitors';
   const { tableData, rating, tableRows, isChosenRow, radius, nearRows, poolRows, chosenPool, refreshTable } = useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm, skipRating: !needsRating });
   const needsAnalysis = ['competitors', 'traffic', 'backlinks'].includes(tab);

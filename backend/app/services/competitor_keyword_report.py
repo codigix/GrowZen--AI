@@ -186,7 +186,7 @@ def store(db: Session, b: Business, domain: str, rows: list[dict[str, Any]]) -> 
     db.commit()
 
 
-def _own_positions(db: Session, b: Business, keywords: list[str], tracked_ranks: dict[str, int | None] | None = None) -> dict[str, int | None]:
+def _own_positions(db: Session, b: Business, keywords: list[str], tracked_ranks: dict[str, int | None] | None = None, fresh: bool = False) -> dict[str, int | None]:
     """Where the project ranks for each keyword: the tracked keyword's checked position, else Search Console's average position for it (when Google showed the site for it)."""
     from . import google_rank  # noqa: PLC0415
     if tracked_ranks is None:
@@ -195,7 +195,7 @@ def _own_positions(db: Session, b: Business, keywords: list[str], tracked_ranks:
     missing = [k for k in keywords if not out.get(k)]
     if missing:
         try:
-            got = google_rank.organic_positions(db, b, missing[:2000], days=90)
+            got = google_rank.organic_positions(db, b, missing[:2000], days=90, cached=not fresh)
             for k, v in got.items():
                 if v.get("position"):
                     out[_norm(k)] = max(1, round(v["position"]))
@@ -326,10 +326,14 @@ def gap(db: Session, b: Business, sync: bool = False) -> dict[str, Any]:
     missing = they rank and you do not; weak = both rank and they are more than SHARED_WITHIN positions above you; strong = both rank and you are more than that above them;
     shared = both rank within SHARED_WITHIN positions of each other; only_you = only you rank. Each row says whether the keyword is useful for the business, and carries an opportunity score
     (see opportunity())."""
+    import logging, time  # noqa: PLC0415, E401
+    _log = logging.getLogger("seo.competitor_gap")
+    _t0 = time.perf_counter()
     from ..competitors import hygiene  # noqa: PLC0415
     from ..models import CompetitorKeyword, KeywordRankLog  # noqa: PLC0415
     domains = [d.replace("www.", "") for d in hygiene.saved_competitor_domains(db, b, limit=12)]
     ctx = _context(db, b)
+    _log.info("gap business=%s: context + domains took %.0f ms", b.id, (time.perf_counter() - _t0) * 1000)
     by: dict[str, dict[str, Any]] = {}
     reads: dict[str, dict[str, Any]] = {d: {"domain": d, "keywords": 0, "read_at": None, "from_google": 0} for d in domains}
 
@@ -343,8 +347,12 @@ def gap(db: Session, b: Business, sync: bool = False) -> dict[str, Any]:
         if cur is None or (pos is not None and (cur["position"] is None or pos < cur["position"])):
             e["competitors"][dom] = {"domain": dom, "position": pos, "url": url, "source": source, "traffic": round(traffic, 1) if traffic is not None else None}
 
+    _t1 = time.perf_counter()
     kept = list(db.scalars(select(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id, CompetitorKeyword.domain.in_(domains or [""]))))  # only the chosen competitors: a found one that was not chosen feeds nothing
+    _log.info("gap business=%s: CompetitorKeyword query took %.0f ms (%d rows)", b.id, (time.perf_counter() - _t1) * 1000, len(kept))
+    _t2 = time.perf_counter()
     stats = fill_missing(db, b, kept, sync=sync)
+    _log.info("gap business=%s: fill_missing took %.0f ms (asked=%s, updated=%s)", b.id, (time.perf_counter() - _t2) * 1000, stats.get("asked"), stats.get("updated"))
     shared = kd_known(db, b, [r.keyword for r in kept if r.kd is None])  # read in the Keyword Workspace
     for r in kept:
         add(r.keyword, r.domain, r.position, r.url, "ranked", r.volume, r.traffic, intent=r.intent, difficulty=r.difficulty, cpc=r.cpc, kd=r.kd if r.kd is not None else shared.get(r.keyword))
@@ -368,8 +376,10 @@ def gap(db: Session, b: Business, sync: bool = False) -> dict[str, Any]:
             if d in reads and row.get("p"):
                 add(kw, d, int(row["p"]), None, "google", tracked[kw].volume)
                 reads[d]["from_google"] += 1
+    _t3 = time.perf_counter()
     tracked_ranks = {kw: t.rank for kw, t in tracked.items()}
-    own = _own_positions(db, b, list(by) + [k for k, t in tracked.items() if t.rank], tracked_ranks=tracked_ranks)
+    own = _own_positions(db, b, list(by) + [k for k, t in tracked.items() if t.rank], tracked_ranks=tracked_ranks, fresh=sync)
+    _log.info("gap business=%s: _own_positions took %.0f ms", b.id, (time.perf_counter() - _t3) * 1000)
     rows = []
     for kw, e in by.items():
         comps = sorted(e["competitors"].values(), key=lambda c: (c["position"] is None, c["position"] or 999))
@@ -389,6 +399,7 @@ def gap(db: Session, b: Business, sync: bool = False) -> dict[str, Any]:
     rows.sort(key=lambda r: (order[r["status"]], -(r["score"] or 0), {"yes": 0, "maybe": 1, "have": 2, "no": 3}[r["fit"]], -(r["volume"] or 0)))
     counts = {s: sum(1 for r in rows if r["status"] == s) for s in order}
     counts["useful_gaps"] = sum(1 for r in rows if r["status"] == "missing" and r["fit"] in ("yes", "maybe"))
+    _log.info("gap business=%s: total %.0f ms, %d rows", b.id, (time.perf_counter() - _t0) * 1000, len(rows))
     return {"competitors": list(reads.values()), "rows": rows[:2000], "counts": counts, "total": len(rows), "country": market.serp_country(b), "own_read": bool(own and any(own.values())), "difficulty_sync": stats}
 
 
