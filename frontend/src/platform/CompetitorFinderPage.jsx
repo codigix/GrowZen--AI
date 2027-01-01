@@ -270,8 +270,11 @@ function Research({ b }) {
   const defaults = useMemo(() => (current?.result?.keywords && !result ? { ...state?.defaults, keywords: current.result.keywords }
     : result ? { keywords: result.keywords, location: result.location || state?.defaults?.location } : state?.defaults || { keywords: [], location: '' }), [current, result, state?.defaults]);
 
-  const { tableData, rating, tableRows, isChosenRow, radius, nearRows, poolRows, chosenPool, refreshTable } = useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm });
-  const live = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean), { ready: tableData != null });
+  const needsTable = ['competitors', 'maps'].includes(tab) || !tableData;
+  const needsRating = tab === 'competitors';
+  const { tableData, rating, tableRows, isChosenRow, radius, nearRows, poolRows, chosenPool, refreshTable } = useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm, skipRating: !needsRating });
+  const needsAnalysis = ['competitors', 'traffic', 'backlinks'].includes(tab);
+  const live = useAnalysis(b, tableRows.map(c => c.host).filter(Boolean), { ready: tableData != null && needsAnalysis });
   const analysis = useMemo(() => { // what the request brought, else the figures kept on the competitor itself
     const metrics = { ...live.metrics };
     for (const c of tableRows) { const kept = recordMetrics(c.reg); if (c.host && kept && (!metrics[c.host] || metrics[c.host].status === 'pending')) metrics[c.host] = { ...(metrics[c.host] || {}), ...kept }; }
@@ -282,7 +285,7 @@ function Research({ b }) {
   const pendingHosts = chosenPool.filter(c => c.host && statusOf(c) !== 'analyzed').map(c => c.host); // only the chosen competitors are analyzed by themselves: the others cost nothing until chosen
   const auto = useAutoAnalysis(b, analysis, pendingHosts);
 
-  if (!state) return loadError ? <ErrorNote>{loadError}</ErrorNote> : <div className="space-y-4"><SkCard title="Competitor research" subtitle="Who ranks for your keywords on Google and Maps"><Sk h="h-9" w="w-2/3" /></SkCard><SkCard title="Competitors found" pad={false}><SkTable headers={["Competitor", "Type", "Keywords", "Best position"]} rows={6} bare /></SkCard></div>;
+  if (!state) return loadError ? <ErrorNote>{loadError}</ErrorNote> : <div className="flex items-center justify-center gap-2 py-20 text-13 text-slate-500"><Loader2 size={16} className="animate-spin" />Loading competitor research…</div>;
   const p = current?.result?.progress;
   const s = result?.summary;
 

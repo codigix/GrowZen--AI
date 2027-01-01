@@ -9,7 +9,7 @@ import { baseSite, cleanName, hostOf } from './competitorShared';
  *  Row: { key, host, name, website, profile, maps, reg }   reg = the saved competitor; reg.selected !== false means it is chosen.
  *
  *  Returns the rows in the shapes the page needs: all, the ones near the place (chosen ones always stay), the pool shown by `scope`, and the chosen ones. */
-export function useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm }) {
+export function useCompetitorTable({ b, state, place, doneRun, found, scope, radiusKm, skipRating = false }) {
   const where = place || state?.defaults?.location || '';
   const [tableData, setTableData] = useState(null);
   const [tick, setTick] = useState(0);
@@ -28,12 +28,16 @@ export function useCompetitorTable({ b, state, place, doneRun, found, scope, rad
       .then(r => { if (on) setTableData(d => (d?.rating?.centre !== undefined ? d : r)); })
       .catch(() => { if (on) setTableData(d => d || { rows: [], rating: { by_id: {} }, failed: true }); });
     // quiet: non-essential follow-up (ratings/distance); must not hold the global page overlay
-    api(`/businesses/${b.id}/competitor-table?place=${encodeURIComponent(where)}`, { timeout: 180000, quiet: true })
-      .then(r => { if (on) setTableData(r); })
-      .catch(() => { /* the quick rows stay */ })
-      .finally(() => { if (on) setBusy(false); });
+    if (!skipRating) {
+      api(`/businesses/${b.id}/competitor-table?place=${encodeURIComponent(where)}`, { timeout: 180000, quiet: true })
+        .then(r => { if (on) setTableData(r); })
+        .catch(() => { /* the quick rows stay */ })
+        .finally(() => { if (on) setBusy(false); });
+    } else {
+      setBusy(false);
+    }
     return () => { on = false; };
-  }, [b.id, where, tick, doneRun, loaded]);
+  }, [b.id, where, tick, doneRun, loaded, skipRating]);
 
   const rating = useMemo(() => ({ ...(tableData?.rating || { by_id: {} }), loading: busy }), [tableData, busy]);
 
