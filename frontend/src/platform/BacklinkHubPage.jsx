@@ -1337,11 +1337,12 @@ function BacklinkTabs({ view }) {
 }
 
 function Body({ b, view }) {
-  const s = useApi(`/businesses/${b.id}/backlink-hub/summary`);
-  const key = `${b.id}-${s.data?.totals?.live ?? 'x'}-${s.data?.useful?.useful ?? 'x'}-${s.data?.moz?.configured}-${s.data?.totals?.avg_da ?? 'x'}`;
+  const needsSummary = !OWN_DATA.includes(view) && view !== 'sites';
+  const s = useApi(needsSummary ? `/businesses/${b.id}/backlink-hub/summary` : null);
+  const key = `${b.id}-${view}`;
   const V = { overview: BacklinkOverview, graph: GraphTab, anchors: AnchorsTab, pages: PagesTab, outbound: OutboundTab, authority: AuthorityTab, dr: DrTab, countries: CountriesTab, types: TypesTab, attributes: AttributesTab, links: BacklinksList, domains: Domains, opportunities: Opportunities, gap: CompetitorGap, sites: Sites }[view];
-  const main = false; // the Backlinks list has its own figures on top
-  const ov = useBacklinkOverview(b, 0, view !== 'overview'); // the same read the overview makes: the heading shows the site and what was found today
+  const main = false;
+  const ov = useBacklinkOverview(b, 0, view !== 'overview', true);
   const od = ov.data?.state === 'ok' ? ov.data : null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
@@ -1353,8 +1354,8 @@ function Body({ b, view }) {
             <Tip text="Backlinks our crawler found for the first time today. The crawler reads new pages all day, so the number can grow."><span className="cursor-help text-slate-400">ⓘ</span></Tip></p>}
         </div>)}
       <BacklinkTabs view={view} />
-      {view !== 'sites' && !OWN_DATA.includes(view) && (s.data ? <><Summary s={s.data} b={b} reload={s.reload} compact main={main} />{main && <Setup s={s.data} />}</> : s.error ? <Card><ErrorNote>{s.error.message}</ErrorNote></Card> : <SkList rows={3} />)}
-      {(view === 'sites' || OWN_DATA.includes(view) || !s.data || s.data.state === 'ok') && <V key={key} b={b} />}
+      {needsSummary && (s.data ? <><Summary s={s.data} b={b} reload={s.reload} compact main={main} />{main && <Setup s={s.data} />}</> : s.error ? <Card><ErrorNote>{s.error.message}</ErrorNote></Card> : <SkList rows={3} />)}
+      <V key={key} b={b} />
       {main && s.data && <Used s={s.data} />}
     </div>
   );

@@ -360,7 +360,7 @@ export const SeoShell = ({ title, subtitle, actions, children, hideSwitcher = fa
   const { list, error, refresh } = useBusinesses();
   const [business, setBusiness] = useSeoBusiness();
   const { pathname, search } = useLocation();
-  const sideHealth = useApi(business && !portfolio ? `/businesses/${business.id}/sidebar-health` : null).data?.items;
+  const sideHealth = useApi(business && !portfolio ? `/businesses/${business.id}/sidebar-health` : null, { quiet: true }).data?.items;
   const here = sideHealth?.[pathname + search] || sideHealth?.[pathname];
 
   let body;

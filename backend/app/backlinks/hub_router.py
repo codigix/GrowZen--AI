@@ -163,11 +163,34 @@ def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)) ->
     return backlink_overview.pages_report(db, b)
 
 
+_OUTBOUND_MEMO: dict = {}
+_OUTBOUND_TTL = 7200.0  # 2 hours
+_OUTBOUND_LOCK: dict = {}  # per-business lock to prevent duplicate crawls
+
+
 @router.get("/outbound")
 def outbound(b: Business = Depends(get_business), db: Session = Depends(get_db)) -> dict:
-    """The websites this project's own site links to, read now from its pages (nothing is kept)."""
+    """The websites this project's own site links to, cached for 2 hours."""
     from . import overview as backlink_overview
-    return backlink_overview.outbound(db, b)
+    key = b.id
+    hit = _OUTBOUND_MEMO.get(key)
+    if hit and time.monotonic() - hit[0] < _OUTBOUND_TTL:
+        return hit[1]
+    lock = _OUTBOUND_LOCK.setdefault(key, threading.Lock())
+    if not lock.acquire(blocking=False):
+        if hit:
+            return hit[1]
+        lock.acquire()
+    try:
+        hit = _OUTBOUND_MEMO.get(key)
+        if hit and time.monotonic() - hit[0] < _OUTBOUND_TTL:
+            return hit[1]
+        result = backlink_overview.outbound(db, b)
+        if result.get("state") == "ok":
+            _OUTBOUND_MEMO[key] = (time.monotonic(), result)
+        return result
+    finally:
+        lock.release()
 
 
 @router.get("/summary")

@@ -113,7 +113,7 @@ const RISK_TEXT = { High: 'text-red-600', Medium: 'text-orange-500', Low: 'text-
 /** The Overall Toxicity Score from the Backlink Audit: High, Medium or Low, and what is behind it. */
 function ToxicityStat({ report, loading }) {
   const [open, setOpen] = useState(false);
-  const sm = report?.summary;
+  const sm = report?.risk ? report : report?.summary;
   return (
     <StripStat label="Overall Toxicity Score" to="/backlink-audit" hint="High when more than 10% of your backlinks come from toxic sites, Medium from 3% to 10%, Low below 3% (Backlink Audit)">
       {loading ? <div className="mt-0.5 text-28 font-bold leading-tight text-slate-300">\…</div>
@@ -256,7 +256,7 @@ const PALETTE = ['#6366f1', '#2dd4bf', '#f59e0b', '#ec4899', '#0ea5e9'];
 
 /** The row above the overview: your website, and up to four competitors to put beside it. */
 function CompareBar({ b, you, chosen, onCompare, onCancel }) {
-  const tracked = useApi(`/businesses/${b.id}/backlink-intel/targets`);
+  const tracked = useApi(`/businesses/${b.id}/backlink-intel/targets`, { quiet: true });
   const [open, setOpen] = useState(false);
   const [vals, setVals] = useState(() => [...chosen, '', '', '', ''].slice(0, 4));
   const list = (tracked.data || []).filter(x => x.is_competitor).map(x => x.domain);
@@ -382,14 +382,14 @@ export default function BacklinkOverview({ b }) {
   const r = useBacklinkOverview(b); // all the time; each card can ask for the last year only
   const [range, setRange] = useState('all'); // one time filter for the whole page: all the history, or the last year
   const [askedYear, setAskedYear] = useState(false);
-  const yearReq = useBacklinkOverview(b, 365, !askedYear);
+  const yearReq = useBacklinkOverview(b, 365, !askedYear, true);
   useEffect(() => { if (range === 'year') setAskedYear(true); }, [range]);
   const rng = { all: r, year: yearReq, value: range };
-  const traffic = useApi(`/businesses/${b.id}/backlink-hub/traffic`); // visits and clicks by country come from outside sources, so they fill in after the page is up
-  const ga = useApi(`/businesses/${b.id}/backlink-hub/traffic/ga4`); // the visits that came from other websites, read from Google Analytics
-  const outb = useApi(`/businesses/${b.id}/backlink-hub/outbound`);
-  const audit = useApi(`/businesses/${b.id}/backlink-hub/audit/report`); // the Overall Toxicity Score: read apart, it fills in when ready
-  const hist = useApi(`/businesses/${b.id}/backlink-hub/authority-history`);
+  const traffic = useApi(`/businesses/${b.id}/backlink-hub/traffic`, { quiet: true });
+  const ga = useApi(`/businesses/${b.id}/backlink-hub/traffic/ga4`, { quiet: true });
+  const outb = useApi(`/businesses/${b.id}/backlink-hub/outbound`, { quiet: true });
+  const audit = useApi(`/businesses/${b.id}/backlink-hub/audit/health`, { quiet: true });
+  const hist = useApi(`/businesses/${b.id}/backlink-hub/authority-history`, { quiet: true });
   const nav = useNavigate();
   const [show, setShow] = useState({ new: true, lost: true });
   const d = r.data;
@@ -413,7 +413,7 @@ export default function BacklinkOverview({ b }) {
     outbound: outb.data?.state === 'ok' && outb.data.previous != null ? { desc: 'Websites your own pages link to.', rows: [['Now', fmt(outb.data.count ?? outb.data.domains.length)], ['A month ago', fmt(outb.data.previous)]], diff: diffOf(outb.data.count ?? outb.data.domains.length, outb.data.previous) } : undefined
   };
   const radar = [{ axis: 'Link power', v: a.radar.link_power }, { axis: 'Organic traffic', v: a.radar.organic_traffic }, { axis: 'Natural profile', v: a.radar.natural_profile }];
-  const tox = audit.data?.summary?.risk ? ({ High: 70, Medium: 40, Low: 10 })[audit.data.summary.risk] : t.toxicity; // the network badge follows the audit's verdict when it is there
+  const tox = audit.data?.risk ? ({ High: 70, Medium: 40, Low: 10 })[audit.data.risk] : t.toxicity; // the network badge follows the audit's verdict when it is there
   const trend = (() => { const pts = (hist.data?.points || []).map(x => ({ date: x.date, score: x.score })); const today = new Date().toISOString().slice(0, 10); if (a.score != null && !pts.some(x => x.date === today)) pts.push({ date: today, score: a.score }); return pts; })();
   const oneYearAgo = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
   const bar = <CompareBar key={compare.join(',')} b={b} you={d.domain} chosen={compare} onCompare={c => setParams({ compare: c.join(',') })} onCancel={() => setParams({})} />;

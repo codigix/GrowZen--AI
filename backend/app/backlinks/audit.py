@@ -602,6 +602,8 @@ def _keep_health(business_id: int, summary: dict[str, Any], doms: list[dict[str,
     worst = sorted((d for d in doms if d["band"] == "toxic"), key=lambda d: (-(d["toxicity"] or 0), -d["links"]))[:3]
     toxic = [d for d in doms if d["band"] == "toxic"]
     h = {"risk": summary.get("risk"), "toxic_share": summary.get("toxic_share"), "domains_toxic": summary.get("domains_toxic", 0), "domains_potential": summary.get("domains_potential", 0),
+         "domains_clean": summary.get("domains_clean", 0), "domains_unknown": summary.get("domains_unknown", 0),
+         "toxic_links": summary.get("toxic_links", 0), "potential_links": summary.get("potential_links", 0), "clean_links": summary.get("clean_links", 0), "unknown_links": summary.get("unknown_links", 0),
          "links_toxic": summary.get("toxic_links", 0), "links_broken": summary.get("links_broken", 0), "links": live_links, "domains": len(doms), "review_toxic": sum(1 for d in toxic if d["group"] == "review"), "handled_toxic": sum(1 for d in toxic if d["group"] != "review"),
          "worst": [{"domain": d["domain"], "toxicity": d["toxicity"], "links": d["links"]} for d in worst], "trend": toxic_trend(timeline or [])}
     provider_cache.put(HEALTH_KIND, str(business_id), h)

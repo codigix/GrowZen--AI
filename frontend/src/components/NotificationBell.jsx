@@ -22,7 +22,7 @@ export default function NotificationBell() {
 
   const load = useCallback(async () => {
     try {
-      const [latest, count] = await Promise.all([api('/notifications?limit=10'), api('/notifications/unread-count')]);
+      const [latest, count] = await Promise.all([api('/notifications?limit=10', { quiet: true }), api('/notifications/unread-count', { quiet: true })]);
       setItems(latest); setUnread(count.count);
     } catch (e) { /* signed out, offline or the API is restarting: keep what is shown */ }
   }, []);

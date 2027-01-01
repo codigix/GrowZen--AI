@@ -46,7 +46,7 @@ const itemActive = (pathname, search, item) => isActivePath(pathname, search, it
 
 // Real numbers only: what the backend reports as connected (GET /status).
 function useConnections() {
-  const { data } = useApi('/status');
+  const { data } = useApi('/status', { quiet: true });
   if (!data) return null;
   const checks = [data.ai?.configured, data.google_oauth, data.pagespeed_key, data.smtp, data.intake_imap];
   return { connected: checks.filter(Boolean).length, total: checks.length, problems: Array.isArray(data.startup_problems) ? data.startup_problems : [] };
@@ -66,8 +66,8 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   const mainRef = useRef(null);
   const [biz] = useSeoBusiness();
   // Where the project stands on its journey: a stage group gets a tick when its step is done, and the first group still to do opens on its own.
-  const flow = useApi(biz ? `/businesses/${biz.id}/flow` : null).data;
-  const sideApi = useApi(biz ? `/businesses/${biz.id}/sidebar-health` : null);
+  const flow = useApi(biz ? `/businesses/${biz.id}/flow` : null, { quiet: true }).data;
+  const sideApi = useApi(biz ? `/businesses/${biz.id}/sidebar-health` : null, { quiet: true });
   const sideHealth = sideApi.data?.items || {};
   // the counts beside Website audit and Page Indexing are read again every 30 seconds and when the tab is opened again, so they follow what the autopilot just fixed
   useEffect(() => {

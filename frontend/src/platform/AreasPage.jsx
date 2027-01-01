@@ -75,7 +75,7 @@ function StepsCard({ cfg, a, items }) {
 
 /** The health of each GMB page, step by step (shown on the project overview). */
 export function GmbSteps({ b }) {
-  const r = useApi(`/businesses/${b.id}/sidebar-health`);
+  const r = useApi(`/businesses/${b.id}/sidebar-health`, { quiet: true });
   const cfg = AREAS.gmb;
   if (!r.data) return <SkList rows={4} />;
   const items = r.data.items || {};
@@ -84,7 +84,7 @@ export function GmbSteps({ b }) {
 
 export function AreaHub({ b, area }) {
   const cfg = AREAS[area];
-  const r = useApi(`/businesses/${b.id}/sidebar-health`);
+  const r = useApi(`/businesses/${b.id}/sidebar-health`, { quiet: true });
   if (!r.data) return <SkList rows={6} />;
   const items = r.data.items || {};
   const a = areaHealth(area, items);
@@ -130,7 +130,7 @@ export function AreaHub({ b, area }) {
 }
 
 export function Overview({ b }) {
-  const r = useApi(`/businesses/${b.id}/sidebar-health`);
+  const r = useApi(`/businesses/${b.id}/sidebar-health`, { quiet: true });
   if (!r.data) return <SkList rows={6} />;
   const items = r.data.items || {};
   return (

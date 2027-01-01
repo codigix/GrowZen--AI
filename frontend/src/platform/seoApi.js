@@ -129,8 +129,9 @@ async function requestInner(path, { method = 'GET', body, raw = false, repeat = 
   return r.json();
 }
 
-/** Load `path` (null = don't load). Returns { data, error, loading, reload, setData }. */
-export function useApi(path) {
+/** Load `path` (null = don't load). Returns { data, error, loading, reload, setData }.
+ *  Pass { quiet: true } to skip the page loader (secondary requests that should not block the page). */
+export function useApi(path, { quiet: alwaysQuiet } = {}) {
   const filterVersion = useFilterVersion();
   const [state, setState] = useState(() => { const hit = path ? cached(path) : undefined; return { data: hit ?? null, error: null, loading: Boolean(path) && hit === undefined }; });
   const seq = useRef(0);
@@ -139,13 +140,13 @@ export function useApi(path) {
     const mine = ++seq.current;
     if (!quiet) setState(s => ({ ...s, loading: true, error: null }));
     try {
-      if (quiet) answers.delete(path); // an explicit reload must hit the server
-      const data = await api(path);
+      if (quiet) answers.delete(path);
+      const data = await api(path, alwaysQuiet ? { quiet: true } : undefined);
       if (mine === seq.current) setState({ data, error: null, loading: false });
     } catch (e) {
       if (mine === seq.current) setState(s => ({ ...s, error: e, loading: false }));
     }
-  }, [path]);
+  }, [path, alwaysQuiet]);
   useEffect(() => {
     const hit = path ? cached(path) : undefined;
     if (hit !== undefined) { setState(s => (s.data === hit ? s : { data: hit, error: null, loading: false })); load(true); } else load();

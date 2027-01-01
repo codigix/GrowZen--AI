@@ -13,7 +13,7 @@ export const PATHS = {
 export const useFixPlan = (b) => useApi(b ? PATHS.fixPlan(b.id) : null);
 /** The finished Website Audit's overview: health, issues, pages to improve. */
 export const useAuditOverview = (b) => useApi(b ? PATHS.audit(b.id) : null);
-/** The Backlinks totals and breakdowns. `months` 0 is all time; pass `skip` to not ask. */
-export const useBacklinkOverview = (b, months = 0, skip = false) => useApi(b && !skip ? PATHS.backlinks(b.id, months) : null);
+/** The Backlinks totals and breakdowns. `months` 0 is all time; pass `skip` to not ask; `quiet` to not block the page loader. */
+export const useBacklinkOverview = (b, months = 0, skip = false, quiet = false) => useApi(b && !skip ? PATHS.backlinks(b.id, months) : null, quiet ? { quiet: true } : undefined);
 /** The saved AI answers (prompts, results, share of voice) behind every AI / GEO / AEO page. */
 export const useGeoData = (b) => useApi(b ? PATHS.geo(b.id) : null);
