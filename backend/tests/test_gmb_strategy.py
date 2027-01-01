@@ -32,6 +32,7 @@ def b(project, db):  # noqa: F811
     """A linked profile in Wagholi with a pin, and areas 1.6, 5.6 and 16.7 km away (the far one saved twice)."""
     x = link(db, project)
     x.lat, x.lng, x.primary_category, x.address, x.place_id = *PIN, "Clothing rental service", "Kesnand Road, Wagholi, Pune", "own"
+    x.autopilot = {**(x.autopilot or {}), "season_months": []}  # the posts here are not about a festival, whatever the day
     x.review_count, x.rating = 1, 5.0
     x.track_config = {"areas_seeded": True, "area_searches": ["lehenga rental", "sherwani rental", "cloth on rent"], "areas_offered": [st.key("Pune")]}
     for name, lat in (("Wagholi", 0.0144), ("Theur", 0.05), ("pune", 0.15), ("Pune, Maharashtra", 0.151)):

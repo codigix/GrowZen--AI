@@ -27,7 +27,7 @@ from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, picture_check, post_image_host, post_offers, post_pictures, post_products, preflight, review_requests
+from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, picture_check, post_image_host, post_offers, post_pictures, post_products, preflight, review_requests, season
 from ..services import growth_plan as plan
 from ..services.activity import log
 from ..services.task_kinds import DECISION
@@ -251,6 +251,25 @@ def remove_offer(offer_id: str, b: Business = Depends(get_business), db: Session
     except ap.AutopilotError as exc:
         raise HTTPException(404, str(exc)) from exc
     return {"offers": _offers(db, b), "sent": sent}
+
+
+@router.get("/season")
+def season_view(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return season.view(db, b)
+
+
+class SeasonIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    on: bool
+
+
+@router.put("/season")
+def season_switch(body: SeasonIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Festival posts for one month on or off. Posts already written stay."""
+    if not season.applies(b) or body.month not in season.MONTHS:
+        raise HTTPException(422, "There is no festival calendar for that month.")
+    season.switch(db, b, body.month, body.on, user.name)
+    return season.view(db, b)
 
 
 class GenerateIn(BaseModel):

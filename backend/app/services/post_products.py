@@ -2,6 +2,7 @@
 
 Everything here comes from the website itself (photo_requests.gallery). Prices are left out of what the writer sees: a post with a price always needs a person, and a price on a picture goes out of date."""
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -33,22 +34,27 @@ def listed(b: Business) -> list[dict[str, Any]]:
 
 
 def offered(db: Session, b: Business, limit: int = 15) -> list[dict[str, Any]]:
-    """The products for the next posts, the ones no post was about yet first. The website is read without a database connection."""
+    """The products for the next posts, the ones shown least in the last weeks first (`shown`: how often). One that had its turn more often than that waits until the others had theirs.
+    The website is read without a database connection."""
     from ..db import release_connection
-    shown: set[str] = set()
-    for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status != "rejected")):
-        shown |= {str((d or {}).get("photo_from") or ""), str(((d or {}).get("product") or {}).get("page") or "")}
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    posts = [{str((d or {}).get("photo_from") or ""), str(((d or {}).get("product") or {}).get("page") or "")} - {""}
+             for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status != "rejected"))
+             if str((d or {}).get("publish_at") or "9") > since]
     release_connection(db)
-    return sorted(listed(b), key=lambda x: x["page"] in shown or bool(shown.intersection(x["photos"])))[:limit]
+    rows = [{**x, "shown": sum(1 for p in posts if x["page"] in p or p.intersection(x["photos"]))} for x in listed(b)]
+    least = min((x["shown"] for x in rows), default=0)
+    return sorted((x for x in rows if x["shown"] <= least + 1), key=lambda x: x["shown"])[:limit]
 
 
 def lines(products: list[dict[str, Any]]) -> str:
     """What to add to a writing prompt; empty without products."""
     if not products:
         return ""
-    rows = "\n".join(f"{i}. {x['name'][:90]}: {' '.join(MONEY.sub(' ', x['about']).split())[:350]}" for i, x in enumerate(products, 1))
+    least = min(x.get("shown", 0) for x in products)
+    rows = "\n".join(f"{i}. {x['name'][:90]}{' (shown lately)' if x.get('shown', 0) > least else ''}: {' '.join(MONEY.sub(' ', x['about']).split())[:350]}" for i, x in enumerate(products, 1))
     return ("\n\nProducts on the business's own website:\n" + rows + "\nWhen the topic clearly fits one of them, write about that product, with only the facts given here, and give its number in \"product\". "
-            "Never use one product for two posts. Give 0 when none fits: a man's suit does not fit a post about lehengas.")
+            "Never use one product for two posts. Take one marked (shown lately) only when no other fits the topic. Give 0 when none fits: a man's suit does not fit a post about lehengas.")
 
 
 def take(products: list[dict[str, Any]], number: Any) -> dict[str, Any] | None:

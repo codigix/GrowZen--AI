@@ -30,8 +30,9 @@ DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 GAP = re.compile(r"\[[^\]]{2,}\]|\{[^}]{2,}\}|lorem ipsum", re.I)  # a place left to fill in
 DEFAULTS = {"enabled": False, "posts_per_week": 2, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
             "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
-            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": "", "photo_link": 0, "post_prices": True, "offers": [], "prices": {}}  # publishing without asking: services/auto_publish.py. photo_link: services/photo_requests.py
-MAX_PENDING_POSTS = 6
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": "", "photo_link": 0, "post_prices": True, "offers": [], "prices": {}, "season_months": ["2027-01"]}  # publishing without asking: services/auto_publish.py. photo_link: services/photo_requests.py
+AHEAD = 31  # days ahead the posts are written for: the whole month is on the calendar with its words and pictures
+MAX_PENDING_POSTS = 14  # a month at three a week
 MAX_PENDING_PHOTOS = 12
 MIN_PHOTO = 250  # pixels on the short side: Google refuses smaller photos
 RULE = "Nothing is posted, replied, uploaded or changed on Google until you approve that exact item."
@@ -217,7 +218,7 @@ def _count_pending(db: Session, b: Business, kind: str) -> int:
     return db.query(AgentTask).filter(AgentTask.business_id == b.id, AgentTask.kind == kind, AgentTask.status == "pending", AgentTask.detail["source"].as_string() == "autopilot").count()
 
 
-STALE_AFTER = timedelta(days=30)
+STALE_AFTER = timedelta(days=60)  # a post is written up to a month before its day, and then has a month to be approved
 OTHER_SERVER = timedelta(hours=24)  # how long a due photo whose file is not here is left for the server that has it
 
 
@@ -246,7 +247,8 @@ def _move(db: Session, b: Business, t: AgentTask, slot: datetime) -> None:
 
 def tidy_waiting(db: Session, b: Business) -> None:
     """Drafts nobody decided in time: a post or photo whose day has passed gets the next free day, so what was written (and its picture) is not lost and no other is paid for in its place.
-    A post is closed instead when it is over a month old, or its offer or event has ended; the post itself stays in the drafts."""
+    A post is closed instead when it is over two months old, or its offer or event has ended; the post itself stays in the drafts."""
+    from . import season
     now = datetime.now(timezone.utc)
     waiting = [t for t in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind.in_(("gbp_post", "gbp_photo")), AgentTask.status.in_(("pending", "scheduled"))))]
     for t in sorted(waiting, key=lambda x: str((x.detail or {}).get("publish_at") or "")):
@@ -256,9 +258,9 @@ def tidy_waiting(db: Session, b: Business) -> None:
             continue
         p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
         slot = next_day(db, b, t)
-        ended = p is not None and p.ends_on is not None and slot is not None and slot.astimezone(localtime.tz_of(b)).date() > p.ends_on
+        ended = slot is not None and ((p is not None and p.ends_on is not None and slot.astimezone(localtime.tz_of(b)).date() > p.ends_on) or season.over(d, slot.astimezone(localtime.tz_of(b)).date()))
         if t.kind == "gbp_post" and (ended or now - (_aware(t.created_at) or now) > STALE_AFTER):
-            t.status, t.result = "rejected", {"note": "It ended before it was approved, so it was set aside. The post is still in your drafts." if ended else "It waited over a month without approval, so it was set aside. The post is still in your drafts."}
+            t.status, t.result = "rejected", {"note": "It ended before it was approved, so it was set aside. The post is still in your drafts." if ended else "It waited over two months without approval, so it was set aside. The post is still in your drafts."}
             if p is not None and p.status != "published":
                 p.scheduled_for = None
         elif slot:
@@ -267,7 +269,7 @@ def tidy_waiting(db: Session, b: Business) -> None:
 
 
 def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: None) -> dict[str, Any]:
-    """Draft the posts for the coming days (one per chosen weekday, at most posts_per_week). Drafts only: each waits for approval."""
+    """Draft one week's worth of posts for the next free days of the coming month (one per chosen weekday, at most posts_per_week a week). Drafts only: each waits for approval."""
     tidy_waiting(db, b)
     st = settings(b)
     if not st["posts_per_week"] or not st["post_days"]:
@@ -279,16 +281,20 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
     want = min(int(st["posts_per_week"]), MAX_PENDING_POSTS - waiting)
     if want <= 0:
         return {"made": 0, "note": f"{waiting} posts already wait for your approval: approve or reject them first."}
-    slots = _free_slots(b, st["post_days"], st["post_time"], want, taken, per_week=int(st["posts_per_week"]), weeks=_by_week(db, b, "gbp_post"))
+    slots = _free_slots(b, st["post_days"], st["post_time"], want, taken, horizon=AHEAD, per_week=int(st["posts_per_week"]), weeks=_by_week(db, b, "gbp_post"))
     if not slots:
-        return {"made": 0, "note": f"The next two weeks already have their {st['posts_per_week']} a week."}
-    posts = list(db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc()).limit(12)))
-    from . import gmb_strategy, lessons, post_plan
-    recent = [f"{p.title or ''} {p.body[:80]}" for p in posts]
+        return {"made": 0, "note": f"The coming month already has its {st['posts_per_week']} a week."}
+    posts = list(db.scalars(select(Post).where(Post.business_id == b.id).order_by(Post.created_at.desc(), Post.id.desc()).limit(MAX_PENDING_POSTS + 6)))
+    from . import gmb_strategy, lessons, post_plan, season
+    about = {str((d or {}).get("post_id")): (d or {}).get("topic") or "" for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post"))}
+    recent = [f"{about.get(str(p.id), '')} {p.title or ''} {p.body[:80]}" for p in posts]  # the newest first
+    headings = list(dict.fromkeys(p.title.strip() for p in posts if p.title))
     turn = db.scalar(select(func.count(Post.id)).where(Post.business_id == b.id)) or 0
     briefs = post_plan.briefs(db, b, len(slots), recent, _topics(db, b, recent), turn=turn, areas=gmb_strategy.post_areas(db, b, len(slots), turn))  # each works on one search and one area
     if not briefs:
         return {"made": 0, "note": "Add services or keywords to the project first, so the posts have something real to talk about."}
+    special = season.plan(db, b, _free_slots(b, st["post_days"], st["post_time"], 99, taken, horizon=AHEAD + season.LOOK, per_week=int(st["posts_per_week"]), weeks=_by_week(db, b, "gbp_post")))
+    briefs = [{**x, "angle": special[s]["theme"], "occasion": special[s]} if s in special else x for x, s in zip(briefs, slots)]
     from . import post_products
     say("Reading the products on your website")
     products = post_products.offered(db, b)
@@ -298,8 +304,9 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
                                "Each post is helpful, specific and different from the others, 40 to 120 words, with one clear call to action. Start with what the reader gets. No hashtags, and never \"best\", \"No. 1\", \"leading\" or \"guaranteed\". Do not use the words offer, free, price, deal or sale: say \"provide\" or \"have\". Write place names with capital letters. "
                                "The post goes out as you write it: never leave a gap or a note in brackets such as [add timings]. When a fact is not given, write about something else. "
                                + post_products.HEADING,
-                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(briefs)} different Update posts in {st['language']}, one for each line, in this order:\n{post_plan.lines(briefs)}{post_products.lines(products)}{lessons.for_prompt(db, b.id, 'gbp_post')}\n"
-                               'Return JSON {"posts": [{"topic": "", "title": "", "body": "", "cta_type": "BOOK"|"LEARN_MORE"|"CALL", "product": 0}]}', max_tokens=2200)
+                               f"Business profile:\n{ai.profile_text(b)}\n\nWrite {len(briefs)} different Update posts in {st['language']}, one for each line, in this order:\n{post_plan.lines(briefs)}{post_products.lines(products)}{lessons.for_prompt(db, b.id, 'gbp_post')}"
+                               + ("\n\nHeadings already used. Write other ones, and say something the posts under these did not:\n" + "\n".join(f"- {h}" for h in headings) if headings else "")
+                               + '\nReturn JSON {"posts": [{"topic": "", "title": "", "other_title": "a second heading in quite different words", "body": "", "cta_type": "BOOK"|"LEARN_MORE"|"CALL", "product": 0}]}', max_tokens=2400)
     except Exception as exc:  # noqa: BLE001
         return {"made": 0, "note": f"The AI service did not answer ({type(exc).__name__}). It will try again at the next run."}
     from .preflight import Guard
@@ -310,15 +317,20 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
     existing = {p.body[:60].lower() for p in posts}
     prices = post_products.prices(b, [x["page"] for x in (post_products.take(products, i.get("product")) for i in (out.get("posts") if isinstance(out, dict) else None) or []) if x]) if st["post_prices"] else {}
     told: set[str] = set()  # one post for each product
+    used = {h.lower() for h in headings}
     for slot, brief, item in zip(slots, briefs, (out.get("posts") if isinstance(out, dict) else None) or []):
-        body = " ".join(str(item.get("body") or "").split())[:1500]
+        item = {**item, "title": post_plan.settle(item.get("title"), b.name), "other_title": post_plan.settle(item.get("other_title"), b.name)}
+        body = post_plan.settle(" ".join(str(item.get("body") or "").split())[:1500], b.name)
         if len(body) < 40 or body[:60].lower() in existing or GAP.search(body):  # a template placeholder in the text means the model had no facts: never offer it
             continue
         if why := guard.foreign(str(item.get("title") or ""), body):  # never queued
             refused = why
             log(db, "assistant", "draft_blocked", b.id, kind="gbp_post", why=why)
             continue
-        area = brief["area"]
+        area, occasion = brief["area"], brief.get("occasion")
+        if why := season.misses(occasion, str(item.get("title") or ""), body):
+            refused = why
+            continue
         if post_plan.claims_place(f"{item.get('title') or ''} {body}", area):
             refused = f"The text said the business has a place in {area['name']}, where it only has customers."
             log(db, "assistant", "draft_blocked", b.id, kind="gbp_post", why=refused)
@@ -329,18 +341,22 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
         product = post_products.take(products, item.get("product"))
         if product and product["page"] in told:
             product = None
+        # A heading another post of these weeks has is not printed on a second picture: the writer's other one, else the product's own name.
+        title = next((x for x in (" ".join(str(x or "").split())[:90] for x in (item.get("title"), item.get("other_title"), " ".join(product["name"].split()[:6]) if product and not occasion else "")) if x and season.names(occasion, x) and x.lower() not in used and not guard.foreign(x, "") and not post_plan.claims_place(x, area)),
+                     str(item.get("title") or "").strip()[:90])
+        used.add(title.lower())
         price = None
         if product:
             told.add(product["page"])
             if st["post_prices"] and (price := prices.get(product["page"])):
                 price = {**price, "line": post_products.price_line(price), "page": product["page"]}
                 body = post_products.with_price(body, price["line"])
-        p = Post(business_id=b.id, post_type="Update", title=(str(item.get("title") or "").strip()[:90] or None), body=body, cta_type=cta, cta_url=post_products.button(b, b.booking_url or b.website, product), scheduled_for=slot, status="draft", ai_generated=True)
+        p = Post(business_id=b.id, post_type="Update", title=title or None, body=body, cta_type=cta, cta_url=post_products.button(b, b.booking_url or b.website, product), scheduled_for=slot, status="draft", ai_generated=True)
         db.add(p)
         db.flush()
         local = slot.astimezone(localtime.tz_of(b))
         t = AgentTask(business_id=b.id, agent="gbp", kind="gbp_post", title=f"Post for {local:%a %d %b}: {(p.title or body)[:60]}", impact="Medium", requires_approval=True,
-                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": brief["topic"], "keyword": brief["keyword"], "hashtags": tags, "source": "autopilot", **({"product": product} if product else {}), **({"price": price} if price else {}), **({"area": area["name"], "area_home": area["home"]} if area else {})})
+                      detail={"post_id": p.id, "body": body, "publish_at": slot.isoformat(), "topic": brief["topic"], "keyword": brief["keyword"], "hashtags": tags, "source": "autopilot", **({"season": season.mark(occasion)} if occasion else {}), **({"product": product} if product else {}), **({"price": price} if price else {}), **({"area": area["name"], "area_home": area["home"]} if area else {})})
         db.add(t)
         drafted.append(p)
         cards[p.id] = t
@@ -355,6 +371,17 @@ def plan_posts(db: Session, b: Business, say: Callable[..., None] = lambda *a: N
         say("Drawing the picture" if len(drafted) == 1 else f"Drawing {len(drafted)} pictures")
     post_pictures.attach(db, b, drafted, cards)
     return {"made": made, "note": None if made else refused or "The AI answer had no usable post."}
+
+
+def plan_month(db: Session, b: Business, say: Callable[..., None] = lambda *a: None) -> dict[str, Any]:
+    """Fill the coming month, a week's worth at a time: each part is written knowing the ones before it. Stops when the month is full, or at the first part that brings nothing (tried again at the next round)."""
+    made, out = 0, {"made": 0, "note": None}
+    for _ in range(AHEAD // 7 + 2):
+        out = plan_posts(db, b, say)
+        if not out["made"]:
+            break
+        made += out["made"]
+    return {"made": made, "note": None if made else out["note"]}
 
 
 def draft_replies(db: Session, b: Business) -> dict[str, Any]:
@@ -631,6 +658,7 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
                 _move(db, b, task, slot)
         if not now and slot <= when + timedelta(minutes=2):
             raise AutopilotError("Choose a time in the future, or press Publish now.")
+        _not_over(b, task, slot)
         if publish_at is not None and not now:
             _move(db, b, task, slot)  # its name carries the day too
         task.detail = {**(task.detail or {}), "publish_at": slot.isoformat(), "approved_by": user, "approved_at": when.isoformat(), "auto": user.startswith("auto: ")}
@@ -654,6 +682,12 @@ def approve(db: Session, b: Business, task: AgentTask, user: str, publish_at: da
         return task
     agent.decide(db, task, True, user)
     return task
+
+
+def _not_over(b: Business, t: AgentTask, when: datetime) -> None:
+    from . import season
+    if season.over(t.detail, when.astimezone(localtime.tz_of(b)).date()):
+        raise AutopilotError(f"{t.detail['season']['name']} is over by then. Choose an earlier day.")
 
 
 def reschedule(db: Session, b: Business, task: AgentTask, user: str, when: datetime, swap: bool = False) -> AgentTask | None:
@@ -683,6 +717,7 @@ def _retime(db: Session, b: Business, t: AgentTask, user: str, when: datetime) -
     now = datetime.now(timezone.utc)
     if when <= now + timedelta(minutes=2):
         raise AutopilotError("Choose a time in the future.")
+    _not_over(b, t, when)
     p = db.get(Post, (t.detail or {}).get("post_id") or 0) if t.kind == "gbp_post" else None
     if p is not None and p.ends_on and p.post_type in ("Offer", "Event") and when.astimezone(localtime.tz_of(b)).date() > p.ends_on:
         raise AutopilotError(f"It would go out after it has ended ({p.ends_on:%d %b %Y}).")
@@ -846,14 +881,21 @@ def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None
         return {"skipped": "Autopilot is off"}
     from . import auto_publish
     before = auto_publish.mark(db)
+    from . import season
+    try:
+        season.make_room(db, b)
+    except Exception:  # noqa: BLE001 - the festival is tried again tomorrow, the round goes on
+        db.rollback()
+        logger.exception("No day was freed for the festivals of business %s", b.id)
     say("Planning the next posts")
-    out["posts"] = plan_posts(db, b, say)
+    out["posts"] = plan_month(db, b, say)
     from . import post_offers
     say("Writing the posts of your offers")
     post_offers.write_due(db, b)
     if auto_publish.blocked(b) is None and linked(b):
         from . import post_products
         try:
+            season.remind(db, b)
             post_offers.remind(db, b)
             if st["post_prices"]:
                 post_products.remind(db, b)

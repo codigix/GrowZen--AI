@@ -150,8 +150,11 @@ def _write(db: Session, b: Business, offer: dict[str, Any], part: str, first: da
 
 def remind(db: Session, b: Business) -> bool:
     """Once a month, when no offer is saved: is there one to post about?"""
+    from . import season
     from ..models import Notification
     today = localtime.today(b)
+    if any((x["start"].year, x["start"].month) == (today.year, today.month) for x in season.festivals(b)):
+        return False  # asked for each festival of this month by name
     if any(x["ends_on"] >= today.isoformat() for x in saved(b)):
         return False
     title = f"Any festival offer in {today:%B %Y}? {b.name}"[:255]

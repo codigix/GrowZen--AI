@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, Image as ImageIcon, IndianRupee, Newspaper, MessageSquare, Pause, Play, PlugZap, Search, Sparkles, Star, Store } from 'lucide-react';
 import { Badge, Button, ErrorNote, Modal, PageTools, SkPage, inputCls, useAction } from './SeoUi';
@@ -6,6 +6,8 @@ import { DAYS, card, dayText, Head, link } from './GmbLive';
 import { api, fmtDateTime } from './seoApi';
 import GmbOffers from './GmbOffers';
 import GmbPrices from './GmbPrices';
+import GmbSeason from './GmbSeason';
+import Switch from './GmbSwitch';
 
 // How publishing to Google is decided, by risk. Only the two "Publish without asking" switches change any of it.
 const PUBLISH_RULES = [
@@ -28,14 +30,6 @@ const PUBLISH_RULES = [
     ['Replies with a phone number or email that is not this business’s own', 'Refused', 'red'],
     ['Offers and events that have ended', 'Refused', 'red']]]
 ];
-
-function Switch({ on, onChange, busy, label, disabled }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={busy || disabled} onClick={() => onChange(!on)}
-      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default ${on ? 'bg-emerald-600' : 'bg-slate-400'}`}>
-      <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : 'translate-x-0'}`} />
-    </button>);
-}
 
 /** One thing that can be switched on or off. `children` opens under it. */
 const Row = ({ icon: Icon, title, text, on, children, ...rest }) => (
@@ -77,8 +71,11 @@ function Fold({ title, note, children }) {
 export default function GmbAutomationBoard({ business: b, state }) {
   const d = state.data;
   const [busy, error, run] = useAction();
-  const [params] = useSearchParams(); // ?open=prices or ?open=offer: where a notification leads
-  const [prices, setPrices] = useState(params.get('open') === 'prices');
+  const [params, setParams] = useSearchParams();
+  const [lead] = useState({ open: params.get('open'), festival: params.get('festival') }); // ?open=prices or ?open=offer: where a notification leads
+  useEffect(() => { if (lead.open) setParams(p => { const n = new URLSearchParams(p); n.delete('open'); n.delete('festival'); return n; }, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- opened once, not again on coming back
+  const [prices, setPrices] = useState(lead.open === 'prices');
+  const [festival, setFestival] = useState(null); // what the offer form starts with
   const [times, setTimes] = useState(null); // whose days are open: posts or photos
   const [allow, setAllow] = useState(null); // what would go out without asking, until it is confirmed
   const [everyone, setEveryone] = useState(false);
@@ -126,6 +123,7 @@ export default function GmbAutomationBoard({ business: b, state }) {
       <ErrorNote>{error}</ErrorNote>
 
       <div className="grid items-start gap-4 min-[1360px]:grid-cols-2">
+        <div className="min-w-0 space-y-4">
         <section aria-label="What it prepares" className={card}>
           <Head title="What it prepares for you" note={s.enabled ? 'Everything waits for your yes, unless you allow it otherwise.' : 'These start when automation is on.'} />
           <ul className="divide-y divide-slate-100 border-t border-slate-100">
@@ -143,9 +141,11 @@ export default function GmbAutomationBoard({ business: b, state }) {
           </ul>
           <p className="border-t border-slate-100 px-4 py-2.5 text-12.5 text-slate-600">Drafts are written in {s.language}.</p>
         </section>
+        {!d.auto_blocked && <GmbSeason key={b.id} b={b} open={lead.open === 'offer' ? lead.festival : null} onOffer={setFestival} />}
+        </div>
 
         <div className="min-w-0 space-y-4">
-          {!d.auto_blocked && <GmbOffers b={b} start={params.get('open') === 'offer'} onChange={() => state.reload(true)} />}
+          {!d.auto_blocked && <GmbOffers b={b} start={lead.open === 'offer' && !lead.festival} preset={festival} onChange={() => state.reload(true)} />}
           <section aria-label="Publish without asking" className={card}>
             <Head title="Publish without asking" note={d.auto_blocked ? null : 'Off is the safe choice. Switching it off also stops what was scheduled this way.'} />
             {d.auto_blocked ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-amber-800">{d.auto_blocked}</p> : (

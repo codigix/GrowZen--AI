@@ -292,7 +292,7 @@ def test_a_rejected_reply_is_drafted_again_but_not_for_ever(project, monkeypatch
 
 
 # 8 ------------------------------------------------------------------------------------------------------ old drafts make room
-def test_a_post_or_photo_nobody_approved_in_time_gets_a_new_day_and_a_month_old_post_is_closed(project):
+def test_a_post_or_photo_nobody_approved_in_time_gets_a_new_day_and_a_two_months_old_post_is_closed(project):
     db = SessionLocal()
     try:
         b = link(db, project)
@@ -305,7 +305,7 @@ def test_a_post_or_photo_nobody_approved_in_time_gets_a_new_day_and_a_month_old_
                           detail={"source": "autopilot", "file": "x.jpg", "publish_at": past.isoformat()})
         db.add(photo)
         stale, sp = _post_task(db, project, past, "pending")
-        stale.detail, stale.created_at = {**stale.detail, "source": "autopilot"}, datetime.now(timezone.utc) - timedelta(days=40)
+        stale.detail, stale.created_at = {**stale.detail, "source": "autopilot"}, datetime.now(timezone.utc) - timedelta(days=70)
         db.commit()
         ap.tidy_waiting(db, b)
         for row in (old, fresh, photo, p, stale, sp):

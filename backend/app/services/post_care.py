@@ -16,7 +16,7 @@ from .activity import log
 
 logger = logging.getLogger(__name__)
 TRIES = 2
-MAX_POSTS = 6  # looked at in one round
+MAX_POSTS = 14  # looked at in one round: a whole month (one that was looked at is not paid for again)
 
 
 def _by_hand(db: Session, b: Business) -> tuple[set[int], set[int]]:
@@ -47,7 +47,7 @@ def mine(db: Session, b: Business) -> list[tuple[AgentTask, Post]]:
 
 def _rewrite(db: Session, b: Business, p: Post, d: dict[str, Any], check: dict[str, Any]) -> tuple[str, str] | None:
     """(heading, text) without the faults, or None when the answer breaks a rule: the old words then stay."""
-    from . import ai
+    from . import ai, season
     from .auto_publish import SENSITIVE
     from .autopilot import GAP
     from .preflight import CLAIM, Guard
@@ -57,13 +57,13 @@ def _rewrite(db: Session, b: Business, p: Post, d: dict[str, Any], check: dict[s
     page = (d.get("product") or {}).get("page")
     facts = next((f"{x['name']}: {x['about']}" for x in post_products.listed(b) if x["page"] == page), "") if page else ""
     out = ai.complete_json(f"You correct a Google Business Profile post.\n{ai.RULES}\n{post_products.HEADING} Use only the facts given. No prices, numbers, links, brackets or claims such as \"best\".",
-                           f"Business profile:\n{profile}\n\nFacts about the product: {post_products.MONEY.sub(' ', facts)[:700] or 'none'}\nSearch words: {d.get('keyword') or '-'}\nHeading: {p.title or '-'}\nText: {body}\n\nWhat is wrong:\n"
+                           f"Business profile:\n{profile}\n\nFacts about the product: {post_products.MONEY.sub(' ', facts)[:700] or 'none'}\nSearch words: {d.get('keyword') or '-'}\n{("Occasion:" + season.line(d["season"]) + chr(10)) if d.get("season") else ""}Heading: {p.title or '-'}\nText: {body}\n\nWhat is wrong:\n"
                            + "\n".join(f"- {r}" for r in check["reasons"]) + f"\n\nWrite a new heading{' and correct the text, 40 to 120 words' if whole else ''}. Return JSON " + ('{"title": "", "body": ""}' if whole else '{"title": ""}'), max_tokens=700)
     title = " ".join(str(out.get("title") or "").split()).rstrip(".")[:90]
     text = " ".join(str(out.get("body") or "").split())[:1400] if whole else body
     both = f"{title} {text}" if whole else title  # words that stay as they are were judged before
     area = {"name": d["area"], "home": d.get("area_home")} if d.get("area") else None
-    if not title or len(title.split()) > picture_check.LONG_HEADING or len(text) < 40 or GAP.search(both) or SENSITIVE.search(both) or CLAIM.search(both) or guard.foreign(title, text) or post_plan.claims_place(both, area):
+    if not title or len(title.split()) > picture_check.LONG_HEADING or len(text) < 40 or GAP.search(both) or SENSITIVE.search(both) or CLAIM.search(both) or guard.foreign(title, text) or post_plan.claims_place(both, area) or season.misses(d.get("season"), title, text) or not season.names(d.get("season"), title):
         logger.info("A correction was not used: %s", both[:300])
         return None
     return title, post_products.with_price(post_plan.with_hashtags(text, d.get("hashtags") or []), (d.get("price") or {}).get("line")) if whole else p.body

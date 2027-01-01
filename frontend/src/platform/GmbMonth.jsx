@@ -215,9 +215,10 @@ function Grid({ d, pick, onPick, bid, onMoved }) {
         {d.days.map(x => {
           const today = x.date === d.today;
           return (
-            <button key={x.date} type="button" aria-pressed={x.date === open.date} aria-label={`${dayName(x.date)}${today ? ', today' : ''}: ${x.items.length ? x.items.map(i => `${i.text}, ${wordOf(i)}`).join('. ') : 'nothing special'}`} onClick={() => onPick(x.date)}
+            <button key={x.date} type="button" aria-pressed={x.date === open.date} aria-label={`${dayName(x.date)}${today ? ', today' : ''}${x.festival ? `, ${x.festival}` : ''}: ${x.items.length ? x.items.map(i => `${i.text}, ${wordOf(i)}`).join('. ') : 'nothing special'}`} onClick={() => onPick(x.date)}
               className={`flex min-h-[46px] min-w-0 flex-col items-stretch justify-start gap-1 p-1 text-left cursor-pointer md:min-h-[92px] md:p-1.5 ${x.date < d.today ? 'bg-slate-50' : 'bg-white'} ${x.date === open.date ? 'ring-2 ring-inset ring-indigo-500' : 'hover:bg-indigo-50'}`}>
               <span className={`flex h-5 min-w-5 items-center justify-center self-start rounded-full text-12.5 font-bold tabular-nums ${today ? 'bg-indigo-600 px-1 text-white' : 'text-slate-700'}`}>{dateOf(x.date).getDate()}</span>
+              {x.festival && <span aria-hidden="true" className="block h-1.5 w-1.5 rounded-full bg-fuchsia-600 md:h-auto md:w-auto md:rounded md:bg-fuchsia-50 md:px-1 md:py-0.5 md:text-11.5 md:font-semibold md:leading-tight md:text-fuchsia-900"><span className="hidden md:block">{x.festival}</span></span>}
               <span className="flex flex-wrap gap-0.5 md:hidden" aria-hidden="true">{x.items.slice(0, 4).map((it, i) => <span key={i} className={`h-1.5 w-1.5 rounded-full ${STATE[it.state][2]}`} />)}</span>
               <span className="hidden min-w-0 flex-col gap-0.5 md:flex" aria-hidden="true">
                 {x.items.slice(0, 3).map((it, i) => { const Icon = TYPE_ICON[it.type] || Circle; return <span key={i} className={`flex min-w-0 ${it.name ? 'items-start' : 'items-center'} gap-1 rounded px-1 py-0.5 text-11.5 font-semibold ${STATE[it.state][1]}`}><Icon size={11} className={`shrink-0 ${it.name ? 'mt-0.5' : ''}`} />{it.name ? <span className="min-w-0 flex-1 leading-tight"><span className="block tabular-nums">{it.time}</span><span className="line-clamp-2 break-words font-normal">{it.name}</span></span> : <span className="truncate">{it.short}</span>}{it.warn && <TriangleAlert size={11} className="ml-auto mt-0.5 shrink-0 text-amber-700" />}</span>; })}
@@ -228,7 +229,7 @@ function Grid({ d, pick, onPick, bid, onMoved }) {
         {Array.from({ length: tail }, (_, i) => <span key={`z${i}`} className="bg-slate-50" />)}
       </div>
       <div className="px-4 py-3" aria-live="polite">
-        <h3 className="text-14 font-bold text-slate-900">{dayName(open.date)}{open.date === d.today && <span className="font-semibold text-indigo-700"> (today)</span>}</h3>
+        <h3 className="text-14 font-bold text-slate-900">{dayName(open.date)}{open.festival && <span className="font-semibold text-fuchsia-800">: {open.festival}</span>}{open.date === d.today && <span className="font-semibold text-indigo-700"> (today)</span>}</h3>
         {open.figures && <p className="text-12.5 text-slate-600">{figuresLine(open.figures)}</p>}
         {open.items.length ? <Items key={open.date} items={open.items} d={d} bid={bid} onMoved={onMoved} /> : <p className="pt-1 text-13 text-slate-700">{open.date < d.today ? 'Nothing was recorded on this day.' : 'Nothing goes out on this day.'}</p>}
       </div>
@@ -238,7 +239,7 @@ function Grid({ d, pick, onPick, bid, onMoved }) {
 /** The same days as a plain list: today and what is ahead first, the earlier days on request. */
 function Days({ d, bid, onMoved }) {
   const [earlier, setEarlier] = useState(false);
-  const rows = d.days.filter(x => x.items.length || x.date === d.today);
+  const rows = d.days.filter(x => x.items.length || x.festival || x.date === d.today);
   const before = d.kind === 'current' ? rows.filter(x => x.date < d.today) : [];
   const shown = earlier ? rows : rows.filter(x => !before.includes(x));
   return (
@@ -247,7 +248,7 @@ function Days({ d, bid, onMoved }) {
       {!shown.length ? <p className="px-4 py-3 text-13 text-slate-700">Nothing is recorded or planned.</p> : (
         <ol className="divide-y divide-slate-200">{shown.map(x => (
           <li key={x.date} className={`grid gap-x-4 px-4 py-2 sm:grid-cols-[9.5rem_1fr] ${x.date === d.today ? 'bg-indigo-50/60' : ''}`}>
-            <div className="pt-2"><p className="text-13 font-bold text-slate-900">{dayName(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</p>{x.date === d.today && <p className="text-12 font-semibold text-indigo-700">Today</p>}</div>
+            <div className="pt-2"><p className="text-13 font-bold text-slate-900">{dayName(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</p>{x.festival && <p className="text-12 font-semibold text-fuchsia-800">{x.festival}</p>}{x.date === d.today && <p className="text-12 font-semibold text-indigo-700">Today</p>}</div>
             <div className="min-w-0">{x.items.length ? <Items items={x.items} d={d} bid={bid} onMoved={onMoved} /> : <p className="py-2 text-13 text-slate-700">Nothing goes out on this day.</p>}{x.figures && <p className="pb-1 text-12.5 text-slate-600">{figuresLine(x.figures)}</p>}</div>
           </li>))}</ol>)}
     </div>);

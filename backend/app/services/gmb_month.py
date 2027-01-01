@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import ActivityLog, AgentTask, Business, InsightDay, Post, Review, ReviewCustomer, Schedule, SearchSnapshot
-from . import autopilot as ap, gmb_engine as engine, gmb_strategy as strategy, localtime, photo_requests, post_image_host, post_pictures, review_requests
+from . import autopilot as ap, gmb_engine as engine, gmb_strategy as strategy, localtime, photo_requests, post_image_host, post_pictures, review_requests, season
 from .review_counts import UNANSWERED
 from .task_kinds import DECISION
 
@@ -210,7 +210,7 @@ def _post_days(db: Session, m: _Month, st: dict[str, Any]) -> None:
     for at in _free_days(db, m, st, "post"):
         if m.has(at.date()):
             m.n["post_ahead"] += 1
-            m.add(at.date(), _item("post", "planned", "New post", "A new post, written up to two weeks before this day", at, note=how, when=at.isoformat()))
+            m.add(at.date(), _item("post", "planned", "New post", "The app writes this post at its next daily round" if (at.date() - m.today).days < ap.AHEAD else "A new post, written about a month before this day", at, note=how, when=at.isoformat()))
 
 
 def _photo_days(db: Session, m: _Month, st: dict[str, Any], missing: list[str]) -> None:
@@ -405,10 +405,11 @@ def build(db: Session, b: Business, month: str | None = None) -> dict[str, Any]:
     runs = engine.history(db, b)
     levers = {r["key"]: r for r in strategy.levers(db, b, st, {k: engine.last_ok(k, b, runs[k]) for k in engine.KEYS}, board)}
     kind = "past" if m.last < this else "next" if first > today else "current"
+    special = season.on_days(b, first, m.last)
     days = []
     for i in range((m.last - first).days + 1):
         d = first + timedelta(days=i)
-        days.append({"date": d.isoformat(), "items": sorted(m.items.get(d, []), key=lambda x: (ORDER[x["state"]], x["time"] or "99", x["type"])), "figures": figures.get(d)})
+        days.append({"date": d.isoformat(), "items": sorted(m.items.get(d, []), key=lambda x: (ORDER[x["state"]], x["time"] or "99", x["type"])), "figures": figures.get(d), "festival": special.get(d)})
     out = {"month": f"{first:%Y-%m}", "label": f"{first:%B %Y}", "kind": kind, "today": today.isoformat(), "timezone": str(localtime.tz_of(b)),
            "prev": f"{add_months(first, -1):%Y-%m}" if first > earliest else None, "next": f"{add_months(first, 1):%Y-%m}" if first < latest else None,
            "linked": linked, "enabled": st["enabled"], "paused": st["paused"], "run_at": f"{_local(b, job):%H:%M}" if job else None,

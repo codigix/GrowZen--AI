@@ -16,8 +16,8 @@ function Field({ label, children }) {
 }
 
 /** What is asked once for an offer. Saving it is the yes for its posts. */
-function OfferForm({ b, busy, error, onSave }) {
-  const [f, setF] = useState(EMPTY);
+function OfferForm({ b, busy, error, onSave, preset }) {
+  const [f, setF] = useState({ ...EMPTY, ...preset });
   const [products, setProducts] = useState(null);
   const [failed, setFailed] = useState('');
   useEffect(() => { let on = true; api(`/businesses/${b.id}/autopilot/products`, { timeout: 120000 }).then(r => on && setProducts(r.products)).catch(e => on && setFailed(e.message)); return () => { on = false; }; }, [b.id]);
@@ -55,9 +55,11 @@ function OfferForm({ b, busy, error, onSave }) {
 }
 
 /** Festival offers: filled in once, then posted by themselves when they start and before they end. */
-export default function GmbOffers({ b, start, onChange }) {
+export default function GmbOffers({ b, start, preset, onChange }) {
   const [rows, setRows] = useState(null);
   const [adding, setAdding] = useState(Boolean(start));
+  const [first, setFirst] = useState(null);
+  useEffect(() => { if (preset) { setFirst(preset); setNote(''); setAdding(true); } }, [preset]); // a festival was chosen in the list above
   const [leaving, setLeaving] = useState(null);
   const [note, setNote] = useState('');
   const [busy, error, run, setError] = useAction();
@@ -74,10 +76,10 @@ export default function GmbOffers({ b, start, onChange }) {
             <p className="text-12.5 text-slate-600">{day(`${o.starts_on}T00:00`)} to {day(`${o.ends_on}T00:00`)}, {o.pages.length ? `${o.pages.length} product${o.pages.length === 1 ? '' : 's'}` : 'all products'}{o.code ? `, code ${o.code}` : ''}</p>
             <p className="text-12.5 text-slate-600">{o.posts.filter(p => SAID[p.status]).map(p => `${SAID[p.status]} ${p.at ? day(p.at) : ''}`.trim()).join(', ') || 'Its post is written up to 10 days before it starts.'}</p></div>
             <button type="button" aria-label={`Remove ${o.name}`} onClick={() => { setError(''); setLeaving(o); }} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"><Trash2 size={16} aria-hidden="true" /></button></li>))}</ul>}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3"><Button size="sm" icon={Plus} onClick={() => { setError(''); setNote(''); setAdding(true); }}>Add an offer</Button>{note && <p role="status" className="text-13 font-semibold text-emerald-800">{note}{rows?.some(o => o.posts.length) && note === 'Saved.' && <> <a href="/gmb-automation?tab=queue&show=approved" className={link}>See its post</a></>}</p>}</div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3"><Button size="sm" icon={Plus} onClick={() => { setError(''); setNote(''); setFirst(null); setAdding(true); }}>Add an offer</Button>{note && <p role="status" className="text-13 font-semibold text-emerald-800">{note}{rows?.some(o => o.posts.length) && note === 'Saved.' && <> <a href="/gmb-automation?tab=queue&show=approved" className={link}>See its post</a></>}</p>}</div>
         {!adding && !leaving && error && <div className="px-4 pb-3"><ErrorNote>{error}</ErrorNote></div>}
       </div>
-      <Modal open={adding} title="Festival offer" onClose={() => setAdding(false)}>{adding && <OfferForm b={b} busy={busy === 'save'} error={error} onSave={save} />}</Modal>
+      <Modal open={adding} title="Festival offer" onClose={() => setAdding(false)}>{adding && <OfferForm b={b} preset={first} busy={busy === 'save'} error={error} onSave={save} />}</Modal>
       <Modal open={Boolean(leaving)} title="Remove this offer?" onClose={() => setLeaving(null)} width="max-w-md" footer={<><Button onClick={() => setLeaving(null)}>Keep it</Button><Button variant="primary" busy={busy === 'remove'} onClick={() => remove(leaving)}>Remove</Button></>}>
         <p className="text-13.5 text-slate-800">{leaving?.name}: its posts that are not sent yet are stopped.</p><ErrorNote>{error}</ErrorNote></Modal>
     </section>);

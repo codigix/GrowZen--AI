@@ -77,15 +77,21 @@ def from_photo(b: Business, p: Post, raw: bytes) -> bytes:
     return _design(b, p, out.getvalue(), None, "bottom" if img.width > img.height * 1.2 else "split")
 
 
+REST = timedelta(days=42)  # a photo of the website is not shown twice within six weeks; after that a real photo is better than a drawn one
+
+
 def pick_from_website(db: Session, b: Business, p: Post) -> tuple[bytes, str] | None:
-    """(the photo, its address) of the business's own website that shows what the post is about, one no other post uses. None when none fits.
+    """(the photo, its address) of the business's own website that shows what the post is about, one no other post of the same weeks uses. None when none fits.
     Not for health businesses: a photo of a patient is never chosen without a person."""
     from . import ai, auto_publish, lessons, photo_requests
     from .post_plan import without_hashtags
     if not (b.website or "").strip() or not ai.is_configured() or auto_publish.blocked(b):
         return None
+    from .autopilot import parse_when
     details = [d or {} for (d,) in db.execute(select(AgentTask.detail).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_post", AgentTask.status != "rejected"))]
-    used = {d.get("photo_from") for d in details} | {x for d in details if d.get("post_id") == p.id for x in d.get("photos_bad") or []}  # and the ones that did not fit this post
+    days = [parse_when(d.get("publish_at")) for d in details]
+    mine = next((day for d, day in zip(details, days) if d.get("post_id") == p.id), None) or datetime.now(timezone.utc)
+    used = {d.get("photo_from") for d, day in zip(details, days) if day is None or abs(day - mine) < REST} | {x for d in details if d.get("post_id") == p.id for x in d.get("photos_bad") or []}  # and the ones that did not fit this post
     about = next((d["product"] for d in details if d.get("post_id") == p.id and (d.get("product") or {}).get("written")), None)
     learnt = lessons.for_prompt(db, b.id, "gbp_post")
     release_connection(db)  # reading a website takes a while
@@ -139,7 +145,7 @@ def note_source(db: Session, task: AgentTask | None, url: str | None, b: Busines
 
 WAIT = "Its picture is being drawn right now. You can approve it in a minute."
 NEEDED = "This post has no picture of its own yet. Create its picture or use your photo first, then approve it."
-MAX_FILLED = 6  # pictures drawn in one round for posts that still have none
+MAX_FILLED = 14  # pictures drawn in one round for posts that still have none
 
 
 def hold(task: AgentTask, minutes: int = 4) -> None:
