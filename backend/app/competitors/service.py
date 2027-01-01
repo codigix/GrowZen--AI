@@ -3,6 +3,7 @@
 Ported from find_comp.py: same lookup, as an API call instead of a CLI script. The result is
 returned to the caller only -- nothing here is written to disk or to the database.
 """
+import re
 from typing import Any
 
 import httpx
@@ -41,6 +42,53 @@ class CompetitorSearchError(RuntimeError):
     pass
 
 
+# Search-term derivation (ported from google_place.py reference)
+FILLER = set("""a about all also am an and are around as at based be been best business by can city company create
+deal deals do does firm for from get good has have help helps i in into is it its like located make makes making
+manufacture manufactures me mostly my near of offer offers offering on or our own people product products provide
+provides providing quality run running sell sells selling service services shop small specialise specialises
+specialising specialize specializes specializing startup that the their them they this to top we well who with work
+you your""".split())
+
+MAX_TERMS = 5
+
+
+def derive_terms(description: str, location: str = "") -> list[str]:
+    """Turn a business description into at most MAX_TERMS search phrases, filtering filler and location words."""
+    skip = FILLER | set(re.findall(r"\w+", location.lower()))
+    terms: list[str] = []
+    for clause in re.split(r"[,.;:!?\n/|()]+", description.lower()):
+        phrase: list[str] = []
+        for word in re.findall(r"\w+(?:['&-]\w+)*", clause) + [""]:
+            if word and word not in skip:
+                phrase.append(word)
+                continue
+            term = " ".join(phrase[:4])
+            if len(term) > 2 and term not in terms:
+                terms.append(term)
+            phrase = []
+    return terms[:MAX_TERMS]
+
+
+WORD_VARIANTS = {
+    "agro": ["agri"],
+    "agri": ["agro"],
+}
+
+
+def _expand_terms(terms: list[str]) -> list[str]:
+    """Add search terms with common word variants (e.g., agro↔agri)."""
+    expanded = list(terms)
+    for term in terms:
+        words = term.split()
+        for i, word in enumerate(words):
+            for variant in WORD_VARIANTS.get(word, []):
+                new_term = " ".join(words[:i] + [variant] + words[i+1:])
+                if new_term not in expanded:
+                    expanded.append(new_term)
+    return expanded[:MAX_TERMS]
+
+
 def competitors_enabled() -> bool:
     return bool(_key())
 
@@ -74,69 +122,116 @@ def _pages(body: dict[str, Any], headers: dict[str, str], want: int, stats: dict
 
 
 def find_competitors(business_type: str, location: str, own_firm_name: str = "", top_n: int = 10, region: str = "IN", language: str = "en", stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
-    """Search Google Maps for `business_type` in `location` and return up to `top_n` results,
-    excluding `own_firm_name` and permanently closed businesses."""
-    if serper_enabled():  # Google's own Maps order for "type in place" (what the Maps page shows); the Places API below answers when it does not
+    """Search for `business_type` in `location` and return up to `top_n` results,
+    excluding `own_firm_name`. Uses Serper /places with multi-query aggregation; no Google Places fallback."""
+    terms = derive_terms(business_type, location)
+    if not terms:
+        terms = [business_type.strip()]
+    terms = _expand_terms(terms)
+    if not serper_enabled():
+        raise CompetitorSearchError("Competitor search requires Serper: set SERPER_API_KEY on the SEO backend.")
+    found: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    for term in terms:
+        query = f"{term} in {location}" if location.strip() else term
         try:
-            found = serper_maps(f"{business_type} in {location}" if location.strip() else business_type, region, None, None, None, language, top_n + 2, stats)
-            out = []
-            for x in found:
-                if own_firm_name and own_firm_name.lower() in x["title"].lower():
-                    continue
-                out.append({"name": x["title"], "rating": x.get("rating") or "", "reviews": x.get("ratingCount") or 0, "address": x.get("address", ""), "phone": x.get("phoneNumber", ""),
-                            "website": x.get("website", ""), "maps_link": x.get("maps_link", ""), "place_id": x.get("placeId", ""), "category": x.get("category", ""), "rank": x["rank"], "lat": x.get("lat"), "lng": x.get("lng")})
-                if len(out) == top_n:
-                    break
-            if out:
-                return out
-        except CompetitorSearchError:
-            pass
-    api_key = _key()
-    if not api_key:
-        raise CompetitorSearchError("Competitor search is off: set GOOGLE_PLACES_API_KEY on the SEO backend.")
-
-    headers = {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": api_key,
-        "X-Goog-FieldMask": FIELDS,
-    }
-    body = {
-        "textQuery": f"{business_type} in {location}" if location.strip() else business_type,
-        "regionCode": (region or "IN").upper()[:2],
-        "languageCode": (language or "en").lower()[:5],
-        "pageSize": PAGE,  # fetch extra so we can drop your own firm and still have top_n left; more pages are read when top_n is above one page
-    }
-
-    results = []
-    for rank, p in enumerate(_pages(body, headers, top_n + 2, stats), start=1):  # rank = Google's own order for this search, counted before anything is left out
-        name = p.get("displayName", {}).get("text", "")
-        if own_firm_name and own_firm_name.lower() in name.lower():
+            raw = serper_places(query, region, language, want=20, stats=stats)
+        except CompetitorSearchError as exc:
+            errors.append(str(exc))
             continue
-        if p.get("businessStatus") == "CLOSED_PERMANENTLY":
-            continue
-        results.append({
-            "name": name,
-            "rating": p.get("rating", ""),
-            "reviews": p.get("userRatingCount", 0),
-            "address": p.get("formattedAddress", ""),
-            "phone": p.get("nationalPhoneNumber", ""),
-            "website": p.get("websiteUri", ""),
-            "maps_link": p.get("googleMapsUri", ""),
-            "place_id": p.get("id", ""),
-            "category": (p.get("primaryTypeDisplayName") or {}).get("text", ""),
-            "rank": rank,
-            "lat": (p.get("location") or {}).get("latitude"), "lng": (p.get("location") or {}).get("longitude"),
-        })
-        if len(results) == top_n:
-            break
-    return results
+        for p in raw:
+            title = p.get("title") or ""
+            if own_firm_name and own_firm_name.lower() in title.lower():
+                continue
+            key = p.get("placeId") or p.get("cid") or f"{title.lower()}|{p.get('address', '').lower()}"
+            row = found.get(key)
+            if row is None:
+                row = found[key] = {"name": title, "rating": p.get("rating") or "", "reviews": p.get("ratingCount") or 0, "address": p.get("address", ""),
+                                    "phone": p.get("phoneNumber", ""), "website": p.get("website", ""), "maps_link": p.get("maps_link", ""),
+                                    "place_id": p.get("placeId") or p.get("cid") or "", "category": p.get("category", ""),
+                                    "lat": p.get("lat"), "lng": p.get("lng"), "_terms": []}
+            if term not in row["_terms"]:
+                row["_terms"].append(term)
+    if not found and errors:
+        raise CompetitorSearchError(errors[0])
+    ranked = sorted(found.values(), key=lambda r: (len(r["_terms"]), r["reviews"]), reverse=True)
+    out = []
+    for rank, r in enumerate(ranked[:top_n], start=1):
+        out.append({"name": r["name"], "rating": r["rating"], "reviews": r["reviews"], "address": r["address"], "phone": r["phone"],
+                    "website": r["website"], "maps_link": r["maps_link"], "place_id": r["place_id"], "category": r["category"],
+                    "rank": rank, "lat": r["lat"], "lng": r["lng"]})
+    return out
 
 
 SERPER_MAPS = "https://google.serper.dev/maps"
+SERPER_PLACES = "https://google.serper.dev/places"
+
+# Serper key rotation: keys that return 429 or 403 are set aside for a cooldown.
+_serper_cooldown: dict[str, float] = {}  # key -> monotonic time when it can be tried again
+_SERPER_COOLDOWN_S = 1800  # 30 minutes
+
+
+def _serper_usable_keys() -> list[str]:
+    """Serper API keys that are not on cooldown, in config order."""
+    import time
+    now = time.monotonic()
+    return [k for k in get_settings().serper_keys if _serper_cooldown.get(k, 0) <= now]
+
+
+def _serper_note_refused(key: str) -> None:
+    import time
+    _serper_cooldown[key] = time.monotonic() + _SERPER_COOLDOWN_S
 
 
 def serper_enabled() -> bool:
-    return bool(get_settings().serper_api_key.strip())
+    return bool(get_settings().serper_keys)
+
+
+def serper_places(query: str, region: str = "IN", language: str = "en", want: int = 20, stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Competitor discovery through Serper /places (Google's own Places results). Rotates keys; no fallback to Google Places."""
+    keys = _serper_usable_keys()
+    if not keys:
+        raise CompetitorSearchError("All Serper API keys are on cooldown or none are configured.")
+    last_err = None
+    for key in keys:
+        body: dict[str, Any] = {"q": query, "gl": (region or "IN").lower()[:2], "hl": (language or "en").lower()[:5], "num": min(want, 20)}
+        try:
+            resp = httpx.post(SERPER_PLACES, headers={"X-API-KEY": key, "Content-Type": "application/json"}, json=body, timeout=30)
+        except httpx.HTTPError as exc:
+            last_err = CompetitorSearchError(f"Serper Places did not answer: {exc}")
+            continue
+        if stats is not None:
+            stats["requests"] = stats.get("requests", 0) + 1
+        if resp.status_code in (429, 403):
+            _serper_note_refused(key)
+            last_err = CompetitorSearchError(f"Serper Places: key quota/rate limit ({resp.status_code})")
+            continue
+        if resp.status_code == 400:
+            # only rotate on credit/key problems, not malformed queries
+            if any(w in resp.text.lower() for w in ("credit", "quota", "limit", "invalid api key", "unauthorized")):
+                _serper_note_refused(key)
+                last_err = CompetitorSearchError(f"Serper Places: key issue ({resp.status_code})")
+                continue
+        if resp.status_code != 200:
+            last_err = CompetitorSearchError(f"Serper Places: {resp.text[:160] or resp.status_code}")
+            continue
+        raw = resp.json().get("places") or []
+        from ..services import categories
+        out = []
+        for i, p in enumerate(raw):
+            title = p.get("title") or ""
+            out.append({
+                "position": i + 1, "rank": int(p.get("position") or i + 1), "title": title,
+                "rating": p.get("rating"), "ratingCount": p.get("ratingCount") or 0,
+                "category": p.get("type") or p.get("category") or categories.refine(p.get("category") or "", p.get("types"), title)[0] or "",
+                "address": p.get("address", ""), "website": p.get("website", ""),
+                "phoneNumber": p.get("phoneNumber", ""),
+                "cid": p.get("placeId") or p.get("cid") or "", "placeId": p.get("placeId") or p.get("cid") or "",
+                "lat": p.get("latitude"), "lng": p.get("longitude"),
+                "maps_link": f"https://www.google.com/maps/place/?q=place_id:{p['placeId']}" if p.get("placeId") else "",
+            })
+        return out
+    raise last_err or CompetitorSearchError("No Serper API keys available.")
 
 
 def _zoom(radius_m: float | None) -> int:
@@ -150,30 +245,48 @@ def serper_maps(query: str, region: str = "IN", lat: float | None = None, lng: f
     """What Google Maps itself lists for a search, in its own order, read through Serper (the Places API orders results by its own relevance and differs from the Maps page).
     The search is made from the point at the zoom that shows the chosen distance, like opening Maps there. Each item has the same fields as places_search; `rank` is Google's position.
     Every page is a billed request (`stats["requests"]`); a page is read only when more results are wanted."""
-    key = get_settings().serper_api_key.strip()
-    if not key:
+    keys = _serper_usable_keys()
+    if not keys:
         raise CompetitorSearchError("Google Maps results through Serper are off: no SERPER_API_KEY.")
     body: dict[str, Any] = {"q": query, "gl": (region or "IN").lower()[:2], "hl": (language or "en").lower()[:5]}
     if lat is not None and lng is not None:
         body["ll"] = f"@{float(lat):.6f},{float(lng):.6f},{_zoom(radius_m)}z"
     raw: list[dict[str, Any]] = []
-    for page in range(1, MAX_PAGES + 1):
-        try:
-            resp = httpx.post(SERPER_MAPS, headers={"X-API-KEY": key, "Content-Type": "application/json"}, json={**body, "page": page}, timeout=30)
-        except httpx.HTTPError as exc:
-            if raw:
+    last_err = None
+    for key in keys:
+        raw.clear()
+        last_err = None
+        for page in range(1, MAX_PAGES + 1):
+            try:
+                resp = httpx.post(SERPER_MAPS, headers={"X-API-KEY": key, "Content-Type": "application/json"}, json={**body, "page": page}, timeout=30)
+            except httpx.HTTPError as exc:
+                if raw:
+                    break
+                last_err = CompetitorSearchError(f"Google Maps results did not arrive: {exc}")
                 break
-            raise CompetitorSearchError(f"Google Maps results did not arrive: {exc}") from exc
-        if stats is not None:
-            stats["requests"] = stats.get("requests", 0) + 1
-        if resp.status_code != 200:
-            if raw:
+            if stats is not None:
+                stats["requests"] = stats.get("requests", 0) + 1
+            if resp.status_code in (429, 403):
+                _serper_note_refused(key)
+                last_err = CompetitorSearchError(f"Google Maps results (Serper): key quota/rate limit ({resp.status_code})")
                 break
-            raise CompetitorSearchError(f"Google Maps results (Serper): {resp.text[:160] or resp.status_code}")
-        got = resp.json().get("places") or []
-        raw += got
-        if not got or len(raw) >= want:
+            if resp.status_code == 400 and any(w in resp.text.lower() for w in ("credit", "quota", "limit", "invalid api key", "unauthorized")):
+                _serper_note_refused(key)
+                last_err = CompetitorSearchError(f"Google Maps results (Serper): key issue ({resp.status_code})")
+                break
+            if resp.status_code != 200:
+                if raw:
+                    break
+                last_err = CompetitorSearchError(f"Google Maps results (Serper): {resp.text[:160] or resp.status_code}")
+                break
+            got = resp.json().get("places") or []
+            raw += got
+            if not got or len(raw) >= want:
+                break
+        if raw:
             break
+    if not raw and last_err:
+        raise last_err
     from ..services import categories
     out = []
     for i, p in enumerate(raw):

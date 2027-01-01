@@ -302,7 +302,7 @@ function Research({ b }) {
         <div className="min-w-0 space-y-3">
           <PaidServicesNotice />
           {tab === 'competitors' && <Words />}
-          {!result && !isRunning(current) && <Card title="Research your competitors" subtitle="Add the searches your customers type, then run it. The Maps competitors are registered for site audits at the same time."><SetupForm b={b} defaults={defaults} onStart={start} busy={busy === 'start'} error={error} setupInfo={state.setup} hasRun={false} /></Card>}
+          {!result && !isRunning(current) && <Card title="Research your competitors" subtitle="Add the searches your customers type, then run it. The Maps competitors are registered for site audits at the same time."><SetupForm b={b} defaults={defaults} onStart={start} busy={busy === 'start'} error={error} setupInfo={state.setup} hasRun={false} monthlyLimit={state.monthly_limit} /></Card>}
 
           {(result || registered.length > 0) && (
             <div className={isRunning(current) ? 'space-y-3 opacity-60 pointer-events-none select-none' : 'space-y-3'} aria-busy={isRunning(current)}>
@@ -372,7 +372,7 @@ function Research({ b }) {
       </div>
 
       <Modal open={settings} onClose={() => setSettings(false)} width="max-w-2xl" title="Keywords & research settings">
-        <SetupForm b={b} defaults={defaults} onStart={start} busy={busy === 'start' || isRunning(current)} error={error} setupInfo={state.setup} hasRun={Boolean(result)} />
+        <SetupForm b={b} defaults={defaults} onStart={start} busy={busy === 'start' || isRunning(current)} error={error} setupInfo={state.setup} hasRun={Boolean(result)} monthlyLimit={state.monthly_limit} />
       </Modal>
       {result && <ProfileModal c={detail} r={result} onClose={() => setDetail(null)} onAudit={() => { }} onCompare={() => { }} auditMap={{}} />}
       {result && <KeywordModal s={serp} onClose={() => setSerp(null)} />}

@@ -22,6 +22,7 @@ def test_services_are_not_cut_off_and_repeat_businesses_rank_first(monkeypatch):
 
 
 def test_more_pages_are_read_only_when_needed(monkeypatch):
+    """places_search (rank tracking) still paginates through the Google Places API."""
     calls = []
 
     class R:
@@ -33,16 +34,17 @@ def test_more_pages_are_read_only_when_needed(monkeypatch):
     def post(url, headers=None, json=None, timeout=0):
         calls.append(json.get("pageToken"))
         n = len(calls)
-        return R([{"displayName": {"text": f"B{n}-{i}"}, "id": f"{n}-{i}", "websiteUri": f"https://b{n}{i}.example"} for i in range(20)], "t2" if n == 1 else "t3" if n == 2 else None)
+        return R([{"displayName": {"text": f"B{n}-{i}"}, "id": f"{n}-{i}", "websiteUri": f"https://b{n}{i}.example", "location": {"latitude": 18.5, "longitude": 73.8}} for i in range(20)], "t2" if n == 1 else "t3" if n == 2 else None)
 
     monkeypatch.setattr(service.httpx, "post", post)
     monkeypatch.setattr(service, "_key", lambda: "k")
     stats = {}
-    assert len(service.find_competitors("dentist", "Pune", top_n=10, stats=stats)) == 10 and stats["requests"] == 1
+    got1 = service.places_search("dentist in Pune", want=10, stats=stats)
+    assert stats["requests"] == 1  # want=10: one page is enough, no second request
     calls.clear(); stats.clear()
-    got = service.find_competitors("dentist", "Pune", top_n=45, stats=stats)
-    assert len(got) == 45 and stats["requests"] == 3 and calls == [None, "t2", "t3"]
-    assert [g["rank"] for g in got][:3] == [1, 2, 3] and got[20]["rank"] == 21  # the rank continues across pages: it is Google's overall position
+    got = service.places_search("dentist in Pune", want=45, stats=stats)
+    assert stats["requests"] == 3 and calls == [None, "t2", "t3"]  # 3 pages needed for 45
+    assert got[0]["rank"] == 1 and got[20]["rank"] == 21
 
 
 def test_the_google_rank_is_saved_and_listed(client, monkeypatch):

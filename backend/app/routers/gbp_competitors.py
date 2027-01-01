@@ -212,14 +212,16 @@ def search(body: SearchIn, b: Business = Depends(get_business), db: Session = De
     release_connection(db)  # the Google Places search takes seconds: no database connection is held while it runs
     you, own_place = None, None
     try:
-        if pin:  # as a customer standing at the business sees it: the same source as the Map Rank Tracker, so the positions agree
+        if pin:  # search around the pin using Serper /places
             found = []
-            for p in service.places_search(kind, region, pin[0], pin[1], RADIUS_M):
+            query = f"{kind} in {area}" if area else kind
+            raw = service.serper_places(query, region)
+            for p in raw:
                 if same_place(p, b):
-                    you, own_place = you or p["position"], own_place or p.get("placeId")
+                    you, own_place = you or p.get("position") or p.get("rank"), own_place or p.get("placeId") or p.get("cid")
                     continue
                 found.append({"name": p.get("title"), "rating": p.get("rating"), "reviews": p.get("ratingCount"), "address": p.get("address"), "phone": p.get("phoneNumber"), "website": p.get("website"),
-                              "maps_link": p.get("maps_link"), "place_id": p.get("placeId"), "category": p.get("category"), "rank": p["position"], "lat": p.get("lat"), "lng": p.get("lng")})
+                              "maps_link": p.get("maps_link"), "place_id": p.get("placeId") or p.get("cid"), "category": p.get("category"), "rank": p.get("position") or p.get("rank"), "lat": p.get("lat"), "lng": p.get("lng")})
         else:
             found = service.find_competitors(kind, area, b.name, body.top_n)
     except service.CompetitorSearchError as exc:

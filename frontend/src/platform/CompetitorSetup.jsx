@@ -5,7 +5,7 @@ import PlacePicker from './PlacePicker';
 
 import { MAX_KEYWORDS } from './competitorShared';
 
-export function SetupForm({ b, defaults, onStart, busy, error, setupInfo, hasRun }) {
+export function SetupForm({ b, defaults, onStart, busy, error, setupInfo, hasRun, monthlyLimit }) {
   const [keywords, setKeywords] = useState(defaults.keywords || []);
   const [draft, setDraft] = useState('');
   const [location, setLocation] = useState(defaults.location || '');
@@ -43,9 +43,13 @@ export function SetupForm({ b, defaults, onStart, busy, error, setupInfo, hasRun
       </Field>
       <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
         <Field label="Search from" hint="Competitors are found for this place: search any place or click the map"><PlacePicker b={b} value={location} onChange={(v) => setLocation(v)} width={300} canSave={false} places={[{ name: defaults.location || [b.area, b.city].filter(Boolean).join(', ') || 'Project area', kind: 'project area' }, ...(b.target_areas || []).map(n => ({ name: n, kind: 'area' }))]} /></Field>
-        <Button variant="primary" icon={Play} busy={busy} disabled={!keywords.length || !setupInfo.google_results} onClick={() => onStart(keywords, location)}>{hasRun ? 'Run research again' : 'Research competitors'}</Button>
+        <Button variant="primary" icon={Play} busy={busy} disabled={!keywords.length || !setupInfo.google_results || monthlyLimit?.used} onClick={() => onStart(keywords, location)}>{hasRun ? 'Run research again' : 'Research competitors'}</Button>
       </div>
-      <p className="text-11.5 text-slate-500">About a minute. Makes {keywords.length} Google Places request{keywords.length === 1 ? '' : 's'}. Competitors found on Google Maps are also registered for site audits.</p>
+      {monthlyLimit?.used ? (
+        <p className="text-12 text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">Competitor research has already been completed this month. Next refresh available from <b>{monthlyLimit.next_eligible}</b>.</p>
+      ) : (
+        <p className="text-11.5 text-slate-500">About a minute. Makes {keywords.length} Google Places request{keywords.length === 1 ? '' : 's'}. Competitors found on Google Maps are also registered for site audits.</p>
+      )}
       <ErrorNote>{error}</ErrorNote>
     </div>
   );

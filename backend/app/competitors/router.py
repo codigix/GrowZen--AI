@@ -153,11 +153,16 @@ def discover(b: Business | None, body: CompetitorRegisterIn) -> tuple[list[dict]
     stats: dict[str, int] = {}  # Google requests made, pages included: each is billed
     for q in queries:
         if centre:
-            text = q if not place or place.lower() in q.lower() else f"{q} in {place}"  # the same words a person types into Google Maps: "service in place"
-            items = [{"name": x["title"], "rating": x.get("rating") or "", "reviews": x.get("ratingCount") or 0, "address": x.get("address", ""), "phone": x.get("phoneNumber", ""),
-                      "website": x.get("website", ""), "maps_link": x.get("maps_link", ""), "place_id": x.get("cid", ""), "category": x.get("category", ""), "distance_m": x.get("distance_m"), "lat": x.get("lat"), "lng": x.get("lng"),
-                      "rank": x.get("rank") or x.get("position")}
-                     for x in service.maps_search(text, region=region, lat=centre[0], lng=centre[1], radius_m=body.radius_km * 1000, language=lang, restrict=True, want=body.top_n + 2, stats=stats)]
+            text = q if not place or place.lower() in q.lower() else f"{q} in {place}"
+            raw = service.serper_places(text, region, lang, want=body.top_n + 2, stats=stats)
+            items = []
+            for x in raw:
+                dist = round(service.distance_m(centre[0], centre[1], float(x["lat"]), float(x["lng"]))) if x.get("lat") is not None and x.get("lng") is not None else None
+                if dist is not None and dist > body.radius_km * 1000 * 1.02:
+                    continue
+                items.append({"name": x["title"], "rating": x.get("rating") or "", "reviews": x.get("ratingCount") or 0, "address": x.get("address", ""), "phone": x.get("phoneNumber", ""),
+                              "website": x.get("website", ""), "maps_link": x.get("maps_link", ""), "place_id": x.get("cid", ""), "category": x.get("category", ""), "distance_m": dist, "lat": x.get("lat"), "lng": x.get("lng"),
+                              "rank": x.get("rank") or x.get("position")})
         else:
             items = service.find_competitors(q, place, body.own_firm_name.strip(), body.top_n, region=region, language=lang, stats=stats)
         for pos, it in enumerate(items, start=1):

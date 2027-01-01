@@ -169,6 +169,7 @@ def _run(db: Session, audit_id: int, business_id: int, keywords: list[str], loca
             extra = {}
         result = intel.analyse(b, keywords, location, progress, own, authority, _centre(b, location), (radius_km * 1000) if radius_km else None, extra)
         audit.result, audit.status, audit.score = result, "done", round(result["summary"]["visibility"])
+        b.competitor_research_at = datetime.now(timezone.utc)
         db.commit()
         save_found(db, b, result)  # every competitor found is saved, tracked and sent to the backlink crawler
         try:  # the research already stands (audit.status is "done"): judging must never turn it into a failure
@@ -192,11 +193,13 @@ def latest(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     last_done = None
     if a and a.status != "done":  # a new run is going (or failed): the page keeps showing the last finished one
         last_done = db.scalar(select(Audit).where(Audit.kind == "intel", Audit.target == _target(b.id), Audit.status == "done").order_by(Audit.id.desc()))
+    monthly_used = _same_calendar_month(b.competitor_research_at)
     return {
         "run": row(a) if a else None,
         "last_done": row(last_done) if last_done else None,
         "defaults": {"keywords": intel.default_keywords(b), "location": intel.default_location(b)},
         "setup": {"google_results": intel.places_enabled(), "maps_only": True, "backlinks": False},
+        "monthly_limit": {"used": monthly_used, "next_eligible": _next_eligible(b.competitor_research_at) if monthly_used else None},
     }
 
 
@@ -207,10 +210,31 @@ def competitor_table(place: str | None = None, rate: bool = True, b: Business = 
     return table.build(db, b, place, rate)  # rate=false: the rows at once, without the distances and match scores (a second call with rate=true adds them)
 
 
+def _same_calendar_month(dt: datetime | None) -> bool:
+    """Whether dt falls in the current calendar month (UTC)."""
+    if not dt:
+        return False
+    now = datetime.now(timezone.utc)
+    t = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return t.year == now.year and t.month == now.month
+
+
+def _next_eligible(dt: datetime | None) -> str | None:
+    """The first day of the next calendar month as ISO date, for display."""
+    if not dt:
+        return None
+    t = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    if t.month == 12:
+        return f"{t.year + 1}-01-01"
+    return f"{t.year}-{t.month + 1:02d}-01"
+
+
 @router.post("/businesses/{business_id}/competitor-research", status_code=202)
 def start(body: ResearchIn, tasks: BackgroundTasks, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     if not intel.places_enabled():
-        raise HTTPException(400, "Competitor research uses the Google Places API: set GOOGLE_PLACES_API_KEY on the SEO backend.")
+        raise HTTPException(400, "Competitor research requires Serper: set SERPER_API_KEY on the SEO backend.")
+    if _same_calendar_month(b.competitor_research_at):
+        raise HTTPException(429, f"Competitor research already completed this month. Next refresh available from {_next_eligible(b.competitor_research_at)}.")
     busy = _expire_stale(db, db.scalar(select(Audit).where(Audit.kind == "intel", Audit.target == _target(b.id), Audit.status.in_(("queued", "running")))))
     if busy and busy.status in ("queued", "running"):
         return row(busy)

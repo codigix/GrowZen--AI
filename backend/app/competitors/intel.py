@@ -95,23 +95,30 @@ class IntelError(RuntimeError):
 
 
 def places_enabled() -> bool:
-    from .service import competitors_enabled
-    return competitors_enabled()
+    from .service import serper_enabled
+    return serper_enabled()
 
 
 LOCAL_RADIUS_M = 4000  # a local business's rivals are the ones its customers can reach: within about 4 km of its pin
 
 
 def google_places(q: str, location: str | None, gl: str | None, lat: float | None = None, lng: float | None = None, radius_m: float | None = None) -> dict[str, Any]:
-    """The Google Maps results for a search from the Places API (Google's own order), around the business's pin when there is one."""
-    from .service import CompetitorSearchError, maps_search
+    """Places results for a search, using Serper /places for competitor discovery."""
+    from .service import CompetitorSearchError, serper_enabled, serper_places, distance_m as _dist
     area = (location or "").strip()
     text = q if not area or area.lower() in q.lower() else f"{q} in {area}"
+    if not serper_enabled():
+        raise IntelError("Competitor research requires Serper: set SERPER_API_KEY on the SEO backend.")
     try:
-        found = maps_search(text, (gl or "in"), lat, lng, radius_m or 5000.0, restrict=bool(radius_m and lat is not None and lng is not None))
+        raw = serper_places(text, (gl or "in"))
     except CompetitorSearchError as exc:
         raise IntelError(str(exc)) from exc
-    return {"places": found}
+    for p in raw:
+        if lat is not None and lng is not None and p.get("lat") is not None and p.get("lng") is not None:
+            p["distance_m"] = round(_dist(lat, lng, float(p["lat"]), float(p["lng"])))
+        else:
+            p["distance_m"] = None
+    return {"places": raw}
 
 
 def host_of(url: str | None) -> str:
@@ -425,7 +432,7 @@ def analyse(b: Any, keywords: list[str], location: str | None, on_progress: Call
             authority: dict[str, int] | None = None, center: tuple[float, float] | None = None, radius_m: float | None = None, extra: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
     region_gl = countries.gl(market.serp_country(b))
     if not places_enabled():
-        raise IntelError("Competitor research uses the Google Places API: set GOOGLE_PLACES_API_KEY on the SEO backend.")
+        raise IntelError("Competitor research requires Serper: set SERPER_API_KEY on the SEO backend.")
     settings = get_settings()
     my_host = host_of(b.website)
     keywords = [k.strip() for k in keywords if k.strip()][:10]
