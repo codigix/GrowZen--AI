@@ -23,6 +23,7 @@ INSPECT = "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect"
 SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 LAG_DAYS = 2  # Search Console data lags about two days
 CACHE_SECONDS = 600
+SITES_CACHE_SECONDS = 900  # 15 minutes: how long a connection's discovered Search Console properties are trusted before asking Google again
 RANGES = {"28d": 28, "3m": 90, "6m": 180, "12m": 365, "16m": 480}
 
 # Search Console reports countries as ISO alpha-3 in lower case.
@@ -73,7 +74,17 @@ class SearchConsole:
         return r.json() if r.content else {}
 
     def sites(self) -> list[dict[str, Any]]:
-        return self._req("GET", f"{SC}/sites").get("siteEntry", [])
+        """The properties this Google account can see. Kept for SITES_CACHE_SECONDS per connection (not per business/host: every project
+        on the same connection shares one discovery call), since every business's weekly review asks this for its own connection."""
+        key = ("sites", self.client.conn.id)
+        with _lock:
+            hit = _cache.get(key)
+            if hit and time.time() - hit[0] < SITES_CACHE_SECONDS:
+                return hit[1]
+        out = self._req("GET", f"{SC}/sites").get("siteEntry", [])  # a failed request raises before this line, so failures are never cached
+        with _lock:
+            _cache[key] = (time.time(), out)
+        return out
 
     def _scoped(self, site: str, body: dict[str, Any]) -> dict[str, Any]:
         """A Domain property (sc-domain:example.com) covers every subdomain. For a project on one subdomain only that host's pages are asked for."""

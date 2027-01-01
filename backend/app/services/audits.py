@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session, defer
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import Audit, Business, LighthouseAudit, Keyword, Post, RankScan, Review
-from . import countries, crawler, lighthouse_runner, pagespeed, providers, seo_categories
+from . import countries, lighthouse_runner, pagespeed, providers, seo_categories
+# `crawler` pulls in BeautifulSoup (a few hundred ms the first time any process imports it): it is only needed by the functions that
+# actually run a crawl, so each of those imports it locally instead of paying that cost on every audits.py import (e.g. reading latest audits).
 from .profile_score import ProfileStats, issues_from, score_profile
 
 KINDS = ["gbp", "rankings", "technical", "onpage", "backlinks", "citations"]
@@ -71,6 +73,7 @@ def _run_rankings(db: Session, b: Business) -> tuple[int, list[dict[str, Any]], 
 
 
 def _run_technical(db: Session, b: Business) -> tuple[int, list[dict[str, Any]], dict[str, Any], str]:
+    from . import crawler  # noqa: PLC0415
     if not b.website:
         return 0, [{"area": "Website", "level": "critical", "title": "No website", "fix": "Build one from the profile (Website Builder)."}], {}, "live"
     # PageSpeed, falling back to Lighthouse in local Chrome when PageSpeed fails or its quota is used up.
@@ -80,6 +83,7 @@ def _run_technical(db: Session, b: Business) -> tuple[int, list[dict[str, Any]],
 
 
 def _run_onpage(db: Session, b: Business, max_pages: int | None = None) -> tuple[int, list[dict[str, Any]], dict[str, Any], str]:
+    from . import crawler  # noqa: PLC0415
     if not b.website:
         return 0, [], {}, "live"
     cfg = b.audit_config or {}  # the project's Site Audit settings (limit, pages to crawl, rules)
@@ -183,9 +187,10 @@ def latest(db: Session, b: Business, with_result: bool = True) -> dict[str, Audi
     return out
 
 
-def overall(db: Session, b: Business) -> int | None:
-    """Average of the latest score per area (areas that don't apply, e.g. no website, left out)."""
-    scores = [a.score for k, a in latest(db, b, with_result=False).items() if a.score is not None and a.data_source != "sample" and not (k in ("technical", "onpage") and not b.website)]  # sample data is never part of the health
+def overall(db: Session, b: Business, found: dict[str, Audit] | None = None) -> int | None:
+    """Average of the latest score per area (areas that don't apply, e.g. no website, left out). `found` lets a caller that already has `latest(db, b)` pass it in instead of it being recomputed."""
+    found = found if found is not None else latest(db, b, with_result=False)
+    scores = [a.score for k, a in found.items() if a.score is not None and a.data_source != "sample" and not (k in ("technical", "onpage") and not b.website)]  # sample data is never part of the health
     return round(mean(scores)) if scores else None
 
 
@@ -281,6 +286,7 @@ def website_audit(db: Session | None, url: str, strategy: str = "mobile", crawl_
     `strategy` chooses which device's Lighthouse run is the audit's primary one (used for `audit.score` and wherever a single `pagespeed`
     result is expected); both devices' results are kept under `result["pagespeed_devices"]` so the report can switch between them without
     re-auditing."""
+    from . import crawler  # noqa: PLC0415
     url = crawler.homepage(url)
     audit = audit or Audit(kind="website", target=url)
     audit.target = url

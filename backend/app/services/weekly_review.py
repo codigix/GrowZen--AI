@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Integer, func, select
 from sqlalchemy.orm import Session
 
+from ..db import release_connection
 from ..models import AgentTask, Business, IndexPage, Keyword, Schedule, SiteChange, SocialPost
 from .task_kinds import DECISION
 
@@ -41,8 +42,10 @@ def headline(db: Session, b: Business) -> dict[str, Any]:
     if n:
         out["pages_known"], out["indexed_pages"] = int(n), int(ok or 0)
     try:
-        from ..backlinks.overview import _gsc_clicks
-        out["organic_clicks_28d"] = _gsc_clicks(db, b)
+        from ..backlinks.overview import _gsc_clicks_of, _gsc_context
+        ctx = _gsc_context(db, b)  # reads `db` for the connected account and property
+        release_connection(db)  # the context is read: no connection is held while Search Console answers on a cache miss
+        out["organic_clicks_28d"] = _gsc_clicks_of(ctx)
     except Exception:  # noqa: BLE001
         pass
     return out

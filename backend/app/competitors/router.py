@@ -2,6 +2,7 @@
 have a website are also saved against that business (deduped by website) so they can be audited
 and compared later; without `business_id` this is read-only, same as before."""
 import logging
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -22,6 +23,13 @@ from ..services.crawler import homepage
 from ..services.fanout import ThreadPoolExecutor
 from ..services.url_safety import SSRFValidationError, validate_url_shape
 from . import hygiene, service, table
+
+_list_cache: dict[int, tuple[float, list]] = {}
+_LIST_FRESH = 10.0
+
+
+def _invalidate_list(business_id: int) -> None:
+    _list_cache.pop(business_id, None)
 
 router = APIRouter(prefix="/competitors", tags=["competitors"], dependencies=[Depends(current_user)])
 
@@ -251,14 +259,16 @@ def add_manual(body: CompetitorManualIn, db: Session = Depends(get_db), user: Us
             _add_source(c, "manual")
             _apply_found(c, body.found)
             db.commit()
+            _invalidate_list(b.id)
             return row(c)
     c = Competitor(business_id=b.id, website=website, name=body.name.strip() or _read_name(website) or host, source="manual", selected=True, domain=host, discovery=["manual"])
     _apply_found(c, body.found)
     db.add(c)
     db.commit()
+    _invalidate_list(b.id)
     db.refresh(c)
     from ..backlinks import sync as backlink_sync
-    backlink_sync.after_competitors_saved(db, b)  # tracked for backlinks and sent to the backlink crawler
+    backlink_sync.after_competitors_saved(db, b)
     return row(c)
 
 
@@ -285,6 +295,7 @@ def add_from_maps(body: MapsCompetitorIn, db: Session = Depends(get_db), user: U
             _add_source(c, "google_places")
             _apply_found(c, body.found)
             db.commit()
+            _invalidate_list(b.id)
             return row(c, {"listing"})
     c = Competitor(business_id=b.id, website=(body.website or None), place_id=body.cid, name=body.name.strip()[:255] or "Competitor", address=body.address, phone=body.phone, rating=body.rating,
                    reviews=body.reviews, maps_link=body.maps_link, source="google_places", selected=True,
@@ -292,6 +303,7 @@ def add_from_maps(body: MapsCompetitorIn, db: Session = Depends(get_db), user: U
     _apply_found(c, body.found)
     db.add(c)
     db.commit()
+    _invalidate_list(b.id)
     db.refresh(c)
     if c.website:
         from ..backlinks import sync as backlink_sync
@@ -393,6 +405,7 @@ def set_kind(competitor_id: int, body: KindIn, db: Session = Depends(get_db), us
         raise HTTPException(400, "kind must be direct, indirect or empty")
     c.kind = body.kind
     db.commit()
+    _invalidate_list(c.business_id)
     return row(c, {"listing"})
 
 
@@ -416,8 +429,9 @@ def choose(competitor_id: int, body: ChooseIn, db: Session = Depends(get_db), us
         if _host("//" + (t.domain or "")) == h:
             t.monitoring_enabled = body.selected  # a competitor left out is no longer visited or counted
     db.commit()
+    _invalidate_list(b.id)
     if body.selected:
-        sync.after_competitors_saved(db, b)  # tracked for backlinks and sent to the backlink crawler, like one added by hand
+        sync.after_competitors_saved(db, b)
     return row(c)
 
 
@@ -445,14 +459,19 @@ def remove(competitor_id: int, db: Session = Depends(get_db), user: User = Depen
         for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id == c.business_id, BiTrackedTarget.is_competitor.is_(True))):
             if _host((t.domain or "") if "//" in (t.domain or "") else "//" + (t.domain or "")) == host:
                 t.is_competitor = False
+    biz_id = c.business_id
     db.delete(c)
     db.commit()
+    _invalidate_list(biz_id)
 
 
-def _adopt_backlink_competitors(db: Session, b: Business) -> None:
-    """A competitor added directly in Backlink Intelligence is already watched and compared everywhere, so it is listed here too (chosen, found by "backlinks"), not only there."""
+def _adopt_backlink_competitors(db: Session, b: Business, comps: list[Competitor] | None = None) -> bool:
+    """A competitor added directly in Backlink Intelligence is already watched and compared everywhere, so it is listed here too (chosen, found by "backlinks"), not only there).
+    Returns whether any competitor was added, so the caller knows its own list of competitors is stale."""
     from ..backlinks.models import BiTrackedTarget  # noqa: PLC0415
-    have = {_host(c.website or "") for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id))}
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    have = {_host(c.website or "") for c in comps}
     added = False
     for t in db.scalars(select(BiTrackedTarget).where(BiTrackedTarget.business_id == b.id, BiTrackedTarget.is_competitor.is_(True)).order_by(BiTrackedTarget.id)):
         host = _host((t.domain or "") if "//" in (t.domain or "") else "//" + (t.domain or ""))
@@ -463,16 +482,24 @@ def _adopt_backlink_competitors(db: Session, b: Business) -> None:
         added = True
     if added:
         db.commit()
+    return added
 
 
 @router.get("")
 def list_for_business(business_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Competitors already registered against a business, for picking one to audit or compare."""
     b = owned_business(db, user, business_id)
-    _adopt_backlink_competitors(db, b)
-    try:  # copies what was already read onto each competitor once; asks no provider
+    hit = _list_cache.get(b.id)
+    if hit and time.monotonic() - hit[0] < _LIST_FRESH:
+        return hit[1]
+    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    if _adopt_backlink_competitors(db, b, comps):
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    try:
         from ..services import competitor_analysis as _ca  # noqa: PLC0415
-        _ca.backfill_snapshots(db, b)
+        _ca.backfill_snapshots(db, b, comps)
     except Exception:  # noqa: BLE001 -- the list must open
         db.rollback()
-    return table.registered_rows(db, b)
+    out = table.registered_rows(db, b, comps)
+    _list_cache[b.id] = (time.monotonic(), out)
+    return out

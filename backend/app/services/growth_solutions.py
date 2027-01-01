@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Business, CatalogItem, ChatGPTBusiness, GrowthAction
 from .review_counts import UNANSWERED
-from . import ai
+from . import ai, durable
 
 HEADER_VALUES = {
     "hsts": ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
@@ -364,9 +364,11 @@ def _check_detail(report: dict[str, Any] | None, key: str) -> str | None:
     return None
 
 
-def build(db: Session, b: Business, a: GrowthAction) -> dict[str, Any]:
-    """The exact solution for one task. Raises SolutionError (with a plain message) when a part needs something that is missing (AI, a crawl)."""
-    report, crawl = _context(db, b)
+def build(db: Session, b: Business, a: GrowthAction, ctx: tuple[dict[str, Any] | None, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The exact solution for one task. Raises SolutionError (with a plain message) when a part needs something that is missing (AI, a crawl).
+    `ctx`, if given, is an already-loaded (report, crawl) pair (see `_context`): a caller building many tasks for the same business in one request
+    passes the same pair to every call instead of each one re-reading the X-Ray and crawl from the database."""
+    report, crawl = ctx if ctx is not None else _context(db, b)
     stack = stack_of(report, b.website)
     key = a.key.split("@")[0]  # fix.xray.title@about is the same fix on another page
     short = key.rsplit(".", 1)[-1]
@@ -427,24 +429,95 @@ def is_website_side(a: GrowthAction) -> bool:
     return a.key.startswith(WEBSITE_KEYS) or a.key.startswith(("fix.site.meta", "fix.onpage"))
 
 
+_AI_KEYS = ("fix.xray.faq_schema", "fix.xray.direct_answer", "fix.xray.question_headings", "fix.xray.eeat", "fix.xray.author", "fix.xray.date", "fix.gbp.services")
+_AI_PREFIXES = ("fix.xray.title", "fix.xray.description", "fix.xray.one_h1", "fix.xray.descriptive_title", "fix.xray.og", "fix.kw.use.website", "fix.kw.use.services", "fix.site.meta.title", "fix.site.meta.desc", "fix.site.meta.h1", "fix.onpage.duplicate_titles")
+
+
+def needs_ai(key: str) -> bool:
+    key = key.split("@")[0]
+    return key in _AI_KEYS or key.startswith(_AI_PREFIXES)
+
+
+_SIG_IGNORED_EVIDENCE_KEYS = (
+    "solution", "solution_sig", "solution_pending", "solution_error", "solution_attempts",
+    # bookkeeping the issue sweep and the verify/scan passes rewrite on every run, whether or not the issue itself changed: nothing a solution is built from reads these,
+    # so hashing them would invalidate (and re-run AI on) every open task on every daily sweep instead of only when something that affects the fix actually changes.
+    "first_seen", "last_seen", "found_at", "checked_at", "passed", "details", "before", "after", "reopened",
+)
+MAX_SOLUTION_ATTEMPTS = 3  # a failed AI generation is retried up to this many handoff calls before it is reported as permanently skipped, instead of being cached as a failure forever
+
+
+def _evidence_sig(a: GrowthAction) -> str:
+    """Changes whenever anything that would change the built solution changes (the task's own fields and its check evidence), so a cached solution can be reused as long as this stays the same."""
+    ev = {k: v for k, v in (a.evidence or {}).items() if k not in _SIG_IGNORED_EVIDENCE_KEYS}
+    payload = json.dumps({"key": a.key, "why": a.why, "how": a.how, "verify": a.verify, "evidence": ev}, sort_keys=True, default=str)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _solution_job(db: Session, business_id: int, action_id: int, sig: str) -> None:
+    """Background: build and cache the solution of one task. This is the AI call that must not block the handoff request."""
+    b, a = db.get(Business, business_id), db.get(GrowthAction, action_id)
+    if not b or not a:
+        return
+    ev = a.evidence or {}
+    try:
+        sol = build(db, b, a)
+        a.evidence = {**ev, "solution": sol, "solution_sig": sig, "solution_pending": False, "solution_error": None, "solution_attempts": 0}
+    except SolutionError as exc:
+        attempts = int(ev.get("solution_attempts") or 0) + 1 if ev.get("solution_sig") == sig else 1
+        a.evidence = {**ev, "solution_pending": False, "solution_error": str(exc), "solution_sig": sig, "solution_attempts": attempts}
+    db.add(a)
+    db.commit()
+
+
 def handoff(db: Session, b: Business) -> dict[str, Any]:
-    """One brief for the person who edits the website: every open website-side task with its exact code, in the order of importance, and how each will be checked."""
+    """One brief for the person who edits the website: every open website-side task with its exact code, in the order of importance, and how each will be checked.
+    A deterministic solution (no AI) is built right away. An AI-written one is reused from cache while its evidence is unchanged, otherwise generated in the background
+    (through the project's durable-job runner, so a restart does not lose it) and listed as pending instead of blocking this request."""
     order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
     rows = [a for a in db.scalars(select(GrowthAction).where(GrowthAction.business_id == b.id, GrowthAction.period == "fix", GrowthAction.status.in_(("todo", "unverified", "failed")))) if is_website_side(a)]
     rows.sort(key=lambda a: (order.get((a.evidence or {}).get("severity"), 9), a.id))
-    parts, minutes, done, skipped = [f"# Website fixes for {b.name}", f"Site: {b.website}", ""], 0, 0, []
+    parts, minutes, done, skipped, pending = [f"# Website fixes for {b.name}", f"Site: {b.website}", ""], 0, 0, [], []
     seen: dict[str, int] = {}  # the same change can answer several tasks (one head-tag block fixes the title, description and canonical tasks): list it once
+    to_start: list[tuple[int, int, str, str]] = []  # (action_id, sig, ref, name) jobs to start once every pending-marker is written in one commit
+    ctx: tuple[dict[str, Any] | None, dict[str, Any]] | None = None  # the X-Ray + crawl, loaded at most once for the whole request and shared by every build() call below
     for a in rows:
-        try:
-            sol = (a.evidence or {}).get("solution") or build(db, b, a)
-        except SolutionError as exc:
-            skipped.append(f"{a.title}: {exc}")
+        ev = a.evidence or {}
+        sig = _evidence_sig(a)
+        cached_sig = ev.get("solution_sig")
+        if ev.get("solution") and (cached_sig == sig or cached_sig is None):  # a solution cached before this signature existed is trusted once, then tagged
+            sol = ev["solution"]
+            if cached_sig is None:
+                a.evidence = {**ev, "solution_sig": sig}
+                db.add(a)
+        elif not needs_ai(a.key) or not ai.is_configured():
+            # deterministic (fast), or AI with nothing to call (fails at once): build now, as before
+            if ctx is None:
+                ctx = _context(db, b)
+            try:
+                sol = build(db, b, a, ctx=ctx)
+                a.evidence = {**ev, "solution": sol, "solution_sig": sig, "solution_pending": False, "solution_error": None}
+                db.add(a)
+            except SolutionError as exc:
+                skipped.append(f"{a.title}: {exc}")
+                continue
+        else:
+            if cached_sig == sig and ev.get("solution_error") and int(ev.get("solution_attempts") or 0) >= MAX_SOLUTION_ATTEMPTS:
+                skipped.append(f"{a.title}: {ev['solution_error']} (gave up after {MAX_SOLUTION_ATTEMPTS} tries)")
+                continue
+            pending.append(a.title)
+            if not (cached_sig == sig and ev.get("solution_pending")):
+                ref = f"solution:{a.id}:{sig}"
+                if not durable.alive(ref):
+                    a.evidence = {**ev, "solution_pending": True, "solution_sig": sig, "solution_error": None}
+                    db.add(a)
+                    to_start.append((a.id, sig, ref, f"solution-{a.id}"))
             continue
-        sig = hashlib.sha1((sol["title"] + "|".join(blk["text"] for blk in sol.get("blocks") or [])).encode("utf-8")).hexdigest()
-        if sig in seen:
-            seen[sig] += 1
+        sol_sig = hashlib.sha1((sol["title"] + "|".join(blk["text"] for blk in sol.get("blocks") or [])).encode("utf-8")).hexdigest()
+        if sol_sig in seen:
+            seen[sol_sig] += 1
             continue
-        seen[sig] = 1
+        seen[sol_sig] = 1
         done += 1
         minutes += int(sol.get("minutes") or 0)
         parts += [f"## {done}. {sol['title']}  ({(a.evidence or {}).get('severity', '')}, about {sol.get('minutes')} min)", sol.get("summary") or "", ""]
@@ -452,9 +525,15 @@ def handoff(db: Session, b: Business) -> dict[str, Any]:
         for blk in sol.get("blocks") or []:
             parts += [f"**{blk['label']}**" + (f"  — {blk['where']}" if blk.get("where") else ""), f"```{blk.get('lang') or ''}", blk["text"], "```", ""]
         parts += [f"_Done when:_ {sol.get('check')}", ""]
+    if to_start:
+        db.commit()  # one round trip for every pending-marker, before any background job opens its own session (so it never waits on this one's lock)
+        for action_id, sig, ref, name in to_start:
+            durable.start_now(_solution_job, b.id, action_id, sig, refs=[ref], name=name)
+    if pending:
+        parts += ["## Still being written (reopen this brief in a minute)", ""] + [f"- {t}" for t in pending]
     if skipped:
         parts += ["## Not included", ""] + [f"- {s}" for s in skipped]
-    return {"markdown": "\n".join(parts), "count": done, "minutes": minutes, "skipped": skipped}
+    return {"markdown": "\n".join(parts), "count": done, "minutes": minutes, "skipped": skipped, "pending": pending}
 
 
 def prefill(db: Session, b: Business, ai_limit: int = 4) -> dict[str, int]:
@@ -464,16 +543,15 @@ def prefill(db: Session, b: Business, ai_limit: int = 4) -> dict[str, int]:
     for a in rows:
         if (a.evidence or {}).get("solution"):
             continue
-        needs_ai = a.key in ("fix.xray.faq_schema", "fix.xray.direct_answer", "fix.xray.question_headings", "fix.xray.eeat", "fix.xray.author", "fix.xray.date", "fix.gbp.services") or a.key.startswith(
-            ("fix.xray.title", "fix.xray.description", "fix.xray.one_h1", "fix.xray.descriptive_title", "fix.xray.og", "fix.kw.use.website", "fix.kw.use.services", "fix.site.meta.title", "fix.site.meta.desc", "fix.site.meta.h1", "fix.onpage.duplicate_titles"))
-        if needs_ai and used >= ai_limit:
+        ai_needed = needs_ai(a.key)
+        if ai_needed and used >= ai_limit:
             continue
         try:
             save(db, b, a)
             done += 1
-            used += int(needs_ai)
+            used += int(ai_needed)
         except SolutionError:
             failed += 1
-            if needs_ai and not ai.is_configured():
+            if ai_needed and not ai.is_configured():
                 ai_limit = 0  # no AI key: stop trying the AI-written ones
     return {"built": done, "ai": used, "failed": failed}

@@ -4,6 +4,7 @@ Each page answers {tone: 'bad' | 'warn' | 'good', label: a few words, tip: one s
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -26,8 +27,18 @@ _warming: set[int] = set()  # projects whose Backlink Audit reading is being wor
 _KEPT: dict[int, tuple[float, dict[str, Any]]] = {}  # project -> (when it was worked out, the answer)
 FRESH, STALE = 15.0, 1800.0  # seconds an answer is used as it is, and how long an old one may still be shown while a new one is worked out
 _refreshing: set[int] = set()
+_computing: dict[int, threading.Lock] = {}  # per-business lock for cold-cache single-flight
 
 router = APIRouter(prefix="/businesses/{business_id}/sidebar-health", tags=["flow"])
+
+
+def warm_imports() -> None:
+    """Pay, once at start-up, the one import this endpoint cannot avoid: `backlink_checker` (link categorizing, used by every live-backlinks
+    reading) pulls in BeautifulSoup, the competitor crawler and an httpx client (whose first SSL context build alone costs ~400ms on Windows).
+    Without this, whichever request first reaches a backlinks reader after a process start pays that cost instead of the user. Every other
+    heavy import this endpoint used to trigger (the OpenAI SDK, the page crawler) was optional for these readers and has been moved to the
+    few functions that actually use it, so it no longer loads here at all."""
+    from ..services import backlink_checker  # noqa: F401,PLC0415
 
 
 def _own_website_audits(b: Business):
@@ -420,38 +431,309 @@ STAMPS = {
 
 
 def _compute(business_id: int) -> dict[str, Any]:
-    """Every reading, side by side (each in its own database session): the pages answer together instead of one after another."""
-    from ..services import parallel_db
+    """All readings in one database session. Counts and timestamps are batched into two queries; shared lookups
+    (audits, xray, backlink domain) are done once and reused. ~20 queries instead of ~95."""
+    from ..db import SessionLocal  # noqa: PLC0415
+    from ..services import audits as _audits_svc  # noqa: PLC0415
+    from ..backlinks import hub  # noqa: PLC0415
+    from ..backlinks.models import BiBotConfig  # noqa: PLC0415
 
-    def reader(path: str, read):
-        def job(db: Session):
-            try:
-                b = db.get(Business, business_id)
-                out = read(db, b) if b is not None else None
-                st = STAMPS.get(path)
-                if out and b is not None and st:
+    with SessionLocal() as db:
+        b = db.get(Business, business_id)
+        if b is None:
+            return {"items": {}, "site": None}
+
+        items: dict[str, Any] = {}
+
+        # ── shared lookups (each done once) ──────────────────────────
+
+        try:
+            latest_audits = _audits_svc.latest(db, b, with_result=False)
+            overall = _audits_svc.overall(db, b, found=latest_audits)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            latest_audits, overall = {}, None
+
+        try:
+            xray = db.scalars(select(PageXRayRun).where(
+                PageXRayRun.business_id == b.id,
+            ).order_by(PageXRayRun.id.desc()).limit(1)).first()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            xray = None
+
+        try:
+            bl_domain = hub.own_domain(db, b.id)
+            bl_counts = hub.counts(db, b) if bl_domain else None
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            bl_domain, bl_counts = None, None
+
+        # ── batched counts (1 query) ─────────────────────────────────
+
+        def _sq(*where):
+            return select(func.count()).where(*where).correlate(None).scalar_subquery()
+
+        bid = b.id
+        c = None
+        try:
+            c = db.execute(select(
+                _sq(Competitor.business_id == bid, Competitor.selected.isnot(False)).label("competitors"),
+                _sq(CompetitorKeyword.business_id == bid).label("comp_kw"),
+                _sq(KeywordCandidate.business_id == bid, KeywordCandidate.dismissed.is_(False)).label("kw_found"),
+                _sq(KeywordCandidate.business_id == bid, KeywordCandidate.picked.is_(True)).label("kw_picked"),
+                _sq(Keyword.business_id == bid, Keyword.tracked.is_(True)).label("kw_tracked"),
+                _sq(Keyword.business_id == bid, Keyword.tracked.is_(True), Keyword.target_url.is_not(None)).label("kw_mapped"),
+                _sq(Article.business_id == bid, Article.status == "failed").label("art_failed"),
+                _sq(Article.business_id == bid).label("art_total"),
+                _sq(WorkItem.business_id == bid, WorkItem.status.in_(("todo", "doing"))).label("work_open"),
+                _sq(WorkItem.business_id == bid, WorkItem.status != "backlog").label("work_total"),
+                _sq(WorkItem.business_id == bid, WorkItem.area == "backlinks", WorkItem.status.in_(("todo", "doing"))).label("bl_open"),
+                _sq(WorkItem.business_id == bid, WorkItem.area == "backlinks", WorkItem.status != "backlog").label("bl_total"),
+                _sq(GeoResult.business_id == bid).label("geo_total"),
+                _sq(GeoResult.business_id == bid, GeoResult.mentioned.is_(True)).label("geo_cited"),
+                _sq(GeoPrompt.business_id == bid, GeoPrompt.active.is_(True)).label("geo_prompts"),
+                _sq(Lead.business_id == bid, Lead.created_at >= utcnow() - timedelta(days=30)).label("leads_30d"),
+                _sq(Review.business_id == bid, Review.gone_at.is_(None)).label("rev_total"),
+                _sq(Review.business_id == bid, *UNANSWERED).label("rev_open"),
+            )).one()
+        except Exception:  # noqa: BLE001 - dev databases may lack tables
+            db.rollback()
+
+        # ── batched timestamps (1 query) ─────────────────────────────
+
+        def _mx(col, *where):
+            return select(func.max(col)).where(*where).correlate(None).scalar_subquery()
+
+        ts = None
+        try:
+            ts = db.execute(select(
+                _mx(IndexPage.g_checked_at, IndexPage.business_id == bid).label("indexing_at"),
+                _mx(BacklinkCheck.updated_at, BacklinkCheck.business_id == bid).label("checker_at"),
+                _mx(PageXRayRun.created_at, PageXRayRun.business_id == bid).label("xray_at"),
+                _mx(SearchSnapshot.fetched_at, SearchSnapshot.business_id == bid).label("search_at"),
+                _mx(Keyword.rank_checked_at, Keyword.business_id == bid).label("rank_at"),
+                _mx(Article.updated_at, Article.business_id == bid).label("article_at"),
+                _mx(GeoResult.created_at, GeoResult.business_id == bid).label("geo_at"),
+                _mx(Review.updated_at, Review.business_id == bid).label("review_at"),
+                _mx(Post.published_at, Post.business_id == bid).label("post_at"),
+                _mx(Lead.created_at, Lead.business_id == bid).label("lead_at"),
+                select(BiBotConfig.last_run_at).where(BiBotConfig.business_id == bid).limit(1).correlate(None).scalar_subquery().label("crawler_at"),
+                _mx(func.coalesce(Audit.finished_at, Audit.created_at), Audit.business_id == bid, Audit.kind == "onpage", Audit.status == "done").label("onpage_at"),
+                _mx(func.coalesce(Audit.finished_at, Audit.created_at), Audit.business_id == bid, Audit.kind == "gbp", Audit.status == "done").label("gbp_at"),
+                _mx(func.coalesce(Audit.finished_at, Audit.created_at), Audit.business_id == bid, Audit.kind == "citations", Audit.status == "done").label("citations_at"),
+                _mx(Post.published_at, Post.business_id == bid, Post.status == "published").label("post_pub_at"),
+            )).one()
+        except Exception:  # noqa: BLE001 - dev databases may lack tables
+            db.rollback()
+
+        # ── fallback: if batch queries failed, use individual readers ─
+        if c is None:
+            _COUNT_READERS: dict[str, Any] = {
+                "/competitor-finder": _competitors, "/competitor-finder?tab=keywords": _competitor_keywords,
+                "/keyword-management/workspace": _find_keywords, "/keyword-management/prepare": _my_keywords,
+                "/keyword-management/tracked": _my_keywords, "/keyword-management/mapping": _mapping,
+                "/ai-content-generation/blog": _articles, "/fix-plan": _fix_plan, "/off-page-seo/tasks": _link_tasks,
+                "/geo-optimization": _ai_visibility, "/ai/visibility": _ai_visibility,
+                "/geo-optimization/prompts": _ai_prompts, "/ai/prompts": _ai_prompts,
+                "/leads": _leads, "/reviews": _reviews,
+            }
+            seen: dict[int, Any] = {}
+            for path, fn in _COUNT_READERS.items():
+                fid = id(fn)
+                if fid not in seen:
                     try:
-                        at = st(db, b)
-                        if at:
-                            out = {**out, "updated": at.isoformat()}
-                    except Exception:  # noqa: BLE001 - no date is better than a failed reading
+                        seen[fid] = fn(db, b)
+                    except Exception:  # noqa: BLE001
                         db.rollback()
-                return out
-            except Exception:  # noqa: BLE001 - one page's reading must never hide the others
+                        seen[fid] = None
+                if seen[fid]:
+                    items[path] = seen[fid]
+
+        if ts is None and c is None:
+            for path, fn in (("/search-insights", _search_insights), ("/google-posts", _posts)):
+                try:
+                    v = fn(db, b)
+                    if v:
+                        items[path] = v
+                except Exception:  # noqa: BLE001
+                    db.rollback()
+
+        # ── count-based items (skipped when batch failed; fallback above) ─
+
+        if c is not None:
+            n = c.competitors
+            items["/competitor-finder"] = {"tone": "warn", "label": "None added", "tip": "No competitor is chosen yet: tick the ones to compare."} if not n else {"tone": "good", "label": f"{n} saved", "tip": f"{n} competitor{'' if n == 1 else 's'} saved."}
+
+            n = c.comp_kw
+            items["/competitor-finder?tab=keywords"] = {"tone": "warn", "label": "No data", "tip": "No competitor keyword has been read yet."} if not n else {"tone": "good", "label": f"{n} keywords", "tip": f"{n} keywords your competitors rank for."}
+
+            n, picked = c.kw_found, c.kw_picked
+            items["/keyword-management/workspace"] = ({"tone": "warn", "label": "None found", "tip": "No keyword has been found yet."} if not n
+                                                       else {"tone": "good", "label": f"{n} found", "tip": f"{n} keywords found, {picked} picked."})
+
+            n = c.kw_tracked
+            kw = {"tone": "warn", "label": "None tracked", "tip": "No keyword is tracked yet."} if not n else {"tone": "good", "label": f"{n} tracked", "tip": f"{n} keywords tracked."}
+            items["/keyword-management/prepare"] = kw
+            items["/keyword-management/tracked"] = kw
+
+            if c.kw_tracked:
+                share = c.kw_mapped / c.kw_tracked
+                items["/keyword-management/mapping"] = {"tone": "good" if share >= 0.8 else "warn", "label": f"{c.kw_mapped}/{c.kw_tracked} mapped", "tip": f"{c.kw_mapped} of {c.kw_tracked} tracked keywords have a page."}
+
+            failed, total = c.art_failed, c.art_total
+            items["/ai-content-generation/blog"] = ({"tone": "bad", "label": f"{failed} failed", "tip": f"{failed} article{'' if failed == 1 else 's'} could not be written."} if failed
+                                                     else {"tone": "warn", "label": "None yet", "tip": "No article has been written yet."} if not total
+                                                     else {"tone": "good", "label": f"{total} articles", "tip": f"{total} article{'' if total == 1 else 's'} written."})
+
+            if c.work_total:
+                items["/fix-plan"] = ({"tone": "good", "label": "All done", "tip": f"All {c.work_total} planned fixes are done."} if not c.work_open
+                                      else {"tone": "warn", "label": f"{c.work_open} to do", "tip": f"{c.work_open} of {c.work_total} planned fixes are still open."})
+
+            if c.bl_total:
+                items["/off-page-seo/tasks"] = ({"tone": "good", "label": "All done", "tip": f"All {c.bl_total} link-building tasks are done."} if not c.bl_open
+                                                else {"tone": "warn", "label": f"{c.bl_open} to do", "tip": f"{c.bl_open} of {c.bl_total} link-building tasks are open."})
+
+            gt, gc = c.geo_total, c.geo_cited
+            if not gt:
+                ai_vis = {"tone": "warn", "label": "Not tracked", "tip": "No AI answer has been checked yet: add prompts and run them."}
+            else:
+                rate = round(100 * gc / gt)
+                ai_vis = {"tone": "bad" if rate < 20 else "warn" if rate < 50 else "good", "label": f"{rate}% cited", "tip": f"The business is named in {gc} of {gt} AI answers checked."}
+            items["/geo-optimization"] = ai_vis
+            items["/ai/visibility"] = ai_vis
+
+            n = c.geo_prompts
+            ai_p = {"tone": "warn", "label": "No prompts", "tip": "No prompt is tracked yet."} if not n else {"tone": "good", "label": f"{n} prompts", "tip": f"{n} prompt{'' if n == 1 else 's'} tracked in AI answers."}
+            items["/geo-optimization/prompts"] = ai_p
+            items["/ai/prompts"] = ai_p
+
+            n = c.leads_30d
+            items["/leads"] = {"tone": "warn", "label": "No leads", "tip": "No lead was recorded in the last 30 days."} if not n else {"tone": "good", "label": f"{n} leads", "tip": f"{n} lead{'' if n == 1 else 's'} in the last 30 days."}
+
+            rt, ro = c.rev_total, c.rev_open
+            items["/reviews"] = ({"tone": "warn", "label": "No reviews", "tip": "No review has been read for this profile yet."} if not rt
+                                 else {"tone": "bad" if ro >= 5 else "warn", "label": f"{ro} to reply", "tip": f"{ro} of {rt} reviews have no reply yet."} if ro
+                                 else {"tone": "good", "label": "All replied", "tip": f"All {rt} reviews have a reply."})
+
+        # ── timestamp-derived items (skipped when batch failed; fallback above) ─
+
+        if ts is not None:
+            def _age(at):
+                if not at:
+                    return None
+                return (utcnow() - (at if at.tzinfo else at.replace(tzinfo=utcnow().tzinfo))).days
+
+            at = ts.search_at
+            if not at:
+                items["/search-insights"] = {"tone": "warn", "label": "Not read", "tip": "Search Console has not been read for this project yet."}
+            else:
+                age = _age(at)
+                items["/search-insights"] = {"tone": "good" if age <= 7 else "warn", "label": "Fresh" if age <= 7 else f"{age}d old", "tip": f"Search data was read {age} day{'' if age == 1 else 's'} ago."}
+
+            at = ts.post_pub_at
+            if not at:
+                items["/google-posts"] = {"tone": "warn", "label": "No posts", "tip": "No Google post has been published yet."}
+            else:
+                age = _age(at)
+                items["/google-posts"] = {"tone": "good" if age <= 14 else "warn", "label": "Recent" if age <= 14 else f"{age}d ago", "tip": f"The last post was published {age} day{'' if age == 1 else 's'} ago."}
+
+        # ── shared-lookup items ──────────────────────────────────────
+
+        items["/page-xray"] = _score("SEO", xray.seo_score if xray else None, "No page has been X-Rayed yet.")
+        items["/gmb-profile/aeo"] = _score("AEO", xray.aeo_score if xray else None, "No page has been X-Rayed yet: its AEO score comes from the Page X-Ray.")
+        items["/gmb-profile/geo"] = _score("GEO", xray.geo_score if xray else None, "No page has been X-Rayed yet: its GEO score comes from the Page X-Ray.")
+
+        onpage = latest_audits.get("onpage")
+        items["/on-page-seo"] = _score("Score", onpage.score if onpage else None, "The on-page audit has not been run yet.")
+
+        gbp = latest_audits.get("gbp")
+        items["/gmb-profile/gmb-audit"] = _score("Score", gbp.score if gbp else None, "The Google Business Profile audit has not been run yet.")
+
+        # website-audit: reuses latest_audits + overall instead of querying again
+        WEBSITE_AUDITS = ("onpage", "technical", "backlinks")
+        done = [a for k, a in latest_audits.items() if k in WEBSITE_AUDITS and a.status == "done"]
+        if not done:
+            a = db.scalars(_own_website_audits(b).order_by(Audit.id.desc()).limit(1)).first()
+            if a is None:
+                items["/website-audit"] = {"tone": "warn", "label": "Not run", "tip": "The website audit has not been run yet."}
+            else:
+                done = [a]
+        if done:
+            issues = [i for a in done for i in (a.issues or []) if isinstance(i, dict) and i.get("area") != "GBP"]
+            crit = sum(1 for i in issues if i.get("level") == "critical")
+            serious = sum(1 for i in issues if i.get("level") == "serious")
+            if crit:
+                items["/website-audit"] = {"tone": "bad", "label": f"{crit} critical", "tip": f"{crit} critical and {serious} serious problem{'' if serious == 1 else 's'} on the website" + (f" (score {overall})." if overall is not None else ".")}
+            elif serious:
+                items["/website-audit"] = {"tone": "warn", "label": f"{serious} serious", "tip": f"No critical problem; {serious} serious problem{'' if serious == 1 else 's'} on the website" + (f" (score {overall})." if overall is not None else ".")}
+            elif overall is not None:
+                items["/website-audit"] = {"tone": "bad" if overall < 50 else "warn" if overall < 80 else "good", "label": f"Score {overall}", "tip": f"Website audit score {overall} out of 100."}
+
+        # backlinks + domains: reuse bl_domain / bl_counts
+        if bl_domain and bl_counts:
+            if not bl_counts["backlinks"]:
+                items["/backlinks/overview"] = {"tone": "warn", "label": "No links yet", "tip": "Our crawler has not found backlinks for this site yet."}
+            else:
+                items["/backlinks/overview"] = {"tone": "good", "label": f"{bl_counts['backlinks']} links", "tip": f"{bl_counts['backlinks']} live backlinks from {bl_counts['referring_domains']} sites."}
+            rd = bl_counts["referring_domains"]
+            items["/backlinks/domains"] = {"tone": "good" if rd else "warn", "label": f"{rd} sites", "tip": f"{rd} sites link to you."}
+
+        # ── individual-query items ───────────────────────────────────
+
+        for path, fn in (("/page-indexing", _indexing), ("/backlink-checker", _checker), ("/backlink-audit", _backlink_audit), ("/off-page-seo/outreach", _outreach), ("/off-page-seo/citations", _citations_audit)):
+            try:
+                v = fn(db, b)
+                if v:
+                    items[path] = v
+            except Exception:  # noqa: BLE001
                 db.rollback()
-                return None
-        return job
-    paths = list(READERS)
-    got = parallel_db.read([(reader(p, READERS[p]), "call") for p in paths])
-    site = None
-    try:
-        from ..db import SessionLocal  # noqa: PLC0415
-        with SessionLocal() as sdb:
-            sb = sdb.get(Business, business_id)
-            site = _site_totals(sdb, sb) if sb is not None else None
-    except Exception:  # noqa: BLE001 - the totals are extra: the sidebar works without them
+
+        # rankings: same function for two paths
+        try:
+            rankings = _rankings(db, b)
+            if rankings:
+                items["/rank-tracking/landscape"] = rankings
+                items["/keyword-management/status"] = rankings
+        except Exception:  # noqa: BLE001
+            db.rollback()
+
+        # ── apply timestamps ─────────────────────────────────────────
+
+        if ts is not None:
+            stamp_map: dict[str, Any] = {
+                "/page-indexing": ts.indexing_at, "/backlink-checker": ts.checker_at,
+                "/page-xray": ts.xray_at, "/gmb-profile/aeo": ts.xray_at, "/gmb-profile/geo": ts.xray_at,
+                "/search-insights": ts.search_at,
+                "/keyword-management/status": ts.rank_at, "/rank-tracking/landscape": ts.rank_at,
+                "/ai-content-generation/blog": ts.article_at,
+                "/geo-optimization": ts.geo_at, "/ai/visibility": ts.geo_at,
+                "/reviews": ts.review_at, "/google-posts": ts.post_at, "/leads": ts.lead_at,
+                "/backlinks/overview": ts.crawler_at, "/backlinks/domains": ts.crawler_at, "/backlink-audit": ts.crawler_at,
+                "/on-page-seo": ts.onpage_at, "/gmb-profile/gmb-audit": ts.gbp_at, "/off-page-seo/citations": ts.citations_at,
+            }
+            try:
+                stamp_map["/website-audit"] = _website_audit_at(db, b)
+            except Exception:  # noqa: BLE001
+                db.rollback()
+
+            for path, at in stamp_map.items():
+                if at and path in items:
+                    items[path] = {**items[path], "updated": at.isoformat()}
+
+        # ── site totals ──────────────────────────────────────────────
+        # Seed the autopilot's audit memo so _site_totals reuses our already-fetched audits
+        from ..seo_autopilot.engine import _audit_memo  # noqa: PLC0415
+        token = _audit_memo.set({(b.id, False): latest_audits})
         site = None
-    return {"items": {p: g for p, g in zip(paths, got) if g}, "site": site}
+        try:
+            site = _site_totals(db, b)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        finally:
+            _audit_memo.reset(token)
+
+        return {"items": {p: v for p, v in items.items() if v}, "site": site}
 
 
 def _refresh(business_id: int) -> None:
@@ -481,7 +763,18 @@ def sidebar_health(b: Business = Depends(get_business)) -> dict[str, Any]:
         if start:
             threading.Thread(target=_refresh, args=(b.id,), daemon=True, name=f"sidebar-health-{b.id}").start()
         return hit[1]
-    out = _compute(b.id)
+    # Cold cache: per-business lock so only one thread computes
     with _lock:
-        _KEPT[b.id] = (now, out)
-    return out
+        if b.id not in _computing:
+            _computing[b.id] = threading.Lock()
+        biz_lock = _computing[b.id]
+    with biz_lock:
+        # Re-check: another thread may have populated the cache while we waited
+        with _lock:
+            hit = _KEPT.get(b.id)
+        if hit and time.monotonic() - hit[0] < FRESH:
+            return hit[1]
+        out = _compute(b.id)
+        with _lock:
+            _KEPT[b.id] = (time.monotonic(), out)
+        return out

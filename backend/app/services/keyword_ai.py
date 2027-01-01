@@ -134,18 +134,21 @@ def suggest(db: Session, b: Business, topic: str = "") -> dict[str, Any]:
 QUESTION = re.compile(r"^(who|what|which|where|when|why|how|is|are|can|do|does|should|will)(?![a-z])", re.I)
 
 
-def _question_headings(db: Session, b: Business, report: dict[str, Any] | None) -> list[str]:
-    """Headings that are questions (the shape an answer engine quotes): the homepage's headings and the headings and titles of finished blog articles."""
+def _question_headings(db: Session, b: Business, report: dict[str, Any] | None, articles: list[Article] | None = None) -> list[str]:
+    """Headings that are questions (the shape an answer engine quotes): the homepage's headings and the headings and titles of finished blog articles.
+    `articles` (optional): the business's completed articles when the caller already fetched them — read here otherwise, as before."""
     heads = [str(x.get("text") or "") for x in ((report or {}).get("content") or {}).get("outline", []) if isinstance(x, dict)]
-    for a in db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")):
+    art_rows = articles if articles is not None else list(db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")))
+    for a in art_rows:
         heads.append(a.title or "")
         heads += re.findall(r"^\s{0,3}#{1,4}\s+(.+?)\s*$", a.body or "", re.M)
         heads += [re.sub(r"<[^>]+>", "", h) for h in re.findall(r"<h[1-4][^>]*>(.*?)</h[1-4]>", a.body or "", re.S | re.I)]
     return [h.strip() for h in heads if h.strip() and (h.strip().endswith("?") or QUESTION.match(h.strip()))]
 
 
-def _chatgpt_texts(db: Session, b: Business) -> list[str]:
-    """What the ChatGPT business profile says: its profile copy, policies, the Hub topics people asked about, and the feed items."""
+def _chatgpt_texts(db: Session, b: Business, catalog_items: list[Any] | None = None) -> list[str]:
+    """What the ChatGPT business profile says: its profile copy, policies, the Hub topics people asked about, and the feed items.
+    `catalog_items` (optional): the business's catalog items when the caller already fetched them — read here otherwise, as before."""
     from ..models import CatalogItem, ChatGPTBusiness
     row = db.scalar(select(ChatGPTBusiness).where(ChatGPTBusiness.business_id == b.id))
     texts: list[str] = []
@@ -153,26 +156,32 @@ def _chatgpt_texts(db: Session, b: Business) -> list[str]:
         texts += [row.business_name, row.category, row.description, row.delivery_policy, row.return_policy, row.agent_instructions]
         for m in row.insights or []:
             texts += [str(t) for t in (m.get("topics") or [])]
-    for it in db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id)):
+    cat_rows = catalog_items if catalog_items is not None else list(db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id)))
+    for it in cat_rows:
         texts += [it.title, it.description]
     return [t for t in texts if t]
 
 
-def usage(db: Session, b: Business) -> dict[str, Any]:
-    """For each saved keyword: where it is already used (read from the real crawl, profile, posts, articles, question headings, AI questions and the ChatGPT profile) and where it is meant to be used."""
+def usage(db: Session, b: Business, tracked: list[Keyword] | None = None) -> dict[str, Any]:
+    """For each saved keyword: where it is already used (read from the real crawl, profile, posts, articles, question headings, AI questions and the ChatGPT profile) and where it is meant to be used.
+    `tracked` (optional): the business's tracked keywords when the caller already fetched them — read here otherwise, as before."""
+    from ..models import CatalogItem
     from . import growth_content as gc, growth_metrics
-    rows = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)).order_by(Keyword.volume.desc().nullslast(), Keyword.keyword)))
+    base = tracked if tracked is not None else list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))))
+    rows = sorted(base, key=lambda k: (k.volume is None, -(k.volume or 0), k.keyword))  # volume desc, nulls last, then keyword asc — same order a fresh query would give
     report = None
     try:
         report = growth_metrics._latest_xray(db, b)[0]
     except Exception:  # noqa: BLE001
         pass
-    text = gc.surfaces_text(db, b, report, gc._crawl(db, b))
+    articles = list(db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")))
+    catalog_items = list(db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id)))
+    text = gc.surfaces_text(db, b, report, gc._crawl(db, b), articles=articles, catalog_items=catalog_items)
     prompts = gc._corpus([p.prompt for p in db.scalars(select(GeoPrompt).where(GeoPrompt.business_id == b.id))])
-    heads = [gc._corpus([h]) for h in _question_headings(db, b, report)]
+    heads = [gc._corpus([h]) for h in _question_headings(db, b, report, articles=articles)]
     crawl_pages = [p for p in (gc._crawl(db, b).get("pages") or []) if p.get("status") == 200]
     meta_text = gc._corpus([x for p in crawl_pages for x in (p.get("title"), p.get("meta_description")) if x])
-    chatgpt = gc._corpus(_chatgpt_texts(db, b))
+    chatgpt = gc._corpus(_chatgpt_texts(db, b, catalog_items=catalog_items))
     items = []
     for k in rows:
         used = {"website": gc.has_keyword(text["website"] | text["services"], k.keyword), "blog": gc.has_keyword(text["blog"], k.keyword), "gmb_post": gc.has_keyword(text["posts"], k.keyword),

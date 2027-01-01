@@ -1,6 +1,7 @@
 """Competitor research for a business (see intel.py): start a run, follow its progress, read the
 latest result. A run is saved on an Audit row (kind "intel", target "business:<id>") without a
 business_id, so it never counts towards the business's own audit scores."""
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
@@ -19,6 +20,7 @@ from ..serialize import row
 from . import intel
 
 router = APIRouter(tags=["competitor-research"])
+log = logging.getLogger("seo.competitors")
 
 Keyword = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
 
@@ -120,16 +122,17 @@ def _context(db: Session, b: Business, own: dict) -> dict[str, dict[str, int]]:
     import math  # noqa: PLC0415
 
     from ..models import CompetitorKeyword, Keyword  # noqa: PLC0415
-    ranked = {k.keyword for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id)) if k.rank} | set(own)
-    by: dict[str, list[Any]] = {}
-    for r in db.scalars(select(CompetitorKeyword).where(CompetitorKeyword.business_id == b.id)):
-        by.setdefault(r.domain.replace("www.", ""), []).append(r)
+    ranked = {kw for kw, rank in db.execute(select(Keyword.keyword, Keyword.rank).where(Keyword.business_id == b.id)) if rank} | set(own)
+    by: dict[str, list[tuple[str, int | None, float | None]]] = {}
+    q = select(CompetitorKeyword.domain, CompetitorKeyword.keyword, CompetitorKeyword.position, CompetitorKeyword.traffic).where(CompetitorKeyword.business_id == b.id)
+    for domain, keyword, position, traffic in db.execute(q):  # only the 4 columns used below, not the whole row
+        by.setdefault(domain.replace("www.", ""), []).append((keyword, position, traffic))
     out: dict[str, dict[str, int]] = {"opportunity": {}, "traffic": {}}
     for dom, rows in by.items():
         if len(rows) >= 5:
-            gap = sum(1 for r in rows if r.keyword not in ranked and r.position and r.position <= 50)
+            gap = sum(1 for keyword, position, _traffic in rows if keyword not in ranked and position and position <= 50)
             out["opportunity"][dom] = min(100, round(100 * gap / len(rows)))
-        out["traffic"][dom] = min(100, round(25 * math.log10(1 + sum(r.traffic or 0 for r in rows))))
+        out["traffic"][dom] = min(100, round(25 * math.log10(1 + sum(traffic or 0 for _keyword, _position, traffic in rows))))
     return out
 
 
@@ -168,6 +171,11 @@ def _run(db: Session, audit_id: int, business_id: int, keywords: list[str], loca
         audit.result, audit.status, audit.score = result, "done", round(result["summary"]["visibility"])
         db.commit()
         save_found(db, b, result)  # every competitor found is saved, tracked and sent to the backlink crawler
+        try:  # the research already stands (audit.status is "done"): judging must never turn it into a failure
+            from ..services import competitor_analysis as ca  # noqa: PLC0415
+            ca.judge_found(b.id, result.get("local_competitors") or [], keywords)  # judges, once, anything this search did not already judge (competitor-table reads its answers, it never asks the AI itself)
+        except Exception:  # noqa: BLE001
+            log.warning("judge_found failed after a competitor research run", exc_info=True)
     except intel.IntelError as exc:
         audit.status, audit.error = "failed", str(exc)
     except Exception as exc:  # noqa: BLE001 - the page shows the reason instead of spinning forever

@@ -11,7 +11,9 @@ The page used to read four things and stitch them together in the browser: the l
 Only the businesses a search just showed and nobody saved are still held by the page (they are not stored anywhere); the page adds those on top of these rows."""
 from __future__ import annotations
 
+import logging
 import re
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,6 +23,8 @@ from sqlalchemy.orm import Session
 from ..models import Audit, Business, Competitor
 from ..serialize import row
 from . import hygiene
+
+log = logging.getLogger("seo.competitor_table")
 
 
 def base_site(d: str | None) -> str:
@@ -44,10 +48,11 @@ def clean_name(s: str | None) -> str:
     return (first if len(first) >= 2 else n)[:90]
 
 
-def registered_rows(db: Session, b: Business) -> list[dict[str, Any]]:
+def registered_rows(db: Session, b: Business, comps: list[Competitor] | None = None) -> list[dict[str, Any]]:
     """The competitors saved for a project, as the list endpoint returns them."""
     out = []
-    for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.name)):
+    rows_src = sorted(comps, key=lambda c: c.name or "") if comps is not None else db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.name))
+    for c in rows_src:
         r = row(c, {"listing"})
         r["name"] = hygiene.clean_name(c.name) or c.name  # saved names that carry a business's keywords are shown as the business name only
         r["listing_done"] = bool(c.listing)
@@ -64,12 +69,18 @@ def latest_result(db: Session, b: Business) -> tuple[dict[str, Any], dict[str, A
 
 def build(db: Session, b: Business, place: str | None = None, rate: bool = True) -> dict[str, Any]:
     from ..services import competitor_analysis as ca  # noqa: PLC0415 (it imports this package)
+    t0 = time.monotonic()
     result, _run = latest_result(db, b)
-    registered = registered_rows(db, b)
+    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
+    registered = registered_rows(db, b, comps)
+    log.info("competitor-table business=%s: db reads took %.0f ms (%d saved competitors)", b.id, (time.monotonic() - t0) * 1000, len(comps))
+    t_rate = time.monotonic()
     try:
-        rating = ca.ratings(db, b, (place or "").strip() or None) if rate else {"by_id": {}}
+        rating = ca.ratings(db, b, (place or "").strip() or None, comps) if rate else {"by_id": {}}
     except Exception:  # noqa: BLE001 -- the table still opens, without distances and match scores
         rating = {"by_id": {}}
+    if rate:
+        log.info("competitor-table business=%s: ratings() took %.0f ms", b.id, (time.monotonic() - t_rate) * 1000)
     by_id = rating.get("by_id") or {}
 
     rows: dict[str, dict[str, Any]] = {}

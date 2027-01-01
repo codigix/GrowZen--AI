@@ -6,7 +6,7 @@ from .. import startup_state
 from ..config import get_settings
 from ..db import get_db
 from ..models import AppUser
-from ..services.passwords import is_known_default
+from ..services.passwords import is_known_default_for
 from ..services import ai, lighthouse
 
 router = APIRouter(tags=["system"])
@@ -18,10 +18,10 @@ def health():
 
 
 @router.get("/me")
-def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """The signed-in user, and whether their password is one that was published in the source (the page then forces a change)."""
-    u = db.get(AppUser, int(user.id)) if user.source == "seo" and str(user.id).isdigit() else None
-    return user.__dict__ | {"is_admin": user.is_admin, "must_change_password": bool(u and is_known_default(u.password_hash)), "can_enrol_2fa": u is not None and get_settings().two_factor_enabled}
+def me(user: User = Depends(current_user)):
+    """The signed-in user, and whether their password is one that was published in the source (the page then forces a change).
+    must_change_password comes from the auth cache (auth._seo_user*): it is scrypt-verified once per cache refresh there, not on every call here."""
+    return user.__dict__ | {"is_admin": user.is_admin, "can_enrol_2fa": user.source == "seo" and get_settings().two_factor_enabled}
 
 
 @router.get("/status")
@@ -73,7 +73,7 @@ def diagnostics(db: Session = Depends(get_db), user: User = Depends(require_admi
     tasks = dict(db.execute(select(AgentTask.status, func.count()).group_by(AgentTask.status)).all())
     audits_total = db.scalar(select(func.count()).select_from(Audit)) or 0
     sample = db.scalar(select(func.count()).select_from(Audit).where(Audit.data_source == "sample")) or 0
-    published = [u.email for u in db.scalars(select(AppUser)) if is_known_default(u.password_hash)]
+    published = [u.email for u in db.scalars(select(AppUser)) if is_known_default_for(u.id, u.password_hash)]
     problems = []
     if stuck:
         problems.append(f"{len(stuck)} run(s) still marked running or queued: if the server restarted, they are dead and will be marked failed.")
@@ -89,7 +89,9 @@ def diagnostics(db: Session = Depends(get_db), user: User = Depends(require_admi
         problems.append("GOOGLE_PLACES_API_KEY is not set: competitor research and Maps rank checks are off.")
     if not s.google_ads_enabled:
         problems.append("Google Ads (GOOGLE_ADS_*) is not set: keyword volumes, Keyword Overview and questions are off.")
-    drift = schema.drift(engine)
+    # is_current() is the same model-fingerprint check used at start-up: when it is true, the last sync() left the
+    # database matching the models, so there can be no drift, and the ~62-table introspection in drift() is skipped.
+    drift = {"missing_tables": [], "missing_columns": {}} if schema.is_current(engine) else schema.drift(engine)
     if drift["missing_tables"] or drift["missing_columns"]:
         problems.append("The database is missing tables or columns the app expects.")
     return {"problems": problems, "stuck_runs": stuck, "failing_schedules": failing, "tasks": tasks, "scheduler": {"enabled": s.scheduler_enabled, "last_tick": LAST_TICK},

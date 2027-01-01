@@ -44,14 +44,20 @@ def _read_key(n: int, token: str) -> dict[str, Any]:
 
 def key_rows(force: bool = False) -> dict[int, dict[str, Any]]:
     """What each configured key has used of its monthly limit (Apify's limits page, kept for two minutes)."""
+    import logging
+    _log = logging.getLogger("seo.paid")
     with _lock:
         if not force and time.time() - _rows["at"] < CACHE_SECONDS and _rows["rows"]:
+            _log.info("key_rows: cache HIT (%d keys)", len(_rows["rows"]))
             return _rows["rows"]
     ks = apify_metrics.keys()
     if not ks:
+        _log.info("key_rows: no keys configured")
         return {}
+    t0 = time.monotonic()
     with ThreadPoolExecutor(max_workers=min(8, len(ks))) as pool:
         got = list(pool.map(lambda kv: _read_key(*kv), ks))
+    _log.info("key_rows: fetched %d keys from Apify in %.0f ms", len(got), (time.monotonic() - t0) * 1000)
     rows = {r["n"]: r for r in got}
     with _lock:
         _rows.update(at=time.time(), rows=rows)

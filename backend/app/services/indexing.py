@@ -22,8 +22,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Business, IndexPage, IndexSetting, IndexStatDay
-from . import backlink_checker as bc
 from . import lifecycle, sitemap
+# `backlink_checker` pulls in a long chain (bs4, the competitor crawler, the keyword lists): only `probe()` below needs it, so it is
+# imported there instead of at module load, which otherwise taxes every caller of the cheap `needs_index()` check with that whole chain.
 from .activity import log
 
 logger = logging.getLogger("seo.indexing")
@@ -366,6 +367,7 @@ _NOINDEX = [re.compile(r"<meta[^>]+name=[\"']robots[\"'][^>]*content=[\"'][^\"']
 
 def probe(url: str) -> str | None:
     """None when the page is fit to send, else why not: sending a page that errors or says noindex only teaches the engines to ignore the site."""
+    from . import backlink_checker as bc  # noqa: PLC0415
     status, html, _final, _ms, error = bc._fetch(url)
     if error:
         return error[:150]

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 from sqlalchemy import func, select
@@ -57,7 +58,7 @@ def metrics(db: Session, b: Business, domains: list[str]) -> dict[str, dict[str,
     for run in db.scalars(select(CompetitorAnalysisRun).where(CompetitorAnalysisRun.business_id == b.id, CompetitorAnalysisRun.domain.in_(domains or [""])).order_by(CompetitorAnalysisRun.id)):
         last[run.domain] = run  # the newest run of each domain wins
     from ..models import Competitor  # noqa: PLC0415
-    kept_record = {_site_host(c.website): c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and c.analysis_status}
+    kept_record: dict[str, Any] | None = None  # only queried if a domain actually needs the fallback (status pending)
     out: dict[str, dict[str, Any]] = {}
     for d in domains:
         rows = by.get(d, [])
@@ -73,6 +74,8 @@ def metrics(db: Session, b: Business, domains: list[str]) -> dict[str, dict[str,
         if run and out[d]["status"] == "pending" and run.status in ("failed", "retry"):
             out[d]["status"] = run.status  # tried and nothing could be read: say so instead of Pending
         if out[d]["status"] == "pending":  # nothing detailed is kept, but the competitor's own record may hold what an earlier analysis found
+            if kept_record is None:
+                kept_record = {_site_host(c.website): c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and c.analysis_status}
             kept = kept_record.get(d)
             if kept is not None and kept.analysis_status:
                 out[d].update({k: getattr(kept, col) for k, col in SNAPSHOT.items() if getattr(kept, col) is not None}, status=kept.analysis_status, site_read_at=kept.analyzed_at.isoformat() if kept.analyzed_at else None)
@@ -239,11 +242,11 @@ def _competitor_row(db: Session, b: Business, domain: str):
     return None
 
 
-def save_snapshot(db: Session, b: Business, domain: str, m: dict[str, Any] | None = None) -> bool:
+def save_snapshot(db: Session, b: Business, domain: str, m: dict[str, Any] | None = None, *, comp=None, commit: bool = True) -> bool:
     """Keeps the figures of a competitor on the competitor itself. Only real figures are written (a missing one never empties what was kept); nothing is written when nothing was read."""
     from datetime import datetime, timezone  # noqa: PLC0415
     domain = _host(domain)
-    c = _competitor_row(db, b, domain)
+    c = comp or _competitor_row(db, b, domain)
     if c is None:
         return False
     m = m or metrics(db, b, [domain]).get(domain) or {}
@@ -262,15 +265,17 @@ def save_snapshot(db: Session, b: Business, domain: str, m: dict[str, Any] | Non
         changed = True
     if not c.domain:
         c.domain, changed = domain, True
-    if changed:
+    if changed and commit:
         db.commit()
     return changed
 
 
-def backfill_snapshots(db: Session, b: Business) -> int:
+def backfill_snapshots(db: Session, b: Business, comps: list[Any] | None = None) -> int:
     """Competitors analyzed before the record was kept on the competitor: their kept figures are copied there once (no provider is asked), and a missing domain is filled."""
     from ..models import Competitor  # noqa: PLC0415
-    todo = [c for c in db.scalars(select(Competitor).where(Competitor.business_id == b.id)) if c.website and (c.analyzed_at is None or not c.domain)]
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id)))
+    todo = [c for c in comps if c.website and (c.analyzed_at is None or not c.domain)]
     if not todo:
         return 0
     hosts = [_site_host(c.website) for c in todo]
@@ -281,7 +286,7 @@ def backfill_snapshots(db: Session, b: Business) -> int:
         if not c.domain:
             c.domain = h
             n += 1
-        if c.analyzed_at is None and save_snapshot(db, b, h, got.get(h)):
+        if c.analyzed_at is None and save_snapshot(db, b, h, got.get(h), comp=c, commit=False):
             n += 1
     db.commit()
     return n
@@ -461,7 +466,7 @@ def trend(db: Session, b: Business, domains: list[str], limit: int = 24) -> dict
     return {d: v[-limit:] for d, v in out.items()}
 
 
-def own(db: Session, b: Business) -> dict[str, Any] | None:
+def own(db: Session, b: Business, *, precomputed: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Your own site in the same terms: Domain Authority and referring domains as last read, the tracked keywords that rank, and Google clicks in the last 28 days (Search Console)."""
     from ..backlinks.overview import _gsc_clicks  # noqa: PLC0415
     from ..models import Keyword  # noqa: PLC0415
@@ -469,7 +474,7 @@ def own(db: Session, b: Business) -> dict[str, Any] | None:
     host = _host(google_rank.host_of(b.website) or "")
     if not host:
         return None
-    m = dict(metrics(db, b, [host]).get(host) or {})
+    m = dict(precomputed or metrics(db, b, [host]).get(host) or {})
     ranked = [k.rank for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True))) if k.rank]
     m.update({"domain": host, "keywords": len(ranked), "top3": sum(1 for r in ranked if r <= 3), "top10": sum(1 for r in ranked if r <= 10),
               "avg_position": round(sum(ranked) / len(ranked), 1) if ranked else None, "traffic": _gsc_clicks(db, b), "traffic_note": "Google clicks, last 28 days (Search Console)", "kw_read_at": None})
@@ -565,6 +570,8 @@ def _work(business_id: int, todo: list[str], limit: int) -> None:
 
 # ---------------------------------------------------------------------------------------------------------------------------------- location and match for every saved competitor
 _rated: dict[tuple, tuple[float, dict[str, Any]]] = {}
+import threading as _threading
+_rating_locks: dict[int, _threading.Lock] = {}
 
 
 def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -608,63 +615,105 @@ def judge_found(business_id: int, found: list[dict[str, Any]], keywords: list[st
         return 0
 
 
-def ratings(db: Session, b: Business, location: str | None) -> dict[str, Any]:
+def ratings(db: Session, b: Business, location: str | None, comps: list[Any] | None = None) -> dict[str, Any]:
     """For every saved competitor: its address, how far it is from the place searched, and how well it matches the business (the nine factors). Works from the saved list, so it does not
     need a research run. A competitor's map point is found once from its address and kept. Cached for six hours.
     The page asks for this each time it opens, so the AI is never called here: its verdicts come from the last searches (judge_found)."""
     from ..competitors import intel, intel_router, relevance  # noqa: PLC0415
     from ..models import Audit, Competitor  # noqa: PLC0415
     from ..services import keyword_locations, market  # noqa: PLC0415
-    comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
+    if comps is None:
+        comps = list(db.scalars(select(Competitor).where(Competitor.business_id == b.id).order_by(Competitor.id)))
     verdicts = relevance.kept_fit(b, [_as_found(c) for c in comps])
 
     def key_now() -> tuple:  # a competitor's point or verdict changing (a new Find) must not show the old distances and scores
         return (b.id, (location or "").lower(), tuple((c.id, c.lat, c.lng) for c in comps), repr(sorted(verdicts.items())))
+    t0 = time.monotonic()
     hit = _rated.get(key_now())
     if hit and time.time() - hit[0] < 6 * 3600:
+        log.info("ratings business=%s: cache HIT in %.0f ms", b.id, (time.monotonic() - t0) * 1000)
         return hit[1]
-    centre = intel_router._centre(b, location) or ((b.lat, b.lng) if getattr(b, "lat", None) is not None and getattr(b, "lng", None) is not None else None)
-    country = market.serp_country(b)
-    geocoded = 0
-    for c in comps:  # find each competitor's point once and keep it
-        if c.lat is None and c.address and geocoded < 30:
-            geocoded += 1
-            try:
-                pin = keyword_locations.place_pin(f"{c.name}, {c.address}"[:160], country) or keyword_locations.place_pin(c.address[:160], country)
-            except Exception:  # noqa: BLE001 -- without a point the distance is simply not shown
-                pin = None
-            if pin:
-                c.lat, c.lng = pin["lat"], pin["lng"]
-    db.commit()
-    run = db.scalar(select(Audit).where(Audit.kind == "intel", Audit.target == f"business:{b.id}", Audit.status == "done").order_by(Audit.id.desc()))
-    result = (run.result or {}) if run else {}
-    keywords = list(result.get("keywords") or [])[:8] or [k for k in intel.default_keywords(b)[:5]]
-    seen = {_host((e.get("domain") or e.get("website") or "")): e for e in (result.get("local_competitors") or [])}
-    cands = []
-    for c in comps:
-        dom = _host(c.website or "")
-        dom = dom.split("/")[0] if dom else ""
-        e = seen.get(dom) or {}
-        cands.append({"_id": c.id, "name": c.name, "category": e.get("category"), "address": c.address, "website": c.website, "domain": dom, "cid": c.place_id,
-                      "distance_m": round(_km(centre, (c.lat, c.lng)) * 1000) if centre and c.lat is not None else None,
-                      "appearances": e.get("appearances"), "best": e.get("best"), "avg_position": e.get("avg_position"), "mine": False})
-    authority: dict[str, int] = {}
-    try:
-        from ..backlinks.models import BiDomainMetric  # noqa: PLC0415
-        authority = {d.lower().removeprefix("www."): da for d, da in db.execute(select(BiDomainMetric.domain, BiDomainMetric.da).where(BiDomainMetric.da.is_not(None))) if d}  # two columns, not every full row
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        extra = intel_router._context(db, b, {})
-    except Exception:  # noqa: BLE001
-        extra = {}
-    from ..services import categories as _categories  # noqa: PLC0415
-    own_rental = bool(_categories.rental_seeds(getattr(b, "name", None), getattr(b, "primary_category", None), [s.get("name") for s in (getattr(b, "services", None) or [])], getattr(b, "description", None)))
-    relevance.rate(b, cands, keywords, authority, lambda u: intel.scan_site(u, max_pages=0, timeout=6), own_rental, extra, ask_ai=False)
-    out: dict[str, Any] = {"centre": {"lat": centre[0], "lng": centre[1]} if centre else None, "keywords": keywords, "by_id": {}, "weights": relevance.WEIGHTS, "labels": relevance.LABELS, "direct_at": relevance.DIRECT_AT, "related_at": relevance.RELATED_AT}
-    for x in cands:
-        out["by_id"][str(x["_id"])] = {"address": x.get("address"), "distance_m": x.get("distance_m"), "relevance": x.get("relevance")}
-    _rated[key_now()] = (time.time(), out)  # with the points found above
+    with _rating_locks.setdefault(b.id, _threading.Lock()):
+        hit = _rated.get(key_now())
+        if hit and time.time() - hit[0] < 6 * 3600:
+            log.info("ratings business=%s: cache HIT (after lock) in %.0f ms", b.id, (time.monotonic() - t0) * 1000)
+            return hit[1]
+        log.info("ratings business=%s: cache MISS (%.0f ms lookup), %d saved competitors", b.id, (time.monotonic() - t0) * 1000, len(comps))
+        centre = intel_router._centre(b, location) or ((b.lat, b.lng) if getattr(b, "lat", None) is not None and getattr(b, "lng", None) is not None else None)
+        country = market.serp_country(b)
+        geocoded = 0
+        t_geo = time.monotonic()
+        for c in comps:  # find each competitor's point once and keep it
+            if c.lat is None and c.address and geocoded < 30:
+                geocoded += 1
+                try:
+                    pin = keyword_locations.place_pin(f"{c.name}, {c.address}"[:160], country) or keyword_locations.place_pin(c.address[:160], country)
+                except Exception:  # noqa: BLE001 -- without a point the distance is simply not shown
+                    pin = None
+                if pin:
+                    c.lat, c.lng = pin["lat"], pin["lng"]
+        db.commit()
+        log.info("ratings business=%s: geocoding %d competitors took %.0f ms", b.id, geocoded, (time.monotonic() - t_geo) * 1000)
+        run = db.scalar(select(Audit).where(Audit.kind == "intel", Audit.target == f"business:{b.id}", Audit.status == "done").order_by(Audit.id.desc()))
+        result = (run.result or {}) if run else {}
+        keywords = list(result.get("keywords") or [])[:8] or [k for k in intel.default_keywords(b)[:5]]
+        seen = {_host((e.get("domain") or e.get("website") or "")): e for e in (result.get("local_competitors") or [])}
+        SITE_FRESH_DAYS = 7
+        cands = []
+        comp_by_id: dict[int, Any] = {}
+        for c in comps:
+            dom = _host(c.website or "")
+            dom = dom.split("/")[0] if dom else ""
+            e = seen.get(dom) or {}
+            d: dict[str, Any] = {"_id": c.id, "name": c.name, "category": e.get("category"), "address": c.address, "website": c.website, "domain": dom, "cid": c.place_id,
+                          "distance_m": round(_km(centre, (c.lat, c.lng)) * 1000) if centre and c.lat is not None else None,
+                          "appearances": e.get("appearances"), "best": e.get("best"), "avg_position": e.get("avg_position"), "mine": False}
+            if c.site_title and c.site_scanned_at and c.site_scanned_url == c.website and (time.time() - c.site_scanned_at.timestamp()) < SITE_FRESH_DAYS * 86400:
+                d["site_title"] = c.site_title
+                d["site_description"] = c.site_description or ""
+            cands.append(d)
+            comp_by_id[c.id] = c
+        authority: dict[str, int] = {}
+        wanted_doms = {x["domain"] for x in cands if x["domain"]}
+        try:
+            from ..backlinks.models import BiDomainMetric  # noqa: PLC0415
+            want = (wanted_doms | {f"www.{d}" for d in wanted_doms}) or {""}  # only the ratings of this business's own candidates are ever looked up (rate() keys by dom)
+            authority = {d.lower().removeprefix("www."): da for d, da in db.execute(select(BiDomainMetric.domain, BiDomainMetric.da).where(BiDomainMetric.da.is_not(None), BiDomainMetric.domain.in_(want))) if d}
+        except Exception:  # noqa: BLE001
+            pass
+        t_ctx = time.monotonic()
+        try:
+            extra = intel_router._context(db, b, {})
+        except Exception:  # noqa: BLE001
+            extra = {}
+        log.info("ratings business=%s: _context took %.0f ms", b.id, (time.monotonic() - t_ctx) * 1000)
+        from ..services import categories as _categories  # noqa: PLC0415
+        own_rental = bool(_categories.rental_seeds(getattr(b, "name", None), getattr(b, "primary_category", None), [s.get("name") for s in (getattr(b, "services", None) or [])], getattr(b, "description", None)))
+        t_rate = time.monotonic()
+        relevance.rate(b, cands, keywords, authority, lambda u: intel.scan_site(u, max_pages=0, timeout=6), own_rental, extra, ask_ai=False)
+        log.info("ratings business=%s: rate() (site scans + scoring) took %.0f ms for %d candidates", b.id, (time.monotonic() - t_rate) * 1000, len(cands))
+        from datetime import datetime, timezone as _tz  # noqa: PLC0415
+        now = datetime.now(_tz.utc)
+        persisted = 0
+        for x in cands:
+            c = comp_by_id.get(x["_id"])
+            if not c or not x.get("site_title"):
+                continue
+            if c.site_title == x["site_title"] and c.site_description == (x.get("site_description") or "") and c.site_scanned_url == x.get("website"):
+                continue
+            c.site_title = x["site_title"]
+            c.site_description = x.get("site_description") or ""
+            c.site_scanned_at = now
+            c.site_scanned_url = x.get("website")
+            persisted += 1
+        if persisted:
+            db.commit()
+            log.info("ratings business=%s: persisted site metadata for %d competitors", b.id, persisted)
+        out: dict[str, Any] = {"centre": {"lat": centre[0], "lng": centre[1]} if centre else None, "keywords": keywords, "by_id": {}, "weights": relevance.WEIGHTS, "labels": relevance.LABELS, "direct_at": relevance.DIRECT_AT, "related_at": relevance.RELATED_AT}
+        for x in cands:
+            out["by_id"][str(x["_id"])] = {"address": x.get("address"), "distance_m": x.get("distance_m"), "relevance": x.get("relevance")}
+        _rated[key_now()] = (time.time(), out)  # with the points found above
+        log.info("ratings business=%s: total %.0f ms", b.id, (time.monotonic() - t0) * 1000)
     return out
 
 

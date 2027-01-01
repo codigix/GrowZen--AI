@@ -3,8 +3,10 @@
 Run:  uvicorn app.main:app --port 8000
 Docs: http://localhost:8000/docs
 """
+import asyncio
 import logging
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,7 +31,7 @@ from .routers.fix_plan import router as fix_plan_router
 from .routers.sidebar_health import router as sidebar_health_router
 from .backlinks.router import lookup_router, outcomes_router, watch_router
 from .config import get_settings
-from .db import SessionLocal, engine
+from .db import SessionLocal, async_engine, engine
 from .routers import signup, agent, articles, assistant, auth, businesses, connections, copilot, discover, growth, html_site, intake, keyword_planner, keyword_trends, leads, gbp_manage, lighthouse, profile, react_site, seo, site_integration, system, website, workplan, tools, project_access
 from . import startup_state
 from .services import jobs, lighthouse_runner, schema, scheduler
@@ -80,6 +82,25 @@ async def lifespan(_: FastAPI):
     step("interrupted Lighthouse audits", lighthouse_runner.recover_interrupted)
     step("interrupted jobs", lambda db: jobs.recover_stale(db, startup=True))
     scheduler.start()
+
+    t0 = time.perf_counter()
+    try:
+        from .routers.sidebar_health import warm_imports as _warm_sidebar_health_imports
+        await asyncio.to_thread(_warm_sidebar_health_imports)  # a plain import blocks the thread, not the event loop
+        log.info("Sidebar Health import warm-up took %.0f ms", (time.perf_counter() - t0) * 1000)
+    except Exception as exc:  # noqa: BLE001 - the first request would pay this cost instead; never let it block startup
+        log.error("Sidebar Health import warm-up FAILED after %.0f ms: %s", (time.perf_counter() - t0) * 1000, exc)
+        startup_state.record("sidebar-health import warm-up", exc)
+
+    t0 = time.perf_counter()
+    try:
+        from .services.flow import warm_imports as _warm_flow_imports
+        await asyncio.to_thread(_warm_flow_imports)
+        log.info("Flow import warm-up took %.0f ms", (time.perf_counter() - t0) * 1000)
+    except Exception as exc:  # noqa: BLE001 - the first request would pay this cost instead; never let it block startup
+        log.error("Flow import warm-up FAILED after %.0f ms: %s", (time.perf_counter() - t0) * 1000, exc)
+        startup_state.record("flow import warm-up", exc)
+
     def _warm_dashboard() -> None:  # the dashboard's journeys are worked out once, in the background, so the first page load after a start is quick
         from sqlalchemy import select as _select
         from .db import SessionLocal as _S
@@ -106,6 +127,8 @@ async def lifespan(_: FastAPI):
     _durable.stop()  # the heartbeat thread: jobs still running go quiet and another process takes them over
     from .services import inflight as _inflight
     _inflight.stop()
+    if async_engine is not None:
+        await async_engine.dispose()
 
 
 app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan, **security_headers.docs_kwargs(settings))
@@ -131,7 +154,7 @@ async def _data_unavailable(_request, exc: DataUnavailable):
 
 # max_age is short on purpose: browsers cache a preflight answer, and a stale one (from another process that held this port) would keep failing PATCH for 10 minutes.
 from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
-app.add_middleware(GZipMiddleware, minimum_size=1000)  # JSON compresses ~10x: far less to send on every page
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)  # JSON compresses ~10x: far less to send on every page. Level 6 (Starlette's default is 9): profiled at roughly half the CPU time of level 9 for similar-sized payloads, with a small increase in bytes sent.
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"], max_age=30)
 security_headers.install(app, settings)  # security headers + cross-site request check (outside CORS)
 

@@ -208,19 +208,26 @@ def judge(b: Any, cands: list[dict[str, Any]], keywords: list[str], fetch_site=N
 
 def _site_text(cands: list[dict[str, Any]], fetch) -> None:
     """The title and description of each competitor's own website (home page only), read in parallel: what it says about itself."""
+    import time as _t
+    t0 = _t.monotonic()
+    need_scan = [c for c in cands if not c.get("site_title") and c.get("website")]
     def one(c: dict[str, Any]) -> None:
         url = c.get("website")
-        if not url:
+        if not url or c.get("site_title"):
             return
+        ts = _t.monotonic()
         try:
             pages = (fetch(url) or {}).get("pages") or []
         except Exception:  # noqa: BLE001 - a slow or broken site is simply not read
+            log.info("_site_text scan %s: failed in %.0f ms", url, (_t.monotonic() - ts) * 1000)
             return
+        log.info("_site_text scan %s: %.0f ms", url, (_t.monotonic() - ts) * 1000)
         if pages:
             c["site_title"] = (pages[0].get("title") or "")[:160]
             c["site_description"] = (pages[0].get("meta_description") or pages[0].get("description") or "")[:260]
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(one, cands))
+    log.info("_site_text total: %d scanned of %d candidates in %.0f ms", len(need_scan), len(cands), (_t.monotonic() - t0) * 1000)
 
 
 def rate(b: Any, candidates: list[dict[str, Any]], keywords: list[str], authority: dict[str, int] | None = None, fetch_site=None, own_rental: bool = False, extra: dict[str, dict[str, int]] | None = None, ask_ai: bool = True) -> dict[str, Any]:

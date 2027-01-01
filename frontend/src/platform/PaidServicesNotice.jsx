@@ -6,7 +6,7 @@ export default function PaidServicesNotice() {
   const [s, setS] = useState(null);
   useEffect(() => {
     let live = true;
-    api('/apify/status').then((r) => live && setS(r)).catch(() => {});
+    api('/apify/status', { quiet: true }).then((r) => live && setS(r)).catch(() => {});
     return () => { live = false; };
   }, []);
   if (!s || s.state === 'ok') return null;

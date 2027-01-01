@@ -186,11 +186,12 @@ def store(db: Session, b: Business, domain: str, rows: list[dict[str, Any]]) -> 
     db.commit()
 
 
-def _own_positions(db: Session, b: Business, keywords: list[str]) -> dict[str, int | None]:
+def _own_positions(db: Session, b: Business, keywords: list[str], tracked_ranks: dict[str, int | None] | None = None) -> dict[str, int | None]:
     """Where the project ranks for each keyword: the tracked keyword's checked position, else Search Console's average position for it (when Google showed the site for it)."""
     from . import google_rank  # noqa: PLC0415
-    tracked = {k.keyword: k.rank for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id))}
-    out: dict[str, int | None] = {k: tracked.get(k) for k in keywords}
+    if tracked_ranks is None:
+        tracked_ranks = {k.keyword: k.rank for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id))}
+    out: dict[str, int | None] = {k: tracked_ranks.get(k) for k in keywords}
     missing = [k for k in keywords if not out.get(k)]
     if missing:
         try:
@@ -352,16 +353,23 @@ def gap(db: Session, b: Business, sync: bool = False) -> dict[str, Any]:
         s["read_at"] = max(filter(None, [s["read_at"], r.read_at.isoformat() if r.read_at else None]), default=None)
     tracked = {k.keyword: k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))}
     latest: dict[str, Any] = {}
-    for r in db.scalars(select(KeywordRankLog).where(KeywordRankLog.business_id == b.id).order_by(KeywordRankLog.day)):
-        if r.serp and r.keyword in tracked:
-            latest[r.keyword] = r
+    if tracked:
+        from sqlalchemy import func  # noqa: PLC0415
+        # only the most recent rank log per tracked keyword, not every row ever recorded
+        sub = select(KeywordRankLog.keyword, func.max(KeywordRankLog.day).label("max_day")).where(
+            KeywordRankLog.business_id == b.id, KeywordRankLog.keyword.in_(list(tracked)),
+        ).group_by(KeywordRankLog.keyword).subquery()
+        for r in db.scalars(select(KeywordRankLog).join(sub, (KeywordRankLog.keyword == sub.c.keyword) & (KeywordRankLog.day == sub.c.max_day)).where(KeywordRankLog.business_id == b.id)):
+            if r.serp:
+                latest[r.keyword] = r
     for kw, r in latest.items():
         for row in r.serp:
             d = str(row.get("d") or "").replace("www.", "")
             if d in reads and row.get("p"):
                 add(kw, d, int(row["p"]), None, "google", tracked[kw].volume)
                 reads[d]["from_google"] += 1
-    own = _own_positions(db, b, list(by) + [k for k, t in tracked.items() if t.rank])
+    tracked_ranks = {kw: t.rank for kw, t in tracked.items()}
+    own = _own_positions(db, b, list(by) + [k for k, t in tracked.items() if t.rank], tracked_ranks=tracked_ranks)
     rows = []
     for kw, e in by.items():
         comps = sorted(e["competitors"].values(), key=lambda c: (c["position"] is None, c["position"] or 999))

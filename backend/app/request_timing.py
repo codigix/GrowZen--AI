@@ -37,8 +37,10 @@ class TimingMiddleware:
             if message["type"] == "http.response.start":
                 ms = (time.perf_counter() - start) * 1000
                 message.setdefault("headers", []).append((b"server-timing", f"app;dur={ms:.0f}, db;desc=\"{box[0]} queries\"".encode()))
-                if ms > SLOW_MS:
-                    log.warning("slow %s %s: %.0f ms, %d queries", scope["method"], scope["path"], ms, box[0])
+                level = logging.WARNING if ms > SLOW_MS else logging.INFO
+                qs = scope.get("query_string") or b""
+                path = scope["path"] + (f"?{qs.decode('latin-1')}" if qs else "")  # query string is not sensitive here (place/rate/ids): kept for tracing
+                log.log(level, "%s %s: %.0f ms, %d queries", scope["method"], path, ms, box[0])
             await send(message)
 
         try:

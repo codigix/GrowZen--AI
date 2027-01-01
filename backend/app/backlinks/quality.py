@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from ..db import utcnow
 from ..models import Business
-from ..services import ai
+# `..services.ai` pulls in the OpenAI SDK (a multi-second import the first time any process touches it): only `_ai_scores`/`score_domains`
+# below use it, so it is imported there instead of at module load, which otherwise taxes every caller of the plain-DB `scores_for()`.
 from .lifecycle import LIVE_STATES
 from .models import Backlink, BiAuditSettings, BiDomainScore, BiPage, BiDomain
 from sqlalchemy.orm import aliased
@@ -100,7 +101,7 @@ def rule_score(domain: str, f: dict, context: str) -> dict:
     return {"relevance": relevance, "risk": risk, "verdict": verdict, "reason": ("; ".join(why) + f"; topic overlap {overlap} word(s)")[:400]}
 
 
-SYSTEM = ai.RULES + """
+_SYSTEM_BODY = """
 You judge whether a website that links to a business is a good or a bad link for that business, using ONLY the facts given.
 For every linking domain return:
 - relevance: 0-100, how well the linking site's topic and audience fit the business's niche
@@ -112,11 +113,12 @@ Return JSON: {"scores": [{"domain": "...", "relevance": 0, "risk": 0, "verdict":
 
 
 def _ai_scores(context: str, facts: dict[str, dict]) -> dict[str, dict]:
+    from ..services import ai  # noqa: PLC0415
     lines = []
     for d, f in facts.items():
         lines.append(f"- {d}: {f['links']} link(s) on {f['pages']} page(s); anchors: {f['anchors']}; placement: {f['placements']}; nofollow: {f['nofollow']}; "
                      f"titles: {f['titles']}; snippet: {f['snippets'][:1]}")
-    out = ai.complete_json(SYSTEM, f"Business: {context}\n\nLinking domains:\n" + "\n".join(lines), max_tokens=1800)
+    out = ai.complete_json(ai.RULES + _SYSTEM_BODY, f"Business: {context}\n\nLinking domains:\n" + "\n".join(lines), max_tokens=1800)
     good: dict[str, dict] = {}
     for s in out.get("scores", []) if isinstance(out, dict) else []:
         try:
@@ -132,6 +134,7 @@ def _ai_scores(context: str, facts: dict[str, dict]) -> dict[str, dict]:
 
 def score_domains(db: Session, b: Business, target_domain: str, domains: list[str], now: datetime | None = None) -> list[BiDomainScore]:
     """Score the given linking domains and store the result. One AI call per batch; rules fill in anything the AI did not answer properly."""
+    from ..services import ai  # noqa: PLC0415
     now = now or utcnow()
     context = business_context(b, domain_themes(db, b.id))
     facts = domain_facts(db, b.id, target_domain, domains)

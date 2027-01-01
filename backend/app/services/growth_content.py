@@ -166,7 +166,10 @@ def _covered(term: str, rows: list[Keyword]) -> bool:
     return any(w[:5] == term[:5] for k in rows for w in core(k.keyword))
 
 
-def surfaces_text(db: Session, b: Business, report: dict[str, Any] | None, crawl: dict[str, Any]) -> dict[str, set[str]]:
+def surfaces_text(db: Session, b: Business, report: dict[str, Any] | None, crawl: dict[str, Any],
+                   articles: list[Article] | None = None, catalog_items: list[CatalogItem] | None = None) -> dict[str, set[str]]:
+    """`articles` / `catalog_items` (optional): the business's completed articles and catalog items when the caller already fetched them
+    (same rows a plain call would read: completed articles, every catalog item) — read here otherwise, as before."""
     since = datetime.now(timezone.utc) - timedelta(days=120)
     pages = crawl.get("pages") or []
     site = [((report or {}).get("meta") or {}).get("title"), ((report or {}).get("meta") or {}).get("description")] + [x.get("text") for x in ((report or {}).get("content") or {}).get("outline", []) if x.get("level", 9) <= 2]
@@ -174,9 +177,11 @@ def surfaces_text(db: Session, b: Business, report: dict[str, Any] | None, crawl
         site += [p.get("title"), p.get("meta_description"), p.get("h1") if isinstance(p.get("h1"), str) else " ".join(p.get("h1") or [])]
     prof = [b.description, b.primary_category, " ".join(b.secondary_categories or [])]
     svc = [f"{s.get('name', '')} {s.get('description', '')}" if isinstance(s, dict) else str(s) for s in (b.services or [])]
-    svc += [f"{c.title} {c.description or ''}" for c in db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id))]
+    cat_rows = catalog_items if catalog_items is not None else list(db.scalars(select(CatalogItem).where(CatalogItem.business_id == b.id)))
+    svc += [f"{c.title} {c.description or ''}" for c in cat_rows]
     posts = [f"{p.title or ''} {p.body or ''}" for p in db.scalars(select(Post).where(Post.business_id == b.id, Post.status == "published")) if p.published_at is None or (p.published_at if p.published_at.tzinfo else p.published_at.replace(tzinfo=timezone.utc)) >= since]
-    arts = [f"{a.title or ''} {a.keyword or ''} {' '.join(a.secondary_keywords or [])} {a.body or ''}" for a in db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed"))]
+    art_rows = articles if articles is not None else list(db.scalars(select(Article).where(Article.business_id == b.id, Article.status == "completed")))
+    arts = [f"{a.title or ''} {a.keyword or ''} {' '.join(a.secondary_keywords or [])} {a.body or ''}" for a in art_rows]
     alts = ((report or {}).get("content") or {}).get("images", {}).get("alts") or []
     return {"alt": _corpus(alts), "website": _corpus(site), "profile": _corpus(prof), "services": _corpus(svc), "posts": _corpus(posts), "blog": _corpus(arts)}
 

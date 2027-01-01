@@ -118,6 +118,32 @@ def test_api_runs_in_the_background(client, faked):
     assert run["business_id"] is None  # the run is not a business audit: it never changes the business's scores
 
 
+def test_a_finished_research_judges_what_it_found_in_the_background(client, faked, monkeypatch):
+    """competitor-table never asks the AI itself (ask_ai=False): a finished research run is the only place
+    that judges newly found competitors, so their verdict is ready and cached by the time the table is opened."""
+    from app.competitors import intel_router
+    from app.services import competitor_analysis as ca
+    calls = []
+    monkeypatch.setattr(ca, "judge_found", lambda business_id, found, keywords: calls.append((business_id, len(found), keywords)) or 0)
+    bid = client.post("/api/v1/businesses", json={"name": "My Dental", "primary_category": "Dentist", "area": "Baner", "city": "Pune", "website": "https://mydental.in"}).json()["id"]
+    r = client.post(f"/api/v1/businesses/{bid}/competitor-research", json={"keywords": KEYWORDS, "location": "Pune, India"})
+    run = client.get(f"/api/v1/competitor-research/{r.json()['id']}").json()
+    assert run["status"] == "done", run.get("error")
+    assert len(calls) == 1 and calls[0][0] == bid and calls[0][1] > 0 and calls[0][2] == KEYWORDS
+
+
+def test_a_judging_failure_does_not_turn_a_finished_research_into_a_failure(client, faked, monkeypatch):
+    from app.services import competitor_analysis as ca
+
+    def boom(business_id, found, keywords):
+        raise RuntimeError("the AI judging step broke")
+    monkeypatch.setattr(ca, "judge_found", boom)
+    bid = client.post("/api/v1/businesses", json={"name": "My Dental", "primary_category": "Dentist", "area": "Baner", "city": "Pune", "website": "https://mydental.in"}).json()["id"]
+    r = client.post(f"/api/v1/businesses/{bid}/competitor-research", json={"keywords": KEYWORDS, "location": "Pune, India"})
+    run = client.get(f"/api/v1/competitor-research/{r.json()['id']}").json()
+    assert run["status"] == "done", run.get("error")  # the research itself succeeded; judging is a best-effort extra
+
+
 def test_api_explains_a_missing_key(client):
     bid = client.post("/api/v1/businesses", json={"name": "No Key Clinic"}).json()["id"]
     assert client.get(f"/api/v1/businesses/{bid}/competitor-research").json()["setup"]["google_results"] is False

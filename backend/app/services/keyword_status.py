@@ -37,11 +37,13 @@ def _verdict(row: dict[str, Any], used_any: bool) -> tuple[str, str, str]:
     return "weak", "Weak", f"Average position {rank}: far from the first page. Give it a focused page, or decide it is not worth the effort."
 
 
-def status(db: Session, b: Business) -> dict[str, Any]:
+def status(db: Session, b: Business, tracked: list[Keyword] | None = None) -> dict[str, Any]:
+    """`tracked` (optional): the business's tracked keywords when the caller already fetched them — read here otherwise, as before."""
     from ..routers import seo
-    rep = seo.rank_report(b, db)
-    usage = {i["keyword"]: i for i in keyword_ai.usage(db, b)["items"]}
-    kws = {k.keyword: k for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))}
+    tracked = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id, Keyword.tracked.is_(True)))) if tracked is None else tracked
+    rep = seo._rank_report(db, b, tracked)
+    usage = {i["keyword"]: i for i in keyword_ai.usage(db, b, tracked=tracked)["items"]}
+    kws = {k.keyword: k for k in tracked}
     arts: dict[str, int] = {}
     for a in db.scalars(select(Article).options(defer(Article.body)).where(Article.business_id == b.id, Article.status == "completed")):
         for k in [a.keyword, *(a.secondary_keywords or [])]:

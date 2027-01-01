@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from .config import Settings, get_settings
 from .db import get_db
 from .services import ratelimit
+from .services.passwords import is_known_default_for
 
 
 @dataclass
@@ -30,6 +31,7 @@ class User:
     needs_project_code: bool = False  # two-step verification is on: opening a project needs a fresh authenticator code (deps.owned_business)
     totp_enabled: bool = False
     verified_project: int | None = None  # the one project the last accepted code opened (cookie seo_project)
+    must_change_password: bool = False  # the stored hash matches a password published in this project's source (services.passwords.is_known_default)
     self_signup: bool = False  # signed up on the public page: one business, capped use
 
     @property
@@ -126,7 +128,9 @@ def _seo_user_fresh(token: str, db: Session, settings: Settings) -> User | None:
     if claims.get("pv") != pw_fingerprint(u.password_hash):  # the password was changed or reset since this session was issued (or an old-format token): sign in again
         return None
     on = bool(u.totp_enabled)  # the server-wide switch is applied after the cache (see _seo_user)
-    return User(id=str(u.id), name=u.name, email=u.email, role=u.role, department="SEO Platform", source="seo", needs_project_code=on, totp_enabled=on, self_signup=bool(u.self_signup))
+    return User(id=str(u.id), name=u.name, email=u.email, role=u.role, department="SEO Platform", source="seo", needs_project_code=on, totp_enabled=on,
+                must_change_password=is_known_default_for(u.id, u.password_hash),  # per-user cache (services.passwords): scrypt only re-runs when the stored hash changes, not on every cache refresh
+                self_signup=bool(u.self_signup))
 
 
 # ── CRM sessions (optional) ────────────────────────────────────────────────────
