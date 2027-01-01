@@ -116,6 +116,7 @@ class Business(TimestampMixin, Base):
     opening_date: Mapped[str | None] = mapped_column(String(10))  # "YYYY-MM-DD": when the business opened or will open (Google openInfo.openingDate)
     more_hours: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # {hoursTypeId: [period, ...]}: delivery, pickup, kitchen, happy hour...
     labels: Mapped[list[str] | None] = mapped_column(JSON)  # internal labels, visible only to the profile's managers
+    competitor_research_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last successful monthly competitor research
     service_area_type: Mapped[str | None] = mapped_column(String(40))  # CUSTOMER_AND_BUSINESS_LOCATION | CUSTOMER_LOCATION_ONLY
     service_area_places: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)  # [{name, place_id}]: the areas served
     modules: Mapped[list[str] | None] = mapped_column(JSON)  # services the project is onboarded for: subset of seo/geo/aeo/gmb; NULL = derive (services/project_services.py)

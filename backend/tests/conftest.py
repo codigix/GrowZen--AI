@@ -17,6 +17,7 @@ os.environ.update({
     "SCHEDULER_ENABLED": "false", "BACKLINK_AUTOSTART": "false",
     **{k: "" for k in ["APIFY_KEY"] + [f"APIFY_KEY_{n}" for n in range(1, 16)]},  # the real Apify tokens in .env must never make a test spend credit
     "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", **{f"GEMINI_API_KEY_{n}": "" for n in range(1, 11)}, "PERPLEXITY_API_KEY": "", "ANTHROPIC_API_KEY": "", "NVIDIA_API_KEY": "", "OPENAI_IMAGE_API_KEY": "", "CLOUDFLARE_API_TOKEN": "",
+    "SERPER_API_KEY": "", **{f"SERPER_API_KEY_{n}": "" for n in range(1, 8)},
     "CRAWLER_URL": "", "CRAWLER_API_KEY": "",  # the real backlink crawler in .env must never be called by a test (the crawler tests switch a fake one on themselves)
     "PUBLIC_BASE_URL": "", "FRONTEND_URL": "http://localhost:3100", "COOKIE_SECURE": "false",  # the test client speaks plain http: a Secure cookie from the developer's .env would never be sent back
     "INTAKE_ALLOWED_SENDERS": "codigixinfotech.com", "INTAKE_WEBHOOK_TOKEN": "hook-token",
@@ -145,7 +146,7 @@ def _no_paid_data_services(monkeypatch):
     """The real Moz, DataForSEO, Open PageRank and search keys in the developer's .env must never be used (or spent) by a test: a test that needs one sets it up itself."""
     from app.config import get_settings
     s = get_settings()
-    for name in ("moz_access_id", "moz_secret_key", "dataforseo_auth", "openpagerank_api_key", "serper_api_key"):
+    for name in ("moz_access_id", "moz_secret_key", "dataforseo_auth", "openpagerank_api_key", "serper_api_key", *(f"serper_api_key_{n}" for n in range(1, 8))):
         monkeypatch.setattr(s, name, "", raising=False)
     from app.services import backlink_checker as bc
     monkeypatch.setattr(bc, "_moz_pause_until", 0.0)  # a test that made Moz look out of quota must not leak that into the next one

@@ -7,7 +7,10 @@
 """
 from __future__ import annotations
 
+import json
 import re
+import threading
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -17,6 +20,24 @@ from ..models import Business
 from . import gsc, gsc_access, market
 
 DAYS = 28
+# shortcut: kept in this process only, and waiters behind a failing read retry one by one; use a shared cache when running several workers
+_rows_cache: dict[tuple, tuple[float, list]] = {}
+_rows_locks: dict[tuple, threading.Lock] = {}
+
+
+def _cached_rows(sc: Any, site: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows of one Search Console query, kept for gsc.CACHE_SECONDS. Requests that arrive together wait for one read. A failed read is not kept."""
+    key = (sc.client.conn.id, sc.host, site, json.dumps(body, sort_keys=True))
+    with _rows_locks.setdefault(key, threading.Lock()):
+        hit = _rows_cache.get(key)
+        if hit and time.time() - hit[0] < gsc.CACHE_SECONDS:
+            return hit[1]
+        rows = sc.query(site, body)
+        now = time.time()
+        for old in [k for k, (at, _) in list(_rows_cache.items()) if now - at >= gsc.CACHE_SECONDS]:
+            _rows_cache.pop(old, None)
+        _rows_cache[key] = (now, rows)
+        return rows
 
 
 class RankCheckError(RuntimeError):
@@ -31,7 +52,7 @@ def norm(q: str | None) -> str:
     return re.sub(r"\s+", " ", (q or "").lower()).strip()
 
 
-def organic_positions(db: Session, b: Business, keywords: list[str], days: int = DAYS) -> dict[str, dict[str, Any]]:
+def organic_positions(db: Session, b: Business, keywords: list[str], days: int = DAYS, cached: bool = False) -> dict[str, dict[str, Any]]:
     """{keyword: {position, clicks, impressions, url, pages, days}} for the tracked keywords Search Console has data for. Raises RankCheckError (with the reason) when Search Console cannot be read."""
     host = host_of(b.website)
     if not host:
@@ -42,7 +63,8 @@ def organic_positions(db: Session, b: Business, keywords: list[str], days: int =
     from . import report_filter  # noqa: PLC0415
     start, end = report_filter.period(days, gsc.LAG_DAYS)
     try:
-        rows = sc.query(site, gsc._body(start, end, ["query", "page"], 25000, market.serp_country(b)))
+        body = gsc._body(start, end, ["query", "page"], 25000, market.serp_country(b))
+        rows = _cached_rows(sc, site, body) if cached else sc.query(site, body)
     except Exception as exc:  # noqa: BLE001 - the reason (API not enabled, no permission) is Google's own message
         raise RankCheckError(str(exc)) from exc
     wanted = {norm(k): k for k in keywords}

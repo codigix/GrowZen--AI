@@ -162,7 +162,7 @@ export default function KeywordWorkspace({ b, onUse }) {
   const [toast, toastNode] = useToast();
   const show = view === 'picked' ? 'picked' : view === 'dismissed' ? 'dismissed' : 'open';
   const tag = view === 'gap' || view === 'almost' ? view : '';
-  const qs = new URLSearchParams({ show, ...(source && { source }), ...(tag && { tag }), ...(q.trim() && { q: q.trim() }) }).toString();
+  const qs = new URLSearchParams({ show, compact: '1', ...(source && { source }), ...(tag && { tag }), ...(q.trim() && { q: q.trim() }) }).toString();
   const r = useApi(`/businesses/${b.id}/keyword-workspace?${qs}`);
   const d = r.data;
   const placesApi = useApi(`/businesses/${b.id}/keyword-workspace/places`);

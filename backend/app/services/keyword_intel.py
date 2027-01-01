@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from bisect import bisect_left, bisect_right
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -39,12 +40,12 @@ def weights_of(b: Any) -> dict[str, float]:
 
 
 def percentile(value: float | None, pool: list[float]) -> float | None:
-    """Where `value` stands among the project's own known figures, 0-100 (None when it or the pool is unknown). The scale comes from the project's data, not from a fixed number."""
-    pool = sorted(x for x in pool if x is not None)
+    """Where `value` stands among the project's own known figures, 0-100 (None when it or the pool is unknown). The scale comes from the project's data, not from a fixed number.
+    `pool` must already be sorted and hold no None: it is searched once per keyword, so it is not sorted again each time."""
     if value is None or len(pool) < 3:
         return None
-    below = sum(1 for x in pool if x < value)
-    equal = sum(1 for x in pool if x == value)
+    below = bisect_left(pool, value)
+    equal = bisect_right(pool, value) - below
     return round(100 * (below + 0.5 * equal) / len(pool), 1)
 
 
@@ -245,7 +246,7 @@ def pick_primary(members: list[dict[str, Any]], dominant: str | None = None) -> 
         pool = same or pool
     if not pool:
         return None
-    vols = [m["volume"] for m in pool if m.get("volume") is not None]
+    vols = sorted(m["volume"] for m in pool if m.get("volume") is not None)
 
     def key(m: dict[str, Any]):
         demand = percentile(m.get("volume"), vols)
@@ -557,7 +558,7 @@ def serp_pages(db: Any, b: Any) -> dict[str, dict[str, Any]]:
 
 
 def pools_of(rows: list[Any]) -> dict[str, list[float]]:
-    return {"volume": [r.volume for r in rows if r.volume is not None], "cpc": [r.cpc for r in rows if r.cpc is not None]}
+    return {"volume": sorted(r.volume for r in rows if r.volume is not None), "cpc": sorted(r.cpc for r in rows if r.cpc is not None)}
 
 
 def places_of(b: Any) -> list[str]:

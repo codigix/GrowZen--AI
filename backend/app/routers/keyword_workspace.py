@@ -1,5 +1,6 @@
 """The keyword workspace of a project: every keyword from every source in one list, with where it came from; collect, compare, pick."""
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,8 +25,8 @@ class IdsIn(BaseModel):
 
 
 @router.get("")
-def workspace(source: str = "", tag: str = "", q: str = Query("", max_length=80), show: str = Query("open", pattern="^(open|picked|dismissed|all)$"), b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    return kw.overview(db, b, source=source, tag=tag, q=q, show=show)
+def workspace(source: str = "", tag: str = "", q: str = Query("", max_length=80), show: str = Query("open", pattern="^(open|picked|dismissed|all)$"), compact: bool = False, b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return JSONResponse(kw.overview(db, b, source=source, tag=tag, q=q, show=show, compact=compact))  # already plain JSON types: skips FastAPI's slow walk over every field
 
 
 class MetricsIn(BaseModel):

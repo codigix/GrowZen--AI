@@ -273,7 +273,7 @@ function Keywords({ b, tab, kw }) {
 }
 
 function KeywordPath({ b, tab, setTab }) {
-  const kw = useApi(`/businesses/${b.id}/keywords`);
+  const kw = useApi(tab === 'topics' || tab === 'use' ? `/businesses/${b.id}/keywords` : null); // the only tabs that list them; the rows are large
   const refresh = { ...kw, reload: (q) => { kw.reload(q); } };
   if (tab === 'mapping') return <KeywordMappingTab b={b} />;
   if (tab === 'workspace') return <KeywordWorkspace b={b} onUse={setTab} />;

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
 from app.services.fanout import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..db import release_connection
 from ..models import Audit, Business, Keyword, KeywordCandidate
-from . import ai, competitor_keywords as ck, keyword_fit, keyword_metrics, market
+from . import ai, competitor_keywords as ck, inflight, keyword_fit, keyword_metrics, market, provider_cache
 from .providers.base import intent_of
 
 log = logging.getLogger("seo.keyword_workspace")
@@ -445,22 +446,44 @@ def trend_change(months: list[dict[str, Any]] | None) -> int | None:
     return round((last - first) * 100 / first)
 
 
+NO_HISTORY_RETRY = 86400  # seconds before a keyword Google Ads had no history for is asked again
+FAILED_RETRY = 900  # seconds to leave Google Ads alone after a request it did not answer (its quota may be used up)
+
+
 def fill_trends(db: Session, b: Business, limit: int = 500) -> dict[str, Any]:
-    """The last 12 months of searches for each keyword that has no history yet, from Google Ads Keyword Planner (one request answers up to 500 keywords)."""
-    from . import google_ads_client as ads  # noqa: PLC0415
+    """The last 12 months of searches for each keyword that has no history yet, from Google Ads Keyword Planner (one request answers up to 500 keywords).
+    One request per project at a time, across all backend processes; what had no answer is remembered in the database."""
     out: dict[str, Any] = {"filled": 0, "reason": None}
     if not keyword_metrics.enabled():
         out["reason"] = "Google Ads is not set up, so there is no search history."
         return out
-    todo = [r for r in db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id, KeywordCandidate.trend.is_(None), KeywordCandidate.dismissed.is_(False)).limit(limit))]
+    with inflight.only_one(("fill_trends", b.id)) as first:
+        if first:
+            _fill_trends(db, b, limit, out)
+    return out
+
+
+def _fill_trends(db: Session, b: Business, limit: int, out: dict[str, Any]) -> None:
+    from . import google_ads_client as ads  # noqa: PLC0415
+    country = market.serp_country(b)
+    key = f"{b.id}:{country}"
+    kept = provider_cache.get("trends_retry", key, 1) or {}
+    now = time.time()
+    if now - kept.get("failed", 0) < FAILED_RETRY:
+        out["reason"] = "Google Ads did not answer a moment ago. It is asked again later."
+        return
+    asked = {k: at for k, at in (kept.get("none") or {}).items() if now - at < NO_HISTORY_RETRY}
+    rows = db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id, KeywordCandidate.trend.is_(None), KeywordCandidate.dismissed.is_(False)))
+    todo = [r for r in rows if r.keyword.lower() not in asked][:limit]
     if not todo:
-        return out
+        return
     release_connection(db)  # the keywords are read: no connection is held while Google Ads answers
     try:
-        got = ads.historical_metrics(list(dict.fromkeys(r.keyword.lower() for r in todo)), geo_target=ads.geo_target_for(market.serp_country(b)))
+        got = ads.historical_metrics(list(dict.fromkeys(r.keyword.lower() for r in todo)), geo_target=ads.geo_target_for(country))
     except ads.GoogleAdsError as exc:
         out["reason"] = f"Google Ads did not answer ({'; '.join(getattr(exc, 'details', []) or [str(exc)])[:160]})."
-        return out
+        provider_cache.put("trends_retry", key, {"none": asked, "failed": now})
+        return
     for r in todo:
         m = got.get(r.keyword.lower())
         if m and m.get("monthly"):
@@ -468,8 +491,10 @@ def fill_trends(db: Session, b: Business, limit: int = 500) -> dict[str, Any]:
             if r.volume is None:
                 r.volume = m.get("volume")
             out["filled"] += 1
-    db.flush()
-    return out
+        else:
+            asked[r.keyword.lower()] = now
+    db.commit()  # saved before the next caller is let in, so it does not ask for the same history again
+    provider_cache.put("trends_retry", key, {"none": asked})
 
 
 def search_planner(db: Session, b: Business, query: str) -> dict[str, Any]:
@@ -610,9 +635,12 @@ def _item_base(r: KeywordCandidate, saved: set[str], tag: str, ev: dict[str, Any
             "dismissed": r.dismissed}
 
 
-def overview(db: Session, b: Business, *, source: str = "", tag: str = "", q: str = "", show: str = "open", limit: int = 400) -> dict[str, Any]:
+NOT_IN_TABLE = ("variants", "score_parts", "score_why", "priority", "coverage", "intent_info", "dismissed")  # item fields the Find Keywords table never reads
+
+
+def overview(db: Session, b: Business, *, source: str = "", tag: str = "", q: str = "", show: str = "open", limit: int = 400, compact: bool = False) -> dict[str, Any]:
     rows = list(db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)))
-    saved = {merge_key(k.keyword) for k in db.scalars(select(Keyword).where(Keyword.business_id == b.id))}
+    saved = {merge_key(k) for k in db.scalars(select(Keyword.keyword).where(Keyword.business_id == b.id))}
     ctx = eval_context(db, b, rows)
     items = [item(r, saved, ctx) for r in rows]
     for i in items:
@@ -628,6 +656,8 @@ def overview(db: Session, b: Business, *, source: str = "", tag: str = "", q: st
     domains = _competitor_domains(db, b)
     last = max((r.updated_at for r in rows if r.updated_at), default=None)
     shown = out[:limit]
+    if compact:
+        shown = [{k: v for k, v in i.items() if k not in NOT_IN_TABLE} for i in shown]
     return {"competitors": {"count": len(domains), "domains": domains, "done": bool(domains)},
             "sources": [{"kind": k, "label": v, "count": counts_src[k]} for k, v in SOURCES.items()],
             "tags": [{"tag": t, "label": v, "count": counts_tag[t]} for t, v in TAGS.items()],
@@ -643,7 +673,6 @@ GSC_EVERY = 3600  # seconds between two reads of the keyword figures from Search
 def refresh_performance(db: Session, b: Business) -> dict[str, Any]:
     """Asks Google Search Console for the keyword figures of the last 90 days (views, clicks, average position) and files them on the keywords, at most once an hour.
     Returns how many keywords it had figures for and, when Search Console cannot be reached, why."""
-    import time  # noqa: PLC0415
     out: dict[str, Any] = {"performance": 0, "error": None}
     if time.time() - _gsc_refreshed.get(b.id, 0) <= GSC_EVERY:
         return out
@@ -725,11 +754,18 @@ def add_ideas(db: Session, b: Business, ideas: list[dict[str, Any]], label: str)
 
 def summary(db: Session, b: Business) -> dict[str, Any]:
     """The small counts the keyword pages show in their shared step bar."""
-    saved = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id)))
+    saved = db.execute(select(Keyword.keyword, Keyword.rank, Keyword.tracked, Keyword.role, Keyword.cluster, Keyword.target_url).where(Keyword.business_id == b.id)).all()  # only the columns counted: the whole rows are large
     keys = {merge_key(k.keyword) for k in saved}
-    cands = list(db.scalars(select(KeywordCandidate).where(KeywordCandidate.business_id == b.id)))
-    return {"competitors": len(_competitor_domains(db, b)), "workspace": sum(1 for r in cands if merge_key(r.keyword) not in keys and not r.dismissed), "saved": len(saved),
-            "ranking": sum(1 for k in saved if k.rank and k.rank <= 10)}
+    open_words = db.scalars(select(KeywordCandidate.keyword).where(KeywordCandidate.business_id == b.id, KeywordCandidate.dismissed.is_not(True)))
+    return {"competitors": len(_competitor_domains(db, b)), "workspace": sum(1 for k in open_words if merge_key(k) not in keys), "saved": len(saved),
+            "ranking": sum(1 for k in saved if k.rank and k.rank <= 10),
+            **_step_counts([k for k in saved if k.tracked is not False])}
+
+
+def _step_counts(mine: list[Any]) -> dict[str, int]:
+    """What the step bar above the keyword pages says is left to do with the tracked keywords."""
+    return {"tracked": len(mine), "no_role": sum(1 for k in mine if k.role not in ("primary", "secondary")), "ungrouped": sum(1 for k in mine if not k.cluster),
+            "unmapped": sum(1 for k in mine if not k.target_url)}
 
 
 def mark_picked(db: Session, b: Business, keywords: list[str]) -> int:

@@ -169,6 +169,22 @@ class Settings(BaseSettings):
     dataforseo_auth: str = ""  # DataForSEO Basic token (base64 of login:password): domain rank, page rank and spam score for the Backlink Checker. Empty = hidden.
     openpagerank_api_key: str = ""  # openpagerank.com (free): a 0-10 domain rank shown in the Backlink Checker. Empty = the column is hidden.
     serper_api_key: str = ""  # Serper.dev (Google results API): finds platforms that take emailed links. Empty = the searches are only offered as links.
+    serper_api_key_1: str = ""
+    serper_api_key_2: str = ""
+    serper_api_key_3: str = ""
+    serper_api_key_4: str = ""
+    serper_api_key_5: str = ""
+    serper_api_key_6: str = ""
+    serper_api_key_7: str = ""
+
+    @property
+    def serper_keys(self) -> list[str]:
+        out: list[str] = []
+        for k in (self.serper_api_key, *(getattr(self, f"serper_api_key_{n}") for n in range(1, 8))):
+            k = (k or "").strip().strip("\"'")
+            if k and k not in out:
+                out.append(k)
+        return out
     moz_access_id: str = ""
     moz_secret_key: str = ""
     apify_key: str = ""  # Apify API token (env APIFY_KEY): DA, home-page PA and spam score through the moz-domain-authority-checker actor. Paid per run, so one lookup per linking site.

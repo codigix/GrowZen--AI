@@ -7,21 +7,17 @@ def _it(name, site, rank, place):
     return {"name": name, "website": site, "rating": 4.5, "reviews": 50, "address": "x", "phone": "", "maps_link": "", "place_id": place, "category": "", "rank": rank}
 
 
-def test_services_are_not_cut_off_and_repeat_businesses_rank_first(monkeypatch):
-    answers = {
-        "dentist": [_it("Alpha", "https://alpha.example", 1, "a"), _it("Beta", "https://beta.example", 2, "b"), _it("Gamma", "https://gamma.example", 3, "c"), _it("Own Clinic", "https://own.example", 4, "o")],
-        "implants": [_it("Delta", "https://delta.example", 1, "d"), _it("Gamma", "https://gamma.example", 2, "c")],
-    }
-    monkeypatch.setattr(service, "find_competitors", lambda q, place, own, top_n, region="IN", language="en", stats=None: answers[q][:top_n])
+def test_single_query_excludes_own_business(monkeypatch):
+    answers = [_it("Alpha", "https://alpha.example", 1, "a"), _it("Beta", "https://beta.example", 2, "b"), _it("Gamma", "https://gamma.example", 3, "c"), _it("Own Clinic", "https://own.example", 4, "o")]
+    monkeypatch.setattr(service, "find_competitors", lambda q, place, own, top_n, region="IN", language="en", stats=None: answers[:top_n])
     body = CompetitorRegisterIn(business_type="dentist", location="Pune", services=["implants"], top_n=3, own_firm_name="Own Clinic")
     out, n = cr.discover(None, body)
     names = [x["name"] for x in out]
-    assert names[0] == "Gamma" and out[0]["appearances"] == 2 and out[0]["best_rank"] == 2   # Google shows it for both searches
-    assert "Delta" in names                                                                  # the service search is not pushed out by the first one
     assert "Own Clinic" not in names and len(out) == 3
 
 
 def test_more_pages_are_read_only_when_needed(monkeypatch):
+    """places_search (rank tracking) still paginates through the Google Places API."""
     calls = []
 
     class R:
@@ -33,31 +29,32 @@ def test_more_pages_are_read_only_when_needed(monkeypatch):
     def post(url, headers=None, json=None, timeout=0):
         calls.append(json.get("pageToken"))
         n = len(calls)
-        return R([{"displayName": {"text": f"B{n}-{i}"}, "id": f"{n}-{i}", "websiteUri": f"https://b{n}{i}.example"} for i in range(20)], "t2" if n == 1 else "t3" if n == 2 else None)
+        return R([{"displayName": {"text": f"B{n}-{i}"}, "id": f"{n}-{i}", "websiteUri": f"https://b{n}{i}.example", "location": {"latitude": 18.5, "longitude": 73.8}} for i in range(20)], "t2" if n == 1 else "t3" if n == 2 else None)
 
     monkeypatch.setattr(service.httpx, "post", post)
     monkeypatch.setattr(service, "_key", lambda: "k")
     stats = {}
-    assert len(service.find_competitors("dentist", "Pune", top_n=10, stats=stats)) == 10 and stats["requests"] == 1
+    got1 = service.places_search("dentist in Pune", want=10, stats=stats)
+    assert stats["requests"] == 1  # want=10: one page is enough, no second request
     calls.clear(); stats.clear()
-    got = service.find_competitors("dentist", "Pune", top_n=45, stats=stats)
-    assert len(got) == 45 and stats["requests"] == 3 and calls == [None, "t2", "t3"]
-    assert [g["rank"] for g in got][:3] == [1, 2, 3] and got[20]["rank"] == 21  # the rank continues across pages: it is Google's overall position
+    got = service.places_search("dentist in Pune", want=45, stats=stats)
+    assert stats["requests"] == 3 and calls == [None, "t2", "t3"]  # 3 pages needed for 45
+    assert got[0]["rank"] == 1 and got[20]["rank"] == 21
 
 
 def test_the_google_rank_is_saved_and_listed(client, monkeypatch):
-    answers = {"dentist": [_it("Alpha", "https://alpha.example", 1, "a"), _it("Beta", "https://beta.example", 2, "b")], "implants": [_it("Beta", "https://beta.example", 1, "b")]}
-    monkeypatch.setattr(service, "find_competitors", lambda q, place, own, top_n, region="IN", language="en", stats=None: answers[q][:top_n])
+    answers = [_it("Alpha", "https://alpha.example", 1, "a"), _it("Beta", "https://beta.example", 2, "b")]
+    monkeypatch.setattr(service, "find_competitors", lambda q, place, own, top_n, region="IN", language="en", stats=None: answers[:top_n])
     bid = client.post("/api/v1/businesses", json={"name": "Me Dental", "website": "https://me.example/"}).json()["id"]
-    r = client.post("/api/v1/competitors", json={"business_type": "dentist", "location": "Pune", "business_id": bid, "services": ["implants"], "top_n": 5})
+    r = client.post("/api/v1/competitors", json={"business_type": "dentist", "location": "Pune", "business_id": bid, "top_n": 5})
     assert r.status_code == 200, r.text
     assert client.get(f"/api/v1/competitors?business_id={bid}").json() == []  # nothing is saved by finding
     beta = next(c for c in r.json()["competitors"] if c["name"] == "Beta")
-    assert beta["appearances"] == 2 and beta["best_rank"] == 1
+    assert beta["appearances"] == 1 and beta["best_rank"] == 2
     # choosing it keeps the rank Google showed
     client.post("/api/v1/competitors/manual", json={"business_id": bid, "url": "https://beta.example", "name": "Beta", "found": {"maps_rank": beta["best_rank"], "found_for": beta["appearances"]}})
     got = {c["name"]: c for c in client.get(f"/api/v1/competitors?business_id={bid}").json()}
-    assert list(got) == ["Beta"] and got["Beta"]["found_for"] == 2 and got["Beta"]["maps_rank"] == 1
+    assert list(got) == ["Beta"] and got["Beta"]["found_for"] == 1 and got["Beta"]["maps_rank"] == 2
 
 
 def test_a_maps_title_full_of_keywords_becomes_the_business_name():

@@ -66,3 +66,59 @@ def test_keywords_saved_on_other_pages_appear_in_the_workspace(client):
     assert s["saved"] == 2 and s["workspace"] == 1
     client.delete(f"{base}/keywords/{[k['id'] for k in client.get(f'{base}/keywords').json()['keywords'] if k['keyword'] == 'braces'][0]}")
     assert client.get(f"{base}/keyword-workspace/summary").json()["saved"] == 1  # removed from the list: back to be looked at
+
+
+def test_trends_cooldown_is_kept_in_the_database_and_one_request_runs_at_a_time(client, monkeypatch):
+    bid = _project(client)
+    from app.db import SessionLocal
+    from app.models import Business
+    from app.services import google_ads_client as ads, inflight
+    db = SessionLocal()
+    b = db.get(Business, bid)
+    kw._add(db, b, [{"keyword": "dentist pune", "kind": "profile"}, {"keyword": "obscure tooth thing", "kind": "profile"}], {})
+    db.commit()
+    asked, down = [], [True]
+
+    def history(words, geo_target=None):
+        asked.append(sorted(words))
+        if down[0]:
+            raise ads.GoogleAdsError("quota")
+        return {"dentist pune": {"monthly": [{"year": 2026, "month": "MAY", "searches": 10}], "volume": 10}}  # a partial answer
+
+    monkeypatch.setattr(kw.keyword_metrics, "enabled", lambda: True)
+    monkeypatch.setattr(ads, "historical_metrics", history)
+    with inflight.only_one(("fill_trends", bid)):  # another request is reading the history
+        assert kw.fill_trends(db, b)["filled"] == 0 and not asked
+    assert "did not answer" in kw.fill_trends(db, b)["reason"] and len(asked) == 1
+    assert kw.fill_trends(db, b)["reason"] and len(asked) == 1  # a failed request is not repeated at once
+    down[0] = False
+    monkeypatch.setattr(kw, "FAILED_RETRY", 0)
+    assert kw.fill_trends(db, b)["filled"] == 1 and len(asked) == 2
+    db.close()
+    db = SessionLocal()  # nothing is held in the process: the same holds after a restart or in another worker
+    b = db.get(Business, bid)
+    assert kw.fill_trends(db, b)["filled"] == 0 and len(asked) == 2
+    monkeypatch.setattr(kw, "NO_HISTORY_RETRY", 0)
+    kw.fill_trends(db, b)
+    assert asked[-1] == ["obscure tooth thing"]  # asked again after the wait, and only the one still without history
+    db.close()
+
+
+def test_summary_counts_and_compact_list(client):
+    bid = _project(client)
+    base = f"/api/v1/businesses/{bid}"
+    client.post(f"{base}/keywords", json=[{"keyword": "dentist pune"}, {"keyword": "braces pune"}])
+    from app.db import SessionLocal
+    db = SessionLocal()
+    k = db.query(Keyword).filter_by(business_id=bid, keyword="braces pune").one()
+    k.role, k.cluster, k.target_url = "primary", "Braces", "https://asha.example/braces"
+    db.commit()
+    s = client.get(f"{base}/keyword-workspace/summary").json()
+    assert (s["tracked"], s["no_role"], s["ungrouped"], s["unmapped"]) == (2, 1, 1, 1)
+    k.tracked = False
+    db.commit()
+    assert client.get(f"{base}/keyword-workspace/summary").json()["tracked"] == 1
+    db.close()
+    full = client.get(f"{base}/keyword-workspace?show=all").json()["items"]
+    small = client.get(f"{base}/keyword-workspace?show=all&compact=1").json()["items"]
+    assert [{k: v for k, v in i.items() if k not in kw.NOT_IN_TABLE} for i in full] == small and "variants" in full[0]
