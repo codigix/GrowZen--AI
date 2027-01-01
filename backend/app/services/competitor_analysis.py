@@ -690,7 +690,7 @@ def ratings(db: Session, b: Business, location: str | None, comps: list[Any] | N
         from ..services import categories as _categories  # noqa: PLC0415
         own_rental = bool(_categories.rental_seeds(getattr(b, "name", None), getattr(b, "primary_category", None), [s.get("name") for s in (getattr(b, "services", None) or [])], getattr(b, "description", None)))
         t_rate = time.monotonic()
-        relevance.rate(b, cands, keywords, authority, lambda u: intel.scan_site(u, max_pages=0, timeout=6), own_rental, extra, ask_ai=False)
+        relevance.rate(b, cands, keywords, authority, None, own_rental, extra, ask_ai=False)  # no live site scanning on page load — stored site_title is enough
         log.info("ratings business=%s: rate() (site scans + scoring) took %.0f ms for %d candidates", b.id, (time.monotonic() - t_rate) * 1000, len(cands))
         from datetime import datetime, timezone as _tz  # noqa: PLC0415
         now = datetime.now(_tz.utc)

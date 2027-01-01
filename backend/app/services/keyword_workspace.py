@@ -337,7 +337,7 @@ def from_google_ideas(db: Session, b: Business) -> tuple[list[dict[str, Any]], s
     if not seeds:
         return [], "Add services or a category first, so there is something to search from."
     release_connection(db)  # the seeds are read: no connection is held while Google is asked
-    res = keywords.discover(db, b, seeds, [])
+    res = keywords.discover(db, b, seeds, _areas(b))
     return [{"keyword": x["keyword"], "kind": "google_ideas", "detail": "What people type into Google for " + ", ".join(seeds[:2]), "volume": x.get("volume"), "difficulty": x.get("difficulty"), "cpc": x.get("cpc")}
             for x in res.get("keywords", [])], None
 
