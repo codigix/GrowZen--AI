@@ -1,8 +1,8 @@
-"""Get more reviews: the link and QR code that open Google's own review form, and the emails that ask for one.
+"""Get more reviews: the link and QR code that open Google's own review form. Whom to ask is in routers/review_requests.py.
 
-Signed-in side:  GET  /businesses/{id}/review-link
-                 GET, POST /businesses/{id}/review-requests
-Public side:     GET  /public/review/{token}            where an older link or printed QR code (/r/{token}) sends the customer
+Signed-in side:  GET        /businesses/{id}/review-link
+Public side:     GET        /public/review/{token}         where an older link or printed QR code (/r/{token}) sends the customer
+                 GET, POST  /public/review/stop/{token}    the stop link in every email
 
 The customer writes the review alone, on Google. Nothing here writes, suggests or filters one: Google removes reviews that are not a customer's own words, and nobody is sorted by their stars.
 """
@@ -12,16 +12,13 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
 from ..deps import get_business
 from ..models import Business
-from ..auth import User, current_user
 from ..services import review_requests
-from ..services.activity import log
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["reviews"])
 public_router = APIRouter(prefix="/public/review", tags=["public-review"])
@@ -148,31 +145,6 @@ def review_link(b: Business = Depends(get_business)):
     }
 
 
-class Person(BaseModel):
-    name: str = Field(default="", max_length=160)
-    email: str = Field(max_length=300)
-
-
-class RequestsIn(BaseModel):
-    people: list[Person] = Field(min_length=1, max_length=200)
-    consent: bool = False
-
-
-@router.get("/review-requests")
-def list_requests(b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    return {"not_ready": review_requests.not_ready(), "per_day": review_requests.pace(b), "items": review_requests.rows(db, b)}
-
-
-@router.post("/review-requests", status_code=201)
-def add_requests(body: RequestsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    if not body.consent:
-        raise HTTPException(422, "Confirm that these customers agreed to be emailed.")
-    out = review_requests.add(db, b, [p.model_dump() for p in body.people], user.name)
-    log(db, user.name, "review_requests_added", b.id, added=out["added"], skipped=len(out["skipped"]))
-    db.commit()
-    return out
-
-
 def _page(text: str, button: bool = False) -> HTMLResponse:
     form = '<form method="post"><button style="font:inherit;padding:10px 18px;cursor:pointer">Stop these emails</button></form>' if button else ""
     return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Email preferences</title>'
@@ -189,11 +161,10 @@ def stop_page(token: str, db: Session = Depends(get_db)):
 
 @public_router.post("/stop/{token}")
 def stop(token: str, db: Session = Depends(get_db)):
-    row = review_requests.from_stop_token(db, token)
-    if row is None:
+    who = review_requests.from_stop_token(db, token)
+    if who is None:
         raise HTTPException(404, "This link is not valid.")
-    row.status = "opted_out"
-    db.commit()
+    review_requests.stop(db, who)
     return _page("Done. You will not get these emails again.")
 
 

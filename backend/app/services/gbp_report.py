@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import ActivityLog, AreaRank, Business, InsightDay, Post, Review, SearchSnapshot
-from . import ai, audits
+from . import ai, audits, review_requests
 from .profile_score import score_profile
 from .reports import _month_range, _sums
 
@@ -21,7 +21,7 @@ METRICS = (("views", "Profile views"), ("calls", "Calls"), ("directions", "Direc
 MAX_SEARCHES = 12
 # What the log calls it -> what the report says was done (one, several). Reading data and looking things up are not work on the profile.
 _DONE = (({"business_updated", "gbp_categories_updated", "gbp_attributes_updated", "gbp_address_updated", "gbp_service_area_updated"}, "profile update", "profile updates"),
-         ({"gbp_media_added"}, "photo added", "photos added"), ({"review_requests_added"}, "round of review requests", "rounds of review requests"))
+         ({"gbp_media_added"}, "photo added", "photos added"))
 
 
 def month_name(month: str) -> str:
@@ -152,6 +152,8 @@ def build(db: Session, b: Business, month: str) -> dict[str, Any]:
                                                             ActivityLog.created_at <= datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc))))
     done = [_many(posts, "post published", "posts published")] * bool(posts) + [_many(replied, "review reply", "review replies")] * bool(replied)
     done += [_many(n, one, more) for names, one, more in _DONE if (n := sum(1 for a in acts if a in names))]
+    if asked := review_requests.asked_between(db, b, datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc), datetime.combine(end, datetime.max.time(), tzinfo=timezone.utc)):
+        done.append(f"{_many(asked, 'customer')} asked for a review")
 
     from ..routers.gbp_local_seo import checklist
     from ..routers.gbp_sync import _months

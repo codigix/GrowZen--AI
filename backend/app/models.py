@@ -1167,17 +1167,43 @@ for _t in (Audit, LighthouseSiteAudit, LighthouseAudit):
 
 
 class ReviewRequest(TimestampMixin, Base):
-    """One customer asked by email for a Google review (services/review_requests.py). An opt-out stays, so the address is never written to again."""
+    """Requests by email from before the customer list. Whatever is in here moves to ReviewCustomer (services/review_requests.py, _adopt); nothing new is written."""
     __tablename__ = "review_requests"
     __table_args__ = (UniqueConstraint("business_id", "email", name="uq_review_requests_business_email"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     name: Mapped[str | None] = mapped_column(String(160))
     email: Mapped[str] = mapped_column(String(254))
-    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued | sent | reminded | opted_out | failed
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued | sent | reminded | opted_out | failed | moved
     consent_by: Mapped[str | None] = mapped_column(String(160))  # who confirmed the customer agreed to be written to
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(String(300))
+
+
+class ReviewCustomer(TimestampMixin, Base):
+    """A customer who may be asked for a Google review: once, with one reminder (services/review_requests.py). Personal data, for the project's own team only.
+    Someone who does not want messages stays here as `stopped`, so that nobody asks them again."""
+    __tablename__ = "review_customers"
+    __table_args__ = (UniqueConstraint("business_id", "phone", name="uq_review_customers_business_phone"), UniqueConstraint("business_id", "email", name="uq_review_customers_business_email"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str | None] = mapped_column(String(160))
+    phone: Mapped[str | None] = mapped_column(String(20))  # digits with the country code, the way WhatsApp takes it
+    email: Mapped[str | None] = mapped_column(String(254))
+    note: Mapped[str | None] = mapped_column(String(200))  # what they bought or rented, for the team
+    served_on: Mapped[date | None] = mapped_column(Date)  # the day the order was finished
+    campaign: Mapped[str] = mapped_column(String(12), default="past")  # order (asked after the order) | past (a customer from before)
+    channel: Mapped[str] = mapped_column(String(12), default="whatsapp")  # whatsapp (a person presses send) | email (sent by the scheduler)
+    status: Mapped[str] = mapped_column(String(12), default="waiting", index=True)  # waiting | asked | reminded | reviewed | failed | stopped
+    consent_by: Mapped[str | None] = mapped_column(String(160))  # who confirmed that the customer agreed to get a message
+    consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    asked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    asked_by: Mapped[str | None] = mapped_column(String(160))  # the person who sent it, or "email"
+    reminded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    review_id: Mapped[int | None] = mapped_column(Integer)  # the review found by the name on it; empty when a person said it, 0 when a person said it was somebody else's
+    stopped_by: Mapped[str | None] = mapped_column(String(160))  # "customer" when they pressed the stop link themselves
     error: Mapped[str | None] = mapped_column(String(300))
 
 

@@ -27,7 +27,7 @@ from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, post_image_host, post_pictures, preflight
+from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, post_image_host, post_pictures, preflight, review_requests
 from ..services import growth_plan as plan
 from ..services.activity import log
 from ..services.task_kinds import DECISION
@@ -112,9 +112,10 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     recent = [i for i in items if i["status"] in ("applied", "rejected", "handoff")]
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
     st = ap.settings(b)
+    ask = review_requests.settings(b)
     rule = ap.RULE if not (st["auto_posts"] or st["auto_replies"]) else "Routine items you allowed are published without asking. Everything else waits for your approval."
     return {"rule": rule, "client_email": b.contact_email, "mail_ready": client_notice.mail_ready(), "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
-            "counts": {"inbox": len(inbox), "low": sum(i["risk"] == "low" for i in inbox), "high": sum(i["risk"] == "high" for i in inbox), "scheduled": len(scheduled), "failed": sum(i["status"] == "failed" for i in items)}, "scheduled": scheduled, "failed": failed, "checking": checking, "recent": recent, "lessons": lessons.recent(db, b.id, limit=10), "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
+            "counts": {"inbox": len(inbox), "low": sum(i["risk"] == "low" for i in inbox), "high": sum(i["risk"] == "high" for i in inbox), "scheduled": len(scheduled), "failed": sum(i["status"] == "failed" for i in items), "ask": (review_requests.todo(db, b) or {}).get("n", 0) if ask["on"] else 0}, "ask": {"on": ask["on"], "days": ask["days"], "pace": review_requests.pace(b)}, "scheduled": scheduled, "failed": failed, "checking": checking, "recent": recent, "lessons": lessons.recent(db, b.id, limit=10), "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
 

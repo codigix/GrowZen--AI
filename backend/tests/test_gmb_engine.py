@@ -59,11 +59,11 @@ def test_steps_run_in_order_then_each_at_its_own_pace(project, db, steps):
     assert steps == []  # the same day: nothing is read (or paid for) twice
     _age(db, project, days=1)
     engine.run(db, b)
-    assert steps == ["sync", "drafts"]
+    assert steps == ["sync", "drafts", "ask"]
     steps.clear()
     _age(db, project, days=7)
     engine.run(db, b)
-    assert steps == ["sync", "audit", "maps", "areas", "drafts"]
+    assert steps == ["sync", "audit", "maps", "areas", "drafts", "photos", "ask"]
 
 
 def test_nothing_runs_when_automation_is_off_or_the_profile_is_not_linked(project, db, steps):
@@ -88,7 +88,7 @@ def test_one_failure_is_told_and_the_rest_still_run_and_it_is_tried_again(projec
     assert out["maps"]["status"] == "failed" and "quota" in out["maps"]["note"] and out["drafts"]["status"] == "ok"
     assert db.query(Notification).filter(Notification.business_id == project, Notification.title.like("Maps positions did not finish%")).count() == 1
     _age(db, project, days=1)
-    assert [r["step"] for r in engine.run(db, b)] == ["sync", "maps", "drafts"]
+    assert [r["step"] for r in engine.run(db, b)] == ["sync", "maps", "drafts", "ask"]
 
 
 def test_a_step_that_needs_a_person_is_waiting_not_failed(project, db):

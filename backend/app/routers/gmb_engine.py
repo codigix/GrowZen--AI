@@ -20,7 +20,7 @@ from ..auth import User, current_user
 from ..db import get_db
 from ..deps import get_business
 from ..models import AgentTask, Business, Post, Schedule
-from ..services import ai, auto_publish, autopilot as ap, gmb_engine as engine, gmb_feed, gmb_strategy as strategy, growth_plan, localtime
+from ..services import ai, auto_publish, autopilot as ap, gmb_engine as engine, gmb_feed, gmb_strategy as strategy, growth_plan, localtime, photo_requests, review_requests
 from ..services.activity import log
 from ..services.task_kinds import DECISION
 from . import gbp_local_seo as local
@@ -54,6 +54,10 @@ def _steps(db: Session, b: Business, st: dict[str, Any], job: datetime | None) -
         at = ap._aware(last.created_at) if last else None
         if key == "sync" and (seen := engine.synced_at(b)) and (at is None or (seen > at and d.get("status") != "failed") or seen > at + timedelta(minutes=5)):
             at, d = seen, {"status": "ok", "note": "Profile, reviews, figures and searches read from Google."}
+        if key == "ask" and d.get("status") != "failed" and ap.linked(b):
+            d = review_requests.state(db, b)  # it changes with every customer who is asked, so it is told as it is now
+        if key == "photos" and d.get("status") != "failed" and ap.linked(b):
+            d = photo_requests.state(db, b)  # likewise: a photo can come in at any moment
         out.append({"key": key, "name": name, "what": what, "every": engine.EVERY[days], "status": d.get("status") or "never", "note": d.get("note"), "last": _iso(at), "code": d.get("code"), "parts": d.get("parts"),
                     "next": _iso(_align(engine.due_at(key, b, runs[key]), job)) if st["enabled"] and ap.linked(b) else None})
     return out
@@ -117,14 +121,19 @@ def _needs(db: Session, b: Business, st: dict[str, Any], counts: dict[str, int])
         add(f"Let {' and '.join(off)} go out by themselves", "Anything with a price, offer, claim or complaint still waits for you.", "?tab=settings", "Settings")
     from . import citations_manage
     from ..services import gbp_audit
-    count, target, new = int(b.review_count or 0), local.review_target(b, db), strategy.new_reviews(db, b)
-    if count < target or new < strategy.STEADY:
-        add(f"Ask {strategy.to_ask(count, target)} customers for a review this week", f"{new} new in the last 30 days, {count} in all. The aim is {target}: steady new reviews move your place on Maps most.", "/reviews?tab=requests", "Ask")
+    job = review_requests.todo(db, b)
+    if job and job["n"]:
+        add(job["text"], "WhatsApp opens with the message ready, you press send.", "?tab=reviews", job["do"])
+    elif job and review_requests.short_of_reviews(db, b):
+        add(job["text"], f"{strategy.new_reviews(db, b)} new in the last 30 days, {int(b.review_count or 0)} in all. The aim is {local.review_target(b, db)}: steady new reviews move your place on Maps most.", "?tab=reviews", job["do"])
     if gbp_audit.open_all_day(b) and "open24" not in strategy.config(b)["confirmed"]:
         add("Check your opening hours", "Your profile says open 24 hours, every day. Set the real hours, or confirm it on the Strategy tab.", "/gmb-profile/profile?sub=hours", "Hours")
     if n := sum(1 for r in citations_manage.overview(b, db)["directories"] if r["account_page"]):
         add(f"Replace {n} listing link{'s' if n != 1 else ''}", f"{'They open' if n != 1 else 'It opens'} your own account page, so the public details cannot be compared.", "/off-page-seo/citations", "Fix")
-    if st["photos_per_week"] and not db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled"))).limit(1)):
+    miss = photo_requests.missing(db, b) if st["photos_per_week"] else []
+    if miss:
+        add(f"Add {len(miss)} missing photo{'s' if len(miss) != 1 else ''}", f"Google has none of: {', '.join(miss)}. Take them with your phone, or pick them from your website.", "/media-management?ask=1", "Add")
+    elif st["photos_per_week"] and not db.scalar(select(AgentTask.id).where(AgentTask.business_id == b.id, AgentTask.kind == "gbp_photo", AgentTask.status.in_(("pending", "scheduled"))).limit(1)):
         add("Upload real photos of the business", "The photo queue is empty. Google wants photos of the real place and work, so AI pictures are used only on posts.", "/media-management", "Upload")
     return out
 
@@ -201,7 +210,7 @@ def put_strategy(body: StrategyIn, b: Business = Depends(get_business), db: Sess
     return get_strategy(b, db)
 
 
-Step = Literal["sync", "audit", "maps", "areas", "competitors", "citations", "website", "drafts", "report"]
+Step = Literal["sync", "audit", "maps", "areas", "competitors", "citations", "website", "drafts", "photos", "ask", "report"]
 
 
 class RunIn(BaseModel):

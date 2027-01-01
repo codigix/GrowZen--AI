@@ -13,6 +13,7 @@ const toInput = (iso) => { if (!iso) return ''; const t = new Date(iso); if (Num
 const fromInput = (v) => (v ? new Date(v).toISOString() : null);
 const Card = ({ children, className = '' }) => <section className={`bg-white rounded-xl border border-slate-200 shadow-sm min-w-0 ${className}`}>{children}</section>;
 const Chip = ({ children, cls = 'bg-slate-100 text-slate-700' }) => <span className={`inline-flex items-center gap-1 text-12 rounded-full px-2.5 py-1 leading-none font-medium whitespace-nowrap ${cls}`}>{children}</span>;
+const SHOWS = { PROFILE: 'Logo', LOGO: 'Logo', COVER: 'Cover photo', EXTERIOR: 'Outside', INTERIOR: 'Inside', PRODUCT: 'Products', AT_WORK: 'At work', TEAMS: 'Team', ADDITIONAL: 'Other' };
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 const KIND = { keyword_add: ['Keyword', 'bg-sky-50 text-sky-700', Search], gbp_post: ['Google post', 'bg-indigo-50 text-indigo-700', Calendar], review_reply: ['Review reply', 'bg-amber-50 text-amber-700', MessageSquare], profile_edit: ['Profile rewrite', 'bg-violet-50 text-violet-700', User], gbp_photo: ['Photo', 'bg-emerald-50 text-emerald-700', ImageIcon] };
 export function ItemCard({ it, bid, onChanged }) {
@@ -99,7 +100,7 @@ export function ItemCard({ it, bid, onChanged }) {
         </div>
       )}
       {it.kind === 'keyword_add' && <div className="mb-3"><div className="text-15 font-semibold text-slate-900">{it.keyword}</div><p className="text-13 text-slate-600 mt-0.5">{it.reason}</p></div>}
-      {it.kind === 'gbp_photo' && <div className="mb-3 flex gap-3 items-start"><img src={`${SEO_API}${it.preview}`} alt={it.name} className="w-40 h-28 object-cover rounded-lg border border-slate-200 bg-slate-50" loading="lazy" /><div className="text-13 text-slate-600"><div className="font-medium text-slate-800 break-all">{it.name}</div><div>{it.category} · {it.width}×{it.height}px</div></div></div>}
+      {it.kind === 'gbp_photo' && <div className="mb-3 flex gap-3 items-start"><img src={`${SEO_API}${it.preview}`} alt={it.name} className="w-40 h-28 object-cover rounded-lg border border-slate-200 bg-slate-50" loading="lazy" /><div className="text-13 text-slate-600"><div className="font-medium text-slate-800 break-all">{it.name}</div><div>{SHOWS[it.category] || it.category} · {it.width}×{it.height}px</div></div></div>}
       {it.kind === 'profile_edit' && (
         <div className="mb-3 space-y-3 text-13">
           {it.changes?.description && <div className="grid md:grid-cols-2 gap-3"><div><div className="text-12 font-semibold uppercase tracking-wide text-slate-500 mb-1">Now</div><p className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-slate-600 whitespace-pre-wrap">{it.before?.description || '(empty)'}</p></div>
@@ -263,6 +264,7 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
     try { const r = await api(`/businesses/${bid}/autopilot/generate`, { method: 'POST', body: { what: cfg.what }, timeout: 170000 }); onChanged?.(); setNote(Object.values(r).map(v => (v.made ? `${v.made} new draft${v.made === 1 ? '' : 's'} ready below.` : v.note || 'Nothing new right now.')).join(' ')); await load(); }
     catch (e) { setNote(e.message || 'Could not prepare drafts.'); } finally { setGenerating(false); }
   };
+  const after = async () => { await load(); onChanged?.(); }; // an item was decided: the page around this panel counts again too
   const routine = posts.filter(p => p.risk === 'low'); // the others are opened and approved one by one
   const approveAll = async () => {
     if (!window.confirm(`Approve these ${routine.length} low-risk posts, each for its own time? They go out only at those times, and you can take any back before then.`)) return;
@@ -292,9 +294,9 @@ export function AutopilotPanel({ bid, feature, hideItems = false, onChanged }) {
       {hideItems ? null : <>
       {routine.length > 1 && d.linked && <div><Button size="sm" icon={bulk ? Loader2 : Check} disabled={bulk} onClick={approveAll}>Approve {routine.length} low-risk posts at their times</Button></div>}
       {feature === 'keywords' ? ((inbox.length + scheduled.length + failed.length + recent.length) > 0 && <KeywordItemsTable items={[...inbox, ...scheduled, ...failed, ...d.recent.filter(mine)]} bid={bid} onChanged={load} />) : <>
-      {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{(allWaiting || inbox.length <= 6 ? inbox : inbox.slice(0, 5)).map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}{inbox.length > 6 && <button type="button" onClick={() => setAllWaiting(v => !v)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer">{allWaiting ? 'Show fewer' : `Show all ${inbox.length}`}</button>}</div>}
-      {scheduled.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">Approved and scheduled</div>{scheduled.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
-      {failed.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-red-700">Could not be sent</div>{failed.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={load} />)}</div>}
+      {inbox.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">{inbox.length} waiting for your approval</div>{(allWaiting || inbox.length <= 6 ? inbox : inbox.slice(0, 5)).map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={after} />)}{inbox.length > 6 && <button type="button" onClick={() => setAllWaiting(v => !v)} className="text-13 font-semibold text-indigo-600 hover:underline cursor-pointer">{allWaiting ? 'Show fewer' : `Show all ${inbox.length}`}</button>}</div>}
+      {scheduled.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-slate-900">Approved and scheduled</div>{scheduled.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={after} />)}</div>}
+      {failed.length > 0 && <div className="space-y-3"><div className="text-13 font-semibold text-red-700">Could not be sent</div>{failed.map(it => <ItemCard key={`${it.id}-${it.status}`} it={it} bid={bid} onChanged={after} />)}</div>}
       {recent.length > 0 && (
         <details className="rounded-xl border border-slate-200 bg-white px-4 py-3"><summary className="text-13 font-semibold text-slate-800 cursor-pointer">Recently decided ({recent.length})</summary>
           <ul className="mt-2 divide-y divide-slate-100">{recent.map(it => <li key={it.id} className="py-2 flex flex-wrap items-center gap-2 text-13"><span className="min-w-0 flex-1 text-slate-700 truncate">{it.title}</span>

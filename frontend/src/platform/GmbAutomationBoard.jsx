@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, MessageSquare, Image as ImageIcon, Newspaper, UserCog, KeyRound, Play, ChevronDown, Clock, PlugZap } from 'lucide-react';
+import { Sparkles, MessageSquare, Image as ImageIcon, Newspaper, UserCog, KeyRound, Play, ChevronDown, Clock, PlugZap, Star } from 'lucide-react';
 import { Card, Button, Badge, ErrorNote, SkList, useAction } from './SeoUi';
 import { api, useApi, fmtDateTime } from './seoApi';
 import { BusinessAvatar } from './GbpWorkspace';
@@ -38,9 +38,10 @@ function ProfileAutomation({ p, projects, onLoaded }) {
   const rows = s && [
     { k: 'posts', icon: Newspaper, title: 'Google posts', on: s.posts_per_week > 0, set: (v) => save('posts', { posts_per_week: v ? 2 : 0 }), line: s.posts_per_week > 0 ? `${s.posts_per_week} a week: ${dayText(s.post_days) || 'no days chosen'} at ${s.post_time}` : 'Off', note: 'AI writes post drafts with a picture' },
     { k: 'replies', icon: MessageSquare, title: 'Review replies', on: s.replies, set: (v) => save('replies', { replies: v }), line: s.replies ? 'A reply is drafted for every new review' : 'Off', note: 'Written in the business voice' },
-    { k: 'photos', icon: ImageIcon, title: 'Photos', on: s.photos_per_week > 0, set: (v) => save('photos', { photos_per_week: v ? 2 : 0 }), line: s.photos_per_week > 0 ? `${s.photos_per_week} a week: ${dayText(s.photo_days) || 'no days chosen'} at ${s.photo_time}` : 'Off', note: 'Queued from the photos you upload' },
+    { k: 'photos', icon: ImageIcon, title: 'Photos', on: s.photos_per_week > 0, set: (v) => save('photos', { photos_per_week: v ? 2 : 0 }), line: s.photos_per_week > 0 ? `${s.photos_per_week} a week: ${dayText(s.photo_days) || 'no days chosen'} at ${s.photo_time}` : 'Off', note: 'From a phone link, your website or your uploads' },
     { k: 'profile', icon: UserCog, title: 'Profile improvements', on: s.profile, set: (v) => save('profile', { profile: v }), line: s.profile ? 'Missing or weak details are proposed as fixes' : 'Off', note: 'Description, services, hours' },
     { k: 'keywords', icon: KeyRound, title: 'Keyword tracking', on: s.keywords, set: (v) => save('keywords', { keywords: v }), line: s.keywords ? 'New local searches are suggested to track' : 'Off', note: 'Checked against Google Maps' },
+    { k: 'ask', icon: Star, title: 'Review requests', on: d.ask.on, set: (v) => run('ask', async () => { await api(`/businesses/${p.id}/review-requests/settings`, { method: 'PUT', body: { on: v }, repeat: true }); await ap.reload(true); }), line: d.ask.on ? `${d.ask.pace} customers a day, ${d.ask.days === 0 ? 'the same day' : d.ask.days === 1 ? 'the day after the order' : `${d.ask.days} days after the order`}` : 'Off', note: 'You press send in WhatsApp' },
   ];
   return (
     <Card>
@@ -91,7 +92,7 @@ function ProfileAutomation({ p, projects, onLoaded }) {
           </div>
           <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3 flex items-start gap-3">
             <div className="min-w-0 flex-1"><div className="text-13 font-semibold text-slate-900">Ask me by email</div>
-              <div className="text-11.5 text-slate-500">When new items are ready, they are emailed to the project owner with a link to approve them. At most one email a day.</div></div>
+              <div className="text-11.5 text-slate-500">The project owner gets an email when items wait for a yes, or when there are customers to ask for a review. At most one a day.</div></div>
             <Switch on={s.approval_email} busy={busy === 'approval_email'} label="Email me when items wait for approval" onChange={(v) => save('approval_email', { approval_email: v })} />
           </div>
           <div className="mt-3 rounded-lg ring-1 ring-slate-200 px-3.5 py-3">

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, BarChart3, Check, CheckCircle2, ChevronDown, Circle, Gauge, Globe, Hourglass, Image as ImageIcon, Loader2, MapPin, MessageSquare, Newspaper, PauseCircle, PenLine, PowerOff, RefreshCw, Repeat, Search, Send, ShieldCheck, Store, Swords, Target, UserCheck, WifiOff } from 'lucide-react';
+import { AlertTriangle, BarChart3, Check, CheckCircle2, ChevronDown, Circle, Gauge, Globe, Hourglass, Image as ImageIcon, Loader2, MapPin, MessageSquare, Newspaper, PauseCircle, PenLine, PowerOff, RefreshCw, Search, Send, ShieldCheck, Star, Store, Swords, Target, UserCheck, WifiOff } from 'lucide-react';
 import { Button, ErrorNote } from './SeoUi';
 import { SEO_API, api, fmtDateTime } from './seoApi';
 import { PostImg } from './PostStudio';
@@ -75,7 +75,7 @@ export function LiveStatus({ live, steps }) {
         {going ? (
           <div className="w-full sm:w-72"><p className="mb-1.5 flex justify-between text-12.5 font-semibold tabular-nums text-slate-700"><span>Step {Math.min(finished + 1, run.plan.length)} of {run.plan.length}</span><span>{took(now - new Date(run.started))}</span></p><Bar value={((finished + (run.stage?.of ? (run.stage.n - 1) / run.stage.of : 0.15)) / run.plan.length) * 100} /></div>
         ) : next != null && d.linked && (
-          <dl className="flex gap-6"><div><dt className="text-12.5 text-slate-600">Next run</dt><dd className="text-16 font-bold tabular-nums text-slate-900">{next > 0 ? until(next) : 'Starting soon'}</dd></div>
+          <dl className="flex gap-6"><div><dt className="text-12.5 text-slate-600">Next run</dt><dd className="text-16 font-bold tabular-nums text-slate-900">{next > 0 ? until(next) : 'Starting soon'}</dd>{next > 0 && <dd className="text-12.5 tabular-nums text-slate-600">{day(d.next_run)}, {clock(d.next_run)}</dd>}</div>
             {run?.ended && <div><dt className="text-12.5 text-slate-600">Last run</dt><dd className="text-16 font-bold tabular-nums text-slate-900">{fmtDateTime(run.ended)}</dd></div>}</dl>)}
         <p className={`flex items-center gap-1.5 text-12.5 font-semibold ${live.lost ? 'text-amber-800' : 'text-emerald-700'}`}>{live.lost ? <><WifiOff size={14} aria-hidden="true" />Connecting again</> : <><span className="relative flex h-2 w-2" aria-hidden="true"><span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" /></span>Live</>}</p>
       </div>
@@ -83,8 +83,8 @@ export function LiveStatus({ live, steps }) {
 }
 
 /* ------------------------------------------------------------------------------------------------ the flow */
-const ICON = { sync: RefreshCw, audit: Gauge, maps: MapPin, areas: Target, competitors: Swords, citations: Store, website: Globe, drafts: PenLine, report: BarChart3 };
-const PAGE = { sync: ['/gmb-profile/sync', 'Sync history'], audit: ['/gmb-profile/local-seo', 'Local SEO'], maps: ['/rank-tracking/geo', 'Map rank tracker'], areas: ['?tab=strategy', 'Strategy'], competitors: ['/gmb-profile/competitors', 'Maps competitors'], citations: ['/off-page-seo/citations', 'Listings'], website: ['?tab=strategy', 'Strategy'], drafts: ['?tab=queue', 'Approval queue'], report: ['/gmb-profile/reports', 'Reports'] };
+const ICON = { sync: RefreshCw, audit: Gauge, maps: MapPin, areas: Target, competitors: Swords, citations: Store, website: Globe, drafts: PenLine, photos: ImageIcon, ask: Star, report: BarChart3 };
+const PAGE = { sync: ['/gmb-profile/sync', 'Sync history'], audit: ['/gmb-profile/local-seo', 'Local SEO'], maps: ['/rank-tracking/geo', 'Map rank tracker'], areas: ['?tab=strategy', 'Strategy'], competitors: ['/gmb-profile/competitors', 'Maps competitors'], citations: ['/off-page-seo/citations', 'Listings'], website: ['?tab=strategy', 'Strategy'], drafts: ['?tab=queue', 'Approval queue'], photos: ['/media-management?ask=1', 'Photos'], ask: ['?tab=reviews', 'Get reviews'], report: ['/gmb-profile/reports', 'Reports'] };
 const LOOK = {
   running: { word: 'Running', text: 'text-indigo-700', ring: 'ring-2 ring-indigo-500 shadow-lg shadow-indigo-500/10', chip: 'bg-indigo-500 text-white', icon: Loader2 },
   queued: { word: 'Up next', text: 'text-slate-600', ring: 'ring-1 ring-slate-200', chip: 'bg-slate-100 text-slate-600', icon: Hourglass },
@@ -180,20 +180,22 @@ export function Flow({ live, plan, busy, onRun }) {
   const stepCard = (s, last) => <StepCard key={s.key} s={s} n={steps.indexOf(s) + 1} on={open?.key === s.key} run={run} now={now} wire={last ? null : wire(s)} onPick={(k) => setPick(p => (p === k ? null : k))} />;
   const next = (plan.coming || []).find(x => x.state === 'approved');
   const c = d.counts;
-  const work = steps.filter(s => s.key !== 'report'); // the report comes after what was approved has gone out
+  const after = steps.filter(s => ['ask', 'report'].includes(s.key)); // these come after what was approved has gone out
+  const pics = steps.find(s => s.key === 'photos'); // it brings photos in, so it stands just before the approval
+  const work = steps.filter(s => !after.includes(s) && s !== pics);
   const rows = [work.slice(0, 4), work.slice(4)];
   const row = 'grid gap-2 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6';
   return (
     <section aria-label="Automation flow" className={card}>
-      <Head title="Automation flow" note={going ? 'The steps run one after another. You can close this page, the run goes on.' : 'Every run goes through these steps in order. Press a step to see its result.'} />
+      <Head title="Automation flow" note={going ? 'The steps run one after another. You can close this page, the run goes on.' : 'Every day it goes through these steps in order. Press a step to see its result.'} />
       <div className="border-t border-slate-200 bg-slate-50 p-4 bg-[radial-gradient(#dbe0e5_1px,transparent_1px)] bg-[length:16px_16px]">
         {rows.map((r, n) => <React.Fragment key={n}><ol className={`${row} ${n ? 'mt-2 xl:mt-0' : ''}`} start={n * 4 + 1}>{r.map((s, i) => stepCard(s, i === r.length - 1))}</ol><Turn done={r.at(-1)?.look === 'ok'} /></React.Fragment>)}
-        <ol className={`${row} mt-2 xl:mt-0`} start={work.length + 1}>
+        <ol className={`${row} mt-2 xl:mt-0 ${pics ? 'xl:!grid-cols-5' : ''}`} start={work.length + 1}>
+          {pics && stepCard(pics, false)}
           <EndCard icon={UserCheck} title="You approve" to="?tab=queue" big={c.waiting ? `${c.waiting} waiting for you` : 'Nothing is waiting'} text={plan.auto_posts || plan.auto_replies ? 'Routine items you allowed skip this' : 'Nothing passes without your yes'} tone={c.waiting ? 'bg-amber-50 ring-1 ring-amber-300 text-amber-800' : 'bg-white ring-1 ring-slate-200 text-emerald-700'} wire={<Wire done={!c.waiting} />} />
           <EndCard icon={d.paused ? PauseCircle : Send} title="Goes to Google" to={c.failed ? '?tab=queue&show=failed' : c.scheduled ? '?tab=queue&show=approved' : '/google-posts'} big={c.failed ? `${c.failed} could not be sent` : d.paused ? 'Paused' : c.scheduled ? `${c.scheduled} approved` : 'Nothing approved yet'} text={c.failed ? c.scheduled ? `${c.scheduled} approved` : null : next && !d.paused ? `Next ${day(next.at)}, ${clock(next.at)}` : null}
             tone={c.failed ? 'bg-rose-50 ring-1 ring-rose-300 text-rose-700' : c.scheduled && !d.paused ? 'bg-emerald-50 ring-1 ring-emerald-300 text-emerald-700' : 'bg-white ring-1 ring-slate-200 text-slate-700'} wire={<Wire done={c.scheduled > 0} />} />
-          {by.report && stepCard(by.report)}
-          <EndCard icon={Repeat} title="Starts again" to="?tab=settings" big={d.next_run ? `${day(d.next_run)}, ${clock(d.next_run)}` : 'Not planned'} text={d.next_run ? 'Every day, by itself' : 'Automation is off'} tone="bg-indigo-50 ring-1 ring-indigo-200 text-indigo-700" />
+          {after.map((s, i) => stepCard(s, i === after.length - 1))}
         </ol>
       </div>
       {open && <Detail s={open} enabled={d.enabled} linked={d.linked} busy={busy || going} run={run} onRun={onRun} />}

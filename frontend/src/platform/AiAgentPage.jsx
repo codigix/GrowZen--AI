@@ -3,8 +3,9 @@ import GmbAutomationBoard from './GmbAutomationBoard';
 import GmbPlan from './GmbPlan';
 import GmbQueue from './GmbQueue';
 import GmbStrategy from './GmbStrategy';
+import GetReviews from './GetReviews';
 import React, { useState } from 'react';
-import { Bot, Check, CornerDownRight, Eye, Loader2, RefreshCw, Target } from 'lucide-react';
+import { Bot, Check, CornerDownRight, Eye, Loader2, RefreshCw, Star, Target } from 'lucide-react';
 import { SeoShell, useSeoBusiness, useUrlTab, Card, Tabs, Badge, Button, ErrorNote, useBusinesses } from './SeoUi';
 import { useApi, fmtDateTime } from './seoApi';
 
@@ -22,7 +23,8 @@ const PUBLISH_RULES = [
     ['Posts that say you have a shop or office in an area you only serve', 'Asks you', 'red'],
     ['Profile description, services, cover photo and logo', 'Asks you', 'red'],
     ['Every item of a health business', 'Asks you', 'red'],
-    ['Name, address, phone, category and hours', 'Only you change them', 'red']]],
+    ['Name, address, phone, category and hours', 'Only you change them', 'red'],
+    ['Messages that ask a customer for a review', 'You press send in WhatsApp', 'red']]],
   ['Refused', 'Never queued or sent', [
     ['The website, phone number or pictures of another of your projects', 'Refused', 'red'],
     ['Replies with a phone number or email that is not this business’s own', 'Refused', 'red'],
@@ -51,7 +53,7 @@ function ApprovalHistory({ business }) {
 }
 
 function AutomationPage({ business }) {
-  const [tab, setTab] = useUrlTab('plan', ['plan', 'strategy', 'settings', 'queue', 'playbook', 'results', 'log']);
+  const [tab, setTab] = useUrlTab('plan', ['plan', 'strategy', 'reviews', 'settings', 'queue', 'playbook', 'results', 'log']);
   const [activityFilter, setActivityFilter] = useState('all');
 
   const { list } = useBusinesses();
@@ -76,6 +78,7 @@ function AutomationPage({ business }) {
           tabs={[
             { id: 'plan', label: 'Overview' },
             { id: 'strategy', label: 'Strategy', icon: Target },
+            { id: 'reviews', label: 'Get reviews', icon: Star, count: autopilot.data?.counts?.ask || undefined },
             { id: 'settings', label: 'Settings' },
             { id: 'queue', label: 'Approval Queue', count: autopilot.data?.counts?.inbox },
             { id: 'playbook', label: 'Publishing rules' },
@@ -88,6 +91,8 @@ function AutomationPage({ business }) {
       {tab === 'plan' && business && <GmbPlan key={business.id} b={business} inbox={autopilot.data?.inbox} onChanged={() => autopilot.reload(true)} />}
 
       {tab === 'strategy' && business && <GmbStrategy key={business.id} b={business} />}
+
+      {tab === 'reviews' && business && <GetReviews key={business.id} b={business} onCount={(ask) => autopilot.setData(d => (d && d.counts.ask !== ask ? { ...d, counts: { ...d.counts, ask } } : d))} />}
 
       {tab === 'settings' && <GmbAutomationBoard business={business} onData={autopilot.setData} />}
 

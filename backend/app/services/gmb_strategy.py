@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import release_connection
-from ..models import ActivityLog, AgentTask, AreaRank, Business, InsightDay, Keyword, Notification, RankArea, Review, ReviewRequest
+from ..models import ActivityLog, AgentTask, AreaRank, Business, InsightDay, Keyword, RankArea, Review
 from . import autopilot
 
 logger = logging.getLogger("seo.gmb_strategy")
@@ -471,29 +471,6 @@ def new_reviews(db: Session, b: Business, days: int = 30) -> int:
     return db.scalar(select(func.count(Review.id)).where(Review.business_id == b.id, Review.gone_at.is_(None), Review.review_date >= date.today() - timedelta(days=days))) or 0
 
 
-def to_ask(count: int, target: int) -> int:
-    """How many customers to ask in a week: more while the profile has fewer reviews than the businesses it competes with."""
-    return 5 if count < target else 3
-
-
-def ask_for_reviews(db: Session, b: Business) -> bool:
-    """One line in the bell, at most once a week: how many customers to ask now. Only while reviews come in slowly and nobody has been asked."""
-    from ..routers import gbp_local_seo as local
-    from ..routers.review_link import google_review_url
-    since = _now() - timedelta(days=7)
-    new = new_reviews(db, b)
-    if new >= STEADY or not google_review_url(b) or db.scalar(select(Notification.id).where(Notification.business_id == b.id, Notification.kind == "review_ask", Notification.created_at > since).limit(1)):
-        return False
-    if db.scalar(select(ReviewRequest.id).where(ReviewRequest.business_id == b.id, (ReviewRequest.status == "queued") | (ReviewRequest.sent_at > since)).limit(1)):
-        return False
-    count, target = int(b.review_count or 0), local.review_target(b, db)
-    n = to_ask(count, target)
-    db.add(Notification(business_id=b.id, owner_id=b.owner_id, kind="review_ask", title=f"Ask {n} customers for a review this week: {b.name}"[:255], link="/reviews?tab=requests",
-                        body=f"{_many(new, 'new review')} in the last 30 days, {count} in all; the aim is {target}. A few every week help your place on Google Maps more than many at once. Ask every customer, not only the happy ones."))
-    db.commit()
-    return True
-
-
 # ------------------------------------------------------------------------------------------------------------------- what moves the position
 def category_fits(b: Business) -> bool:
     """The main category uses the words of the services, so it says what the business does."""
@@ -513,7 +490,7 @@ def levers(db: Session, b: Business, st: dict[str, Any], last: dict[str, datetim
     """What moves the position, strongest first. Each is measured from saved data, so one goes back when the profile does. `you` is the next thing there only a person can do.
     `last` is when each step last worked, `d` the board."""
     from ..routers import citations_manage, gbp_competitors, gbp_local_seo as local
-    from . import audits, gbp_audit
+    from . import audits, gbp_audit, review_requests
     from .gmb_engine import synced_at
     rivals = gbp_competitors.compared(b, db)
     now, cfg = _now(), config(b)
@@ -524,8 +501,8 @@ def levers(db: Session, b: Business, st: dict[str, Any], last: dict[str, datetim
     priced = sum(bool(s.get("price")) for s in services)
     all_day = gbp_audit.open_all_day(b) and "open24" not in cfg["confirmed"]
     target, new = local.review_target(b, db), new_reviews(db, b)
-    n = to_ask(stats.review_count, target)
-    ask = (f"Ask {n} customers for a review this week", "/reviews?tab=requests", "Ask")
+    job = review_requests.todo(db, b)
+    ask = (job["text"], "?tab=reviews", job["do"]) if job else None
     unanswered = max(0, round(stats.review_count * (1 - stats.reply_rate))) if stats.review_count else 0
     site = website(db, b) or {}
     fix = {"title": f"Change the page title to “{site['title_idea']}”" if site.get("title_idea") else "Name your service and your town in the page title", "h1": "Name your main service in the page's main heading", "areas": f"Name {_and(site.get('missing') or [])} on the page, as places you serve",
@@ -561,7 +538,7 @@ def levers(db: Session, b: Business, st: dict[str, Any], last: dict[str, datetim
              ("Your profile says open 24 hours, every day. Set your real hours, or confirm it", "/gmb-profile/profile?sub=hours", "Hours") if all_day else ("Set your opening hours", "/gmb-profile/profile?sub=hours", "Hours"), "open24" if all_day else None),
           _c("3 attributes or more", attrs >= 3, f"{attrs} now", ("Tick the attributes that are true for you, such as parking or UPI", EDIT + "highlights", "Tick")),
           _c("Prices on your services", priced > 0, f"{priced} now", ("Add a price, or a “from” price, to your main services", EDIT + "services", "Add"))]),
-        ("reviews", "More reviews, every week", "Strong", "Writes a reply to every review, reminds you whom to ask, and sends requests a few a day so reviews arrive steadily", "/reviews",
+        ("reviews", "More reviews, every week", "Strong", "Shows you every day whom to ask, reminds once, finds who has written, and writes a reply to every review", "?tab=reviews",
          [_c(f"{target} reviews, " + ("like the typical business ahead of you" if target > local.REVIEW_TARGET else "the least a local business needs"), stats.review_count >= target, f"{stats.review_count} now", ask),
           _c(f"{STEADY} new reviews in 30 days", new >= STEADY, f"{new} now", ask),
           _c("Rating 4.5 or more", (stats.rating or 0) >= 4.5, f"{stats.rating:.1f}" if stats.rating else None),

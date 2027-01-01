@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, Check, ChevronLeft, ChevronRight, ExternalLink, Image as ImageIcon, Link2, Loader2, Play, Plus, Save, Send, Trash2, Upload, Video, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { CalendarClock, Check, ChevronLeft, ChevronRight, ExternalLink, Globe, Image as ImageIcon, Link2, Loader2, Play, Plus, Save, Send, Smartphone, Trash2, Upload, Video, X } from 'lucide-react';
 import { Button, ErrorNote, Field, Modal, SkList, Tabs, inputCls, refreshBusinesses, useAction, useDoubleConfirm } from './SeoUi';
 import { AutopilotPanel } from './AutopilotPanels';
+import { AskPhone, FromWebsite } from './PhotoAsk';
 import { isLinked, readBase64 } from './GbpEditors';
 import { api, useApi, fmtDate } from './seoApi';
 
@@ -224,6 +226,14 @@ export default function GbpPhotos({ b, toast, compact = false }) {
   const [over, setOver] = useState(false);
   const [busy, error, run] = useAction();
   const [ask, confirmNode] = useDoubleConfirm();
+  const asked = useApi(linked && !compact ? `/businesses/${b.id}/photo-requests` : null); // what is missing, and the phone link
+  const [help, setHelp] = useState(''); // '' | 'phone' | 'web'
+  const [params, setParams] = useSearchParams();
+  useEffect(() => { // ?ask=1: from the automation page or its reminder
+    if (compact || !params.get('ask')) return;
+    setHelp('phone');
+    setParams(p => { const n = new URLSearchParams(p); n.delete('ask'); return n; }, { replace: true });
+  }, [compact, params, setParams]);
 
   const mine = useMemo(() => (live.data?.live?.media || []).map(m => ({ ...m, mine: true })).sort(newest), [live.data]);
   const customers = useMemo(() => [...(live.data?.live?.customer_media || [])].sort(newest), [live.data]);
@@ -231,7 +241,8 @@ export default function GbpPhotos({ b, toast, compact = false }) {
   if (!live.data) return live.error ? <ErrorNote>{live.error.message}</ErrorNote> : <SkList rows={5} thumb />;
 
   const photos = mine.filter(m => !isVideo(m)), videos = mine.filter(isVideo);
-  const has = (id) => photos.some(m => m.category === id) || (id === 'PROFILE' && (Boolean(b.logo) || photos.some(m => m.category === 'LOGO'))) || (id === 'COVER' && Boolean(b.cover_photo));
+  const statusOf = Object.fromEntries((asked.data?.types || []).map(t => [t.key, t.status]));
+  const has = (id) => photos.some(m => m.category === id) || (id === 'PROFILE' && (Boolean(b.logo) || photos.some(m => m.category === 'LOGO'))) || (id === 'COVER' && Boolean(b.cover_photo)) || statusOf[id] === 'google';
   const needed = TYPES.filter(([id]) => id !== 'ADDITIONAL');
   const covered = needed.filter(([id]) => has(id)).length;
   const lists = { all: mine, photos, videos, customers };
@@ -243,13 +254,14 @@ export default function GbpPhotos({ b, toast, compact = false }) {
   const refresh = async () => { try { await api(`/businesses/${b.id}/sync`, { method: 'POST' }); } catch { /* the list still reloads */ } live.reload(true); await refreshBusinesses(); };
   const sent = (later, close) => {
     if (close) setAdding(null);
-    if (later) { auto.reload(true); setRound(n => n + 1); if (close && !compact) setTab('schedule'); } else refresh();
+    if (later) { auto.reload(true); asked.reload(true); setRound(n => n + 1); if (close && !compact) setTab('schedule'); } else refresh().then(() => asked.reload(true));
   };
+  const photoAdded = () => { auto.reload(true); asked.reload(true); setRound(n => n + 1); }; // a photo joined the approval queue from the phone or the website
   const del = (m) => ask({
     what: isVideo(m) ? 'this video' : `this ${nameOf(m).toLowerCase()} photo`, effect: 'It is removed from your Google Business Profile and can no longer be shown on Google Search or Maps.',
     onConfirm: () => run(`d${m.id}`, async () => { await api(`/businesses/${b.id}/gbp/media?name=${encodeURIComponent(m.id)}`, { method: 'DELETE' }); setAt(null); toast('Deleted from your Google Business Profile'); live.reload(true); await refreshBusinesses(); })
   });
-  const change = (id) => { setTab(id); if (id === 'google') live.reload(true); auto.reload(true); };
+  const change = (id) => { setTab(id); if (id === 'google') live.reload(true); auto.reload(true); asked.reload(true); };
 
   const gallery = (
     <section aria-label="Photos on Google" onDragOver={e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
@@ -281,7 +293,7 @@ export default function GbpPhotos({ b, toast, compact = false }) {
       {!compact && <Tabs value={tab} onChange={change} tabs={[{ id: 'google', label: `On Google (${mine.length})` }, { id: 'schedule', label: `Schedule and approvals${waiting + queued + failed ? ` (${waiting + queued + failed})` : ''}` }]} />}
       {!compact && tab === 'schedule' ? (
         <>
-          <AutopilotPanel key={round} bid={b.id} feature="photos" onChanged={() => auto.reload(true)} />
+          <AutopilotPanel key={round} bid={b.id} feature="photos" onChanged={() => { auto.reload(true); asked.reload(true); }} />
           {auto.data && waiting + queued + failed === 0 ? (
             <div className="rounded-xl bg-white px-6 py-10 text-center ring-1 ring-slate-200">
               <CalendarClock size={26} className="mx-auto text-slate-300" />
@@ -311,16 +323,24 @@ export default function GbpPhotos({ b, toast, compact = false }) {
                     <li key={id} className="flex items-center gap-2.5 py-2">
                       <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center ${ok ? 'bg-emerald-100 text-emerald-700' : 'ring-1 ring-inset ring-slate-300'}`}>{ok && <Check size={12} />}</span>
                       <span className="min-w-0 flex-1"><span className={`block text-13 font-semibold ${ok ? 'text-slate-500' : 'text-slate-900'}`}>{name}</span>{!ok && <span className="block text-11.5 text-slate-500 leading-tight">{hint}</span>}</span>
-                      {!ok && <button type="button" aria-label={`Add ${name.toLowerCase()}`} onClick={() => setAdding({ type: id })} className="shrink-0 rounded-md px-2 py-1 text-12.5 font-semibold text-indigo-600 hover:bg-indigo-50 cursor-pointer">Add</button>}
+                      {!ok && (statusOf[id] === 'waiting'
+                        ? <button type="button" onClick={() => change('schedule')} className="shrink-0 rounded-md px-2 py-1 text-12 font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer">Waiting</button>
+                        : <button type="button" aria-label={`Add ${name.toLowerCase()}`} onClick={() => setAdding({ type: id })} className="shrink-0 rounded-md px-2 py-1 text-12.5 font-semibold text-indigo-600 hover:bg-indigo-50 cursor-pointer">Add</button>)}
                     </li>); })}
                 </ul>
-                <p className="mt-3 border-t border-slate-100 pt-3 text-12 text-slate-500">Use real photos of your own place and work. Avoid stock pictures, and pictures covered with text.</p>
+                <div className="mt-3 grid gap-2 border-t border-slate-100 pt-3">
+                  <Button variant="primary" icon={Smartphone} onClick={() => setHelp('phone')}>Take them with a phone</Button>
+                  <Button icon={Globe} disabled={!b.website} onClick={() => setHelp('web')}>Pick from your website</Button>
+                </div>
+                <p className="mt-3 text-12 text-slate-500">Use real photos of your own place and work. Avoid stock pictures, and pictures covered with text.</p>
               </aside>
             </div>)}
         </>
       )}
       <Viewer list={list} at={at} setAt={setAt} onDelete={del} />
       {adding && <AddPhotos b={b} type={adding.type} files={adding.files} later={adding.later} toast={toast} onClose={() => setAdding(null)} onSent={sent} />}
+      {help === 'phone' && <AskPhone b={b} info={asked.data} error={asked.error} reload={asked.reload} toast={toast} onClose={() => setHelp('')} onArrived={photoAdded} />}
+      {help === 'web' && <FromWebsite b={b} toast={toast} onClose={() => setHelp('')} onAdded={photoAdded} />}
     </div>
   );
 }

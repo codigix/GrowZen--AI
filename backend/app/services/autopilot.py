@@ -29,7 +29,7 @@ GATED_KINDS = ("gbp_post", "review_reply", "profile_edit", "gbp_photo", "keyword
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULTS = {"enabled": False, "posts_per_week": 2, "post_days": ["mon", "wed", "fri"], "post_time": "10:00", "replies": True, "profile": True, "photos_per_week": 2,
             "photo_days": ["tue", "sat"], "photo_time": "12:00", "keywords": True, "language": "English",
-            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": ""}  # publishing without asking: services/auto_publish.py
+            "auto_posts": False, "auto_replies": False, "auto_by": "", "auto_since": "", "paused": False, "approval_email": True, "client_notice": False, "client_notice_after": 0, "client_notice_sent_at": "", "photo_link": 0}  # publishing without asking: services/auto_publish.py. photo_link: services/photo_requests.py
 MAX_PENDING_POSTS = 6
 MAX_PENDING_PHOTOS = 12
 MIN_PHOTO = 250  # pixels on the short side: Google refuses smaller photos
@@ -216,6 +216,7 @@ def _count_pending(db: Session, b: Business, kind: str) -> int:
 
 
 STALE_AFTER = timedelta(days=30)
+OTHER_SERVER = timedelta(hours=24)  # how long a due photo whose file is not here is left for the server that has it
 
 
 def next_day(db: Session, b: Business, t: AgentTask) -> datetime | None:
@@ -499,9 +500,13 @@ def _jpeg(data_url: str, name: str | None) -> tuple[bytes, dict[str, Any]]:
     from . import featured_images as fi
     raw = fi.decode_upload(data_url)
     webp, info = fi.convert(raw, name)  # validates the type, size and pixels, and strips everything but the picture
-    img = Image.open(io.BytesIO(webp)).convert("RGB")
+    img = Image.open(io.BytesIO(webp))
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):  # a logo with a see-through background: on white, not on black
+        see = img.convert("RGBA")
+        img = Image.new("RGB", see.size, (255, 255, 255))
+        img.paste(see, mask=see.getchannel("A"))
     out = io.BytesIO()
-    img.save(out, "JPEG", quality=88, optimize=True)
+    img.convert("RGB").save(out, "JPEG", quality=88, optimize=True)
     return out.getvalue(), info
 
 
@@ -511,8 +516,8 @@ def photo_path(rel: str | None):
     return p if fi.UPLOAD_ROOT.resolve() in p.parents and p.is_file() else None
 
 
-def add_photos(db: Session, b: Business, files: list[dict[str, Any]]) -> dict[str, Any]:
-    """Store the uploaded photos and give each the next free photo day. They wait for approval like everything else."""
+def add_photos(db: Session, b: Business, files: list[dict[str, Any]], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Store the uploaded photos and give each the next free photo day. They wait for approval like everything else. `extra` is kept with each (where it came from)."""
     from . import featured_images as fi
     from ..routers.gbp_manage import MEDIA_CATEGORIES
     st = settings(b)
@@ -547,7 +552,7 @@ def add_photos(db: Session, b: Business, files: list[dict[str, Any]]) -> dict[st
         slot = slots.pop(0) if slots else None
         t = AgentTask(business_id=b.id, agent="gbp", kind="gbp_photo", title=f"Photo: {name[:60]}", impact="Low", requires_approval=True,
                       detail={"source": "autopilot", "file": f"autopilot/{int(b.id)}/{digest}.jpg", "hash": digest, "category": cat, "name": name, "width": info.get("width"), "height": info.get("height"),
-                              "publish_at": slot.isoformat() if slot else None})
+                              "publish_at": slot.isoformat() if slot else None, **(extra or {})})
         db.add(t)
         db.flush()  # so the next file of this batch sees it (a duplicate in the same upload is caught too)
         made.append(name)
@@ -559,7 +564,7 @@ def add_photos(db: Session, b: Business, files: list[dict[str, Any]]) -> dict[st
 def apply_photo(db: Session, b: Business, task: AgentTask) -> dict[str, Any]:
     path = photo_path((task.detail or {}).get("file"))
     if path is None:
-        raise AutopilotError("The photo file is missing on the server.")
+        raise AutopilotError("The photo file is not on this server. It is on the one that received it (your computer or the live site): approve it there.")
     if not linked(b):
         raise AutopilotError("The Google profile is not linked.")
     data = path.read_bytes()
@@ -709,13 +714,15 @@ def publish_due(db: Session, limit: int = 20) -> int:
             continue
         if due is not None and due <= now:
             waiting.append((due, tid))
-    for _, tid in sorted(waiting):  # every item that is due, the longest waiting first
+    for due, tid in sorted(waiting):  # every item that is due, the longest waiting first
         if n >= limit:
             break
         t = db.get(AgentTask, tid)
         if t is None or t.status != "scheduled":
             continue
         d = t.detail or {}
+        if t.kind == "gbp_photo" and d.get("file") and now - due < OTHER_SERVER and photo_path(d["file"]) is None:
+            continue  # two servers can share one database: the one that holds the picture sends it
         retry_at = parse_when(d.get("retry_at"))
         if retry_at is not None and retry_at > now:
             continue  # a picture that could not be hosted is tried again a little later
@@ -757,8 +764,6 @@ def run_job(db: Session, b: Business, say: Callable[..., None] = lambda *a: None
         db.commit()  # the bell stays whatever happens to the email
         n.emailed = ask_by_email(db, b, before)
     db.commit()
-    from . import gmb_strategy
-    gmb_strategy.ask_for_reviews(db, b)
     return out
 
 
@@ -782,5 +787,8 @@ def ask_by_email(db: Session, b: Business, after: int) -> bool:
     if not lines:
         return False
     many = len(lines) != 1
+    from . import review_requests
+    people = review_requests.todo(db, b)
+    also = f"\n\nAlso today: {people['text'][0].lower()}{people['text'][1:]} (GMB Automation, Get reviews)." if people and people["n"] else ""
     return failures.mail(failures.alerts_to(db, b), f"{b.name}: {len(lines)} item{'s wait' if many else ' waits'} for your approval",
-                         "\n\n".join(lines) + "\n\nNothing goes to Google until you approve it. A post that is not approved in time moves to the next free day.", QUEUE)
+                         "\n\n".join(lines) + "\n\nNothing goes to Google until you approve it. A post that is not approved in time moves to the next free day." + also, QUEUE)

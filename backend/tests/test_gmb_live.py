@@ -89,7 +89,7 @@ def test_a_round_skips_what_is_not_due_and_one_step_can_run_alone(project, clien
     engine.run(db, b)
     steps.clear()
     url = f"/api/v1/businesses/{project}/gmb-engine/start"
-    assert client.post(url, json={}).json()["plan"] == ["sync", "audit", "drafts"] + (["report"] if _now().day < 3 else [])
+    assert client.post(url, json={}).json()["plan"] == ["sync", "audit", "drafts", "ask"] + (["report"] if _now().day < 3 else [])
     _wait(client, project, lambda x: x.get("state") == "done")
     assert client.post(url, json={"step": "maps"}).json()["plan"] == ["maps"]
     _wait(client, project, lambda x: x.get("state") == "done" and x.get("plan") == ["maps"])

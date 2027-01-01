@@ -2,6 +2,8 @@
 
   sync         every day     read the profile, reviews, figures, searches and posts from Google
   drafts       every day     write the posts, review replies, profile fixes and keyword ideas that are missing
+  photos       every week    tell the owner which types of photo Google does not have, with a link that takes them with a phone (services/photo_requests.py)
+  ask          every day     find who has written a review, and tell the owner which customers to ask today (services/review_requests.py)
   audit        every week    score the profile and list what is weak
   maps         every week    read the Google Maps place and the businesses ahead for a few searches (one paid Places request each)
   areas        every week    look at Google Maps from the centre of each target area (paid Places requests, services/gmb_strategy.py)
@@ -183,6 +185,16 @@ def _drafts(db: Session, b: Business) -> dict[str, Any]:
     return {"note": f"Written: {', '.join(made)}." if made else "Nothing new was needed.", "parts": parts}
 
 
+def _ask(db: Session, b: Business) -> dict[str, Any]:
+    from . import review_requests
+    return review_requests.daily(db, b)
+
+
+def _photos(db: Session, b: Business) -> dict[str, Any]:
+    from . import photo_requests
+    return photo_requests.remind(db, b)
+
+
 def _last_month(today: date) -> str:
     return (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
@@ -206,6 +218,8 @@ STEPS: list[tuple[str, str, str, int, Callable[[Session, Business], dict[str, An
     ("citations", "Check citations", "Opens each saved listing and compares name, phone and address", 30, _citations),
     ("website", "Read the website", "Does the page your profile links to name your service and your areas", 30, _website),
     ("drafts", "Write what is missing", "Posts with picture, keywords and hashtags, review replies, profile fixes, keyword ideas", 1, _drafts),
+    ("photos", "Ask for photos", "Finds the types of photo Google does not have and asks you for them", 7, _photos),
+    ("ask", "Ask for reviews", "Finds who has written a review and shows which customers to ask today", 1, _ask),
     ("report", "Monthly report", "Last month's figures, ready from the 3rd", 30, _report)]
 KEYS = [s[0] for s in STEPS]
 _BY = {s[0]: s for s in STEPS}
@@ -356,9 +370,9 @@ def run(db: Session, b: Business, only: str | None = None, actor: str = "automat
 
 
 def start(db: Session, b: Business, only: str | None = None, actor: str = "owner") -> int:
-    """The same in the background, so it goes on when the page is closed: one step, or a full round. A round reads Google, checks the profile and writes what is missing every time;
-    the steps that cost money or are only useful once a week or month run when they are due."""
-    keys = [only] if only else [k for k in KEYS if k in ("sync", "audit", "drafts") or k in due(db, b)]
+    """The same in the background, so it goes on when the page is closed: one step, or a full round. A round reads Google, checks the profile, writes what is missing and looks whom to ask for a review every
+    time; the steps that cost money or are only useful once a week or month run when they are due."""
+    keys = [only] if only else [k for k in KEYS if k in ("sync", "audit", "drafts", "ask") or k in due(db, b)]
     run_id, bid = _begin(db, b, keys, actor), b.id
 
     def work() -> None:

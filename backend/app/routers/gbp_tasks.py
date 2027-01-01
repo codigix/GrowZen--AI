@@ -46,7 +46,7 @@ def _next_step(r: dict[str, Any]) -> tuple[str, str, str] | None:
     if not r["description"]:
         return "Mention it in the description", f"Your description does not have: {', '.join(r['missing'])}." if r["missing"] else "Your description does not have these words.", "/gmb-profile/ai"
     if not r["reviews"]:
-        return "Get a review that mentions it", "Ask customers to say what they came for, in their own words.", "/reviews"
+        return "Get more reviews", "No review has these words yet. Customers often name what they came for by themselves; Google does not allow asking them to.", "/reviews?tab=requests"
     return None
 
 

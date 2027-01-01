@@ -1,4 +1,4 @@
-"""The strategy to be found in the target areas: positions area by area, how each is won, the website check, and the posts, profile text and review requests that follow it (offline)."""
+"""The strategy to be found in the target areas: positions area by area, how each is won, the website check, and the posts and profile text that follow it (offline)."""
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -7,8 +7,8 @@ from sqlalchemy import select
 
 from app.competitors import gbp_analysis, service
 from app.db import SessionLocal
-from app.models import ActivityLog, AgentTask, AreaRank, Business, Competitor, Keyword, Notification, RankArea, Review, ReviewRequest
-from app.services import ai, autopilot as ap, gbp_audit, gmb_engine as engine, gmb_strategy as st, page_xray, post_plan, review_requests as rr
+from app.models import ActivityLog, AgentTask, AreaRank, Business, Competitor, Keyword, RankArea
+from app.services import ai, autopilot as ap, gbp_audit, gmb_engine as engine, gmb_strategy as st, page_xray, post_plan
 from test_autopilot import FakeGoogle, fake_ai, fake_google, link, project, readable_pictures  # noqa: F401 - fixtures
 
 PIN = (18.58, 73.98)
@@ -299,43 +299,6 @@ def test_the_profile_text_is_only_written_again_when_it_is_weak(b, db, monkeypat
 
 
 # ---- reviews
-def test_the_owner_is_reminded_to_ask_a_few_customers_once_a_week(b, db):
-    mine = lambda: db.query(Notification).filter_by(business_id=b.id, kind="review_ask").all()  # noqa: E731
-    assert st.ask_for_reviews(db, b) and mine()[0].title.startswith("Ask 5 customers") and mine()[0].link == "/reviews?tab=requests"
-    assert not st.ask_for_reviews(db, b)
-    mine()[0].created_at = _now() - timedelta(days=8)
-    db.add(ReviewRequest(business_id=b.id, email="a@example.com", status="queued"))
-    db.commit()
-    assert not st.ask_for_reviews(db, b)  # requests are waiting to go out already
-    db.query(ReviewRequest).filter_by(business_id=b.id).delete()
-    for i in range(4):
-        db.add(Review(business_id=b.id, external_id=f"s{i}", author=f"A{i}", rating=5, review_date=_now().date(), reply_status="none"))
-    db.commit()
-    assert not st.ask_for_reviews(db, b) and len(mine()) == 1  # reviews come in steadily
-
-
-def test_requests_go_out_a_few_a_day_and_one_business_does_not_hold_up_another(b, db, client, monkeypatch):
-    sent = []
-    monkeypatch.setattr(rr, "not_ready", lambda: None)
-    monkeypatch.setattr(rr, "send_email", lambda to, subject, body, **k: sent.append((to, body)) or True)
-    db.query(ReviewRequest).delete()
-    db.commit()
-    other = client.post("/api/v1/businesses", json={"name": "Other Co", "city": "Pune"}).json()["id"]
-    for i in range(30):
-        db.add(ReviewRequest(business_id=b.id, email=f"a{i}@example.com", status="queued"))
-    db.commit()
-    db.add(ReviewRequest(business_id=other, email="other@example.com", status="queued"))
-    db.commit()
-    assert rr.send_due(db) == rr.PACE + 1 and any(to == "other@example.com" for to, _ in sent)
-    assert rr.send_due(db) == 0  # the rest waits for tomorrow
-    assert "search.google.com/local/writereview?placeid=own" in sent[0][1]  # straight to Google's own form
-    for r in db.query(ReviewRequest).filter(ReviewRequest.sent_at.is_not(None)):
-        r.sent_at = _now() - timedelta(hours=25)
-    b.review_count = 60
-    db.commit()
-    assert rr.send_due(db) == rr.PACE_KNOWN
-
-
 def test_the_aim_is_the_typical_competitor(b, db):
     from app.routers import gbp_local_seo as local
     assert local.review_target(b, db) == 25
@@ -391,7 +354,7 @@ def test_the_strategy_page_shows_areas_moves_and_takes_choices(b, db, client, ma
     d = client.get(url).json()
     assert [m["key"] for m in d["moves"]] == ["connect", "profile", "reviews", "website", "listings", "posts", "results"] and [a["state"] for a in d["areas"]] == ["new"] * 3
     by = {m["key"]: m for m in d["moves"]}
-    assert by["reviews"]["you"] == {"text": "Ask 5 customers for a review this week", "to": "/reviews?tab=requests", "do": "Ask"} and by["results"]["you"] is None
+    assert by["reviews"]["you"] == {"text": "Add your customers, so every one of them is asked for a review", "to": "?tab=reviews", "do": "Add"} and by["results"]["you"] is None
     assert sum(m["state"] == "now" for m in d["moves"]) == 1 and d["last"]["status"] == "never"
     engine.run(db, b, "areas")
     ids = [a["id"] for a in d["saved"]]
@@ -402,7 +365,7 @@ def test_the_strategy_page_shows_areas_moves_and_takes_choices(b, db, client, ma
     assert "lehenga rental" in client.get(f"{url}/ideas").json()["ideas"]
     assert client.put(url, json={"searches": ["near me"]}).status_code == 422 and client.put(url, json={"area_ids": [999999]}).json()["areas"]  # an unknown area is ignored
     plan = client.get(f"/api/v1/businesses/{b.id}/gmb-engine").json()
-    assert plan["strategy"]["of"] == 3 and len(plan["strategy"]["moves"]) == 7 and any(n["title"].startswith("Ask 5 customers") for n in plan["needs"])
+    assert plan["strategy"]["of"] == 3 and len(plan["strategy"]["moves"]) == 7 and any(n["title"].startswith("Add your customers") for n in plan["needs"])
 
 
 def test_a_road_named_after_another_place_is_not_where_the_business_is(b, db):

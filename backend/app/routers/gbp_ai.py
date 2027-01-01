@@ -114,7 +114,7 @@ def _write(facts: dict[str, Any]) -> dict[str, Any]:
             '"service_descriptions": [{"name", "description"}] for up to 5 of services_without_description; name copied exactly; description 80 to 280 characters.\n'
             '"posts": [{"topic", "why", "keyword"}] 4 different post ideas this business could write this week and that recent_posts do not cover. topic: one specific line, max 110 characters; why: what the customer learns from it, max 120 characters; keyword: the one it is for.\n'
             '"photos": 5 photos to take, each max 100 characters, specific to this business and possible with a phone.\n'
-            '"review_request": a WhatsApp message to a past customer asking for an honest Google review, 150 to 300 characters, inviting them to say what they came for in their own words. No reward, no request for 5 stars, no link (it is added after your text).')
+            '"review_request": a WhatsApp message to a past customer asking for an honest Google review, 100 to 300 characters. No reward, no request for good reviews or 5 stars, nothing about what to write or whom to name, no link (it is added after your text).')
     return ai.complete_json(SYSTEM, user, temperature=0.4, max_tokens=3000)
 
 

@@ -654,7 +654,7 @@ const STAGES = {
 // {name} {category} {service} {city} {page}
 const POOL = [
   { id: 'gbp-post', stage: ['starter', 'growing', 'established'], t: 'Publish one Google Business Profile post for {name}', ex: 'Example: a short update or offer about {service} in {city}, with a photo and a "Learn more" button.' },
-  { id: 'review', stage: ['starter', 'growing', 'established'], t: 'Ask 3 recent customers of {name} for a Google review', ex: 'Example: send them your review link or QR code (Reviews page, "Get more reviews") right after they use {service}.' },
+  { id: 'review', stage: ['starter', 'growing', 'established'], t: 'Ask the recent customers of {name} for a Google review', ex: 'Example: open Reviews, then Get reviews: WhatsApp opens with the message and your review link ready for each customer.' },
   { id: 'city-page', stage: ['starter', 'growing'], t: 'Write one page about {service} in {city}', ex: 'Example: "{service} in {city}" with prices, photos, your address and a call or booking button.' },
   { id: 'index', stage: ['starter'], t: 'Check that the main pages of {name} are indexed', ex: 'Example: search "site:{host}" on Google, then submit missing pages in Search Console.' },
   { id: 'directories', stage: ['starter', 'growing'], t: 'Add or fix one directory listing for {name}', ex: 'Example: a local directory for {category} in {city}, with exactly the same name, address and phone as the Google profile.' },

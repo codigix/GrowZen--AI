@@ -1,33 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Loader2 } from 'lucide-react';
-import { Card, ErrorNote } from './SeoUi';
-import { useApi } from './seoApi';
-import { useCopy, QrPanel, CopyRow, ShareLinks } from './ShareKit';
-
-/** Reviews page card: the customer review link, its QR code and one-tap sharing. The link opens Google's own review form, so every word in a review is the customer's. */
-export function ReviewLinkCard({ b, children }) {
-  const link = useApi(`/businesses/${b.id}/review-link`);
-  const [done, copy] = useCopy();
-  const d = link.data;
-  if (!d) return link.error ? <ErrorNote>{link.error.message}</ErrorNote> : null;
-  const msg = `Hi! Thank you for choosing ${b.name}. Could you share your experience on Google? It takes a minute: ${d.share_url}`;
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
-      <div className="space-y-4 min-w-0">
-        <Card title="Get more reviews" subtitle="Send every customer this link. It opens Google's review form, and they write in their own words.">
-          <div className="space-y-4 min-w-0">
-            <ShareLinks url={d.share_url} message={msg} subject={`How was your visit to ${b.name}?`} openLabel="Open the link" />
-            <CopyRow label="Your review link" value={d.share_url} k="share" done={done} copy={copy} />
-            {!d.google_url && <p className="text-12.5 text-amber-800 bg-amber-50 rounded-lg px-3 py-2">Google has not given a review link for this profile yet, so this opens a page that tells the customer where to write. Connect the Google account and sync to get the real one.</p>}
-            {!d.public_site && <p className="text-12.5 text-slate-600 bg-slate-50 rounded-lg px-3 py-2">This link points to a private address ({new URL(d.share_url).host}), so customers outside your network cannot open it. Set FRONTEND_URL to your public website address.</p>}
-          </div>
-        </Card>
-        {children}
-      </div>
-      <QrPanel b={b} url={d.share_url} logo={d.icon} kind="review" />
-    </div>
-  );
-}
 
 /** Where an older link or a printed QR code (/r/...) lands: it goes on to Google's review form. No sign-in, and nothing is written for the customer. */
 export function PublicReviewPage({ token }) {
