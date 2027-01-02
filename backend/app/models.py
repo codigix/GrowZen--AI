@@ -1079,6 +1079,19 @@ class PagePlan(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | done (the user has put it on the page)
 
 
+class PageSeoCache(Base):
+    """Cached page-analysis result for /page-seo/check: survives app restarts so the first request after a deploy is fast."""
+    __tablename__ = "page_seo_cache"
+    __table_args__ = (UniqueConstraint("business_id", "url"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(1000))
+    result: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    etag: Mapped[str | None] = mapped_column(String(200))
+    last_modified: Mapped[str | None] = mapped_column(String(200))
+
+
 class SearchSnapshot(TimestampMixin, Base):
     """The last result of a slow Google read for a project (Search Insights), kept so the page opens at once and is refreshed in the background (services/search_insights.py)."""
     __tablename__ = "search_snapshots"

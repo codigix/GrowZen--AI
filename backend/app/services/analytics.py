@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from statistics import mean
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.orm import Session
 
 from ..models import AgentTask, Audit, Business, InsightDay, Lead, RankScan, Review
@@ -161,15 +161,16 @@ def summary(db: Session, weeks: int = 12, ids: list[int] | None = None, granular
             review_n[i] += 1
             review_rating[i].append(rating)
 
-    # AI work: changes the agents proposed, and those applied.
+    # AI work: changes the agents proposed, and those applied — aggregated in SQL to avoid iterating every row.
     proposed, applied = [0] * weeks, [0] * weeks
-    for created, status, applied_at in db.execute(select(AgentTask.created_at, AgentTask.status, AgentTask.applied_at).where(AgentTask.created_at >= since, *mine(AgentTask.business_id))):
-        i = idx(created)
+    for day, cnt in db.execute(select(cast(AgentTask.created_at, Date), func.count()).where(AgentTask.created_at >= since, *mine(AgentTask.business_id)).group_by(cast(AgentTask.created_at, Date))):
+        i = idx(day)
         if inside(i):
-            proposed[i] += 1
-        j = idx(applied_at) if status == "applied" else None
-        if inside(j):
-            applied[j] += 1
+            proposed[i] += cnt
+    for day, cnt in db.execute(select(cast(AgentTask.applied_at, Date), func.count()).where(AgentTask.created_at >= since, AgentTask.status == "applied", AgentTask.applied_at.is_not(None), *mine(AgentTask.business_id)).group_by(cast(AgentTask.applied_at, Date))):
+        i = idx(day)
+        if inside(i):
+            applied[i] += cnt
 
     # Portfolio growth: projects added each week and the running total.
     created_at = sorted(c.date() for (c,) in db.execute(select(Business.created_at).where(*mine(Business.id))) if c)

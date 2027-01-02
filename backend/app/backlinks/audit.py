@@ -133,7 +133,7 @@ def report(db: Session, b: Business) -> dict[str, Any]:
     domain = hub.own_domain(db, b.id)
     if not domain:
         return {"state": "no_target", "domain": None}
-    rows = hub.links(db, b, status="all", limit=hub.MAX_LINKS)["links"]
+    rows = hub.links(db, b, status="all", limit=hub.MAX_LINKS, _skip_lost_details=True)["links"]
     live = [x for x in rows if x["is_live"]]
     lost = [x for x in rows if not x["is_live"]]
     scores = quality.scores_for(db, b.id)

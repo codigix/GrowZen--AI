@@ -161,17 +161,16 @@ def readiness(b: Business, url: str, js_only: bool) -> dict[str, Any]:
     def make():
         res = None
         note = None
+        capture: dict = {}
         if js_only and b.website:
             try:
-                res = xray.run(url, render=True, own_site=b.website)
+                res = xray.run(url, render=True, own_site=b.website, _capture=capture)
                 note = "This page is empty without JavaScript, so it was read as a browser shows it (rendered in Chrome)."
             except Exception as exc:  # noqa: BLE001
                 note = f"It could not be rendered ({str(exc)[:80]}), so the plain HTML was read."
         if res is None:
-            res = xray.run(url)
-        from . import page_tags  # noqa: PLC0415
-        html, _r = page_tags.fetch(url)
-        return res, note, BeautifulSoup(html, "html.parser")
+            res = xray.run(url, _capture=capture)
+        return res, note, BeautifulSoup(capture.get("html", ""), "html.parser")
     res, note, soup = _kept(("ready", b.id, url, js_only), make)
     sc = res["scores"]
     rendered = bool((res.get("rendering") or {}).get("mode") == "render") or bool(js_only)

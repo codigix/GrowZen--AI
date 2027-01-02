@@ -17,11 +17,29 @@ from sqlalchemy.orm import Session
 from ..auth import User, current_user
 from ..db import get_db, release_connection
 from ..deps import get_business
-from ..models import Audit, Business, Keyword, PagePlan
+from ..models import Audit, Business, Keyword, PagePlan, PageSeoCache
 from ..services import ai, keyword_metrics, market
 from ..services import meta_engine as me
 
 router = APIRouter(prefix="/businesses/{business_id}/page-seo", tags=["page-seo"])
+
+# Shared HTTP client: reuses TCP+TLS connections to the same host across calls
+_http = httpx.Client(
+    follow_redirects=True,
+    headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"},
+    limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+)
+import atexit as _atexit
+_atexit.register(_http.close)
+
+_PAGE_CACHE_TTL = 1800  # 30 minutes: cached analysis is valid this long before background refresh
+_PAGE_CACHE_MAX_BYTES = 500_000  # don't cache pages whose JSON result exceeds this
+
+_inspect_cache: dict[str, tuple[float, dict]] = {}
+_INSPECT_TTL = 600  # 10 minutes: tags/head read the live page once, then serve from memory
+
+_photo_cache: dict[str, tuple[float, bytes | None]] = {}
+_PHOTO_TTL = 1800  # 30 minutes: cover photo bytes rarely change
 
 
 def _path(url: str) -> str:
@@ -59,17 +77,14 @@ _nav_cache: dict[int, tuple[float, list[dict]]] = {}
 _SKIP_EXT = re.compile(r"\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|mp4)$", re.I)
 
 
-def _primary(b: Business) -> list[dict]:
-    """The pages in the site's header menu, in menu order: [{url, label}]. Read from the live homepage (cached 30 minutes). These are the primary pages: Home, Services, About, Contact..."""
+def _fetch_nav(b: Business) -> list[dict]:
+    """HTTP GET to homepage, parse nav links, update cache. Called directly or from a background thread."""
     import time  # noqa: PLC0415
     from urllib.parse import urldefrag, urljoin, urlparse  # noqa: PLC0415
     from ..services import crawler  # noqa: PLC0415
-    hit = _nav_cache.get(b.id)
-    if hit and time.time() - hit[0] < (1800 if hit[1] else 300):  # a menu that could not be read is not tried again for 5 minutes (each try used to hold the page for up to 15 seconds)
-        return hit[1]
     home = crawler.homepage(b.website or "")
     try:
-        r = httpx.get(home, timeout=httpx.Timeout(7, connect=4), follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        r = _http.get(home, timeout=httpx.Timeout(7, connect=4))
         soup = BeautifulSoup(r.text, "html.parser")
     except Exception:  # noqa: BLE001 -- the menu could not be read: no page is marked primary
         _nav_cache[b.id] = (time.time(), [])
@@ -93,10 +108,25 @@ def _primary(b: Business) -> list[dict]:
     return out
 
 
+def _primary(b: Business) -> list[dict]:
+    """Nav menu links with stale-while-revalidate: expired cache returns stale data immediately and refreshes in the background."""
+    import time  # noqa: PLC0415
+    from ..services import lifecycle  # noqa: PLC0415
+    hit = _nav_cache.get(b.id)
+    if not hit:
+        return _fetch_nav(b)  # true cold cache: must block
+    ttl = 1800 if hit[1] else 300
+    if time.time() - hit[0] < ttl:
+        return hit[1]  # fresh
+    # stale: return existing data, refresh in background (single-flight per business)
+    lifecycle.run_single(f"nav-refresh-{b.id}", _fetch_nav, b)
+    return hit[1]
+
+
 def _live_page(url: str) -> dict | None:
     from ..services import crawler  # noqa: PLC0415
     try:
-        r = httpx.get(url, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        r = _http.get(url, timeout=15)
         p = crawler.analyse_html(str(r.url), r.status_code, r.text)
         p["issues"] = crawler.page_issues(p)
         return p
@@ -107,15 +137,19 @@ def _live_page(url: str) -> dict | None:
 @router.get("")
 def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Each crawled page with its current SEO data and its saved plan. Run a site audit first to crawl the pages."""
+    from ..services import site_guard  # noqa: PLC0415
+    from .seo import _crawl_running  # noqa: PLC0415
+
     crawled, at = _latest_pages(db, b)
-    from ..services import site_guard
     total = len(crawled)
     crawled = [p for p in crawled if site_guard.same_host(p["url"], b.website) and not urlsplit(p["url"]).query]  # a crawl of an earlier address, and ?page= / ?tag= variants of a page, are not pages of this site
     stale_audit = bool(total) and not crawled
     plans = {_norm(p.url): p for p in db.scalars(select(PagePlan).where(PagePlan.business_id == b.id)) if site_guard.same_host(p.url, b.website)}
     kws = list(db.scalars(select(Keyword).where(Keyword.business_id == b.id)))
+    crawling = _crawl_running(db, b)
     release_connection(db)
-    nav = _primary(b)
+
+    nav = _primary(b)  # stale-while-revalidate: returns immediately when stale data exists
     menu_read = len(nav) > 1
     if not menu_read:  # the menu is drawn by JavaScript or has no links in the HTML: the primary pages are the top-level ones (one path segment), without the legal pages and the blog's own posts
         top = [p["url"] for p in crawled if p["url"].rstrip("/").count("/") <= 3 and not _LEGAL.search(_path(p["url"]))]
@@ -123,24 +157,67 @@ def pages(b: Business = Depends(get_business), db: Session = Depends(get_db)):
     order = {_norm(n["url"]): (i, n["label"]) for i, n in enumerate(nav)}
     have = {_norm(p["url"]) for p in crawled}
     crawled = list(crawled) + [{"url": n["url"], "_unchecked": True} for n in nav if _norm(n["url"]) not in have]  # a menu page the crawl did not reach: listed, read only when it is opened (Check this page)
+    # Pre-index keywords by path to avoid O(pages × keywords) matching
+    kw_by_path: dict[str, list] = {}
+    for k in kws:
+        if k.target_url:
+            kw_by_path.setdefault(_path(k.target_url), []).append(k)
     out = []
     for p in crawled:
         path = _path(p["url"])
-        row = _row(p, plans.get(_norm(p["url"])), [k for k in kws if k.target_url and _path(k.target_url) == path])
+        row = _row(p, plans.get(_norm(p["url"])), kw_by_path.get(path, []))
         pos = order.get(_norm(p["url"]))
         row["primary"], row["menu_label"], row["menu_order"] = pos is not None, (pos[1] if pos else None), (pos[0] if pos else 999)
         out.append(row)
     out.sort(key=lambda r: (r["menu_order"], r["path"]))
-    from .seo import _crawl_running  # noqa: PLC0415
-    return {"pages": out, "crawled_at": at.isoformat() if at else None, "ai": ai.is_configured(), "crawling": _crawl_running(db, b), "menu_read": menu_read, "stale_audit": stale_audit}
+    return {"pages": out, "crawled_at": at.isoformat() if at else None, "ai": ai.is_configured(), "crawling": crawling, "menu_read": menu_read, "stale_audit": stale_audit}
+
+
+def _cache_get(db: Session, business_id: int, url: str) -> PageSeoCache | None:
+    return db.scalar(select(PageSeoCache).where(PageSeoCache.business_id == business_id, PageSeoCache.url == url))
+
+
+def _cache_put(business_id: int, url: str, result: dict) -> None:
+    """Upsert the cached analysis into the DB (own session: safe from any caller)."""
+    import json as _json  # noqa: PLC0415
+    from ..db import SessionLocal, utcnow  # noqa: PLC0415
+    if len(_json.dumps(result, default=str)) > _PAGE_CACHE_MAX_BYTES:
+        return
+    with SessionLocal() as s:
+        row = s.scalar(select(PageSeoCache).where(PageSeoCache.business_id == business_id, PageSeoCache.url == url))
+        if row:
+            row.result, row.fetched_at = result, utcnow()
+        else:
+            s.add(PageSeoCache(business_id=business_id, url=url, result=result))
+        s.commit()
+
+
+def _refresh_and_cache(business_id: int, url: str) -> None:
+    """Fetch live page and store in DB cache. Runs in background thread."""
+    p = _live_page(url)
+    if p:
+        _cache_put(business_id, url, p)
 
 
 @router.get("/check")
 def check_page(url: str, b: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Read ONE page now (a page the crawl did not reach) and return its row. Pages are read one at a time, when opened."""
+    import time as _time  # noqa: PLC0415
+    from ..services import lifecycle  # noqa: PLC0415
     saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url == url))
+    cached = _cache_get(db, b.id, url)
     release_connection(db)
-    p = _live_page(url)
+
+    if cached and cached.result:
+        age = (_time.time() - cached.fetched_at.timestamp()) if cached.fetched_at else _PAGE_CACHE_TTL + 1
+        if age >= _PAGE_CACHE_TTL:
+            lifecycle.run_single(f"page-check-{b.id}-{url}", _refresh_and_cache, b.id, url)
+        p = cached.result
+    else:
+        p = _live_page(url)
+        if p:
+            _cache_put(b.id, url, p)
+
     if not p:
         raise HTTPException(502, "The page could not be read.")
     row = _row(p, saved, [])
@@ -155,9 +232,17 @@ class SuggestIn(BaseModel):
     focus: str = Field(default="", max_length=120)  # a keyword the user wants the page to target; empty = AI decides
 
 
+_text_cache: dict[str, tuple[float, dict]] = {}
+_TEXT_TTL = 600  # 10 minutes
+
+
 def _read_text(url: str) -> dict:
+    import time as _t  # noqa: PLC0415
+    hit = _text_cache.get(url)
+    if hit and _t.time() - hit[0] < _TEXT_TTL:
+        return hit[1]
     try:
-        r = httpx.get(url, timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (compatible; PageSEO)"})
+        r = _http.get(url, timeout=15)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"The page could not be read: {str(exc)[:120]}") from exc
     if r.status_code >= 400:
@@ -166,7 +251,11 @@ def _read_text(url: str) -> dict:
     for t in soup(["script", "style", "noscript", "nav", "footer", "header"]):
         t.decompose()
     heads = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2", "h3"])][:25]
-    return {"headings": heads, "text": " ".join(soup.get_text(" ", strip=True).split())[:3500]}
+    result = {"headings": heads, "text": " ".join(soup.get_text(" ", strip=True).split())[:3500]}
+    _text_cache[url] = (_t.time(), result)
+    if len(_text_cache) > 200:
+        _text_cache.pop(next(iter(_text_cache)))
+    return result
 
 
 def _clean(v: Any, n: int) -> str:
@@ -313,16 +402,29 @@ def tags(url: str, b: Business = Depends(get_business), db: Session = Depends(ge
     return page_tags.annotate(now, out["html"], out["type"] == "article", out.get("lang", "en"))
 
 
+def _inspect_cached(url: str) -> dict:
+    """page_tags.inspect() with 10-minute in-memory cache."""
+    import time as _t  # noqa: PLC0415
+    from ..services import page_tags  # noqa: PLC0415
+    hit = _inspect_cache.get(url)
+    if hit and _t.time() - hit[0] < _INSPECT_TTL:
+        return hit[1]
+    result = page_tags.inspect(url)
+    _inspect_cache[url] = (_t.time(), result)
+    if len(_inspect_cache) > 200:
+        _inspect_cache.pop(next(iter(_inspect_cache)))
+    return result
+
+
 def _read_and_build(db: Session, b: Business, url: str):
     from ..services import page_tags  # noqa: PLC0415
     crawled, _ = _latest_pages(db, b)
     p = next((x for x in crawled if _norm(x["url"]) == _norm(url)), None) or {"url": url}
     saved = db.scalar(select(PagePlan).where(PagePlan.business_id == b.id, PagePlan.url.in_([url, url.rstrip("/"), url.rstrip("/") + "/"])))
     row = _row(p, saved, [])
-    ctx = None
     release_connection(db)
     try:
-        now = page_tags.inspect(url)
+        now = _inspect_cached(url)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"The page could not be read: {str(exc)[:120]}") from exc
     ctx = _context(db, b, url, now)
@@ -361,10 +463,16 @@ def share_image(url: str, b: Business = Depends(get_business), db: Session = Dep
     headline = ((saved.plan or {}).get("h1") if saved and saved.plan else None) or p.get("h1") or p.get("title") or b.name
     photo = None
     if b.cover_photo and str(b.cover_photo).startswith("http"):
-        try:
-            photo = httpx.get(b.cover_photo, timeout=12, follow_redirects=True).content
-        except Exception:  # noqa: BLE001
-            photo = None
+        import time as _t  # noqa: PLC0415
+        hit = _photo_cache.get(b.cover_photo)
+        if hit and _t.time() - hit[0] < _PHOTO_TTL:
+            photo = hit[1]
+        else:
+            try:
+                photo = _http.get(b.cover_photo, timeout=12).content
+            except Exception:  # noqa: BLE001
+                photo = None
+            _photo_cache[b.cover_photo] = (_t.time(), photo)
     host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
     name = b.name or host
     release_connection(db)

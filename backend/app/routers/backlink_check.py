@@ -134,24 +134,27 @@ def _with_site(db: Session, rows: list[dict[str, Any]], b: Business | None = Non
     from urllib.parse import urlsplit
 
     from ..backlinks import hub, pitch
-    doms = {pitch._registrable(urlsplit(r.get("source_url") or "").hostname or "") for r in rows}
-    try:
-        sig = hub.crawler_signals(db, [d for d in doms if d])
-    except Exception:  # noqa: BLE001
-        db.rollback()
-        sig = {}
-    ranks = bc.opr_ranks([d for d in doms if d])
-    life = _crawler_life(db, rows)
+    from ..services import parallel_db  # noqa: PLC0415
+    dom_map = {id(r): pitch._registrable(urlsplit(r.get("source_url") or "").hostname or "") for r in rows}
+    doms = [d for d in dict.fromkeys(dom_map.values()) if d]
+    def _safe_signals(s2):
+        try:
+            return hub.crawler_signals(s2, doms)
+        except Exception:  # noqa: BLE001
+            s2.rollback()
+            return {}
+    sig, life = parallel_db.read([parallel_db.call(_safe_signals), parallel_db.call(lambda s2: _crawler_life(s2, rows))])
+    ranks = bc.opr_ranks(doms)
     own = own if own is not None else (_own_counts(db, b) if b is not None else {})
     for r in rows:
-        site = sig.get(pitch._registrable(urlsplit(r.get("source_url") or "").hostname or ""))
-        dom = pitch._registrable(urlsplit(r.get("source_url") or "").hostname or "")
+        dom = dom_map[id(r)]
+        site = sig.get(dom)
         r["site"] = site
         u = r.get("source_url") or ""
         r["crawler"] = life.get(u) or life.get(u.rstrip("/")) or life.get(u.rstrip("/") + "/")
         r["domain_rank"] = (ranks.get(dom) or {}).get("rank")
         r["spam_report"] = _spam_report(r, site)
-        r["own_links"] = own.get(u) or own.get(u.rstrip("/")) or own.get(u.rstrip("/") + "/") or 0  # the backlinks of the audit that sit on this page
+        r["own_links"] = own.get(u) or own.get(u.rstrip("/")) or own.get(u.rstrip("/") + "/") or 0
     return rows
 
 
@@ -199,10 +202,14 @@ def _out(r: BacklinkCheck) -> dict[str, Any]:
 
 @router.get("")
 def list_checks(b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    own_all = _own_counts(db, b)
-    from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415 - what the Backlinks page no longer lists (Google share / post links, directories, submission pages) is not listed here either
-    saved = [_out(r) for r in db.scalars(select(BacklinkCheck).where(BacklinkCheck.business_id == b.id).order_by(BacklinkCheck.updated_at.desc(), BacklinkCheck.id.desc()).limit(3000))]
-    rows = _with_site(db, b=b, own=own_all, rows=[r for r in saved if not is_noise_page(r.get("source_url")) and not is_referral_only(r.get("source_url"))])
+    from ..backlinks.urls import is_noise_page, is_referral_only  # noqa: PLC0415
+    from ..services import parallel_db  # noqa: PLC0415
+    biz_id = b.id
+    checks_q = select(BacklinkCheck).where(BacklinkCheck.business_id == biz_id).order_by(BacklinkCheck.updated_at.desc(), BacklinkCheck.id.desc()).limit(3000)
+    own_all, checks_raw = parallel_db.read([parallel_db.call(lambda s2: _own_counts(s2, business_id=biz_id)), (checks_q, "scalars")])
+    saved = [_out(r) for r in checks_raw]
+    rows = [r for r in saved if not is_noise_page(r.get("source_url")) and not is_referral_only(r.get("source_url"))]
+    rows = _with_site(db, b=b, own=own_all, rows=rows)
     missing = sum(1 for r in rows if _needs_figures(r))
     checked_pages = {r.get("source_url") for r in rows}
     covered = sum(n for u, n in own_all.items() if u in checked_pages or u.rstrip("/") in checked_pages or u.rstrip("/") + "/" in checked_pages)
@@ -375,12 +382,13 @@ def _target_status(url: str) -> int | None:
     return status
 
 
-def _own_counts(db: Session, b: Business) -> dict[str, int]:
+def _own_counts(db: Session, b: Business | None = None, *, business_id: int | None = None) -> dict[str, int]:
     """The live backlinks to this project's website that each linking page carries, by page address: the 414 links of the audit, spread over their pages."""
     from ..backlinks import hub
     from ..backlinks.lifecycle import LIVE_STATES
     from ..backlinks.models import Backlink, BiDomain, BiPage
-    mine = hub.own_domain(db, b.id)
+    biz_id = business_id if business_id is not None else b.id
+    mine = hub.own_domain(db, biz_id)
     if not mine:
         return {}
     try:

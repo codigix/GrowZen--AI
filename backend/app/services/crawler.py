@@ -43,12 +43,13 @@ def _kw_ngrams(words: list[str], n: int) -> list[str]:
     return [" ".join(words[i:i + n]) for i in range(len(words) - n + 1) if all(w not in _KW_STOPWORDS for w in words[i:i + n])]
 
 
-def extract_keywords(html: str, top_n: int = 15) -> list[dict[str, Any]]:
+def extract_keywords(html: str, top_n: int = 15, *, _soup: BeautifulSoup | None = None) -> list[dict[str, Any]]:
     """Top keyword phrases this page's own content emphasises: multi-word phrases that repeat,
     then single words, from the title/meta description/alt text/body text with nav and footer
     chrome stripped out (a repeated mega-menu or footer link list would otherwise drown out the
-    page's own content). Returns [] for a page with nothing to say (e.g. a 404 or empty body)."""
-    soup = BeautifulSoup(html or "", "html.parser")  # own copy: analyse_html's soup must stay untouched
+    page's own content). Returns [] for a page with nothing to say (e.g. a 404 or empty body).
+    Pass _soup to reuse an already-parsed document (mutated in place; caller must be done with it)."""
+    soup = _soup if _soup is not None else BeautifulSoup(html or "", "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "iframe", "template", "nav", "footer"]):
         tag.decompose()
     for header in soup.find_all("header"):
@@ -177,13 +178,14 @@ def analyse_html(url: str, status: int, html: str) -> dict[str, Any]:
         "links": links,
         "generic_link_text": sum(1 for l in links if l["text"].lower() in ("click here", "here", "read more", "more", "link")),
         "javascript_only": renders_with_javascript(html, len(text.split())),
-        "top_keywords": extract_keywords(html),
     }
     try:  # the extra checks' facts (canonical details, headers-free page facts, schema fields, accessibility, HTML validity ...); a failure here never stops the audit
         out.update(audit_more.facts(url, html or "", soup, text))
         out["headings"] = {f"h{n}": [h.get_text(" ", strip=True)[:160] for h in soup.find_all(f"h{n}")][:120] for n in range(1, 7)}
     except Exception:  # noqa: BLE001
         pass
+    # extract_keywords last: it decomposes nav/footer/header tags, so soup is consumed here
+    out["top_keywords"] = extract_keywords(html, _soup=soup)
     return out
 
 

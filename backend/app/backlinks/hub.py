@@ -17,7 +17,7 @@ from collections import Counter, namedtuple
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from ..db import utcnow
@@ -25,7 +25,7 @@ from ..models import Business
 from . import analytics, methods, quality
 from .lifecycle import LIVE_STATES
 from .models import Backlink, BacklinkObservation, BiBotConfig, BiDomain, BiDomainMetric, BiPage, BiTrackedTarget
-from .urls import is_noise_page, is_referral_only, normalize_url
+from .urls import NOISE_PATH_PARTS, is_noise_page, is_referral_only, normalize_url
 
 METRIC_TTL = timedelta(days=14)
 MAX_LINKS = 5000
@@ -217,12 +217,15 @@ _RowBacklink = namedtuple("_RowBacklink", "id rel_attributes anchor_text target_
 _RowPage = namedtuple("_RowPage", "id normalized_url title")
 
 
+_NOISE_SQL = not_(or_(*(BiPage.normalized_url.like(f"%{p}%") for p in NOISE_PATH_PARTS)))
+
+
 def _rows(db: Session, domain: str, states: set[str] | frozenset[str] | None = None, limit: int = MAX_LINKS):
     SD, TD = aliased(BiDomain), aliased(BiDomain)
     q = (select(Backlink.id, Backlink.rel_attributes, Backlink.anchor_text, Backlink.target_url, Backlink.placement, Backlink.current_status, Backlink.verification_status,
                 Backlink.first_seen_at, Backlink.last_seen_at, Backlink.last_verified_at, BiPage.id.label("page_id"), BiPage.normalized_url, BiPage.title, SD.registrable_domain)
          .select_from(Backlink).join(BiPage, BiPage.id == Backlink.source_page_id).join(SD, SD.id == Backlink.source_domain_id)
-         .join(TD, TD.id == Backlink.target_domain_id).where(TD.registrable_domain == domain))
+         .join(TD, TD.id == Backlink.target_domain_id).where(TD.registrable_domain == domain, _NOISE_SQL))
     if states:
         q = q.where(Backlink.current_status.in_(states))
     rows = db.execute(q.order_by(Backlink.last_seen_at.desc().nullslast(), Backlink.id.desc()).limit(limit)).all()
@@ -352,7 +355,7 @@ def _mark_expired(db: Session, lost: list[dict[str, Any]]) -> None:
 
 
 def links(db: Session, b: Business, *, status: str = "live", follow: str = "", category: str = "", useful: str = "", q: str = "", sort: str = "recent", limit: int = 50, offset: int = 0, preset: str = "", group: bool = False,
-          kind: str = "", scope: str = "", page_first: bool = False, anchor: str | None = None, anchor_type: str = "", min_authority: int | None = None, max_authority: int | None = None, since_days: int = 0) -> dict[str, Any]:
+          kind: str = "", scope: str = "", page_first: bool = False, anchor: str | None = None, anchor_type: str = "", min_authority: int | None = None, max_authority: int | None = None, since_days: int = 0, _skip_lost_details: bool = False) -> dict[str, Any]:
     """`kind`: Text or Image. `min_authority` / `max_authority`: the Authority Score range. `since_days`: only links first found in that many days. `status` may also be `broken` (the page it points to is broken).
     `group`: `limit` and `offset` count SITES, not links, and every page of a site that is returned comes with it, so a site is never cut in half by the page size."""
     domain = own_domain(db, b.id)
@@ -370,7 +373,8 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
     # Many links from one site are NOT domain-wide by themselves: a blog platform (Medium, Telegra.ph, a Blogspot blog) holds one link per post, each its own page-level link.
     for x in out:
         x["scope"] = "domain" if (x.get("placement") or "").lower() in BOILERPLATE_PLACEMENTS else "page"
-    _mark_expired(db, [x for x in out if not x["is_live"]])  # links that ran out on sites that delete posts: Expired, not Lost
+    if not _skip_lost_details:
+        _mark_expired(db, [x for x in out if not x["is_live"]])  # links that ran out on sites that delete posts: Expired, not Lost
     facets = {"status": Counter("live" if x["is_live"] else "expired" if x.get("expired") else "lost" for x in out), "follow": Counter(x["follow"] for x in out if x["is_live"]), "category": Counter(x["category"]["key"] for x in out if x["is_live"]),
               "useful": Counter(x["useful"] for x in out if x["is_live"])}
     live = [x for x in out if x["is_live"]]
@@ -418,7 +422,8 @@ def links(db: Session, b: Business, *, status: str = "live", follow: str = "", c
         page = [x for pages in list(order.values())[offset:offset + limit] for x in pages]
     else:
         page = shown[offset:offset + limit]
-    _attach_lost_reason(db, page)
+    if not _skip_lost_details:
+        _attach_lost_reason(db, page)
     return {"state": "ok", "domain": domain, "referral_only": referral, "referral_domains": len({x["source_domain"] for x in referral}), "links": page, "total": len(shown), "sites_total": sites_total, "live_total": len(live), "duplicates_hidden": dup_hidden, "offset": offset, "limit": limit,
             "facets": {k: dict(v) for k, v in facets.items()}, "metrics_ready": bool(metrics), "scores": _scores_info(live),
             "tiles": {"all": len(out), "best": sum(1 for x in out if _is_best(x)), "new": sum(1 for x in out if _is_new(x)), "lost_vital": sum(1 for x in out if _is_lost_vital(x)), "lost": sum(1 for x in out if not x["is_live"] and not x.get("expired")), "expired": sum(1 for x in out if x.get("expired")), "broken": sum(1 for x in out if x["status"] == "BROKEN_TARGET"), "domain_wide": sum(1 for x in live if x["scope"] == "domain"), "page_level": sum(1 for x in live if x["scope"] == "page"), "sitewide_pages": SITEWIDE_PAGES}}

@@ -13,6 +13,7 @@ not a full backlink index, and the result says so.
 """
 from __future__ import annotations
 
+import functools
 import re
 import threading
 import time
@@ -128,6 +129,7 @@ def host_of(url: str | None) -> str:
         return ""
 
 
+@functools.lru_cache(maxsize=4096)
 def is_directory(host: str) -> bool:
     return any(host == d or host.endswith(f".{d}") for d in DIRECTORIES)
 

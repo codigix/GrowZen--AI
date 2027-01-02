@@ -3,6 +3,7 @@
 Scheme and host are lower-cased, IDNA-encoded, default ports and fragments dropped, dot segments resolved.
 Query strings are kept (only tracking parameters are removed) so distinct URLs are never merged blindly.
 """
+import functools
 import hashlib
 import posixpath
 import re
@@ -37,6 +38,7 @@ except Exception:  # pragma: no cover - falls back to the small built-in list be
     _PSL = None
 
 
+@functools.lru_cache(maxsize=4096)
 def registrable_domain(host: str) -> str:
     host = normalize_host(host)
     if not host or _IP.match(host) or ":" in host:

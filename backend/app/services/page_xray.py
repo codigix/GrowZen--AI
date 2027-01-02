@@ -801,7 +801,7 @@ def analyse(f: Fetched, robots: dict[str, Any], llms: dict[str, Any] | None, ssl
     }
 
 
-def run(url: str, render: bool = False, own_site: str | None = None) -> dict[str, Any]:
+def run(url: str, render: bool = False, own_site: str | None = None, _capture: dict | None = None) -> dict[str, Any]:
     """The whole X-Ray of one page: fetch it, its robots.txt and llms.txt, the certificate and the domain registration.
     With render=True (the project's own website only) the page is also loaded in headless Chrome and analysed as Chrome sees it."""
     url = normalise_url(url)
@@ -809,6 +809,8 @@ def run(url: str, render: bool = False, own_site: str | None = None) -> dict[str
         assert_own_site(url, own_site)
     assert_public(url)
     f = fetch_page(url)
+    if _capture is not None:
+        _capture["html"] = f.html
     p = urlsplit(f.final_url)
     origin = f"{p.scheme}://{p.netloc}"
     robots = robots_info(origin, f.final_url, fetch_small)
