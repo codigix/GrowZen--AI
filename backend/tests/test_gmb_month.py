@@ -273,6 +273,27 @@ def test_a_post_moves_to_a_free_day_or_changes_places_and_stays_approved(project
     assert client.post(f"{url}/{a.id}/move", json={"publish_at": two.isoformat()}).status_code == 409
 
 
+def test_a_post_changed_after_its_yes_is_shown_as_waiting_for_a_new_one(project, db, client):
+    b = _on(db, project, posts_per_week=3, post_days=["mon", "wed", "fri"])
+    when = ap.slot_utc(b, localtime.today(b) + timedelta(days=3), "10:00")
+    p, t = _planned(db, project, "Lehengas", when, "scheduled")
+    month = f"{when.astimezone(localtime.tz_of(b)):%Y-%m}"
+
+    def look():
+        out = _get(client, project, month)
+        (_, item), = [(d, x) for d, x in _items(out, "post") if x.get("id") == t.id]
+        card = next(i for i in client.get(f"/api/v1/businesses/{project}/autopilot").json()["scheduled"] if i["id"] == t.id)
+        return item, card, out["plan"]["posts"]
+
+    item, card, posts = look()
+    assert item["state"] == "approved" and not item["again"] and card["changed"] is False and (posts["approved"], posts["waiting"]) == (1, 0)
+    p.image_url = "https://pub.example/b.jpg"  # the picture's address changed after the yes
+    db.commit()
+    item, card, posts = look()
+    assert item["state"] == "waiting" and item["again"] and "changed after you approved it" in item["warn"] and item["to"].endswith(f"&item={t.id}&show=approved")
+    assert card["changed"] is True and card["status"] == "scheduled" and (posts["approved"], posts["waiting"]) == (0, 1)  # its record stays; only the yes no longer covers it
+
+
 def test_the_calendar_names_each_post_and_says_what_could_stop_it(project, db, client):
     b = _on(db, project, posts_per_week=3, post_days=["mon", "wed", "fri"], photos_per_week=3, photo_days=["tue", "sat"], auto_posts=True)
     when = ap.slot_utc(b, localtime.today(b) + timedelta(days=3), "10:00")

@@ -54,7 +54,27 @@ def test_the_subject_and_the_services_come_from_the_profile():
     assert about == "Lehenga Rental"
     tags = pt.chips(Shop, about, None)
     assert about not in tags and "Bridal Wear Rental" in tags and len(tags) == len(set(tags)) <= 3
-    assert pt.subject(Shop, "Hello", "Nothing in common") == "Dress Rental Service"
+    assert pt.subject(Shop, "Hello", "Nothing in common") == "Dress Rental"  # Google's category as people say it
+    assert pt.service_names(Shop) == ["Lehenga Rental", "Rental Clothes", "Bridal Wear Rental", "Party Wear Rental"]  # "on rent" and "rental" are one
+
+
+def test_only_real_services_are_printed_and_the_ones_the_post_names_come_first():
+    tags = pt.chips(Shop, "Lehenga Rental", ["Book Early For Size", "Return After Your Event", "Designer Party Wear Rental"])
+    assert tags[0] == "Party Wear Rental" and set(tags) <= set(pt.service_names(Shop))
+
+
+def test_a_line_is_printed_whole_or_not_at_all():
+    long = "To make the most of your visit, bring the occasion date, the event type and any shoes or jewellery you plan to wear on the day itself."
+    assert pt._lead(f"{long} It takes an hour. Come ready and try on what you like.", "Before You Visit") == "Come ready and try on what you like."
+    assert pt._lead(f"{long} It takes an hour.", "Before You Visit") == ""  # "It" says nothing on its own
+    assert pt._lead("Planning your look for the festival? Visit us.", "Festival looks") == "Planning your look for the festival?"
+
+
+def test_a_bare_place_at_the_end_of_a_heading_is_left_off():
+    assert pt._without_place("Wedding Outfit Fitting Checklist Wagholi", Shop) == "Wedding Outfit Fitting Checklist"
+    assert pt._without_place("Republic Day Bridal Wear in Wagholi", Shop) == "Republic Day Bridal Wear in Wagholi"
+    assert pt._without_place("Lehengas Wagholi", Shop) == "Lehengas Wagholi"  # too short to cut
+    assert pt._proper("calls for indian bridal wear in wagholi, pune", Shop) == "calls for Indian bridal wear in Wagholi, Pune"
 
 
 def test_the_logo_is_cut_out_and_a_photo_is_refused():

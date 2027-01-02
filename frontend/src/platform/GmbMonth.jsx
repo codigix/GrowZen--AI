@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Circle, Image as ImageIcon, MessageSquare, Newspaper, PenLine, Search, ShieldCheck, Star, Store, TriangleAlert, UserCheck } from 'lucide-react';
+import { Bell, CheckCircle2, ChevronLeft, ChevronRight, Circle, Image as ImageIcon, MessageSquare, Newspaper, PenLine, Search, ShieldCheck, Star, Store, TriangleAlert, UserCheck } from 'lucide-react';
 import { Button, ErrorNote, Segmented, inputCls, useAction } from './SeoUi';
 import { card, dayText, Head, link } from './GmbLive';
 import { PostImg } from './PostStudio';
@@ -15,7 +15,6 @@ const STATE = {
 };
 const TYPE_ICON = { post: Newspaper, photo: ImageIcon, reply: MessageSquare, profile: Store, search: Search, review: Star, ask: UserCheck, remind: Bell, check: ShieldCheck, draft: PenLine, approve: UserCheck };
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const EFFECT = { Strongest: 'Moves your place the most', Strong: 'Moves your place a lot', Medium: 'Moves your place some', Small: 'Moves your place a little' };
 
 const dateOf = (s) => new Date(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10)));
 const dayName = (s, how = { weekday: 'long', day: 'numeric', month: 'long' }) => dateOf(s).toLocaleDateString('en-GB', how);
@@ -28,8 +27,7 @@ const Tile = ({ name, value, note, tone = 'text-slate-600', to, act, share }) =>
     {share != null && <dd className="mb-1.5 mt-1"><span className="block h-1.5 overflow-hidden rounded-full bg-slate-100"><span className={`block h-full rounded-full ${share >= 1 ? 'bg-emerald-500' : 'bg-indigo-500'}`} style={{ width: `${Math.min(100, share * 100)}%` }} /></span></dd>}
     {note && <dd className={`break-words text-12.5 ${tone}`}>{note}</dd>}
   </div>);
-// Four across where the card has the whole width (below 1360px), two in the side column.
-const Tiles = ({ children }) => <dl className="grid grid-cols-2 gap-px border-t border-slate-100 bg-slate-100 sm:grid-cols-4 min-[1360px]:grid-cols-2">{children}</dl>;
+const Tiles = ({ children }) => <dl className="grid grid-cols-2 gap-px border-t border-slate-100 bg-slate-100 sm:grid-cols-4">{children}</dl>;
 /** A number of the plan: how many so far, of how many aimed at. */
 const Goal = ({ done, of, ...rest }) => <Tile {...rest} value={<>{done}<span className="text-13 font-semibold text-slate-600"> of {of}</span></>} share={of ? done / of : 0} />;
 
@@ -59,67 +57,69 @@ export function Stand({ b, s, linked }) {
     </section>);
 }
 
-/** The month's four numbers, each against what the plan aims at. `ask` is what only a person can do today for more reviews. */
-function Targets({ d, ask }) {
+/** The month's four numbers, each against what the plan aims at. What only a person can do for them is listed under "Your part". */
+function Targets({ d }) {
   const p = d.plan, past = d.kind === 'past';
-  const todo = d.kind === 'current' ? ask : null;
   const made = p.improvements.filter(i => i.done).length;
-  const missing = p.photos.types.filter(t => !t.done).map(t => t.name);
+  const left = p.improvements.length - made;
   const queued = (x) => [x.approved && `${x.approved} approved`, x.waiting && `${x.waiting} waiting for your yes`].filter(Boolean).join(', ');
-  const go = (to, act) => (past ? {} : { to, act });
   return (
     <Tiles>
-      <Goal name="Posts" done={p.posts.done} of={p.posts.planned} {...go('?tab=settings', 'Change')}
-        note={past ? null : !d.per_week.posts ? 'Switched off in Settings' : queued(p.posts) || `${d.per_week.posts} a week`} />
-      <Goal name="Photos" done={p.photos.done} of={p.photos.planned} {...go('/media-management?ask=1', 'Add')}
-        note={past ? null : !d.per_week.photos ? 'Switched off in Settings' : [queued(p.photos), missing.length && `Missing: ${missing.join(', ')}`].filter(Boolean).join('. ') || `${d.per_week.photos} a week`} />
-      <Goal name="New reviews" done={p.reviews.done} of={p.reviews.planned} {...go('?tab=reviews', todo?.do || 'Ask')} tone={todo ? 'text-amber-800 font-semibold' : undefined}
-        note={todo ? todo.title : !past ? 'About one a week' : p.start.reviews === p.end.reviews ? `${p.end.reviews} in all` : `${p.start.reviews} → ${p.end.reviews} in all`} />
-      <Goal name="Profile fixes" done={made} of={p.improvements.length} note={p.improvements.length ? null : 'Nothing to improve'} />
+      <Goal name="Posts" done={p.posts.done} of={p.posts.planned} note={past ? null : !d.per_week.posts ? 'Switched off in Settings' : queued(p.posts) || `${d.per_week.posts} a week`} />
+      <Goal name="Photos" done={p.photos.done} of={p.photos.planned} note={past ? null : !d.per_week.photos ? 'Switched off in Settings' : queued(p.photos) || `${d.per_week.photos} a week`} />
+      <Goal name="New reviews" done={p.reviews.done} of={p.reviews.planned} note={!past ? 'About one a week' : p.start.reviews === p.end.reviews ? `${p.end.reviews} in all` : `${p.start.reviews} → ${p.end.reviews} in all`} />
+      <Goal name="Profile fixes" done={made} of={p.improvements.length} note={!p.improvements.length ? 'Nothing to improve' : past ? null : left ? `${left} still to do` : 'All done'} />
     </Tiles>);
 }
 
 /** Where customers should find the business: each area, and for how many of the searches it is in the first 3 there. */
-function Areas({ areas, past }) {
+export function Areas({ areas, past }) {
   return (
-    <div className="border-t border-slate-100 px-4 py-3">
-      <div className="flex items-baseline justify-between gap-3"><h3 className="text-14 font-bold text-slate-900">Areas we target</h3>{!past && <Link to="?tab=strategy" className={link} aria-label="Change the target areas">Change</Link>}</div>
-      {!areas.length ? <p className="pt-1 text-13 text-slate-700">No target areas yet.</p> : (
-        <ul className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{areas.map(a => (
-          <li key={a.id} className={`rounded-lg px-3 py-2 ring-1 ${a.focus ? 'bg-indigo-50 ring-indigo-200' : 'ring-slate-200'}`}>
-            <p className="break-words text-13 font-bold text-slate-900">{a.name}{a.km != null && <span className="font-normal text-slate-600"> · {a.km} km</span>}</p>
-            <p className="text-12.5 text-slate-700">{a.top == null ? 'Not read yet' : `In the first 3 for ${a.top} of ${a.of} ${a.of === 1 ? 'search' : 'searches'}`}{a.top != null && a.start != null && a.start !== a.top ? `, ${a.top > a.start ? 'up' : 'down'} from ${a.start}` : ''}</p>
-            {a.focus && <p className="text-12 font-semibold text-indigo-800">Worked on now</p>}
+    <section aria-label="Areas we target" className={card}>
+      <Head title="Areas we target" note="Searches that show you in the first 3 on Maps there">{!past && <Link to="?tab=strategy" className={link} aria-label="Change the target areas">Change</Link>}</Head>
+      {!areas.length ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-700">No target areas yet.</p> : (
+        <ul className="divide-y divide-slate-100 border-t border-slate-100">{areas.map(a => (
+          <li key={a.id} className={`flex flex-wrap items-baseline justify-between gap-x-3 px-4 py-2 ${a.focus ? 'bg-indigo-50' : ''}`}>
+            <p className="min-w-0 break-words text-13 font-bold text-slate-900">{a.name}{a.km != null && <span className="font-normal text-slate-600"> · {a.km} km</span>}{a.focus && <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-11.5 font-semibold text-indigo-800">Worked on now</span>}</p>
+            <p className="text-12.5 tabular-nums text-slate-700">{a.top == null ? 'Not read yet' : `${a.top} of ${a.of} ${a.of === 1 ? 'search' : 'searches'}`}{a.top != null && a.start != null && a.start !== a.top ? `, ${a.top > a.start ? 'up' : 'down'} from ${a.start}` : ''}</p>
           </li>))}</ul>)}
-    </div>);
+    </section>);
 }
 
-/** Every improvement the month asks of the profile, the website and the listings: ticked once it is right, else with what to do. */
-function Improvements({ items, levers, past }) {
-  const [all, setAll] = useState(past);
-  const open = items.filter(i => !i.done);
-  const show = all ? items : open.slice(0, 3); // what is still to do comes first; the rest on request
-  const groups = Object.entries(levers).map(([key, l]) => ({ ...l, key, list: show.filter(i => i.lever === key) })).filter(g => g.list.length);
+/** What only a person can do, in one list: what is wanted now, then the month's profile fixes. What the app does by itself is not listed. */
+export function YourPart({ needs, fixes }) {
+  const open = fixes.filter(i => !i.done), done = fixes.filter(i => i.done);
+  const covered = new Set(open.map(i => i.to).filter(Boolean)); // a fix that leads to the same place says it already
+  const rows = [
+    // waiting approvals have their own card on top, and what stops the work is warned of there
+    ...needs.filter(n => !n.urgent && n.to !== '?tab=queue' && !covered.has(n.to)).map(n => ({ key: n.title, title: n.title, text: n.why, to: n.to, go: n.do })),
+    ...open.map(i => ({ key: i.id, title: i.todo || i.title, text: i.todo ? [i.title, i.value].filter(Boolean).join(': ') : i.value, to: i.to, go: i.do }))
+  ];
   return (
-    <div className="border-t border-slate-100 px-4 py-3">
-      <div className="flex items-baseline justify-between gap-3"><h3 className="text-14 font-bold text-slate-900">Profile improvements <span className="font-normal tabular-nums text-slate-600">{items.length - open.length} of {items.length} done</span></h3>
-        {!past && items.length > show.length || (all && !past && items.length > 3) ? <button type="button" aria-expanded={all} onClick={() => setAll(v => !v)} className={`cursor-pointer ${link}`}>{all ? 'Show less' : `Show all ${items.length}`}</button> : null}</div>
-      {!open.length && !all && <p className="flex items-center gap-1.5 pt-1 text-13 font-semibold text-emerald-700"><CheckCircle2 size={14} aria-hidden="true" />Nothing to improve right now</p>}
-      {groups.map(g => (
-        <div key={g.key} className="mt-2.5">
-          <h4 className="text-13 font-bold text-slate-900">{g.title} <span className="font-normal text-slate-600">· {EFFECT[g.effect] || g.effect}</span></h4>
-          {!past && <p className="text-12.5 text-slate-600"><b className="font-semibold">The app:</b> {g.does}</p>}
-          <ul className="mt-1 divide-y divide-slate-100">{g.list.map(i => (
-            <li key={i.id} className="flex items-start gap-2.5 py-1.5">
-              {i.done ? <CheckCircle2 size={16} role="img" aria-label="Done" className="mt-0.5 shrink-0 text-emerald-600" /> : <Circle size={16} role="img" aria-label="Still to do" className="mt-0.5 shrink-0 text-slate-400" />}
-              <div className="min-w-0 flex-1">
-                <p className={`break-words text-13 ${i.done ? 'text-slate-600' : 'font-semibold text-slate-900'}`}>{i.title}{!i.done && i.value && <span className="font-normal text-slate-600"> · {i.value}</span>}</p>
-                {!i.done && !past && i.todo && <p className="break-words text-12.5 text-slate-700">{i.todo}</p>}
-              </div>
-              {!i.done && !past && i.to && <Link to={i.to} className={link} aria-label={`${i.do}: ${i.title}`}>{i.do}</Link>}
-            </li>))}</ul>
-        </div>))}
-    </div>);
+    <section aria-label="Your part this month" className={card}>
+      <Head title="Your part this month" note={rows.length ? `${rows.length} thing${rows.length === 1 ? '' : 's'} only you can do. The app does the rest.` : null} />
+      {!rows.length ? <p className="flex items-center gap-2 border-t border-slate-100 px-4 py-3 text-13 text-slate-700"><CheckCircle2 size={15} className="text-emerald-600" aria-hidden="true" />Nothing for you to do right now.</p> : (
+        <ul className="grid gap-px border-t border-slate-100 bg-slate-100 md:grid-cols-2 min-[1360px]:grid-cols-1">{rows.map((r, i) => (
+          <li key={r.key} className={`flex items-start gap-2.5 bg-white px-4 py-2.5 ${i === rows.length - 1 && rows.length % 2 ? 'md:col-span-2 min-[1360px]:col-span-1' : ''}`}>
+            <Circle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-600" />
+            <div className="min-w-0 flex-1"><p className="break-words text-13 font-semibold text-slate-900">{r.title}</p>{r.text && <p className="line-clamp-2 break-words text-12.5 text-slate-600 min-[1360px]:line-clamp-3" title={r.text}>{r.text}</p>}</div>
+            {r.to && <Link to={r.to} className={link} aria-label={`${r.go}: ${r.title}`}>{r.go}</Link>}
+          </li>))}</ul>)}
+      {done.length > 0 && <p className="border-t border-slate-100 px-4 py-2 text-12.5 text-slate-600"><b className="font-semibold text-emerald-700">Already right:</b> {done.map(i => i.title).join(', ')}.</p>}
+    </section>);
+}
+
+/** The profile fixes of a month that is over, and which of them got done. */
+export function Fixes({ items }) {
+  return (
+    <section aria-label="Profile fixes of the month" className={card}>
+      <Head title="Profile fixes" note={`${items.filter(i => i.done).length} of ${items.length} done`} />
+      <ul className="divide-y divide-slate-100 border-t border-slate-100">{items.map(i => (
+        <li key={i.id} className="flex items-start gap-2.5 px-4 py-2">
+          {i.done ? <CheckCircle2 size={16} role="img" aria-label="Done" className="mt-0.5 shrink-0 text-emerald-600" /> : <Circle size={16} role="img" aria-label="Not done" className="mt-0.5 shrink-0 text-slate-400" />}
+          <p className={`min-w-0 break-words text-13 ${i.done ? 'text-slate-600' : 'font-semibold text-slate-900'}`}>{i.title}</p>
+        </li>))}</ul>
+    </section>);
 }
 
 /** A month that is over: its plan against what happened, where one was saved, and what Google reported. */
@@ -185,7 +185,7 @@ function Items({ items, d, bid, onMoved }) {
       const Icon = TYPE_ICON[it.type] || Circle;
       return (
         <li key={i} className="flex items-start gap-x-3 py-2">
-          <PostImg src={it.image?.startsWith('/') ? `${SEO_API}${it.image}` : it.image} alt="" loading="lazy" className="mt-0.5 h-14 w-[74px] shrink-0 rounded-lg bg-slate-100 object-contain"><span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${STATE[it.state][1]}`}><Icon size={14} aria-hidden="true" /></span></PostImg>
+          <PostImg src={full(it.image)} alt="" loading="lazy" className="mt-0.5 h-14 w-[74px] shrink-0 rounded-lg bg-slate-100 object-contain"><span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${STATE[it.state][1]}`}><Icon size={14} aria-hidden="true" /></span></PostImg>
           <div className="min-w-0 flex-1"><p className="break-words text-13 font-semibold text-slate-900">{it.time && <span className="mr-2 tabular-nums text-slate-600">{it.time}</span>}{it.text}</p>{it.note && <p className="break-words text-12.5 text-slate-600">{it.note}</p>}
             {it.warn && <p className="mt-0.5 flex items-start gap-1.5 break-words text-12.5 font-semibold text-amber-800"><TriangleAlert size={14} aria-hidden="true" className="mt-px shrink-0" />{it.warn}</p>}
             {it.id && (moving === it.id ? <Move it={it} d={d} bid={bid} onMoved={onMoved} onClose={() => setMoving(null)} /> : <button type="button" onClick={() => setMoving(it.id)} className={`mt-0.5 cursor-pointer ${link}`} aria-label={`Move to another day: ${it.name}`}>Move to another day</button>)}</div>
@@ -201,6 +201,19 @@ function Items({ items, d, bid, onMoved }) {
 
 const some = (n, one) => `${fmt(n)} ${one}${n === 1 ? '' : 's'}`;
 const figuresLine = (f) => `On Google that day: ${some(f.views, 'view')}, ${some(f.calls, 'call')}, ${some(f.directions, 'direction')}, ${some(f.website_clicks, 'website click')}.`;
+
+const full = (src) => (src?.startsWith('/') ? `${SEO_API}${src}` : src);
+/** One thing on a calendar day. A post or photo shows its picture, whole, with its time and name under it. */
+function Chip({ it }) {
+  const Icon = TYPE_ICON[it.type] || Circle;
+  if (!it.name) return <span className={`flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-11.5 font-semibold ${STATE[it.state][1]}`}><Icon size={11} className="shrink-0" /><span className="truncate">{it.short}</span></span>;
+  return (
+    <span className={`block min-w-0 rounded-md p-1 ${STATE[it.state][1]}`}>
+      {it.image && <PostImg src={full(it.image)} loading="lazy" className="mb-1 block aspect-[4/3] w-full rounded object-contain" />}
+      <span className="flex items-center gap-1 text-11.5 font-semibold tabular-nums"><Icon size={11} className="shrink-0" />{it.time}{it.warn && <TriangleAlert size={12} className="ml-auto shrink-0 text-amber-700" />}</span>
+      <span className="line-clamp-2 break-words text-11.5 leading-tight">{it.name}</span>
+    </span>);
+}
 
 /** The month as a calendar; pressing a day lists everything on it. */
 function Grid({ d, pick, onPick, bid, onMoved }) {
@@ -221,7 +234,7 @@ function Grid({ d, pick, onPick, bid, onMoved }) {
               {x.festival && <span aria-hidden="true" className="block h-1.5 w-1.5 rounded-full bg-fuchsia-600 md:h-auto md:w-auto md:rounded md:bg-fuchsia-50 md:px-1 md:py-0.5 md:text-11.5 md:font-semibold md:leading-tight md:text-fuchsia-900"><span className="hidden md:block">{x.festival}</span></span>}
               <span className="flex flex-wrap gap-0.5 md:hidden" aria-hidden="true">{x.items.slice(0, 4).map((it, i) => <span key={i} className={`h-1.5 w-1.5 rounded-full ${STATE[it.state][2]}`} />)}</span>
               <span className="hidden min-w-0 flex-col gap-0.5 md:flex" aria-hidden="true">
-                {x.items.slice(0, 3).map((it, i) => { const Icon = TYPE_ICON[it.type] || Circle; return <span key={i} className={`flex min-w-0 ${it.name ? 'items-start' : 'items-center'} gap-1 rounded px-1 py-0.5 text-11.5 font-semibold ${STATE[it.state][1]}`}><Icon size={11} className={`shrink-0 ${it.name ? 'mt-0.5' : ''}`} />{it.name ? <span className="min-w-0 flex-1 leading-tight"><span className="block tabular-nums">{it.time}</span><span className="line-clamp-2 break-words font-normal">{it.name}</span></span> : <span className="truncate">{it.short}</span>}{it.warn && <TriangleAlert size={11} className="ml-auto mt-0.5 shrink-0 text-amber-700" />}</span>; })}
+                {x.items.slice(0, 3).map((it, i) => <Chip key={i} it={it} />)}
                 {x.items.length > 3 && <span className="text-11.5 font-semibold text-slate-600">+{x.items.length - 3} more</span>}
               </span>
             </button>);
@@ -261,25 +274,43 @@ export function useMonth(bid) {
   return { ...q, month, setMonth };
 }
 
-/** The month's goals, or what a month that is over brought. */
-export function MonthGoals({ d, ask }) {
+/** The plan of the month on top of the page: which month, its goals and, while it runs, what goes out next and when. */
+export function MonthPlan({ m }) {
+  const d = m.data;
   const past = d.kind === 'past';
-  const saved = past || !d.plan ? null : d.plan.saved ? `Plan saved on ${fmtDate(d.plan.saved)}` : d.kind === 'next' ? 'A preview: it is saved when the month starts' : 'It is saved once automation is on';
+  const saved = past || !d.plan ? null : d.plan.saved ? `Saved on ${fmtDate(d.plan.saved)}` : d.kind === 'next' ? 'A preview: it is saved when the month starts' : 'It is saved once automation is on';
+  const ahead = d.days.flatMap(x => x.items.filter(i => i.type === 'post' && i.id && new Date(i.when) > new Date()).map(i => ({ ...i, date: x.date })));
+  const next = d.kind === 'current' ? ahead[0] : null;
+  const again = ahead.filter(i => i.again).length; // approved, then changed: held back without a new yes
+  const atRisk = ahead.filter(i => i.warn && !i.again).length;
+  const rule = [['Posts', 'posts'], ['Photos', 'photos']].filter(([, k]) => d.per_week[k]).map(([name, k]) => `${name}: ${dayText(d.times[k].days, d.per_week[k])} at ${d.times[k].time}`).join('. ');
+  const busy = m.loading && m.month && m.month !== d.month;
   return (
-    <section aria-label="Goals of the month" className={card}>
-      <Head title={past ? `What happened in ${d.label}` : `Goals for ${d.label}`} note={saved} />
-      {past ? <Past d={d} /> : d.plan ? <Targets d={d} ask={ask} /> : <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-700">The plan is made once the profile is connected.</p>}
+    <section aria-label="Plan of the month" className={card}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+        <div className="min-w-0 flex-1 basis-48">
+          <h2 className="text-18 font-bold text-slate-900">{busy ? 'Loading' : past ? `What happened in ${d.label}` : `Plan for ${d.label}`}</h2>
+          {saved && <p className="text-12.5 text-slate-600">{saved}</p>}
+        </div>
+        <div role="group" aria-label="Month" className="flex items-center gap-1.5">
+          <Button size="sm" icon={ChevronLeft} title="Earlier month" disabled={!d.prev || busy} onClick={() => m.setMonth(d.prev)} />
+          <Button size="sm" icon={ChevronRight} title="Later month" disabled={!d.next || busy} onClick={() => m.setMonth(d.next)} />
+        </div>
+      </div>
+      {past ? <Past d={d} /> : d.plan ? <Targets d={d} /> : <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-700">The plan is made once the profile is connected.</p>}
+      {!past && d.linked && d.enabled && rule && (
+        <div className="space-y-2 border-t border-slate-100 px-4 py-2.5 text-13 text-slate-700">
+          <div className="flex flex-wrap justify-between gap-x-6 gap-y-1">
+            {next && <p className="min-w-0 break-words"><b className="font-semibold text-slate-900">Next post: {dayName(next.date, { weekday: 'short', day: 'numeric', month: 'short' })}, {next.time}.</b> {next.name}{next.state === 'waiting' ? ' (waits for your yes)' : ''}</p>}
+            <p>{rule}. <Link to="?tab=settings" className={link}>Change days</Link></p>
+          </div>
+          {again > 0 && <p className="flex flex-wrap items-start gap-x-3 gap-y-1 rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-800"><TriangleAlert size={16} aria-hidden="true" className="mt-px shrink-0" /><span className="min-w-0 flex-1 basis-64">{again === 1 ? '1 post changed after you approved it, so it will not be sent. Take it back in Approvals and approve it again.' : `${again} posts changed after you approved them, so they will not be sent. Take each one back in Approvals and approve it again.`}</span><Link to="?tab=queue&show=approved" className={link}>Open approvals</Link></p>}
+          {atRisk > 0 && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 font-semibold text-amber-900"><TriangleAlert size={16} aria-hidden="true" className="mt-px shrink-0" />{atRisk === 1 ? '1 post has its picture only on the computer where it was made. Keep the app running there when it goes out, or make the picture again on the live site.' : `${atRisk} posts have their pictures only on the computer where they were made. Keep the app running there when they go out, or make the pictures again on the live site.`}</p>}
+        </div>)}
     </section>);
 }
 
-/** What the month asks of the profile, and the areas it works for. */
-export function MonthWork({ d }) {
-  const p = d.plan, past = d.kind === 'past';
-  if (!p) return null;
-  return <section aria-label="Improvements and areas" className={`${card} [&>div:first-child]:border-t-0`}><Improvements key={d.month} items={p.improvements} levers={d.levers} past={past} /><Areas areas={p.areas} past={past} /></section>;
-}
-
-/** Every day of the month, with what was done or is planned. The month is chosen here; the goals beside it follow. */
+/** Every day of the month, with what was done or is planned. The month is chosen on the plan above. */
 export function MonthDays({ b, m, onChanged }) {
   const [view, setView] = useState('calendar');
   const [only, setOnly] = useState('posts'); // posts and photos, or also the checks and the customers to ask
@@ -288,16 +319,10 @@ export function MonthDays({ b, m, onChanged }) {
   const whole = m.data;
   const mine = (i) => only === 'all' || i.type === 'post' || i.type === 'photo';
   const d = { ...whole, days: whole.days.map(x => ({ ...x, items: x.items.filter(mine) })) };
-  const ahead = d.days.flatMap(x => x.items.filter(i => i.type === 'post' && i.id && new Date(i.when) > new Date()).map(i => ({ ...i, date: x.date })));
-  const next = d.kind === 'current' ? ahead[0] : null;
-  const atRisk = ahead.filter(i => i.warn).length;
-  const rule = [['Posts', 'posts'], ['Photos', 'photos']].filter(([, k]) => d.per_week[k]).map(([name, k]) => `${name}: ${dayText(d.times[k].days, d.per_week[k])} at ${d.times[k].time}`).join('. ');
   const pick = picked && picked.slice(0, 7) === d.month ? picked : (d.days.find(x => x.items.length && x.date >= d.today) || d.days.find(x => x.date === d.today) || d.days.find(x => x.items.length) || d.days[0]).date; // today, or the next day something goes out
-  const busy = m.loading && m.month && m.month !== d.month;
-  const turn = (to) => { m.setMonth(to); setPicked(null); setSaid(null); };
   const onMoved = async (r, it) => {
     const on = new Date(r.item.publish_at).toLocaleDateString('en-CA', { timeZone: d.timezone });
-    setSaid(`${it.name} now goes out ${dayName(on)}${r.swapped ? `, and the two changed places` : ''}.${it.state === 'approved' ? '' : ' It still waits for your yes.'}`);
+    setSaid({ month: d.month, text: `${it.name} now goes out ${dayName(on)}${r.swapped ? `, and the two changed places` : ''}.${it.state === 'approved' ? '' : ' It still waits for your yes.'}` });
     await m.reload(true);
     setPicked(on);
     onChanged?.();
@@ -306,24 +331,13 @@ export function MonthDays({ b, m, onChanged }) {
   return (
     <section aria-label="Day by day" className={card}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-        <h2 className="min-w-0 flex-1 basis-32 text-16 font-bold text-slate-900">{busy ? 'Loading' : d.label}</h2>
-        <div role="group" aria-label="Month" className="flex items-center gap-1.5">
-          <Button size="sm" icon={ChevronLeft} title="Earlier month" disabled={!d.prev || busy} onClick={() => turn(d.prev)} />
-          <Button size="sm" icon={ChevronRight} title="Later month" disabled={!d.next || busy} onClick={() => turn(d.next)} />
-        </div>
+        <h2 className="min-w-0 flex-1 basis-32 text-16 font-bold text-slate-900">Day by day</h2>
+        {showDays && <Segmented size="sm" label="On the calendar" value={only} onChange={setOnly} options={[{ id: 'posts', label: 'Posts and photos', icon: false }, { id: 'all', label: 'Everything', icon: false }]} />}
         {showDays && <Segmented size="sm" label="Show" value={view} onChange={setView} options={[{ id: 'calendar', label: 'Calendar', icon: false }, { id: 'list', label: 'List', icon: false }]} />}
       </div>
-      {showDays && d.kind !== 'past' && d.linked && d.enabled && rule && (
-        <div className="space-y-1 px-4 pb-3 text-13 text-slate-700">
-          {next && <p><b className="font-semibold text-slate-900">Next post: {dayName(next.date, { weekday: 'short', day: 'numeric', month: 'short' })}, {next.time}.</b> {next.name}{next.state === 'waiting' ? ' (waits for your yes)' : ''}</p>}
-          <p>{rule}. <Link to="?tab=settings" className={link}>Change days</Link></p>
-          {atRisk > 0 && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 font-semibold text-amber-900"><TriangleAlert size={16} aria-hidden="true" className="mt-px shrink-0" />{atRisk === 1 ? '1 post has its picture only on the computer where it was made. Keep the app running there when it goes out, or make the picture again on the live site.' : `${atRisk} posts have their pictures only on the computer where they were made. Keep the app running there when they go out, or make the pictures again on the live site.`}</p>}
-        </div>)}
-      {said && <p role="status" className="flex items-center gap-2 border-t border-emerald-100 bg-emerald-50 px-4 py-2 text-13 font-semibold text-emerald-800"><CheckCircle2 size={15} aria-hidden="true" />{said}</p>}
+      {said?.month === d.month && <p role="status" className="flex items-center gap-2 border-t border-emerald-100 bg-emerald-50 px-4 py-2 text-13 font-semibold text-emerald-800"><CheckCircle2 size={15} aria-hidden="true" />{said.text}</p>}
       {!showDays ? <p className="border-t border-slate-100 px-4 py-3 text-13 text-slate-700">Nothing is recorded or planned.</p> : <>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-slate-100 px-4 py-2.5">
-        <Segmented size="sm" label="On the calendar" value={only} onChange={setOnly} options={[{ id: 'posts', label: 'Posts and photos', icon: false }, { id: 'all', label: 'Everything', icon: false }]} />
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-12 text-slate-600" aria-label="Colours">{Object.entries(STATE).map(([k, [word, , dot]]) => <li key={k} className="flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />{word}</li>)}</ul></div>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 px-4 py-2 text-12 text-slate-600" aria-label="Colours">{Object.entries(STATE).map(([k, [word, , dot]]) => <li key={k} className="flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />{word}</li>)}</ul>
         {view === 'calendar' ? <Grid d={d} pick={pick} onPick={(x) => { setSaid(null); setPicked(x); }} bid={b.id} onMoved={onMoved} /> : <Days key={d.month} d={d} bid={b.id} onMoved={onMoved} />}
       </>}
     </section>);

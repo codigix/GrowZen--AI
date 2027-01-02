@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CircleAlert, Play, Power, Square } from 'lucide-react';
 import { Button, ErrorNote, PageTools, SkPage } from './SeoUi';
-import { MonthDays, MonthGoals, MonthWork, Stand, useMonth } from './GmbMonth';
+import { Areas, Fixes, MonthDays, MonthPlan, Stand, useMonth, YourPart } from './GmbMonth';
 import { Approvals, card, Feed, Flow, link, LiveStatus, useLive } from './GmbLive';
 import { api, useApi } from './seoApi';
 
@@ -14,7 +14,8 @@ const Warning = ({ n }) => (
     <Link to={n.to} aria-label={`${n.do}: ${n.title}`} className={link}>{n.do}</Link>
   </div>);
 
-/** The first tab of GMB Automation. On top how it stands now, with the daily steps one press away; then what waits for a yes and the month day by day; beside them the month's goals, the numbers and what just happened. */
+/** The first tab of GMB Automation. On top how it stands now, with the daily steps one press away. Under it two columns on a wide screen: on the left the month (its goals, day by day, the numbers),
+ * on the right what needs a person (approvals, their part), the areas and what just happened. On a narrower screen one column, with what needs a person first. */
 export default function GmbPlan({ b, inbox, onChanged }) {
   const plan = useApi(`/businesses/${b.id}/gmb-engine`);
   const month = useMonth(b.id);
@@ -47,6 +48,7 @@ export default function GmbPlan({ b, inbox, onChanged }) {
   const showSteps = steps ?? going;
   const M = month.data;
   const failed = !going && Object.values(run?.results || {}).find(r => r.status === 'failed');
+  const waiting = (inbox?.length > 0 || message) && <Approvals bid={b.id} items={inbox} message={message} onDone={(m) => { setMessage(m); live.reload(); onChanged?.(); }} />;
   return (
     <div className="min-w-0 space-y-4">
       <PageTools>{going ? <Button size="sm" icon={Square} busy={busy === 'stop'} disabled={run.stopping} title="Ends the run after the step it is at" onClick={() => act('stop', 'gmb-engine/stop', {})}>{run.stopping ? 'Stopping' : 'Stop'}</Button>
@@ -57,16 +59,24 @@ export default function GmbPlan({ b, inbox, onChanged }) {
       {showSteps && <Flow live={live} plan={d} busy={Boolean(busy)} onRun={(step) => act(step, 'gmb-engine/start', { step })} />}
       {d.needs.filter(n => n.urgent).map(n => <Warning key={n.title} n={n} />)}
       <ErrorNote>{problem || failed?.note}</ErrorNote>
-      <div className="grid items-start gap-4 min-[1360px]:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-4">
-          <Approvals bid={b.id} items={inbox} message={message} onDone={(m) => { setMessage(m); live.reload(); onChanged?.(); }} />
-          <ErrorNote>{month.error?.message}</ErrorNote>
-          {M ? <><MonthDays b={b} m={month} onChanged={() => { live.reload(); onChanged?.(); }} /><MonthWork d={M} /></> : !month.error && <p role="status" className={`${card} px-4 py-3 text-13 text-slate-600`}>Reading this month's plan</p>}
+      <ErrorNote>{month.error?.message}</ErrorNote>
+      {!M && waiting}
+      {M ? (
+        /* Two columns from 1360px. Below that the two wrappers fall away and the cards stand in one column, in the order of their numbers. */
+        <div className="flex flex-col gap-4 min-[1360px]:grid min-[1360px]:grid-cols-[minmax(0,1fr)_340px] min-[1360px]:items-start min-[1600px]:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="contents min-[1360px]:block min-[1360px]:min-w-0 min-[1360px]:space-y-4">
+            <div className="order-1 min-w-0"><MonthPlan m={month} /></div>
+            <div className="order-4 min-w-0"><MonthDays b={b} m={month} onChanged={() => { live.reload(); onChanged?.(); }} /></div>
+            <div className="order-6 min-w-0"><Stand b={b} s={M.stand} linked={L.linked} /></div>
+          </div>
+          <div className="contents min-[1360px]:block min-[1360px]:min-w-0 min-[1360px]:space-y-4">
+            {waiting && <div className="order-2 min-w-0">{waiting}</div>}
+            {M.kind === 'current' && M.plan && <div className="order-3 min-w-0"><YourPart needs={d.needs} fixes={M.plan.improvements} /></div>}
+            {M.kind === 'past' && M.plan?.improvements.length > 0 && <div className="order-5 min-w-0"><Fixes items={M.plan.improvements} /></div>}
+            {M.plan && <div className="order-5 min-w-0"><Areas areas={M.plan.areas} past={M.kind === 'past'} /></div>}
+            <div className="order-7 min-w-0"><Feed live={live} /></div>
+          </div>
         </div>
-        <div className="min-w-0 space-y-4">
-          {M && <><MonthGoals d={M} ask={d.needs.find(n => n.to === '?tab=reviews')} /><Stand b={b} s={M.stand} linked={L.linked} /></>}
-          <Feed live={live} />
-        </div>
-      </div>
+      ) : !month.error && <p role="status" className={`${card} px-4 py-3 text-13 text-slate-600`}>Reading this month's plan</p>}
     </div>);
 }

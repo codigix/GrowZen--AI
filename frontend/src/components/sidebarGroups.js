@@ -125,7 +125,7 @@ const RAW_SECTIONS = [
   },
   {
     id: 'GMB', label: 'GMB', title: 'GMB', icon: MapPin, groups: [
-      { items: [link('/gmb-profile/onboarding', 'GMB Onboarding'), link('/gmb-profile/overview', 'GMB Dashboard')] },
+      { items: [{ ...page('/gmb-automation', { label: 'GMB Automation', icon: Bot }), pin: true }, link('/gmb-profile/onboarding', 'GMB Onboarding'), link('/gmb-profile/overview', 'GMB Dashboard')] }, // `pin`: shown on top of the panel
       { items: [link('/plan/gmb', 'Growth Plan')] },
       {
         items: [{ to: '/gmb-profile/project', label: 'Project Overview', also: ['/gmb-profile/gmb-audit', '/gmb-profile/profile'] }, link('/gmb-profile/performance', 'Performance'),
@@ -133,7 +133,7 @@ const RAW_SECTIONS = [
       },
       { title: 'Listings & Rankings', items: [page('/off-page-seo/citations', { label: 'Listing Management' }), link('/rank-tracking/geo', 'Map Rank Tracker'), link('/gmb-profile/competitors', 'Maps Competitors')] },
       { title: 'Optimization', items: [link('/gmb-profile/local-seo', 'Local SEO'), link('/gmb-profile/ai', 'AI Recommendations')] },
-      { title: 'Manage', items: [page('/gmb-automation', { label: 'GMB Automation' }), link('/gmb-profile/tasks', 'Tasks & Activities'), link('/gmb-profile/sync', 'Sync History'), link('/gmb-profile/reports', 'Reports')] },
+      { title: 'Manage', items: [link('/gmb-profile/tasks', 'Tasks & Activities'), link('/gmb-profile/sync', 'Sync History'), link('/gmb-profile/reports', 'Reports')] },
       { title: 'Settings', items: [link('/gmb-profile/settings', 'Settings & Integrations')] }
     ]
   },

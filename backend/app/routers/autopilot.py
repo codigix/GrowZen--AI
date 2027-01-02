@@ -27,7 +27,7 @@ from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, picture_check, post_image_host, post_offers, post_pictures, post_products, preflight, review_requests, season
+from ..services import agent, approvals, auto_publish, autopilot as ap, client_notice, lessons, localtime, picture_check, post_image_host, post_offers, post_pictures, post_products, preflight, review_requests, season
 from ..services import growth_plan as plan
 from ..services.activity import log
 from ..services.task_kinds import DECISION
@@ -107,7 +107,8 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     ids = lambda key: {int(x) for t in rows if str(x := (t.detail or {}).get(key)).isdigit()}  # noqa: E731
     loaded = [*db.scalars(select(Post).where(Post.id.in_(ids("post_id")))), *db.scalars(select(Review).where(Review.id.in_(ids("review_id"))))]  # noqa: F841 - read together, so _item finds them in the session
     guard = preflight.Guard(db, b)
-    items = [_item(db, b, t, guard) for t in rows]
+    stale = approvals.changed(db, rows)
+    items = [_item(db, b, t, guard) | {"changed": t.id in stale} for t in rows]
     order = {"gbp_post": 0, "review_reply": 1, "profile_edit": 2, "gbp_photo": 3, "keyword_add": 4}
     inbox = sorted([i for i in items if i["status"] == "pending"], key=lambda i: (order.get(i["kind"], 9), i["publish_at"] or "9"))
     scheduled = sorted([i for i in items if i["status"] == "scheduled"], key=lambda i: i["publish_at"] or "")

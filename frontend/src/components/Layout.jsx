@@ -90,7 +90,7 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
   // The section you are in stays shown while you use a page it lists (Competitor Watch from the SEO list stays in SEO). Only a page this section does not list changes the section.
   const section = (picked && sections.find(s => s.id === picked && touches(s))) || sections.find(holds) || sections.find(s => s.id === picked) || sections[0];
   const isPlan = (i) => /^\/plan\//.test(i.to) || (i.to === '/growth' && i.label === 'Growth Plan');
-  const shownGroups = (section?.groups || []).map(g => ({ ...g, items: g.items.filter(i => !isPlan(i)) })).filter(g => g.items.length); // Growth Plan is shown on its own at the top, not in the list
+  const shownGroups = (section?.groups || []).map(g => ({ ...g, items: g.items.filter(i => !isPlan(i) && !i.pin) })).filter(g => g.items.length); // Growth Plan and a pinned page are shown on their own at the top, not in the list
   useEffect(() => { if (section && section.id !== picked) setPicked(section.id); }, [section?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- remember what is shown, so a link inside a page keeps the section too
   // SEO and GMB stay separate: a page both of them use (reports, progress, onboarding, connections) shows one side. It follows the menu section you enter, is remembered, and <SideSwitch /> changes it.
   const [side, setSideState] = useState(() => { try { return localStorage.getItem('gz_side') === 'gmb' ? 'gmb' : 'seo'; } catch (e) { return 'seo'; } });
@@ -153,6 +153,15 @@ export default function Layout({ user, onLogout, onChangePassword, checking = fa
             <button className="lg:hidden p-1.5 rounded-md text-topbar-item hover:text-white hover:bg-white/10 cursor-pointer" onClick={() => setOpen(false)} aria-label="Close menu"><X size={18} /></button>
           </div>
           <nav className="flex-1 overflow-y-auto px-3 py-3 [scrollbar-width:thin]" aria-label={section.title}>
+            {section.groups.flatMap(g => g.items).filter(i => i.pin).map(item => {
+              const active = itemActive(location.pathname, location.search, item);
+              const Icon = item.icon;
+              return (
+                <Link key={item.to} to={item.to} onClick={() => { setOpen(false); setPicked(section.id); }} aria-current={active ? 'page' : undefined}
+                  className={`mb-2 flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-14 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 transition-colors ${active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100 hover:bg-indigo-100'}`}>
+                  <Icon size={16} className="shrink-0" /><span className="flex-1">{item.label}</span>
+                </Link>);
+            })}
             {(() => {
               const plan = section.groups.flatMap(g => g.items).find(isPlan);
               if (!plan) return null;

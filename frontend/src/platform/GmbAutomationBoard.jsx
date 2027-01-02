@@ -93,7 +93,11 @@ export default function GmbAutomationBoard({ business: b, state }) {
   const s = d.settings;
   const put = (id, body) => api(`/businesses/${id}/autopilot/settings`, { method: 'PUT', body });
   const save = (key, patch) => { setMessage(null); return run(key, async () => { await put(b.id, patch); await state.reload(true); }); };
-  const generate = () => { setMessage(null); return run('gen', async () => { await api(`/businesses/${b.id}/autopilot/generate`, { method: 'POST', body: { what: 'all' }, timeout: 240000 }); await state.reload(true); setMessage('Finished. New drafts are under Approvals.'); }); };
+  // With automation on, the daily writing step is started in the background: it writes the whole month with pictures, which takes minutes. Off, one week is written while the page waits.
+  const generate = () => { setMessage(null); return run('gen', async () => {
+    if (s.enabled) { await api(`/businesses/${b.id}/gmb-engine/start`, { method: 'POST', body: { step: 'drafts' } }); setMessage('Writing the month now, with pictures. It takes a few minutes: watch it on the Overview tab.'); return; }
+    await api(`/businesses/${b.id}/autopilot/generate`, { method: 'POST', body: { what: 'all' }, timeout: 240000 }); await state.reload(true); setMessage('Finished. New drafts are under Approvals.');
+  }); };
   const pauseAll = (paused) => run('all', async () => {
     setEveryone(false); setMessage(null);
     const list = (await api('/gbp/portfolio')).projects.filter(x => x.google?.linked);

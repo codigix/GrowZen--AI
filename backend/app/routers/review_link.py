@@ -10,26 +10,31 @@ the same way: nobody is filtered out by their stars. The owner asked for this pa
 """
 import hashlib
 import hmac
+import io
+import random
 import threading
 import time
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db import get_db
+from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import Business
-from ..services import ai, ratelimit, review_requests
+from ..services import ai, post_template, ratelimit, review_requests
 from .auth import client_ip
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["reviews"])
 public_router = APIRouter(prefix="/public/review", tags=["public-review"])
 
 LANGUAGES = ["English", "Hindi", "Marathi"]
+OPENINGS = ["Start with how the visit felt.", "Start with what they used, if anything is listed.", "Start with the business name.",
+            "Start with the place.", "Start with the overall verdict."]  # one is drawn each time, so that two customers' words do not read alike
 _hits = ratelimit.Hits("review_link")  # visitor's address -> suggestions, shared by every server process
 LIMIT, WINDOW = 15, 600  # 15 suggestions per 10 minutes per address: the page is public and every call costs an AI request
 
@@ -74,12 +79,8 @@ def share_url(b: Business) -> str:
 
 
 def _service_names(b: Business) -> list[str]:
-    seen: list[str] = []
-    for s in b.services or []:
-        n = str((s or {}).get("name") or "").strip()
-        if n and n not in seen:
-            seen.append(n)
-    return seen[:20]
+    """The services as a customer would say them: without the place, and one of each ("cloths on rent in wagholi" is "Rental Clothes")."""
+    return post_template.service_names(b, limit=48)[:20]
 
 
 def profile_url(b: Business) -> str:
@@ -212,8 +213,23 @@ def stop(token: str, db: Session = Depends(get_db)):
 @public_router.get("/{token}")
 def public_info(token: str, db: Session = Depends(get_db)):
     b = _business_for(db, token)
-    return {"name": b.name, "logo": b.logo, "category": b.primary_category, "city": b.city,
+    return {"name": b.name, "logo": b.logo, "site": bool(b.website), "category": post_template.category_name(b), "place": post_template.short_place(b),
             "services": _service_names(b), "google_url": google_review_url(b), "languages": LANGUAGES}
+
+
+@public_router.get("/{token}/logo")
+def public_logo(token: str, db: Session = Depends(get_db)):
+    """The logo from the business's own website, as the post pictures carry it: the picture on a Google listing is often a person's photo."""
+    website = _business_for(db, token).website
+    release_connection(db)  # reading a website can be slow
+    data = post_template.site_logo(website)
+    if not data:
+        raise HTTPException(404, "No logo found on the website.")
+    small = Image.open(io.BytesIO(data))
+    small.thumbnail((360, 360))  # shown small, often on mobile data
+    out = io.BytesIO()
+    small.save(out, "PNG", optimize=True)
+    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 class SuggestIn(BaseModel):
@@ -233,17 +249,31 @@ def suggest(token: str, body: SuggestIn, request: Request, db: Session = Depends
     known = _service_names(b)
     picked = [s for s in body.services if s in known][:5]
     language = body.language if body.language in LANGUAGES else "English"
-    mood = {5: "very happy", 4: "happy", 3: "mixed, fair and honest", 2: "disappointed but polite", 1: "unhappy but polite and specific"}[body.rating]
+    mood = {5: "very happy", 4: "happy", 3: "mixed, fair and honest", 2: "disappointed", 1: "unhappy"}[body.rating]
+    place = ", ".join(x.strip() for x in (b.area, b.city) if x and x.strip())
     out = ai.complete_json(
-        "You help a real customer put their own experience into words for a Google review.\n"
-        "Rules: use ONLY what the customer told you below. Never invent staff names, prices, dates, discounts or results. "
-        "Match the star rating honestly. Natural, first person, 2 to 4 short sentences, no hashtags, no links, no phone numbers, no emojis, "
-        "not salesy. Do not copy the business description.",
-        f"Business: {b.name}{' (' + b.primary_category + ')' if b.primary_category else ''}{', ' + b.city if b.city else ''}\n"
+        "You write the first draft of a Google review for a real customer, who can change it and then posts it themselves.\n"
+        "Write ONE full paragraph of 4 or 5 sentences, about 55 to 75 words, never a single line. First person, warm, everyday words, like a real person and not an advertisement.\n"
+        "Work these in naturally, once each: the business name, what kind of business it is, and the place. When services are listed, name them in natural words "
+        "(correct their capital letters, and do not say the place twice).\n"
+        "Everything else comes ONLY from what the customer told you: their stars, what they used and what they picked or wrote. Whatever is not in that did not happen: "
+        "never add praise or a complaint about anything they did not mention (staff, politeness, help, explanations, how easy or smooth it was, quality, choice, fit, cleanliness, price, timing), "
+        "and never invent an occasion or event, names, dates, discounts or results. Do not copy the business description.\n"
+        "When they told you little, reach the length with their own feeling and what they will do next, never with more about the business: "
+        "with 4 or 5 stars they are happy, would come back and would suggest it to others; with 1 to 3 stars they are let down and hope it gets better.\n"
+        "Do not say how many things they took, why they came or what it was for. No hashtags, links, phone numbers or emojis. Stay calm when they are let down. In Hindi and Marathi write every word fully in Devanagari (only the business name stays as given) and avoid wording that shows whether the writer is a man or a woman.\n"
+        "Example, for another business. Given: Asha Dental; Dentist; Baner, Pune; 5 stars; used: Root canal; note: Friendly team. Good text: "
+        '"I had a very good experience at Asha Dental, a dentist in Baner, Pune. I went there for a root canal and found the team friendly. I am really happy with my visit and glad that I chose them. '
+        'I will go back when I need a dentist again, and I would gladly suggest Asha Dental to my friends and family."\n'
+        "It is full, yet says nothing the customer did not give.",
+        f"Business: {b.name}\n"
+        f"Kind of business: {b.primary_category or 'not stated'}\n"
+        f"Place: {place or 'not stated'}\n"
         f"Stars given: {body.rating} of 5 ({mood})\n"
         f"Services the customer used: {', '.join(picked) if picked else 'not specified'}\n"
         f"Customer's own note: {body.notes.strip() or 'none'}\n"
-        f"Write the review in {language}. Return JSON {{\"text\": string}}.")
+        f"{random.choice(OPENINGS)} Write the review in {language}. Return JSON {{\"text\": string}}.",
+        temperature=0.9)
     text = str(out.get("text", "")).strip()[:900]
     if not text:
         raise HTTPException(502, "Could not write a suggestion. Please try again.")

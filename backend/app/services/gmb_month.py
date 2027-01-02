@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import ActivityLog, AgentTask, Business, InsightDay, Post, Review, ReviewCustomer, Schedule, SearchSnapshot
-from . import autopilot as ap, gmb_engine as engine, gmb_strategy as strategy, localtime, photo_requests, post_image_host, post_pictures, review_requests, season
+from . import approvals, autopilot as ap, gmb_engine as engine, gmb_strategy as strategy, localtime, photo_requests, post_image_host, post_pictures, review_requests, season
 from .review_counts import UNANSWERED
 from .task_kinds import DECISION
 
@@ -88,6 +88,7 @@ def _tasks(db: Session, m: _Month) -> None:
     posts = {p.id: p for p in db.scalars(select(Post).where(Post.id.in_(ids)))} if ids else {}
     replies: Counter[date] = Counter()
     undated: Counter[str] = Counter()
+    stale = approvals.changed(db, rows)  # approved, then changed: they will not be sent without a new yes
     for t in rows:
         d, kind = t.detail or {}, KIND[t.kind]
         p = posts.get(int(d["post_id"])) if kind == "post" and str(d.get("post_id")).isdigit() else None
@@ -110,17 +111,19 @@ def _tasks(db: Session, m: _Month) -> None:
             if at is None:
                 undated[kind] += t.status == "pending"
                 continue
-            ok = t.status != "pending"
+            again = t.id in stale
+            ok = t.status != "pending" and not again
             if m.has(at.date()):
                 m.n[f"{kind}_ahead"] += 1
                 m.n[f"{kind}_{'approved' if ok else 'waiting'}"] += 1
             label = "Post" if kind == "post" else "Photo"
             late = not ok and at.date() < m.today
             bare = not ok and post_pictures.needs_picture(t, p)
-            warn = "Its picture is only on the computer where it was made. Keep the app running there at this time, or make the picture again on the live site." if p is not None and post_image_host.only_on_one_computer(b, p.image_url) else None
-            m.add(at.date(), _item(kind, "approved" if ok else "waiting", label, f"{label}: {name}", at, f"{QUEUE}&item={t.id}" + ("&show=approved" if ok else ""), not ok,
-                                   "Approved: it goes out at this time." if ok else "Its day has passed. Approve it and it goes out on the next free day." if late else "Needs its picture first." if bare else "Waits for your approval.",
-                                   id=t.id if t.status in ("pending", "scheduled") else None, name=name, when=at.isoformat(), warn=warn,
+            warn = ("It changed after you approved it, so it will not be sent. Take it back in Approvals and approve it again." if again
+                    else "Its picture is only on the computer where it was made. Keep the app running there at this time, or make the picture again on the live site." if p is not None and post_image_host.only_on_one_computer(b, p.image_url) else None)
+            m.add(at.date(), _item(kind, "approved" if ok else "waiting", label, f"{label}: {name}", at, f"{QUEUE}&item={t.id}" + ("&show=approved" if ok or again else ""), not ok,
+                                   "Approved: it goes out at this time." if ok else "Needs your approval again." if again else "Its day has passed. Approve it and it goes out on the next free day." if late else "Needs its picture first." if bare else "Waits for your approval.",
+                                   id=t.id if t.status in ("pending", "scheduled") else None, name=name, when=at.isoformat(), warn=warn, again=again,
                                    image=None if bare else p.image_url if p is not None else f"/businesses/{b.id}/autopilot/photos/{t.id}" if kind == "photo" else None))
         elif t.status == "pending":
             undated[kind] += 1
@@ -210,7 +213,7 @@ def _post_days(db: Session, m: _Month, st: dict[str, Any]) -> None:
     for at in _free_days(db, m, st, "post"):
         if m.has(at.date()):
             m.n["post_ahead"] += 1
-            m.add(at.date(), _item("post", "planned", "New post", "The app writes this post at its next daily round" if (at.date() - m.today).days < ap.AHEAD else "A new post, written about a month before this day", at, note=how, when=at.isoformat()))
+            m.add(at.date(), _item("post", "planned", "New post", "Not written yet: press Run now, or the daily round writes it" if (at.date() - m.today).days < ap.AHEAD else "A new post, written about a month before this day", at, note=how, when=at.isoformat()))
 
 
 def _photo_days(db: Session, m: _Month, st: dict[str, Any], missing: list[str]) -> None:

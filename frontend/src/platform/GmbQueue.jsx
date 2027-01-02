@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Globe, Hourglass, Image as ImageIcon, ImagePlus, Loader2, PenLine, Plus, RefreshCw, ScanSearch, Send, ShieldAlert, Sparkles, Star, Undo2, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Globe, Hourglass, Image as ImageIcon, ImagePlus, Loader2, PenLine, Plus, RefreshCw, ScanSearch, Send, ShieldAlert, Sparkles, Star, TriangleAlert, Undo2, X } from 'lucide-react';
 import { Button, ErrorNote, Modal, PageTools, Segmented, SkPage, areaCls, inputCls, useAction } from './SeoUi';
 import { FromWebsite } from './PhotoAsk';
 import { FileInput, PostCreator, PostImg, uploadPhoto } from './PostStudio';
@@ -42,7 +42,7 @@ function Row({ it, on, edited, making, onPick }) {
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 break-words text-13.5 font-semibold text-slate-900">{nameOf(it)}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-12.5 text-slate-600">{it.kind === 'review_reply' && it.review && <Stars n={it.review.rating} />}{note}</span>
-          {edited ? <span className="block text-12.5 font-semibold text-indigo-700">Edited, not saved yet</span> : it.status === 'pending' && it.result?.note ? <span className="block text-12.5 font-semibold text-amber-800">Needs your yes again</span> : it.needs_picture && !making ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Needs a picture</span> : it.picture_check?.ok === false ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Picture to fix</span> : it.status === 'pending' && it.risk === 'high' && <span className="flex items-center gap-1 text-12.5 font-semibold text-rose-700"><ShieldAlert size={13} aria-hidden="true" />Read it carefully</span>}
+          {edited ? <span className="block text-12.5 font-semibold text-indigo-700">Edited, not saved yet</span> : it.changed ? <span className="flex items-center gap-1 text-12.5 font-semibold text-rose-700"><TriangleAlert size={13} aria-hidden="true" />Approve it again</span> : it.status === 'pending' && it.result?.note ? <span className="block text-12.5 font-semibold text-amber-800">Needs your yes again</span> : it.needs_picture && !making ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Needs a picture</span> : it.picture_check?.ok === false ? <span className="flex items-center gap-1 text-12.5 font-semibold text-amber-800"><ImageIcon size={13} aria-hidden="true" />Picture to fix</span> : it.status === 'pending' && it.risk === 'high' && <span className="flex items-center gap-1 text-12.5 font-semibold text-rose-700"><ShieldAlert size={13} aria-hidden="true" />Read it carefully</span>}
         </span>
         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-slate-400 lg:hidden" />
       </button>
@@ -295,7 +295,8 @@ function Detail({ b, it, n, of, data, edit, work, settled, onEdit, onPicture, on
         {of > 1 && <div className="flex shrink-0 items-center gap-0.5"><button type="button" aria-label="Previous item" disabled={n === 0} onClick={() => onStep(-1)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer disabled:cursor-default disabled:opacity-30"><ChevronLeft size={17} aria-hidden="true" /></button><span className="text-12.5 tabular-nums text-slate-700">{n + 1} of {of}</span><button type="button" aria-label="Next item" disabled={n === of - 1} onClick={() => onStep(1)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer disabled:cursor-default disabled:opacity-30"><ChevronRight size={17} aria-hidden="true" /></button></div>}
       </div>
       <div className="space-y-5 px-4 py-4">
-        {!open && <Fate it={it} paused={data.settings.paused} />}
+        {!open && !it.changed && <Fate it={it} paused={data.settings.paused} />}
+        {it.changed && <p className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2.5 text-13 font-semibold text-rose-800"><TriangleAlert size={16} aria-hidden="true" className="mt-px shrink-0" /><span>It changed after you approved it, so it will not be sent. Press “Take it back” below, then approve it again.</span></p>}
         {open && it.result?.note && <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-13 text-amber-900"><Hourglass size={16} aria-hidden="true" className="mt-px shrink-0" /><span>{it.result.note}</span></p>}
         <Body b={b} it={it} zone={data.timezone} others={[...data.inbox, ...data.scheduled]} text={text} when={when} open={open} work={work} drawing={drawing} onText={(v) => onEdit({ text: v })} onAt={(v) => onEdit({ at: v })} onPicture={onPicture} />
       </div>

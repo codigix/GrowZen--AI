@@ -1,6 +1,6 @@
 """The designed post picture (1200 x 900): the business's logo, the search the post is about, its heading, its first line, the services it goes with and the area, set around the photo.
 
-Colours follow the kind of business and its own logo. Three designs: `split` (the photo in an arch), `left` (a card on the full photo) and `bottom` (the photo above, the words below).
+Colours follow the kind of business and its own logo. Three designs: `split` (the photo in an arch), `left` (a card on the full photo) and `bottom` (the photo above with the logo on its corner, the words below).
 Every word comes from the post or the profile. They are printed in Barlow, the font of the app (app/assets/fonts, SIL Open Font License), so a picture looks the same on every server."""
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def _brand_colours(mark: Image.Image | None) -> tuple[tuple[int, int, int] | Non
 
 # ------------------------------------------------------------------------------------------------------------------- the words
 def _stems(text: str) -> set[str]:
-    return {w[:5] for w in re.findall(r"[^\W_]+", text.lower()) if w not in SMALL}
+    return {"rent" if w.startswith("rent") else w[:5] for w in re.findall(r"[^\W_]+", text.lower()) if w not in SMALL}  # "on rent" and "rental" are one word here
 
 
 def _title(text: str) -> str:
@@ -121,17 +121,50 @@ def short_place(b: Any) -> str:
     return ", ".join(list(dict.fromkeys(order))[:2])
 
 
-def service_names(b: Any) -> list[str]:
+def service_names(b: Any, limit: int = 30) -> list[str]:
     """The services, short and without the place, one for each meaning ("cloths on rent in wagholi" and "Rental Clothes" are the same)."""
     here = _stems(f"{getattr(b, 'city', '') or ''} {getattr(b, 'area', '') or ''} {short_place(b)}")
     out, seen = [], []
     for s in getattr(b, "services", None) or []:
         name = re.sub(r"\s+(in|near|at)\s+.*$", "", " ".join(str((s.get("name") if isinstance(s, dict) else s) or "").split()), flags=re.I)
         key = _stems(name) - here
-        if name and key and key not in seen and len(name) <= 30:
+        if name and key and key not in seen and len(name) <= limit:
             seen.append(key)
             out.append(re.sub(r"\bCloths\b", "Clothes", _title(name)))
     return out
+
+
+def category_name(b: Any) -> str:
+    """Google's category as people say it: "Full dress rental service" is "Dress Rental"."""
+    name = re.sub(r"^full\s+(?=dress)", "", " ".join(str(getattr(b, "primary_category", None) or "").split()), flags=re.I)
+    short = re.sub(r"\s+(service|shop|store)$", "", name, flags=re.I)
+    return _title(short if " " in short else name)
+
+
+def _without_place(heading: str, b: Any) -> str:
+    """A bare place at the end ("Fitting Checklist Wagholi") reads badly and is printed below anyway: it is left off. "in Wagholi" stays."""
+    names = {x.lower() for x in [*short_place(b).split(", "), str(getattr(b, "city", None) or "")] if x}
+    words = heading.split()
+    while len(words) > 3 and words[-1].strip(".,").lower() in names and words[-2].lower() not in ("in", "at", "of", "near", "to", "from", "for"):
+        words.pop()
+    return " ".join(words).rstrip(" ,-–")
+
+
+def _lead(text: str, heading: str, limit: int = 110) -> str:
+    """The post's own first line, only when it fits whole: a line cut off with "…" reads like a mistake. Else a later one that stands on its own. Else none."""
+    rest = [x for x in pi._sentences(text) if x != heading and x not in heading]
+    for i, x in enumerate(rest[:4]):
+        if len(x) <= limit and not (i and re.match(r"(?:It|This|That|These|Those|They|Also|So|And|But|Then|Here)\b", x)):
+            return x
+    return ""
+
+
+def _proper(text: str, b: Any) -> str:
+    """The place and "Indian" with their capitals, however the post typed them."""
+    for name in [*short_place(b).split(", "), "Indian"]:
+        if name:
+            text = re.sub(rf"\b{re.escape(name)}\b", name, text, flags=re.I)
+    return text
 
 
 def subject(b: Any, title: str | None, body: str | None) -> str:
@@ -143,17 +176,16 @@ def subject(b: Any, title: str | None, body: str | None) -> str:
         got = (sum(2 for w in k if w in head) + sum(1 for w in k if w in text)) / len(k)
         if k <= (head | text) and got > score:
             best, score = n, got
-    return best or _title(str(getattr(b, "primary_category", None) or ""))
+    return best or category_name(b)
 
 
 def chips(b: Any, about: str, points: list[str] | None, count: int = 3) -> list[str]:
-    """What else the business does: the lines the post talks about first, then the services nearest to the subject."""
+    """What else the business does: its own services, those the post talks about first, then the ones nearest to the subject. Only what the business lists:
+    the short lines an AI read out of a post ("Book Early For Size", "Return After Your Event") are not services and are not printed."""
     out, seen, near = [], [_stems(about)], _stems(about)
-    rest = service_names(b)
-    for x in [*(points or []), *sorted(rest, key=lambda n: -len(_stems(n) & near))]:
-        x = _title(" ".join(str(x).split()))
-        k = _stems(x)
-        if k and k not in seen and len(x) <= 30:
+    said = [_stems(str(x)) for x in points or []]
+    for x in sorted(service_names(b), key=lambda n: (not any(_stems(n) <= y for y in said), -len(_stems(n) & near))):
+        if (k := _stems(x)) not in seen:
             seen.append(k)
             out.append(x)
     return out[:count]
@@ -217,8 +249,9 @@ class _Look:
             self.head, self.accent = dark or self.head, other or dark or self.accent
 
 
-def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, eyebrow: str, headline: str, sub: str, tags: list[str], most: int = 76, badge: bool = False, price: str = "") -> None:
-    """Keyword line, heading, short rule, first line of the post and the services, between y0 and y1: the largest heading that leaves room for the rest."""
+def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, eyebrow: str, headline: str, sub: str, tags: list[str], most: int = 76, badge: bool = False, price: str = "", beside: bool = False) -> None:
+    """Keyword line, heading, short rule, first line of the post and the services, between y0 and y1: the largest heading that leaves room for the rest.
+    `beside`: where there is width for it, the price stands at the right end of the services."""
     d = ImageDraw.Draw(img)
     eb = eyebrow.upper()
     es, gap = 23, 3.0
@@ -227,37 +260,45 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
     ef = _font(eb, 700, es)
     cf = _font("".join(tags), 600, 22)
 
-    def rows() -> list[list[tuple[str, float]]]:
+    ps = 36 if not beside else 30
+    while price and ps > 24 and d.textlength(price, font=_font(price, 700, ps)) > w - 48:
+        ps -= 2
+    pf = _font(price, 700, ps)
+    pw = d.textlength(price, font=pf) + 48 if price else 0
+    side = beside and bool(price) and bool(tags)
+
+    def rows(width: float) -> list[list[tuple[str, float]]]:
         out: list[list[tuple[str, float]]] = []
         room = 0.0
         for t in tags:
             tw = d.textlength(t, font=cf) + 40
-            if tw > w:
+            if tw > width:
                 continue
             if out and tw <= room:
                 out[-1].append((t, tw))
                 room -= tw + 12
             else:
                 out.append([(t, tw)])
-                room = w - tw - 12
+                room = width - tw - 12
         return out
-    chip_rows = rows()
-    ps = 36
-    while price and ps > 24 and d.textlength(price, font=_font(price, 700, ps)) > w - 48:
-        ps -= 2
-    pf = _font(price, 700, ps)
+    chip_rows = rows(w - pw - 24 if side else w)
+    if side:
+        chip_rows = chip_rows[:1] or [[]]  # one row beside the price
     best = None
+    # two lines read best: slightly smaller letters are taken before a third line
+    top = next((n for n in range(most, most - 16, -2) if len(_balanced(d, headline, _font(headline, 700, n), w)) <= 2), most)
     for drop in range(3):  # when it is too full: first one row of services less, then the first line of the post goes
         cr = chip_rows[:max(1, len(chip_rows) - 1)] if drop and chip_rows else chip_rows
-        for size in range(most, 39, -2):
+        for size in range(top, 39, -2):
             hf = _font(headline, 700, size)
             lines = _balanced(d, headline, hf, w)
             if len(lines) > 4 or any(d.textlength(ln, font=hf) > w for ln in lines):
                 continue
             sf = _font(sub, 500, 27)
-            sl = pi._wrap(d, sub, sf, w)[:3] if sub and drop < 2 else []
+            sl = _balanced(d, sub, sf, w) if sub and drop < 2 else []
+            sl = sl if len(sl) <= 3 else []  # whole or not at all
             lh = round(size * 1.16)
-            total = (es + 24 if eb else 0) + len(lines) * lh + 42 + (len(sl) * 38 + 20 if sl else 0) + (len(cr) * 58 if cr else 0) + (82 if price else 0)
+            total = (es + 24 if eb else 0) + len(lines) * lh + 42 + (len(sl) * 38 + 20 if sl else 0) + (len(cr) * 58 if cr else 0) + (82 if price and not side else 0)
             if total <= y1 - y0:
                 best = (hf, lines, lh, sf, sl, cr, total)
                 break
@@ -287,9 +328,10 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
         y += 38
     y += 20 if sl else 0
     if price:
-        d.rounded_rectangle((x, y, x + d.textlength(price, font=pf) + 48, y + 62), radius=12, fill=look.head)
-        d.text((x + 24, y + 31), price, font=pf, fill=(255, 255, 255), anchor="lm")
-        y += 82
+        px, py, ph = (x + w - pw, y - 4, 52) if side else (x, y, 62)
+        d.rounded_rectangle((px, py, px + pw, py + ph), radius=12, fill=look.head)
+        d.text((px + 24, py + ph / 2), price, font=pf, fill=(255, 255, 255), anchor="lm")
+        y += 0 if side else 82
     for row in cr:
         cx = float(x)
         for t, tw in row:
@@ -297,6 +339,15 @@ def _words(img: Image.Image, look: _Look, x: int, w: int, y0: int, y1: int, *, e
             d.text((cx + tw / 2, y + 22), t, font=cf, fill=look.head, anchor="mm")
             cx += tw + 12
         y += 58
+
+
+def _mark_size(img: Image.Image, b: Any, mark: Image.Image | None, w: int, h: int) -> tuple[int, int]:
+    """The room the logo, or the name in its place, takes inside a box of w x h."""
+    if mark is not None:
+        k = min(w / mark.width, h / mark.height)
+        return max(1, round(mark.width * k)), max(1, round(mark.height * k))
+    name = pi.clean_text(getattr(b, "name", "") or "")
+    return min(int(w * 1.6), int(ImageDraw.Draw(img).textlength(name, font=_font(name, 700, 34))) + 2), 56
 
 
 def _foot(img: Image.Image, look: _Look, x: int, y: int, w: int, place: str, site: str) -> None:
@@ -330,15 +381,15 @@ def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_ty
            points: list[str] | None = None, logo: bytes | None = None, layout: str = "split", price: str | None = None) -> bytes:
     text, head = pi.clean_text(body), pi.clean_text(title)
     sents = pi._sentences(text)
-    headline = pi._trim(head or (sents[0] if sents else pi.clean_text(getattr(b, "name", ""))), 84).rstrip(".")
-    sub = pi._trim(pi.support_line(post_type, text, headline, coupon=coupon, starts_on=starts_on, ends_on=ends_on, start_time=start_time), 105)
+    headline = _without_place(pi._trim(head or (sents[0] if sents else pi.clean_text(getattr(b, "name", ""))), 84).rstrip("."), b)
+    sub = pi.support_line(post_type, text, headline, coupon=coupon, starts_on=starts_on, ends_on=ends_on, start_time=start_time) if post_type in ("Offer", "Event") else _lead(text, head or headline)
     mark = None
     if logo:
         try:
             mark = _clean_logo(logo)
         except Exception:  # noqa: BLE001 - unreadable: the name is set in letters instead
             mark = None
-    look = _Look(b, mark)
+    look, sub = _Look(b, mark), _proper(sub, b)
     about, place = subject(b, title, body), short_place(b)
     town = place.split(",")[-1].strip()
     badge = {"Offer": "Special offer", "Event": "Event"}.get(post_type)
@@ -346,7 +397,7 @@ def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_ty
     tags = chips(b, about, points)
     site = re.sub(r"^www\.", "", re.sub(r"^https?://|/.*$", "", str(getattr(b, "website", None) or "").strip()))
     pic = Image.open(io.BytesIO(photo)).convert("RGB")
-    say = {"eyebrow": eyebrow, "headline": headline, "sub": sub, "tags": tags, "badge": bool(badge), "price": pi.clean_text((price or "").replace("₹", "₹ "))}
+    say = {"eyebrow": eyebrow, "headline": headline, "sub": sub, "tags": tags, "badge": bool(badge), "price": pi.clean_text((price or "").replace("₹", "Rs. "))}
 
     if layout == "left":  # a card on the full photo
         img = _cover(pic, W, H)
@@ -360,16 +411,15 @@ def render(b: Any, *, photo: bytes, title: str | None, body: str | None, post_ty
         _words(card, look, 52, cw - 104, 212, ch - 92, **say, most=68)
         _foot(card, look, 52, ch - 48, cw - 104, place, site)
         img.paste(card, (50, 50), _round(cw, ch, 30))
-    elif layout == "bottom":  # the photo above, the words below in two columns
+    elif layout == "bottom":  # the photo above with the logo on its corner, the words below across the whole width
         img = Image.new("RGB", (W, H), look.paper)
         img.paste(_cover(pic, W, 500, 0.5, 0.33), (0, 0))
         ImageDraw.Draw(img).rectangle((0, 500, W, 505), fill=look.accent)
-        mw, mh = 290, 190
-        img.paste(Image.new("RGB", (mw, mh), look.paper), (60, 410), _round(mw, mh, 24))
-        lg = Image.new("RGB", (mw - 40, mh - 36), look.paper)
-        _mark(lg, look, b, mark, 0, 0, mw - 40, mh - 36)
-        img.paste(lg, (80, 428))
-        _words(img, look, 400, W - 400 - 60, 528, H - 74, **say, most=60)
+        mw, mh = _mark_size(img, b, mark, 230, 112)
+        plate = Image.new("RGB", (mw + 44, mh + 30), look.paper)
+        _mark(plate, look, b, mark, 22, 15, mw, mh)
+        img.paste(plate, (36, 36), _round(*plate.size, 22))
+        _words(img, look, 60, W - 120, 520, H - 72, **say, most=60, beside=True)
         d = ImageDraw.Draw(img)
         d.rectangle((60, H - 62, W - 60, H - 61), fill=look.accent)
         _foot(img, look, 60, H - 24, W - 120, place, site)
