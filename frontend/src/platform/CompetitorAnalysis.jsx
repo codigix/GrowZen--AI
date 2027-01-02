@@ -475,8 +475,8 @@ export function CompetitorsPanel({ b, auto, rating, onListing, rows, scope, setS
   const actions = (<>
     {showDistance && <Seg label="" value={scope} onChange={setScope}
         options={[['near', `Near ${placeName || 'this place'}`, nearCount, `Only competitors within ${Math.round((radius || 5000) / 1000)} km of the place searched, and the ones you chose`], ['all', 'Any distance', allCount, 'Every competitor found, including earlier searches in other places']]} />}
-      <Button size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
-      <Button size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
+      <Button type="button" size="sm" icon={BarChart3} onClick={() => setBulk({ scope: bulkLists.new.length ? 'new' : bulkLists.chosen.length ? 'chosen' : 'shown', refresh: false, running: false, done: 0, total: 0, failed: 0, finished: false })} title="Analyze many competitors in one go: Domain Authority and ranked keywords, saved for each">Bulk analyze</Button>
+      <Button type="button" size="sm" icon={Plus} variant="primary" onClick={() => setAdding(a => !a)} aria-expanded={adding}>Add competitor</Button>
   </>);
   const toolbar = actionsHost ? createPortal(<>{actions}</>, actionsHost) : <div className="mb-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>;
 

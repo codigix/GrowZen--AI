@@ -49,3 +49,8 @@ Thumbs.db
 
 # HTML website deployment targets and credentials (server side only; see docs/html-site-deployment.md)
 backend/html_deploy.json
+
+# Fast Anything profiling (local-only credentials and disposable data)
+backend/profiling.db
+backend/profiling_jwt.txt
+backend/profiling_token.py

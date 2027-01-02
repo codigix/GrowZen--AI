@@ -4,6 +4,8 @@ Ported from find_comp.py: same lookup, as an API call instead of a CLI script. T
 returned to the caller only -- nothing here is written to disk or to the database.
 """
 import re
+import time
+from collections import OrderedDict
 from typing import Any
 
 import httpx
@@ -130,7 +132,7 @@ def find_competitors(business_type: str, location: str, own_firm_name: str = "",
     found: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
     for term in terms:
-        query = f"{term} in {location}" if location.strip() else term
+        query = f"{term} in {location}" if location.strip() and location.strip().lower() not in term.lower() else term
         try:
             raw = serper_places(query, region, language, want=20, stats=stats)
         except CompetitorSearchError as exc:
@@ -180,12 +182,26 @@ def _serper_note_refused(key: str) -> None:
     _serper_cooldown[key] = time.monotonic() + _SERPER_COOLDOWN_S
 
 
+PLACES_TTL_S = 600
+PLACES_MAX = 500
+_places_cache: OrderedDict[tuple, tuple[float, list[dict[str, Any]]]] = OrderedDict()
+
+
 def serper_enabled() -> bool:
     return bool(get_settings().serper_keys)
 
 
 def serper_places(query: str, region: str = "IN", language: str = "en", want: int = 20, stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
-    """Competitor discovery through Serper /places (Google's own Places results). Rotates keys; no fallback to Google Places."""
+    """Competitor discovery through Serper /places (Google's own Places results). Rotates keys; no fallback to Google Places.
+    The same search within PLACES_TTL_S is answered from memory: each request is billed."""
+    asked = (" ".join(query.lower().split()), (region or "IN").lower()[:2], (language or "en").lower()[:5], min(want, 20))
+    entry = _places_cache.get(asked)
+    if entry is not None:
+        at, kept = entry
+        if time.monotonic() - at < PLACES_TTL_S:
+            _places_cache.move_to_end(asked)
+            return [dict(p) for p in kept]
+        del _places_cache[asked]
     keys = _serper_usable_keys()
     if not keys:
         raise CompetitorSearchError("All Serper API keys are on cooldown or none are configured.")
@@ -227,7 +243,10 @@ def serper_places(query: str, region: str = "IN", language: str = "en", want: in
                 "lat": p.get("latitude"), "lng": p.get("longitude"),
                 "maps_link": f"https://www.google.com/maps/place/?q=place_id:{p['placeId']}" if p.get("placeId") else "",
             })
-        return out
+        while len(_places_cache) >= PLACES_MAX:
+            _places_cache.popitem(last=False)
+        _places_cache[asked] = (time.monotonic(), out)
+        return [dict(p) for p in out]
     raise last_err or CompetitorSearchError("No Serper API keys available.")
 
 

@@ -5,7 +5,7 @@ row says "running" forever and the page spins. These make that visible and recov
 """
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -51,18 +51,20 @@ def prune(db: Session, force: bool = False) -> int:
         return 0
     _last_prune[0] = _now()
     cutoff = _now() - timedelta(days=get_settings().audit_retention_days)
-    keep: set[int] = set()
-    seen: dict[tuple, int] = {}
-    for a in db.scalars(select(Audit).order_by(Audit.id.desc())):
-        k = (a.business_id, a.kind, a.target if a.business_id is None else None)
-        seen[k] = seen.get(k, 0) + 1
-        if seen[k] <= 5:
-            keep.add(a.id)
-    n = 0
-    for a in db.scalars(select(Audit).where(Audit.created_at < cutoff)):
-        if a.id not in keep:
-            db.delete(a)
-            n += 1
+    t = Audit.__table__
+    group_target = case((t.c.business_id.is_(None), t.c.target), else_=None)
+    ranked = (
+        select(t.c.id, func.row_number().over(
+            partition_by=[t.c.business_id, t.c.kind, group_target],
+            order_by=t.c.id.desc(),
+        ).label("rn"))
+        .subquery()
+    )
+    keep_ids = select(ranked.c.id).where(ranked.c.rn <= 5)
+    result = db.execute(
+        delete(Audit).where(Audit.created_at < cutoff, ~Audit.id.in_(keep_ids))
+    )
+    n = result.rowcount or 0
     if n:
         db.commit()
     try:

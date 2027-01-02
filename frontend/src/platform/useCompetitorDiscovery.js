@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { api } from './seoApi';
 
 /** What to find and where, and the searches that find it (Google Maps, and the Google research after it).
  *  Holds the place and distance, the discovery options (remembered on this device), the businesses a search just showed and nobody saved (`found`, kept for this tab only),
- *  the service typed in the search box, and "Find competitors". A change of place, distance or options searches again by itself once you stop changing it.
+ *  the service typed in the search box, and "Find competitors". Every search is billed, so nothing searches until a button is pressed.
  *  `later()` gives what the page defines after this hook runs: { start, defaults }. */
 export function useCompetitorDiscovery({ b, state, runMaps, toast, later }) {
   const [place, setPlace] = useState(''); // where competitors are found: '' = the project's own area
@@ -36,16 +36,17 @@ export function useCompetitorDiscovery({ b, state, runMaps, toast, later }) {
   const svcOptions = [...(b.services || []).map(s => s?.name), ...listOf(opts.services)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
     .filter(v => !svc.trim() || (v.toLowerCase().includes(svc.trim().toLowerCase()) && v.toLowerCase() !== svc.trim().toLowerCase())).slice(0, 8);
   // "Find competitors" does it all: the Maps competitors for the service in this place, then the Google research (keywords, visibility, page 1) for the same search and place.
+  const searchPlace = () => place || [b.area, b.city].filter(Boolean).join(', ') || state?.defaults?.location || '';
   const findCompetitors = async () => {
     const q = svc.trim();
     if (q.length < 2) return;
     await findForService();
-    if (state?.setup?.google_results) await later().start([q], place || later().defaults.location);
+    if (state?.setup?.google_results) await later().start([q], searchPlace());
   };
   const findForService = () => runMaps('maps', async () => {
     const q = svc.trim();
     if (q.length < 2) return null;
-    const where = place || [b.area, b.city].filter(Boolean).join(', ') || state?.defaults?.location || '';
+    const where = searchPlace();
     const r = await api('/competitors', { method: 'POST', body: { business_type: q, location: where, business_id: b.id, top_n: 20, country: opts.country || undefined, language: opts.language || undefined, radius_km: Number(radiusKm) || undefined } });
     addFound(r.competitors);
     const sm = r.summary || { found: r.count || 0, added: [], added_count: 0, already: 0 };
@@ -54,25 +55,11 @@ export function useCompetitorDiscovery({ b, state, runMaps, toast, later }) {
     return r;
   });
 
-  // Choosing another place or distance, or changing what is asked for (category, services, country, language), finds the competitors again by itself once you stop changing it: nothing to press.
   const [lastFind, setLastFind] = useState(null); // {n, at}
-  const findKey = useRef(null);
-  const findRef = useRef(null);
-  findRef.current = findOnMaps;
-  const optKeyNow = `${place}|${radiusKm}|${opts.category.trim()}|${opts.services.trim()}|${opts.country}|${opts.language}`;
-  const [pendingApply, setPendingApply] = useState(false);
-  useEffect(() => {
-    if (findKey.current === null) { findKey.current = optKeyNow; return undefined; }
-    if (findKey.current === optKeyNow) { setPendingApply(false); return undefined; }
-    setPendingApply(true);
-    const t = setTimeout(() => { findKey.current = optKeyNow; setPendingApply(false); findRef.current?.().catch(() => { }); }, 1300);
-    return () => clearTimeout(t);
-  }, [optKeyNow]);
-
 
   return {
     place, setPlace, radiusKm, setRadiusKm, opts, setOpts, listOf, found, addFound,
     svc, setSvc, svcOpen, setSvcOpen, svcAt, setSvcAt, svcOptions,
-    findOnMaps, findCompetitors, findForService, lastFind, pendingApply,
+    findOnMaps, findCompetitors, findForService, lastFind,
   };
 }

@@ -43,6 +43,21 @@ class TestSerperPlaces:
         assert len(result) == 2
         assert result[0]["title"] == "Alpha Dental"
 
+    def test_the_same_search_is_billed_once(self, monkeypatch):
+        from app.config import get_settings
+        monkeypatch.setattr(get_settings(), "serper_api_key_1", "key-one")
+        service._serper_cooldown.clear()
+        calls = []
+        monkeypatch.setattr(httpx, "post", lambda url, headers=None, json=None, timeout=None: calls.append(json["q"]) or httpx.Response(200, json=SERPER_RESPONSE))
+        service.find_competitors("dentist", "Pune", top_n=10)
+        first = service.serper_places("Dentist in Pune", "in")  # what the research asks for right after
+        first[0]["title"] = "changed by a caller"
+        assert service.serper_places("dentist in Pune")[0]["title"] == "Alpha Dental" and len(calls) == 1
+        now = time.monotonic()
+        monkeypatch.setattr(time, "monotonic", lambda: now + service.PLACES_TTL_S + 1)
+        service.serper_places("dentist in Pune")
+        assert len(calls) == 2
+
     def test_key_rotation_on_429(self, monkeypatch):
         from app.config import get_settings
         s = get_settings()

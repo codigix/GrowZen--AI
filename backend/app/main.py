@@ -20,6 +20,7 @@ if str(_backend_root) not in sys.path:
     sys.path.insert(0, str(_backend_root))
 
 from keyword_explorer.api.routes.keywords import router as keyword_explorer_router
+from keyword_explorer.services.keyword_engine import keyword_engine
 
 from .competitors import audit_router as competitor_audits, intel_router as competitor_research, router as competitors
 from .auth import current_user
@@ -127,6 +128,7 @@ async def lifespan(_: FastAPI):
     _durable.stop()  # the heartbeat thread: jobs still running go quiet and another process takes them over
     from .services import inflight as _inflight
     _inflight.stop()
+    await keyword_engine.aclose()
     if async_engine is not None:
         await async_engine.dispose()
 

@@ -30,7 +30,7 @@ function Research({ b }) {
   const [focus, setFocus] = useState({ host: '', band: '' }); // the competitor (and ranking band) a table cell sent you to
   const goTo = (t, host = '', band = '') => { setFocus({ host, band }); setTab(t); };
   const [settings, setSettings] = useState(false);
-  const { place, setPlace, radiusKm, setRadiusKm, opts, setOpts, listOf, found, addFound, svc, setSvc, svcOpen, setSvcOpen, svcAt, setSvcAt, svcOptions, findOnMaps, findCompetitors, lastFind, pendingApply } = useCompetitorDiscovery({ b, state, runMaps, toast, later: () => ({ start, defaults }) });
+  const { place, setPlace, radiusKm, setRadiusKm, opts, setOpts, listOf, found, addFound, svc, setSvc, svcOpen, setSvcOpen, svcAt, setSvcAt, svcOptions, findOnMaps, findCompetitors, lastFind } = useCompetitorDiscovery({ b, state, runMaps, toast, later: () => ({ start, defaults }) });
   const [actionsHost, setActionsHost] = useState(null); // the top bar's slot for the table's own buttons (Bulk analyze, Add competitor)
   const [scope, setScope] = useState('near'); // the place searched: competitors from earlier searches in other places stay out of the list until "Any distance" is picked
   const [researchView, setResearchView] = useState('overview');
@@ -209,7 +209,6 @@ function Research({ b }) {
     const r = await api(`/businesses/${b.id}/competitor-research`, { method: 'POST', body: { keywords, location: place || location, radius_km: Number(radiusKm) || undefined } });
     setState(s => ({ ...s, run: r }));
     setSettings(false);
-    if (!registered.length) findOnMaps().catch(() => { }); // the first run also registers the Maps competitors for audits
   });
 
   // Compare reads what the competitor has and compares each source with yours: its website against yours, its Google listing against yours, or both.
@@ -294,7 +293,7 @@ function Research({ b }) {
 
 
       {/* Two slim rows keep the table on the screen: what to search and run, then the numbers and the automatic analysis. The rest is under "More". */}
-      <CompetitorSearchBar {...{ b, busy, current, defaults, findCompetitors, lastFind, mapsBusy, opts, pendingApply, place, result, s, setActionsHost, setOpts, setPlace, setSettings, setSvc, setSvcAt, setSvcOpen, state, svc, svcAt, svcOpen, svcOptions, tab }} />
+      <CompetitorSearchBar {...{ b, busy, current, defaults, findCompetitors, lastFind, mapsBusy, opts, findOnMaps, place, result, s, setActionsHost, setOpts, setPlace, setSettings, setSvc, setSvcAt, setSvcOpen, state, svc, svcAt, svcOpen, svcOptions, tab }} />
       <AutoNotices auto={auto} />
       {current?.status === 'failed' && <ErrorNote>{current.error || 'The research failed.'}</ErrorNote>}
 

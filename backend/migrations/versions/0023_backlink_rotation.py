@@ -22,8 +22,16 @@ def upgrade() -> None:
             t.create_foreign_key("fk_bi_frontier_business_id", "businesses", ["business_id"], ["id"], ondelete="SET NULL")
             t.create_index("ix_bi_frontier_business_id", ["business_id"])
     if "bi_rotation_state" not in insp.get_table_names():
-        from app.backlinks.models import BiRotationState
-        BiRotationState.__table__.create(bind)
+        op.create_table(
+            "bi_rotation_state",
+            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column("batch", sa.JSON(), nullable=True),
+            sa.Column("window_started_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("cursor", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("pass_number", sa.Integer(), nullable=False, server_default="1"),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
+        )
 
 
 def downgrade() -> None:

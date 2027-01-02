@@ -9,7 +9,7 @@ import { downloadFile } from './DataTable';
 import { slugOf, today, researchMd, isRunning } from './competitorShared';
 
 /** The card at the top of Find Competitors: what to search (a service and a place), the buttons the table puts here, and the More panel (last research and the discovery options). */
-export function CompetitorSearchBar({ b, busy, current, defaults, findCompetitors, lastFind, mapsBusy, opts, pendingApply, place, result, s, setActionsHost, setOpts, setPlace, setSettings, setSvc, setSvcAt, setSvcOpen, state, svc, svcAt, svcOpen, svcOptions, tab }) {
+export function CompetitorSearchBar({ b, busy, current, defaults, findCompetitors, lastFind, mapsBusy, opts, findOnMaps, place, result, s, setActionsHost, setOpts, setPlace, setSettings, setSvc, setSvcAt, setSvcOpen, state, svc, svcAt, svcOpen, svcOptions, tab }) {
   return (
       <div className="rounded-xl bg-white ring-1 ring-slate-200 shadow-sm">
         <form onSubmit={e => { e.preventDefault(); findCompetitors(); }} className="flex flex-wrap items-center gap-2.5 border-b border-slate-100 px-4 py-2">
@@ -60,8 +60,8 @@ export function CompetitorSearchBar({ b, busy, current, defaults, findCompetitor
                 <section className="rounded-xl ring-1 ring-slate-200 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-15 font-semibold text-slate-900">Discovery options</h3>
-                    <span className={`inline-flex items-center gap-1.5 text-12 rounded-full px-2.5 py-0.5 ${mapsBusy === 'maps' ? 'bg-indigo-50 text-indigo-700' : pendingApply ? 'bg-amber-50 text-amber-700' : lastFind ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`} aria-live="polite">
-                      {mapsBusy === 'maps' ? <><Loader2 size={12} className="animate-spin" />Applying…</> : pendingApply ? 'Applies when you stop typing' : lastFind ? (lastFind.found ? `${lastFind.found} found, none saved` : 'None found') : 'Applies by itself when you change them'}
+                    <span className={`inline-flex items-center gap-1.5 text-12 rounded-full px-2.5 py-0.5 ${mapsBusy === 'maps' ? 'bg-indigo-50 text-indigo-700' : lastFind ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`} aria-live="polite">
+                      {mapsBusy === 'maps' ? <><Loader2 size={12} className="animate-spin" />Searching…</> : lastFind ? (lastFind.found ? `${lastFind.found} found, none saved` : 'None found') : 'Not searched yet'}
                     </span>
                   </div>
                   {lastFind && mapsBusy !== 'maps' && (lastFind.found > 0
@@ -69,7 +69,7 @@ export function CompetitorSearchBar({ b, busy, current, defaults, findCompetitor
                     : lastFind.found
                       ? <div role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-13 text-amber-800 ring-1 ring-amber-200"><b>No new competitors.</b> Google Maps returned {lastFind.found}, and {lastFind.already ? `${lastFind.already} ${lastFind.already === 1 ? 'is' : 'are'} already in your list` : 'none could be added'}{lastFind.skipped ? `; ${lastFind.skipped} left out (no website, or not a competitor)` : ''}. Try another category, service or a wider distance.</div>
                       : <div role="status" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-13 text-rose-800 ring-1 ring-rose-200"><b>No competitors found.</b> Google Maps returned nothing for this category and place. Try a broader category, another place or a wider distance.</div>)}
-                  <p className="text-12.5 text-slate-500 mt-0.5">What Google Maps is asked for and from where. Changing the category, services, country or language searches again by itself; nothing to press. The seed keywords are used when you run the research.</p>
+                  <p className="text-12.5 text-slate-500 mt-0.5">What Google Maps is asked for and from where. Nothing is searched until you press the button below. The seed keywords are used when you run the research.</p>
                   <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
                     <label className="block text-12.5 text-slate-600">Business category<input value={opts.category} onChange={e => setOpts({ category: e.target.value })} placeholder={b.primaryCategory || 'e.g. clothing rental'} className="mt-1 h-9 w-full rounded-lg ring-1 ring-inset ring-slate-300 px-2.5 text-13" /><span className="text-11.5 text-slate-400">What Google Maps is asked for. Empty = the project's category.</span></label>
                     <label className="block text-12.5 text-slate-600">Primary services (up to 3, comma separated)<input value={opts.services} onChange={e => setOpts({ services: e.target.value })} placeholder="e.g. saree rental, lehenga rental" className="mt-1 h-9 w-full rounded-lg ring-1 ring-inset ring-slate-300 px-2.5 text-13" /><span className="text-11.5 text-slate-400">Each one is searched too: one extra Google request each.</span></label>
@@ -79,6 +79,7 @@ export function CompetitorSearchBar({ b, busy, current, defaults, findCompetitor
                     <label className="block text-12.5 text-slate-600">Language of the Google results
                       <Select value={opts.language} onChange={e => setOpts({ language: e.target.value })} aria-label="Language" className="mt-1 h-9 w-full rounded-lg ring-1 ring-inset ring-slate-300 bg-white px-2.5 text-13 text-left">{Object.entries({ en: 'English', hi: 'Hindi', mr: 'Marathi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', bn: 'Bengali', es: 'Spanish', fr: 'French', de: 'German', ar: 'Arabic' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></label>
                   </div>
+                  <div className="mt-3"><Button size="sm" icon={Search} busy={mapsBusy === 'maps'} onClick={() => findOnMaps().catch(() => { })}>Search Google Maps</Button></div>
                   <p className="mt-2 text-11.5 text-slate-500">Distance (above) limits the Maps search to that circle. Maps discovery finds local businesses; whether one is a competitor for organic search is for you to judge: mark it Direct or Indirect in the table. Saved on this device for this project.</p>
                 </section>
               </div>

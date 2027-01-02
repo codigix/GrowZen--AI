@@ -47,6 +47,12 @@ def schema():
     Base.metadata.drop_all(engine)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_places_cache():
+    from app.competitors import service
+    service._places_cache.clear()  # one test's Serper answer must not answer the next
+
+
 @pytest.fixture()
 def client(monkeypatch):
     # No network in tests: PageSpeed and the crawler return canned results.

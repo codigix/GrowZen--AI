@@ -53,8 +53,38 @@ ALPHABET = list("abcdefghijklmnopqrstuvwxyz")
 class KeywordEngine:
     """Asynchronous keyword discovery engine with concurrency controls and caching."""
 
+    _CLIENT_HEADERS = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/plain, */*",
+    }
+    _CLIENT_LIMITS = httpx.Limits(
+        max_keepalive_connections=30,
+        max_connections=100,
+        keepalive_expiry=30.0,
+    )
+
     def __init__(self) -> None:
         self._cache: Dict[str, Tuple[float, List[KeywordItem]]] = {}
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                headers=self._CLIENT_HEADERS,
+                timeout=httpx.Timeout(settings.KEYWORD_API_TIMEOUT_SECONDS),
+                limits=self._CLIENT_LIMITS,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     def _get_cache_key(self, request: KeywordSearchRequest) -> str:
         platforms_sorted = ",".join(sorted(p.lower() for p in request.platforms))
@@ -159,109 +189,74 @@ class KeywordEngine:
         else:
             queries = [sanitize_keyword(request.keyword)]
 
-        # Parallel multi-platform concurrency controls
+        # Per-platform concurrency limits (global semaphore removed: it was
+        # always >= sum of platform limits, so it never throttled, only added
+        # 2 × N_tasks semaphore operations of scheduling overhead per request)
         platform_concurrency = getattr(settings, "KEYWORD_PLATFORM_CONCURRENCY", 4)
-        global_concurrency = max(settings.KEYWORD_FETCH_CONCURRENCY, len(fetchers) * platform_concurrency)
-        global_semaphore = asyncio.Semaphore(global_concurrency)
         platform_semaphores = {
             pid: asyncio.Semaphore(platform_concurrency)
             for pid, _ in fetchers
         }
 
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/126.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/json, text/plain, */*",
-        }
+        client = self._get_client()
 
-        limits = httpx.Limits(
-            max_keepalive_connections=30,
-            max_connections=100,
-            keepalive_expiry=30.0,
-        )
+        async def _fetch_query(
+            platform_id: str,
+            platform_fetcher: BasePlatformFetcher,
+            query_str: str,
+        ) -> List[RawSuggestion]:
+            async with platform_semaphores[platform_id]:
+                try:
+                    results = await platform_fetcher.fetch_suggestions(
+                        client,
+                        query_str,
+                        request.language,
+                        request.country,
+                    )
+                    return [
+                        RawSuggestion(
+                            keyword=kw,
+                            source=platform_id,
+                            rank=idx,
+                        )
+                        for idx, kw in enumerate(results)
+                    ]
+                except Exception:
+                    return []
 
-        async with httpx.AsyncClient(
-            headers=headers,
-            timeout=httpx.Timeout(settings.KEYWORD_API_TIMEOUT_SECONDS),
-            limits=limits,
-            follow_redirects=True,
-        ) as client:
-
-            async def _fetch_query(
-                platform_id: str,
-                platform_fetcher: BasePlatformFetcher,
-                query_str: str,
-            ) -> List[RawSuggestion]:
-                async with platform_semaphores[platform_id]:
-                    async with global_semaphore:
-                        try:
-                            results = await platform_fetcher.fetch_suggestions(
-                                client,
-                                query_str,
-                                request.language,
-                                request.country,
-                            )
-                            return [
-                                RawSuggestion(
-                                    keyword=kw,
-                                    source=platform_id,
-                                    rank=idx,
-                                )
-                                for idx, kw in enumerate(results)
-                            ]
-                        except Exception:
-                            return []
-
-            async def _platform_worker(
-                platform_id: str,
-                platform_fetcher: BasePlatformFetcher,
-            ) -> List[RawSuggestion]:
-                # Concurrently execute queries for this platform
-                query_tasks = [
-                    _fetch_query(platform_id, platform_fetcher, query)
-                    for query in queries
-                ]
-                query_batches = await asyncio.gather(*query_tasks, return_exceptions=False)
-                flattened: List[RawSuggestion] = []
-                for batch in query_batches:
-                    flattened.extend(batch)
-                return flattened
-
-            # Run all 4 to 5 platforms in parallel simultaneously
-            platform_workers = [
-                _platform_worker(pid, fetcher)
-                for pid, fetcher in fetchers
+        async def _platform_worker(
+            platform_id: str,
+            platform_fetcher: BasePlatformFetcher,
+        ) -> List[RawSuggestion]:
+            query_tasks = [
+                _fetch_query(platform_id, platform_fetcher, query)
+                for query in queries
             ]
-            platform_results = await asyncio.gather(*platform_workers, return_exceptions=False)
+            query_batches = await asyncio.gather(*query_tasks, return_exceptions=False)
+            flattened: List[RawSuggestion] = []
+            for batch in query_batches:
+                flattened.extend(batch)
+            return flattened
 
-            raw_suggestions: List[RawSuggestion] = []
-            for suggestions in platform_results:
-                raw_suggestions.extend(suggestions)
+        platform_workers = [
+            _platform_worker(pid, fetcher)
+            for pid, fetcher in fetchers
+        ]
+        platform_results = await asyncio.gather(*platform_workers, return_exceptions=False)
+
+        raw_suggestions: List[RawSuggestion] = []
+        for suggestions in platform_results:
+            raw_suggestions.extend(suggestions)
 
         # Deduplicate suggestions across all platforms
         deduped = deduplicate_suggestions(raw_suggestions)
 
         # Build final KeywordItem list containing ONLY the requested 7 fields
-        keywords_output: List[KeywordItem] = []
-        for item in deduped[: request.limit]:
-            metrics = calculate_metrics(
-                keyword=item.keyword,
-                rank=item.best_rank,
-                country=request.country,
-            )
-            keyword_item = KeywordItem(
-                keyword=item.keyword,
-                trend=metrics["trend"],  # type: ignore
-                search_volume=metrics["search_volume"],  # type: ignore
-                intent=metrics["intent"],  # type: ignore
-                competition=metrics["competition"],  # type: ignore
-                cpc=metrics["cpc"],  # type: ignore
-                difficulty=metrics["difficulty"],  # type: ignore
-            )
-            keywords_output.append(keyword_item)
+        country = request.country
+        keywords_output: List[KeywordItem] = [
+            KeywordItem(**calculate_metrics(keyword=item.keyword, rank=item.best_rank, country=country))
+            for item in deduped[: request.limit]
+        ]
 
         self._write_cache(cache_key, keywords_output)
         return keywords_output
