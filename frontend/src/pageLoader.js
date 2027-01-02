@@ -38,6 +38,8 @@ main.bl-host{position:relative}
 @keyframes bl-tout{to{transform:translateY(-100%);opacity:0}}
 .bl-status{margin-top:4px;font-size:13px;color:#6b7a93;min-height:20px;transition:opacity .18s}
 .bl-status.bl-fade{opacity:0}
+#page-slow{position:absolute;inset:0;z-index:20;pointer-events:none}
+#page-slow p{position:sticky;top:130px;margin:64px auto 0;width:max-content;max-width:calc(100% - 32px);border-radius:10px;background:#fffbeb;box-shadow:inset 0 0 0 1px #fde68a;color:#78350f;padding:10px 16px;font:600 14px Barlow,system-ui,-apple-system,sans-serif}
 @media (prefers-reduced-motion:reduce){.bl-card.bl-jump,.bl-in,.bl-out{animation:none!important}}`;
 
 let loader, card, label, statusEl, root;
@@ -88,7 +90,7 @@ function show() {
   loader.classList.remove('bl-hidden');
   showItem(logoHTML, 'Getting things ready', 'Just a moment…');
   later(() => { next(); loop = setInterval(next, STEP_MS); }, LOGO_MS);
-  maxT = setTimeout(hide, MAX_MS);
+  maxT = setTimeout(slow, MAX_MS);
 }
 function hide() {
   if (!visible) return;
@@ -101,15 +103,28 @@ function hide() {
   }, wait);
 }
 
+// The data is still on its way after MAX_MS: the cover goes, so what has arrived can be used, and a line says that the rest is awaited. Without it the page would look empty.
+function slow() {
+  hide();
+  const m = document.querySelector('main');
+  if (!pending || !m || document.getElementById('page-slow')) return;
+  const el = document.createElement('div');
+  el.id = 'page-slow'; el.setAttribute('role', 'status');
+  el.innerHTML = '<p>Still waiting for the server. The data appears here as soon as it answers.</p>';
+  m.appendChild(el);
+}
+const unslow = () => document.getElementById('page-slow')?.remove();
+
 // A page change (or the first load) arms the loader: it shows at once and stays until the page's data requests are all done.
 export function armLoader() {
   if (typeof document === 'undefined') return;
-  build(); show();
+  build(); unslow(); show();
   clearTimeout(graceT);
   graceT = setTimeout(() => { if (pending === 0) hide(); }, GRACE_MS); // a page that asks for nothing does not wait
 }
 export function loaderBegin() { pending += 1; clearTimeout(idleT); }
 export function loaderEnd() {
   pending = Math.max(0, pending - 1);
+  if (pending === 0) unslow();
   if (pending === 0 && visible) { clearTimeout(idleT); idleT = setTimeout(() => { if (pending === 0) hide(); }, SETTLE_MS); }
 }

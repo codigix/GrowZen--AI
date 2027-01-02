@@ -80,7 +80,8 @@ async function request(path, opts = {}) {
   try { return await requestInner(path, opts); } finally { if (track) loaderEnd(); }
 }
 
-async function requestInner(path, { method = 'GET', body, raw = false, repeat = false, codeTried = false, timeout } = {}) {
+// `keepalive: true` lets a small write finish although the page goes to the background at once, such as when a tap opens another app.
+async function requestInner(path, { method = 'GET', body, raw = false, repeat = false, codeTried = false, timeout, keepalive = false } = {}) {
   const safeToRepeat = repeat || method === 'GET' || method === 'HEAD';
   if (!safeToRepeat && Date.now() - lastNetworkFailure < 30000) await waitUntilReachable();
   let r;
@@ -95,6 +96,7 @@ async function requestInner(path, { method = 'GET', body, raw = false, repeat = 
         cache: 'no-store', // never reuse a cached API answer: a copy cached for another origin carries that origin's CORS header and is refused
         headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        keepalive,
         signal: ctl.signal
       });
       clearTimeout(timer);

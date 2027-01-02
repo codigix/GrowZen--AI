@@ -135,15 +135,17 @@ def draft_weekly_post(db: Session, b: Business, topic: str = "") -> AgentTask | 
     """GBP agent: draft this week's post."""
     if not ai.is_configured():
         return None
-    out = ai.complete_json(f"You write Google Business Profile posts.\n{ai.RULES}",
-                           f"Business profile:\n{ai.profile_text(b)}\n\nWrite one Update post{' about: ' + topic if topic else ' about one main service'}, under 1200 characters. Return JSON {{\"title\": \"\", \"body\": string, \"cta_type\": \"BOOK\"|\"LEARN_MORE\"|\"CALL\"}}.")
-    post = Post(business_id=b.id, post_type="Update", title=out.get("title") or None, body=str(out.get("body", ""))[:1500], cta_type=out.get("cta_type"), cta_url=b.booking_url or b.website, status="draft", ai_generated=True)
-    from . import post_image_host, preflight
+    from . import post_products
+    products = post_products.offered(db, b)
+    out = ai.complete_json(f"You write Google Business Profile posts.\n{ai.RULES}\n{post_products.HEADING}",
+                           f"Business profile:\n{ai.profile_text(b)}\n\nWrite one Update post{' about: ' + topic if topic else ' about one main service'}, under 1200 characters.{post_products.lines(products)} Return JSON {{\"title\": \"\", \"body\": string, \"cta_type\": \"BOOK\"|\"LEARN_MORE\"|\"CALL\", \"product\": 0}}.")
+    product = post_products.take(products, out.get("product"))
+    post = Post(business_id=b.id, post_type="Update", title=out.get("title") or None, body=str(out.get("body", ""))[:1500], cta_type=out.get("cta_type"), cta_url=post_products.button(b, b.booking_url or b.website, product), status="draft", ai_generated=True)
+    from . import preflight
     preflight.require(preflight.Guard(db, b).post(post))
-    post.image_url = post_image_host.pick_profile_photo(db, b)
     db.add(post)
     db.flush()
-    task = _task(db, b, "gbp", "gbp_post", f"Weekly post: {post.body[:60]}…", "Medium", post_id=post.id, body=post.body)
+    task = _task(db, b, "gbp", "gbp_post", f"Weekly post: {post.body[:60]}…", "Medium", post_id=post.id, body=post.body, **({"product": product} if product else {}))
     from . import post_pictures
     if post_pictures.available():
         post_pictures.hold(task)
@@ -172,7 +174,7 @@ def _planned_later(task: AgentTask) -> bool:
 def decide(db: Session, task: AgentTask, approve: bool, actor: str) -> AgentTask:
     if approve and task.kind in ALWAYS_ASK:
         from . import post_pictures, preflight
-        preflight.require(post_pictures.WAIT if post_pictures.being_drawn(task) else None)
+        preflight.require(post_pictures.not_ready(db, task))
         owner = db.get(Business, task.business_id)
         preflight.require(preflight.Guard(db, owner).task(task) if owner is not None else None)
     if approve and task.kind in ("gbp_post", "gbp_photo") and _planned_later(task):

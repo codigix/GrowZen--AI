@@ -525,7 +525,7 @@ def geogrid(b: Any, scans: list[Any], tracked: set[str] | None = None) -> dict[s
             zones = [d for d, n in sorted(weak.items(), key=lambda kv: -kv[1]) if d != "centre"][:3]
             if zones:
                 zone_done = True
-                fixes.append(_fix(f"For “{s.keyword}” you are weak to the {', '.join(zones)} of your location. Add a service-area page for each of those areas, get reviews that name them, and post about work done there.", "Ranking drops with distance; local pages and reviews carry you further out.", "high"))
+                fixes.append(_fix(f"For “{s.keyword}” you are weak to the {', '.join(zones)} of your location. Add a service-area page for each of those areas, ask every customer from there for a review, and post about work done there.", "Ranking drops with distance; local pages and reviews carry you further out.", "high"))
         if found < 60:
             fixes.append(_fix(f"For “{s.keyword}” you do not appear at {100 - found}% of the points. Check the category and the keyword in your services and description.", "Google does not connect you to the search from those places.", "high"))
         if s.competitors:

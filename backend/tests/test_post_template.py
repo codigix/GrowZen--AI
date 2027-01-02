@@ -54,7 +54,27 @@ def test_the_subject_and_the_services_come_from_the_profile():
     assert about == "Lehenga Rental"
     tags = pt.chips(Shop, about, None)
     assert about not in tags and "Bridal Wear Rental" in tags and len(tags) == len(set(tags)) <= 3
-    assert pt.subject(Shop, "Hello", "Nothing in common") == "Dress Rental Service"
+    assert pt.subject(Shop, "Hello", "Nothing in common") == "Dress Rental"  # Google's category as people say it
+    assert pt.service_names(Shop) == ["Lehenga Rental", "Rental Clothes", "Bridal Wear Rental", "Party Wear Rental"]  # "on rent" and "rental" are one
+
+
+def test_only_real_services_are_printed_and_the_ones_the_post_names_come_first():
+    tags = pt.chips(Shop, "Lehenga Rental", ["Book Early For Size", "Return After Your Event", "Designer Party Wear Rental"])
+    assert tags[0] == "Party Wear Rental" and set(tags) <= set(pt.service_names(Shop))
+
+
+def test_a_line_is_printed_whole_or_not_at_all():
+    long = "To make the most of your visit, bring the occasion date, the event type and any shoes or jewellery you plan to wear on the day itself."
+    assert pt._lead(f"{long} It takes an hour. Come ready and try on what you like.", "Before You Visit") == "Come ready and try on what you like."
+    assert pt._lead(f"{long} It takes an hour.", "Before You Visit") == ""  # "It" says nothing on its own
+    assert pt._lead("Planning your look for the festival? Visit us.", "Festival looks") == "Planning your look for the festival?"
+
+
+def test_a_bare_place_at_the_end_of_a_heading_is_left_off():
+    assert pt._without_place("Wedding Outfit Fitting Checklist Wagholi", Shop) == "Wedding Outfit Fitting Checklist"
+    assert pt._without_place("Republic Day Bridal Wear in Wagholi", Shop) == "Republic Day Bridal Wear in Wagholi"
+    assert pt._without_place("Lehengas Wagholi", Shop) == "Lehengas Wagholi"  # too short to cut
+    assert pt._proper("calls for indian bridal wear in wagholi, pune", Shop) == "calls for Indian bridal wear in Wagholi, Pune"
 
 
 def test_the_logo_is_cut_out_and_a_photo_is_refused():
@@ -84,3 +104,13 @@ def test_the_websites_logo_is_found_once_and_a_dead_site_is_no_error(monkeypatch
         raise httpx.ConnectError("down")
     monkeypatch.setattr(net, "site_client", dead)
     assert pt.site_logo("https://dead.example") is None and pt.site_logo(None) is None
+
+
+def test_the_words_are_printed_in_the_font_of_the_app():
+    for paths in (pi.FONTS_BOLD, pi.FONTS_SEMI, pi.FONTS_REG):
+        assert pi.Path(paths[0]).is_file()  # kept with the app: no server needs it installed
+        assert pi._font(paths, 30, "Designer Lehenga Rentals – Wagholi’s café, 20% & more").getname()[0].startswith("Barlow")
+    assert [pt._font("Lehenga", w, 30).getname() for w in (700, 600, 500)] == [("Barlow", "Bold"), ("Barlow SemiBold", "Regular"), ("Barlow", "Regular")]
+    assert pi.clean_text("Bridal wear from ₹500 a day") == "Bridal wear from Rs.500 a day"  # a sign Barlow does not have would be an empty box
+    assert pi.clean_text("शादी के लिए लहंगा") == "शादी के लिए लहंगा"  # with its vowel signs
+    assert not pi._in_barlow("₹") and not pi._in_barlow("श")

@@ -171,3 +171,36 @@ def test_an_account_page_marked_as_correct_is_not_counted_as_a_listing(client):
     assert (s["listed"], s["verified"], s["told"], s["unchecked"]) == (1, 0, 1, 1)
     part = client.get(f"/api/v1/businesses/{bid}/gbp/local-seo").json()["parts"]["citations"]
     assert part["detail"] == f"0 of {s['total']} listings confirmed, 1 marked correct by you, 1 to check"
+
+
+def test_a_listing_marked_correct_stays_settled_when_the_site_blocks_the_check(client, monkeypatch):
+    from app.db import SessionLocal
+    from app.models import Business
+    bid = _project(client)
+    base = f"/api/v1/businesses/{bid}/citations"
+    row = lambda: next(d for d in client.get(f"{base}/overview").json()["directories"] if d["key"] == "justdial")  # noqa: E731
+    client.put(f"{base}/listings/justdial", json={"url": "https://www.justdial.com/Pune/Asha-Rentals"})
+    monkeypatch.setattr(sites, "fetch_page", lambda url: (999, ""))
+    assert client.post(f"{base}/listings/justdial/verify").json()["note"] == sites.NO_AUTO_CHECKS
+    assert row()["status"] == "unchecked" and row()["note"] == sites.NO_AUTO_CHECKS
+    client.put(f"{base}/listings/justdial", json={"status": "listed", "note": ""})  # "It is correct"
+    for again in (f"{base}/listings/justdial/verify", f"{base}/scan"):
+        assert client.post(again).status_code == 200
+        assert row()["status"] == "listed" and not row()["note"] and row()["confidence"] == "self_reported"
+    # a mark whose note was already replaced by the old wording is shown clean too
+    with SessionLocal() as db:
+        b = db.get(Business, bid)
+        b.citation_listings = {"justdial": {**b.citation_listings["justdial"], "note": "The site did not let us read this page (error 999), so we cannot tell. Open the link and compare it yourself."}}
+        db.commit()
+    assert row()["status"] == "listed" and not row()["note"]
+    # a page that can be read and shows something else is still reported
+    monkeypatch.setattr(sites, "fetch_page", lambda url: PAGE_OTHER_PHONE)
+    client.post(f"{base}/listings/justdial/verify")
+    assert row()["status"] == "inconsistent" and row()["note"]
+
+
+def test_a_site_that_is_down_is_not_said_to_refuse_checks():
+    class B:
+        name, phone, country = "Asha Rentals", "+91 98765 43210", "IN"
+    r = sites.check_listing(B, "https://x.test", (503, ""))
+    assert r["status"] == "unchecked" and "503" in r["note"] and r["note"] != sites.NO_AUTO_CHECKS

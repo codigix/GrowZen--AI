@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy, Check, Mail, MessageCircle, Facebook, ExternalLink, Download } from 'lucide-react';
+import { Copy, Check, Mail, ExternalLink, Download } from 'lucide-react';
 import { Button, inputCls } from './SeoUi';
 
 // Shared pieces for every page that shares a link: copy hook, QR code with logo, the printable card, copy row and share buttons.
@@ -134,23 +134,6 @@ export function CopyRow({ label, value, k = 'link', done, copy, mono = true }) {
   );
 }
 
-/** Email, WhatsApp, Facebook and "open" buttons for a link. */
-export function ShareLinks({ url, message, subject, openLabel = 'Open', compact = false }) {
-  const enc = encodeURIComponent;
-  const channels = [
-    ['Email', Mail, `mailto:?subject=${enc(subject || '')}&body=${enc(message)}`],
-    ['WhatsApp', MessageCircle, `https://wa.me/?text=${enc(message)}`],
-    ['Facebook', Facebook, `https://www.facebook.com/sharer/sharer.php?u=${enc(url)}`],
-  ];
-  const cls = `h-9 rounded-lg ring-1 ring-slate-300 hover:bg-slate-50 inline-flex items-center justify-center gap-2 text-13 font-medium text-slate-700 cursor-pointer ${compact ? 'px-3' : 'px-3.5'}`;
-  return (
-    <div className={compact ? 'grid grid-cols-4 gap-1.5' : 'flex flex-wrap gap-2'}>
-      {channels.map(([l, I, href]) => <a key={l} href={href} target="_blank" rel="noreferrer" className={cls} title={l}><I size={15} />{!compact && l}</a>)}
-      <a href={url} target="_blank" rel="noreferrer" className={cls} title={openLabel}><ExternalLink size={15} />{!compact && openLabel}</a>
-    </div>
-  );
-}
-
 /** The QR card with its downloads (full printable card + QR only). One component for every page that shows a QR. */
 export function QrPanel({ b, url, logo, kind = 'review', bare = false, dense = false }) {
   const o = QR_KINDS[kind];
@@ -179,8 +162,10 @@ const BRANDS = {
   telegram: { name: 'Telegram', color: '#26A5E4', d: 'M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z' },
 };
 
-/** Round brand buttons (WhatsApp, Facebook, X, LinkedIn, Telegram, Email) that share a link. */
-export function SocialShare({ url, message, subject }) {
+export const WhatsAppIcon = ({ size = 16 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className="shrink-0" aria-hidden="true"><path d={BRANDS.whatsapp.d} /></svg>;
+
+/** Round brand buttons (WhatsApp, Facebook, X, LinkedIn, Telegram, Email) that share a link. `open` adds one that opens it. */
+export function SocialShare({ url, message, subject, open = true }) {
   const enc = encodeURIComponent;
   const links = {
     whatsapp: `https://wa.me/?text=${enc(message)}`,
@@ -197,33 +182,7 @@ export function SocialShare({ url, message, subject }) {
           <svg width="17" height="17" viewBox="0 0 24 24" fill={br.color} aria-hidden><path d={br.d} /></svg>
         </a>))}
       <a href={`mailto:?subject=${enc(subject || '')}&body=${enc(message)}`} title="Share by email" aria-label="Share by email" className={btn}><Mail size={16} className="text-slate-600" /></a>
-      <a href={url} target="_blank" rel="noreferrer" title="Open the link" aria-label="Open the link" className={btn}><ExternalLink size={15} className="text-slate-600" /></a>
-    </div>
-  );
-}
-
-/** A small share block: the QR with its logo, the two downloads, the link and the social buttons. Takes little room. */
-export function ShareMini({ b, url, logo, kind = 'profile', title, subtitle, message, subject }) {
-  const o = QR_KINDS[kind];
-  const qr = useQrImage(url, logo || b.logo, b.name);
-  const [poster, setPoster] = useState('');
-  const [done, copy] = useCopy();
-  useEffect(() => { if (qr) reviewPoster(b.name, b.city, qr, o).then(setPoster).catch(() => setPoster('')); else setPoster(''); }, [qr, b.name, b.city, kind]);
-  const slug = b.name.replace(/\W+/g, '-');
-  const dl = (href, name, text, strong) => <a href={href || undefined} download={name} className={`inline-flex items-center gap-1 text-12 ${href ? (strong ? 'font-semibold text-indigo-600 hover:underline cursor-pointer' : 'text-slate-500 hover:underline cursor-pointer') : 'text-slate-300 pointer-events-none'}`}>{strong && <Download size={13} />}{text}</a>;
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center gap-3">
-        <div className="h-[92px] w-[92px] shrink-0 rounded-xl bg-white p-1 ring-1 ring-slate-200">{qr ? <img src={qr} alt={o.alt} className="h-full w-full" /> : <div className="h-full w-full bg-slate-100" />}</div>
-        <div className="min-w-0">
-          <div className="text-14 font-semibold text-slate-900">{title}</div>
-          <div className="text-12 leading-snug text-slate-500">{subtitle}</div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">{dl(poster, `${slug}-${o.file}-card.png`, 'Print card', true)}{dl(qr, `${slug}-${o.file}-qr.png`, 'QR only', false)}</div>
-        </div>
-      </div>
-      <CopyRow value={url} k="mini" done={done} copy={copy} />
-      <SocialShare url={url} message={message} subject={subject} />
-      <a href={BRAND_URL} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-lg bg-slate-50 py-1.5 text-11 text-slate-400 no-underline hover:text-slate-600"><img src="/bevisibe-icon.png" alt="" className="h-3.5 w-3.5" />Powered by <b className="font-bold text-slate-600">bevisibe</b> · {BRAND_HOST}</a>
+      {open && <a href={url} target="_blank" rel="noreferrer" title="Open the link" aria-label="Open the link" className={btn}><ExternalLink size={15} className="text-slate-600" /></a>}
     </div>
   );
 }

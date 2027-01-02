@@ -26,6 +26,7 @@ const ClientReportPage = lazy(() => import('./platform/ClientReportPage'));
 const DevAuditPage = lazy(() => import('./platform/DevAuditPage'));
 const GmbDevAuditPage = lazy(() => import('./platform/GmbDevAuditPage'));
 const PublicReviewPage = lazy(() => import('./platform/ReviewLink').then(m => ({ default: m.PublicReviewPage })));
+const PublicPhotosPage = lazy(() => import('./platform/PublicPhotos'));
 import LoginPage from './pages/LoginPage';
 const OperatorReviewPage = lazy(() => import('./platform/OperatorReviewPage'));
 const SeoAutopilotPage = lazy(() => import('./platform/SeoAutopilotPage'));
@@ -174,6 +175,7 @@ export default function App() {
   if (/^\/dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><DevAuditPage token={decodeURIComponent(publicPath.slice(11))} /></Suspense>; // the developer's audit page: no sign-in
   if (/^\/gmb-dev-audit\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><GmbDevAuditPage token={decodeURIComponent(publicPath.slice(15))} /></Suspense>; // the profile developer's fix list: no sign-in
   if (/^\/r\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><PublicReviewPage token={decodeURIComponent(publicPath.slice(3))} /></Suspense>; // a customer's review page: no sign-in
+  if (/^\/add-photos\/[^/]+$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><PublicPhotosPage token={decodeURIComponent(publicPath.slice(12))} /></Suspense>; // missing photos from a phone: no sign-in
   if (publicPath === '/terms') return <Suspense fallback={<PageLoading />}><LegalPage kind="terms" /></Suspense>;
   if (/^\/free-audit\/(seo|gmb)$/.test(publicPath)) return <Suspense fallback={<PageLoading />}><FreeAuditPage tool={publicPath.slice(12)} user={user || null} /></Suspense>; // the free audits: no sign-in to run them
 

@@ -13,7 +13,7 @@ Nothing reaches Google except through an approval of that exact item.
 """
 import re
 import zlib
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -23,17 +23,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import User, current_user
-from ..db import get_db
+from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import AgentTask, Business, InsightDay, Post, Review, Schedule
 from ..services.review_counts import UNANSWERED
-from ..services import agent, auto_publish, autopilot as ap, client_notice, lessons, localtime, post_image_host, post_pictures, preflight
+from ..services import agent, approvals, auto_publish, autopilot as ap, client_notice, lessons, localtime, picture_check, post_image_host, post_offers, post_pictures, post_products, preflight, review_requests, season
 from ..services import growth_plan as plan
 from ..services.activity import log
 from ..services.task_kinds import DECISION
 
 router = APIRouter(prefix="/businesses/{business_id}/autopilot", tags=["autopilot"])
 _gen_limit = plan.RateLimit(10, name="autopilot_generate")
+_look_limit = plan.RateLimit(40, name="picture_check")
 _photo_limit = plan.RateLimit(20, name="autopilot_photos")
 OPEN = ("pending", "scheduled")
 
@@ -60,7 +61,10 @@ def _item(db: Session, b: Business, t: AgentTask, guard: preflight.Guard | None 
                 "post_type": p.post_type if p else None, "cta_url": p.cta_url if p else None, "coupon_code": p.coupon_code if p else None,
                 "starts_on": p.starts_on.isoformat() if p and p.starts_on else None, "ends_on": p.ends_on.isoformat() if p and p.ends_on else None,
                 "published_at": p.published_at.isoformat() if p and p.published_at else None}
-        if p and not p.image_url and t.status not in ("applied", "rejected", "handoff") and not out["drawing"]:  # sent like this it carries a card made from its own words: the person sees that card
+        out["needs_picture"] = t.status == "pending" and not out["drawing"] and post_pictures.needs_picture(t, p)
+        out |= {"photo_from": d.get("photo_from"), "picture_own": bool(d.get("picture_own")), "fixed": d.get("fixed") or [], "product": (d.get("product") or {}).get("name"), "price": {k: d["price"].get(k) for k in ("amount", "label")} | {"own": not d["price"].get("page")} if d.get("price") else None, "picture_check": picture_check.current(t, p) if t.status == "pending" else None}
+        out["picture_local"] = bool(p) and t.status in OPEN and post_image_host.only_on_one_computer(b, p.image_url)
+        if p and not p.image_url and not out["needs_picture"] and t.status not in ("applied", "rejected", "handoff") and not out["drawing"]:  # sent like this it carries a card made from its own words: the person sees that card
             words = "|".join(str(x) for x in (p.title, p.body, p.post_type, p.coupon_code, p.starts_on, p.ends_on))
             out["card"] = f"/public/gbp-post-image/{post_image_host.token_for(p.id)}.jpg?v={zlib.crc32(words.encode()):08x}"
     elif t.kind == "review_reply":
@@ -103,7 +107,8 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     ids = lambda key: {int(x) for t in rows if str(x := (t.detail or {}).get(key)).isdigit()}  # noqa: E731
     loaded = [*db.scalars(select(Post).where(Post.id.in_(ids("post_id")))), *db.scalars(select(Review).where(Review.id.in_(ids("review_id"))))]  # noqa: F841 - read together, so _item finds them in the session
     guard = preflight.Guard(db, b)
-    items = [_item(db, b, t, guard) for t in rows]
+    stale = approvals.changed(db, rows)
+    items = [_item(db, b, t, guard) | {"changed": t.id in stale} for t in rows]
     order = {"gbp_post": 0, "review_reply": 1, "profile_edit": 2, "gbp_photo": 3, "keyword_add": 4}
     inbox = sorted([i for i in items if i["status"] == "pending"], key=lambda i: (order.get(i["kind"], 9), i["publish_at"] or "9"))
     scheduled = sorted([i for i in items if i["status"] == "scheduled"], key=lambda i: i["publish_at"] or "")
@@ -112,9 +117,10 @@ def overview(b: Business = Depends(get_business), db: Session = Depends(get_db))
     recent = [i for i in items if i["status"] in ("applied", "rejected", "handoff")]
     nxt = db.scalar(select(Schedule.next_run_at).where(Schedule.business_id == b.id, Schedule.job == "autopilot"))
     st = ap.settings(b)
+    ask = review_requests.settings(b)
     rule = ap.RULE if not (st["auto_posts"] or st["auto_replies"]) else "Routine items you allowed are published without asking. Everything else waits for your approval."
     return {"rule": rule, "client_email": b.contact_email, "mail_ready": client_notice.mail_ready(), "auto_blocked": auto_publish.blocked(b), "settings": st, "ai_ready": ai.is_configured(), "linked": ap.linked(b), "timezone": str(localtime.tz_of(b)), "today": localtime.today(b).isoformat(), "inbox": inbox,
-            "counts": {"inbox": len(inbox), "low": sum(i["risk"] == "low" for i in inbox), "high": sum(i["risk"] == "high" for i in inbox), "scheduled": len(scheduled), "failed": sum(i["status"] == "failed" for i in items)}, "scheduled": scheduled, "failed": failed, "checking": checking, "recent": recent, "lessons": lessons.recent(db, b.id, limit=10), "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
+            "counts": {"inbox": len(inbox), "low": sum(i["risk"] == "low" for i in inbox), "high": sum(i["risk"] == "high" for i in inbox), "scheduled": len(scheduled), "failed": sum(i["status"] == "failed" for i in items), "ask": (review_requests.todo(db, b) or {}).get("n", 0) if ask["on"] else 0}, "ask": {"on": ask["on"], "days": ask["days"], "pace": review_requests.pace(b)}, "scheduled": scheduled, "failed": failed, "checking": checking, "recent": recent, "lessons": lessons.recent(db, b.id, limit=10), "results": _results(db, b), "next_run": nxt.isoformat() if nxt else None,
             "limits": {"max_posts": 3, "max_photos": 3}}
 
 
@@ -129,6 +135,7 @@ class SettingsIn(BaseModel):
     photo_days: list[str] | None = None
     photo_time: str | None = Field(default=None, max_length=5)
     keywords: bool | None = None
+    post_prices: bool | None = None  # a post about a product says its price, read from the website
     language: str | None = Field(default=None, max_length=30)
     auto_posts: bool | None = None
     auto_replies: bool | None = None
@@ -166,6 +173,106 @@ def put_settings(body: SettingsIn, b: Business = Depends(get_business), db: Sess
     return out
 
 
+class OfferIn(BaseModel):
+    name: str = Field(min_length=1, max_length=30)
+    percent: int | None = Field(default=None, ge=1, le=90)
+    amount: int | None = Field(default=None, ge=1, le=1_000_000)
+    starts_on: date
+    ends_on: date
+    pages: list[str] = Field(default_factory=list, max_length=50)  # the products it is for; empty = all
+    code: str = Field(default="", max_length=58)
+    terms: str = Field(default="", max_length=300)
+
+
+def _offers(db: Session, b: Business) -> list[dict[str, Any]]:
+    posts: dict[str, list[dict[str, Any]]] = {}
+    for t in post_offers.cards(db, b):
+        posts.setdefault(t.detail["offer"]["id"], []).append({"id": t.id, "status": t.status, "at": t.detail.get("publish_at")})
+    return [{**x, "posts": posts.get(x["id"], [])} for x in post_offers.saved(b)]
+
+
+@router.get("/offers")
+def offers(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return {"offers": _offers(db, b)}
+
+
+@router.get("/products")
+def products(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """The products on the business's website, each with its price as the page shows it now."""
+    release_connection(db)
+    rows = post_products.listed(b)
+    found = post_products.prices(b, [x["page"] for x in rows])
+    return {"products": [{"name": x["name"], "page": x["page"], "photo": x["photos"][0], "price": (found.get(x["page"]) or {}).get("amount"), "label": (found.get(x["page"]) or {}).get("label"), "typed": bool((found.get(x["page"]) or {}).get("typed"))} for x in rows]}
+
+
+class PriceIn(BaseModel):
+    page: str = Field(max_length=500)
+    amount: int = Field(ge=0, le=10_000_000)  # 0 takes it away
+    label: Literal["Rent", "Price"] = "Price"
+
+
+@router.put("/product-price")
+def put_price(body: PriceIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The price of a product whose page shows none. A price on the website always comes first."""
+    release_connection(db)
+    if body.page not in {x["page"] for x in post_products.listed(b)}:
+        raise HTTPException(422, "This product is not on the website any more.")
+    db.refresh(b)
+    st = ap.settings(b)
+    rest = {k: v for k, v in st["prices"].items() if k != body.page}
+    b.autopilot = {**st, "prices": {**rest, body.page: {"amount": body.amount, "label": body.label}} if body.amount else rest}
+    log(db, user.name, "product_price", b.id, page=body.page, amount=body.amount)
+    db.commit()
+    return {"amount": body.amount or None}
+
+
+@router.post("/offers", status_code=201)
+def add_offer(body: OfferIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Save a festival offer. This approves its posts: they are written from it and go out on their days."""
+    if auto_publish.blocked(b):
+        raise HTTPException(409, auto_publish.blocked(b))
+    if not ap.linked(b):
+        raise HTTPException(409, "Connect the Google profile first.")
+    release_connection(db)
+    known = {x["page"] for x in post_products.listed(b)}
+    if not known or not set(body.pages) <= known:
+        raise HTTPException(422, "No product with a page of its own was found on the website, so an offer post cannot show a real price." if not known else "One of these products is not on the website any more. Choose again.")
+    try:
+        post_offers.add(db, b, body.name, body.percent, body.amount, body.starts_on, body.ends_on, body.pages, body.code, body.terms, user.name)
+    except ap.AutopilotError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    post_offers.write_due(db, b)
+    return {"offers": _offers(db, b)}
+
+
+@router.delete("/offers/{offer_id}")
+def remove_offer(offer_id: str, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        sent = post_offers.remove(db, b, offer_id, user.name)
+    except ap.AutopilotError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"offers": _offers(db, b), "sent": sent}
+
+
+@router.get("/season")
+def season_view(b: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return season.view(db, b)
+
+
+class SeasonIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    on: bool
+
+
+@router.put("/season")
+def season_switch(body: SeasonIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Festival posts for one month on or off. Posts already written stay."""
+    if not season.applies(b) or body.month not in season.MONTHS:
+        raise HTTPException(422, "There is no festival calendar for that month.")
+    season.switch(db, b, body.month, body.on, user.name)
+    return season.view(db, b)
+
+
 class GenerateIn(BaseModel):
     what: Literal["posts", "replies", "profile", "keywords", "all"] = "all"
 
@@ -193,6 +300,9 @@ class EditIn(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=1500)
     publish_at: str | None = None
     description: str | None = Field(default=None, max_length=750)
+    headline: str | None = Field(default=None, max_length=90)  # the heading printed on a post's picture
+    price: int | None = Field(default=None, ge=0, le=10_000_000)  # the price a person gives this post; 0 takes it off
+    price_label: Literal["Rent", "Price"] = "Price"
     image_url: str | None = Field(default=None, max_length=1000)  # a post's photo: an address, or "" to take the photo off
 
 
@@ -219,6 +329,21 @@ def edit_item(task_id: int, body: EditIn, b: Business = Depends(get_business), d
             d["text"] = body.text
         else:
             raise HTTPException(422, "This item has no text to edit.")
+    if body.price is not None:
+        p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+        if p is None or p.post_type == "Offer":
+            raise HTTPException(422, "Only an ordinary post has one price. The price of an offer comes from the offer.")
+        line = post_products.price_line({"amount": body.price, "label": body.price_label, "deposit": False}) if body.price else None
+        p.body = d["body"] = post_products.with_price(p.body, line)
+        d.pop("price", None)
+        if line:
+            d["price"] = {"amount": body.price, "label": body.price_label, "deposit": False, "line": line, "page": None, "by": user.name}
+    if body.headline is not None:
+        p = db.get(Post, d.get("post_id")) if t.kind == "gbp_post" else None
+        words = " ".join(body.headline.split())
+        if p is None or not words:
+            raise HTTPException(422, "Write a heading first." if p else "Only a post has a heading.")
+        p.title = words
     if body.image_url is not None:
         if t.kind != "gbp_post":
             raise HTTPException(422, "Only a post can have a photo.")
@@ -234,11 +359,27 @@ def edit_item(task_id: int, body: EditIn, b: Business = Depends(get_business), d
         d["publish_at"] = when.isoformat()
     t.detail = d
     db.add(t)
+    if when and t.kind in ("gbp_post", "gbp_photo"):
+        ap._move(db, b, t, when)
     db.flush()
     preflight.require(preflight.Guard(db, b).task(t))  # nothing is saved: the edit names another project
     log(db, user.name, "autopilot_edited", b.id, task_id=t.id)
     db.commit()
     return _item(db, b, t)
+
+
+@router.post("/items/{task_id}/check-picture")
+def check_picture(task_id: int, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Look at a waiting post's picture again. One small AI request."""
+    t = _task(db, b, task_id)
+    if t.kind != "gbp_post" or t.status != "pending" or post_pictures.being_drawn(t):
+        raise HTTPException(409, "Only the finished picture of a post that waits for approval is checked.")
+    if not _look_limit.hit(user.id):
+        raise HTTPException(429, "Too many requests: each one uses the AI service. Try again in a while.")
+    p = db.get(Post, (t.detail or {}).get("post_id"))
+    if p is None or picture_check.run(db, b, p, t) is None:
+        raise HTTPException(502, "The picture could not be read just now. Try again in a minute.")
+    return _item(db, b, db.get(AgentTask, t.id))
 
 
 class ApproveIn(BaseModel):
@@ -257,6 +398,27 @@ def approve_item(task_id: int, body: ApproveIn, b: Business = Depends(get_busine
         raise HTTPException(409, str(exc)) from exc
     db.refresh(t)
     return _item(db, b, t)
+
+
+class MoveIn(BaseModel):
+    publish_at: str
+    swap: bool = False  # when that day already has one: the two change places
+
+
+@router.post("/items/{task_id}/move")
+def move_item(task_id: int, body: MoveIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Another day for a waiting or approved post or photo."""
+    t = _task(db, b, task_id)
+    try:
+        when = ap.parse_when(body.publish_at)
+        if when is None:
+            raise ap.AutopilotError("Choose a day and time.")
+        other = ap.reschedule(db, b, t, user.name, when, body.swap)
+    except ap.AutopilotError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return {"item": _item(db, b, t), "swapped": _item(db, b, other) if other else None}
 
 
 class ManyIn(BaseModel):

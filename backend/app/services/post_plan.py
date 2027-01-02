@@ -37,14 +37,14 @@ def own(b: Business, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def briefs(db: Session, b: Business, count: int, recent: list[str], fallback: list[str], turn: int = 0, areas: list[dict[str, Any] | None] | None = None) -> list[dict[str, Any]]:
-    """`count` different things to write about: {topic, keyword, angle, area}. `recent` is the text of the last posts, `fallback` the plain topics used when the plan has too few,
+    """`count` different things to write about: {topic, keyword, angle, area}. `recent` is the text of the last posts, the newest first, `fallback` the plain topics used when the plan has too few,
     `areas` the place each post names (gmb_strategy.post_areas): its search words then come without another place in them."""
     from ..routers.gbp_local_seo import _toks, keyword_plan
     try:
         rows = own(b, sorted(keyword_plan(b, db)["rows"], key=_need))
     except Exception:  # noqa: BLE001 - without the plan the services are still something real to write about
         rows = []
-    used = " ".join(recent).lower()
+    past = [x.lower() for x in recent]
     found: list[dict[str, str]] = []
     seen: set[str] = set()
     places = {w for r in rows for w in r["place_words"]} | set(_toks(b.city or ""))
@@ -61,10 +61,15 @@ def briefs(db: Session, b: Business, count: int, recent: list[str], fallback: li
         add(r["services"] or clean(r["keyword"]), clean(r["keyword"]))
     for t in fallback:
         add(clean(t), clean(t))
-    fresh = [x for x in found if x["topic"].lower() not in used]
-    picked = fresh + [x for x in found if x not in fresh]
+
+    def since(x: dict[str, str]) -> int:
+        """How many posts ago this was written about, with or without its place in the words."""
+        names = {x["topic"].lower(), " ".join(w for w in x["topic"].lower().split() if w not in places)} - {""}
+        return next((i for i, text in enumerate(past) if any(n in text for n in names)), len(past))
+
+    picked = sorted(found, key=since, reverse=True)  # what no post was about comes first, then what was longest ago
     picked = [picked[i % len(picked)] for i in range(count)] if picked else []  # few services: the same one again, from another angle
-    out = [{**x, "angle": ANGLES[(turn + i) % len(ANGLES)], "area": (areas or [])[i] if i < len(areas or []) else None} for i, x in enumerate(picked)]
+    out = [{**x, "angle": ANGLES[(turn + i + (turn + i) // len(ANGLES)) % len(ANGLES)], "area": (areas or [])[i] if i < len(areas or []) else None} for i, x in enumerate(picked)]
     if any(x["area"] for x in out):
         from .gmb_strategy import place_free
         out = [{**x, "keyword": place_free(b, x["keyword"], places) or x["keyword"], "topic": place_free(b, x["topic"], places) or x["topic"]} if x["area"] else x for x in out]
@@ -76,7 +81,8 @@ def _where(area: dict[str, Any] | None) -> str:
 
 
 def lines(items: list[dict[str, Any]]) -> str:
-    return "\n".join(f"{i}. Topic: {x['topic']}. Search words to use once, naturally: {x['keyword']}. Write about: {x['angle']}.{_where(x.get('area'))}" for i, x in enumerate(items, 1))
+    from . import season
+    return "\n".join(f"{i}. Topic: {x['topic']}. Search words to use once, naturally: {x['keyword']}. Write about: {x['angle']}.{_where(x.get('area'))}{season.line(x.get('occasion'))}" for i, x in enumerate(items, 1))
 
 
 _PLACE = r"(?:shops?|stores?|showrooms?|branch(?:es)?|offices?|outlets?|studios?|boutiques?|centers?|centres?|teams?|locations?)"
@@ -113,6 +119,18 @@ def with_hashtags(body: str, tags: list[str], limit: int = 1500) -> str:
         return body
     full = f"{body}\n\n{' '.join(tags)}"
     return full if len(full) <= limit else body
+
+
+_SUITS = re.compile(r"\b(suits?|fits?|works?|feels?)((?:\s+(?:you|your|her|him|them|the|this|day|event|occasion|body|style|plans?)){0,3})\s+best\b", re.I)
+
+
+def settle(text: str | None, name: str = "") -> str:
+    """Harmless phrases that read like a claim or a discount ("suits you best", "our studio offers lehengas") in plain words. A real claim ("the best shop") is left for a person to see."""
+    out = _SUITS.sub(r"\1\2", str(text or ""))
+    out = re.sub(r"\b(look(?:s|ing)?)\s+(?:your|their|his|her)\s+best\b", r"\1 good", out, flags=re.I)
+    who = "|".join(["studio", "shop", "team", "collection", "range", *([re.escape(name)] if name else [])])
+    out = re.sub(rf"\b({who})\s+offers(?=\s+[a-z])(?!\s+(?:end|ends|valid|on|up|off|a\s+discount|discounts?)\b)", r"\1 has", out, flags=re.I)
+    return re.sub(r"\b(we)\s+(also\s+)?offer(?=\s+[a-z])(?!\s+(?:a\s+discount|discounts?|up|free)\b)", lambda m: f"{m.group(1)} {m.group(2) or ''}have", out, flags=re.I)
 
 
 def without_hashtags(text: str | None) -> str:

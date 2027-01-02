@@ -9,12 +9,12 @@ from ..models import ActivityLog, AgentTask, Business
 from . import autopilot as ap
 
 KIND = {"gbp_post": "Post", "gbp_photo": "Photo", "review_reply": "Review reply", "profile_edit": "Profile change", "keyword_add": "Search"}
-STEP = {"sync": "Read Google", "audit": "Checked the profile", "maps": "Read Maps positions", "areas": "Looked at your areas", "competitors": "Compared competitors", "citations": "Checked citations", "website": "Read the website", "drafts": "Wrote what is missing", "report": "Prepared the report"}
+STEP = {"sync": "Read Google", "audit": "Checked the profile", "maps": "Read Maps positions", "areas": "Looked at your areas", "competitors": "Compared competitors", "citations": "Checked citations", "website": "Read the website", "drafts": "Wrote what is missing", "photos": "Looked for missing photos", "ask": "Looked whom to ask for a review", "report": "Prepared the report"}
 TONE = {"ok": "ok", "waiting": "wait", "failed": "bad"}
 TASK = {"task_approved": ("ok", "Approved"), "task_rejected": ("info", "Rejected"), "task_applied": ("ok", "Done on Google"), "task_failed": ("bad", "Could not be sent"), "autopilot_scheduled": ("ok", "Approved"),
-        "auto_approved": ("ok", "Approved by your rule"), "autopilot_unscheduled": ("info", "Taken back"), "task_needs_approval_again": ("wait", "Needs approval again"), "task_blocked": ("bad", "Held back"),
+        "auto_approved": ("ok", "Approved by your rule"), "autopilot_unscheduled": ("info", "Taken back"), "autopilot_moved": ("info", "Moved to another day"), "task_needs_approval_again": ("wait", "Needs approval again"), "task_blocked": ("bad", "Held back"),
         "task_outcome_unknown": ("wait", "Google did not answer, checking")}
-OTHER = ("gmb_run", "gmb_step", "post_drafted", "post_created", "post_picture_changed", "keywords_followed", "autopilot_settings", "gmb_strategy_changed", "draft_blocked", "gbp_sync_failed", "gbp_synced")
+OTHER = ("gmb_run", "gmb_step", "post_drafted", "post_created", "post_picture_changed", "keywords_followed", "autopilot_settings", "gmb_strategy_changed", "draft_blocked", "gbp_sync_failed", "gbp_synced", "review_customers_added", "review_requests_changed")
 
 
 def _line(a: ActivityLog, t: AgentTask | None) -> tuple[str, str, str | None] | None:
@@ -39,10 +39,14 @@ def _line(a: ActivityLog, t: AgentTask | None) -> tuple[str, str, str | None] | 
         return "info", "Sending paused" if d.get("paused") else "Automation is on" if d.get("enabled") else "Automation switched off", "Settings saved"
     if a.action == "gmb_strategy_changed":
         return ("info", "Opening hours confirmed", None) if d.get("confirm") == "open24" else ("info", "Areas the map does not know left out", None) if d.get("confirm") else ("info", "Areas or searches chosen", ", ".join(d.get("searches") or [])[:160] or None)
+    if a.action == "review_customers_added":
+        return "ok", f"{d.get('added')} customer{'s' if d.get('added') != 1 else ''} added to ask for a review", None
+    if a.action == "review_requests_changed":
+        return "info", "Review requests switched off" if d.get("on") is False else "Review requests switched on" if d.get("on") else "Review request message or timing changed", None
     if a.action == "keywords_followed":
         words = d.get("keywords") or []
         return "info", f"Following {len(words)} new search{'es' if len(words) != 1 else ''}", ", ".join(words)[:160]
-    return {"post_drafted": ("info", "Post written", None), "post_created": ("info", "Post written", None), "post_picture_changed": ("info", "Picture drawn for a post", None), "draft_blocked": ("wait", "A draft was not used", d.get("why")),
+    return {"post_drafted": ("info", "Post written", None), "post_created": ("info", "Post written", None), "post_picture_changed": ("info", "Picture changed for a post", None), "draft_blocked": ("wait", "A draft was not used", d.get("why")),
             "gbp_sync_failed": ("bad", "Google could not be read", d.get("error"))}.get(a.action)
 
 

@@ -102,7 +102,7 @@ def build(b: Business, db: Session) -> dict[str, Any]:
     parts["reviews"] = {"score": rs, "detail": f"{count} review{'s' if count != 1 else ''}" + (f", {b.rating}★" if b.rating else ""), "to": "/reviews"}
     if count < target:
         actions.append({"key": "reviews", "area": "reviews", "level": "critical" if count < 5 else "warning", "title": f"Get {target - count} more Google reviews" + (", to be level with the typical competitor" if target > REVIEW_TARGET else ""),
-                        "fix": "Google says more reviews and good ratings can improve local ranking. Ask a few customers every week with your review link.", "to": "/reviews?tab=requests"})
+                        "fix": "Google says more reviews and good ratings can improve local ranking. Ask every customer once, a few a day.", "to": "/reviews?tab=requests"})
 
     # 3. Citations and NAP
     cit = citations_manage.overview(b, db)

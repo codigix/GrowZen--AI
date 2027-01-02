@@ -1,30 +1,42 @@
-"""Get more reviews: the link and QR code that open Google's own review form, and the emails that ask for one.
+"""Get more reviews: bevisibe's own review page (/r/{token}), its link and QR code. Whom to ask is in routers/review_requests.py.
 
-Signed-in side:  GET  /businesses/{id}/review-link
-                 GET, POST /businesses/{id}/review-requests
-Public side:     GET  /public/review/{token}            where an older link or printed QR code (/r/{token}) sends the customer
+Signed-in side:  GET        /businesses/{id}/review-link
+Public side:     GET        /public/review/{token}           what the customer page needs (no private data)
+                 POST       /public/review/{token}/suggest   words to start from, made from what the customer picked
+                 GET, POST  /public/review/stop/{token}      the stop link in every email
 
-The customer writes the review alone, on Google. Nothing here writes, suggests or filters one: Google removes reviews that are not a customer's own words, and nobody is sorted by their stars.
+The customer picks the stars and what they used, gets words they can change, copies them and posts on Google themselves. Nothing is posted for them, and every rating goes to Google
+the same way: nobody is filtered out by their stars. The owner asked for this page; Google may take down reviews that read as written for the customer.
 """
 import hashlib
 import hmac
+import io
+import random
+import threading
+import time
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db import get_db
+from ..db import get_db, release_connection
 from ..deps import get_business
 from ..models import Business
-from ..auth import User, current_user
-from ..services import review_requests
-from ..services.activity import log
+from ..services import ai, post_template, ratelimit, review_requests
+from .auth import client_ip
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["reviews"])
 public_router = APIRouter(prefix="/public/review", tags=["public-review"])
+
+LANGUAGES = ["English", "Hindi", "Marathi"]
+OPENINGS = ["Start with how the visit felt.", "Start with what they used, if anything is listed.", "Start with the business name.",
+            "Start with the place.", "Start with the overall verdict."]  # one is drawn each time, so that two customers' words do not read alike
+_hits = ratelimit.Hits("review_link")  # visitor's address -> suggestions, shared by every server process
+LIMIT, WINDOW = 15, 600  # 15 suggestions per 10 minutes per address: the page is public and every call costs an AI request
 
 
 def token_for(business_id: int) -> str:
@@ -55,9 +67,20 @@ def google_review_url(b: Business) -> str | None:
     return f"https://search.google.com/local/writereview?placeid={b.place_id}" if b.place_id else None
 
 
+def page_url(b: Business) -> str:
+    """bevisibe's own review page for this business."""
+    return f"{get_settings().site_url}/r/{token_for(b.id)}"
+
+
 def share_url(b: Business) -> str:
-    """What a customer gets: Google's review form at once, or our own page while Google has given no link for the listing yet."""
-    return google_review_url(b) or f"{get_settings().site_url}/r/{token_for(b.id)}"
+    """The link a message to a customer carries: our review page. While this server has only a local address, no customer can open that page, so Google's own form is sent."""
+    url = page_url(b)
+    return (google_review_url(b) or url) if any(h in url for h in review_requests.PRIVATE) else url
+
+
+def _service_names(b: Business) -> list[str]:
+    """The services as a customer would say them: without the place, and one of each ("cloths on rent in wagholi" is "Rental Clothes")."""
+    return post_template.service_names(b, limit=48)[:20]
 
 
 def profile_url(b: Business) -> str:
@@ -72,7 +95,9 @@ def profile_url(b: Business) -> str:
     return f"https://www.google.com/maps/search/?{urlencode(params)}"
 
 
-_icons: dict[tuple, str | None] = {}
+_icons: dict[tuple, tuple[str | None, float]] = {}  # (logo, website) -> (the picture or None, until when that answer is kept)
+_looking: dict[tuple, threading.Thread] = {}
+ICON_WAIT, ICON_RETRY = 3.0, 3600  # seconds the review link waits for the picture; seconds before a website without a usable one is read again
 
 
 def _fetch_image(client, url: str) -> bytes | None:
@@ -85,10 +110,25 @@ def _fetch_image(client, url: str) -> bytes | None:
 
 
 def project_icon(b: Business) -> str | None:
-    """The project's small picture as a data: address (so the browser can draw it into the QR code): the favicon of its website, else its logo."""
+    """The project's small picture as a data: address (so the browser can draw it into the QR code): the favicon of its website, else its logo.
+    It is looked for on the side, because a slow website must never hold the review link back: after ICON_WAIT seconds the link goes out without it, and the picture is there the next time."""
     key = (b.logo, b.website)
-    if key in _icons:
-        return _icons[key]
+    kept = _icons.get(key)
+    if kept and time.time() < kept[1]:
+        return kept[0]
+    looking = _looking.get(key)
+    if not (looking and looking.is_alive()):
+        def look(logo=b.logo, website=b.website):  # plain values: the thread never touches the database row
+            found = _find_icon(logo, website)
+            _icons[key] = (found, float("inf") if found else time.time() + ICON_RETRY)
+        looking = _looking[key] = threading.Thread(target=look, daemon=True)
+        looking.start()
+    looking.join(ICON_WAIT)
+    kept = _icons.get(key)
+    return kept[0] if kept else None
+
+
+def _find_icon(logo: str | None, website: str | None) -> str | None:
     import base64
     import re
     from urllib.parse import urljoin
@@ -98,8 +138,8 @@ def project_icon(b: Business) -> str | None:
     try:
         with httpx.Client(timeout=8, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
             data = None
-            if b.website:
-                site = b.website if b.website.startswith("http") else f"https://{b.website}"
+            if website:
+                site = website if website.startswith("http") else f"https://{website}"
                 found: list[tuple[int, str]] = []  # (declared size, address): the biggest icon the site offers comes first
                 base = site
                 try:
@@ -115,12 +155,12 @@ def project_icon(b: Business) -> str | None:
                 except Exception:
                     pass
                 cands = [u for _, u in sorted(found, key=lambda x: -x[0])] + [urljoin(base, "/favicon.ico")]
-                for u in cands:
+                for u in dict.fromkeys(cands):  # a site often names one file twice: it is read once
                     data = _fetch_image(c, u)
                     if data:
                         break
-            if not data and b.logo:
-                data = _fetch_image(c, b.logo)
+            if not data and logo:
+                data = _fetch_image(c, logo)
             if data:
                 from PIL import Image
                 import io
@@ -130,47 +170,21 @@ def project_icon(b: Business) -> str | None:
                 out = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
     except Exception:
         out = None
-    if out:  # a failed read is retried next time
-        _icons[key] = out
     return out
 
 
 @router.get("/review-link")
 def review_link(b: Business = Depends(get_business)):
-    url = share_url(b)
+    url = page_url(b)
     return {
         "token": token_for(b.id),
         "share_url": url,
+        "message_url": share_url(b),
         "google_url": google_review_url(b),
         "profile_url": profile_url(b),
         "icon": project_icon(b),
-        "public_site": not any(h in url for h in ("localhost", "127.0.0.1", "192.168.", "//10.", "172.16.")),
+        "public_site": not any(h in url for h in review_requests.PRIVATE),
     }
-
-
-class Person(BaseModel):
-    name: str = Field(default="", max_length=160)
-    email: str = Field(max_length=300)
-
-
-class RequestsIn(BaseModel):
-    people: list[Person] = Field(min_length=1, max_length=200)
-    consent: bool = False
-
-
-@router.get("/review-requests")
-def list_requests(b: Business = Depends(get_business), db: Session = Depends(get_db)):
-    return {"not_ready": review_requests.not_ready(), "per_day": review_requests.pace(b), "items": review_requests.rows(db, b)}
-
-
-@router.post("/review-requests", status_code=201)
-def add_requests(body: RequestsIn, b: Business = Depends(get_business), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    if not body.consent:
-        raise HTTPException(422, "Confirm that these customers agreed to be emailed.")
-    out = review_requests.add(db, b, [p.model_dump() for p in body.people], user.name)
-    log(db, user.name, "review_requests_added", b.id, added=out["added"], skipped=len(out["skipped"]))
-    db.commit()
-    return out
 
 
 def _page(text: str, button: bool = False) -> HTMLResponse:
@@ -189,15 +203,78 @@ def stop_page(token: str, db: Session = Depends(get_db)):
 
 @public_router.post("/stop/{token}")
 def stop(token: str, db: Session = Depends(get_db)):
-    row = review_requests.from_stop_token(db, token)
-    if row is None:
+    who = review_requests.from_stop_token(db, token)
+    if who is None:
         raise HTTPException(404, "This link is not valid.")
-    row.status = "opted_out"
-    db.commit()
+    review_requests.stop(db, who)
     return _page("Done. You will not get these emails again.")
 
 
 @public_router.get("/{token}")
 def public_info(token: str, db: Session = Depends(get_db)):
     b = _business_for(db, token)
-    return {"name": b.name, "logo": b.logo, "google_url": google_review_url(b)}
+    return {"name": b.name, "logo": b.logo, "site": bool(b.website), "category": post_template.category_name(b), "place": post_template.short_place(b),
+            "services": _service_names(b), "google_url": google_review_url(b), "languages": LANGUAGES}
+
+
+@public_router.get("/{token}/logo")
+def public_logo(token: str, db: Session = Depends(get_db)):
+    """The logo from the business's own website, as the post pictures carry it: the picture on a Google listing is often a person's photo."""
+    website = _business_for(db, token).website
+    release_connection(db)  # reading a website can be slow
+    data = post_template.site_logo(website)
+    if not data:
+        raise HTTPException(404, "No logo found on the website.")
+    small = Image.open(io.BytesIO(data))
+    small.thumbnail((360, 360))  # shown small, often on mobile data
+    out = io.BytesIO()
+    small.save(out, "PNG", optimize=True)
+    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+class SuggestIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    services: list[str] = Field(default_factory=list, max_length=8)
+    notes: str = Field(default="", max_length=300)
+    language: str = "English"
+
+
+@public_router.post("/{token}/suggest")
+def suggest(token: str, body: SuggestIn, request: Request, db: Session = Depends(get_db)):
+    b = _business_for(db, token)
+    if not ai.is_configured():
+        raise HTTPException(503, "Review suggestions are not available right now. You can still write your own review.")
+    if not _hits.hit(client_ip(request, get_settings()), LIMIT, WINDOW):
+        raise HTTPException(429, "Please wait a few minutes before asking for more suggestions.")
+    known = _service_names(b)
+    picked = [s for s in body.services if s in known][:5]
+    language = body.language if body.language in LANGUAGES else "English"
+    mood = {5: "very happy", 4: "happy", 3: "mixed, fair and honest", 2: "disappointed", 1: "unhappy"}[body.rating]
+    place = ", ".join(x.strip() for x in (b.area, b.city) if x and x.strip())
+    out = ai.complete_json(
+        "You write the first draft of a Google review for a real customer, who can change it and then posts it themselves.\n"
+        "Write ONE full paragraph of 4 or 5 sentences, about 55 to 75 words, never a single line. First person, warm, everyday words, like a real person and not an advertisement.\n"
+        "Work these in naturally, once each: the business name, what kind of business it is, and the place. When services are listed, name them in natural words "
+        "(correct their capital letters, and do not say the place twice).\n"
+        "Everything else comes ONLY from what the customer told you: their stars, what they used and what they picked or wrote. Whatever is not in that did not happen: "
+        "never add praise or a complaint about anything they did not mention (staff, politeness, help, explanations, how easy or smooth it was, quality, choice, fit, cleanliness, price, timing), "
+        "and never invent an occasion or event, names, dates, discounts or results. Do not copy the business description.\n"
+        "When they told you little, reach the length with their own feeling and what they will do next, never with more about the business: "
+        "with 4 or 5 stars they are happy, would come back and would suggest it to others; with 1 to 3 stars they are let down and hope it gets better.\n"
+        "Do not say how many things they took, why they came or what it was for. No hashtags, links, phone numbers or emojis. Stay calm when they are let down. In Hindi and Marathi write every word fully in Devanagari (only the business name stays as given) and avoid wording that shows whether the writer is a man or a woman.\n"
+        "Example, for another business. Given: Asha Dental; Dentist; Baner, Pune; 5 stars; used: Root canal; note: Friendly team. Good text: "
+        '"I had a very good experience at Asha Dental, a dentist in Baner, Pune. I went there for a root canal and found the team friendly. I am really happy with my visit and glad that I chose them. '
+        'I will go back when I need a dentist again, and I would gladly suggest Asha Dental to my friends and family."\n'
+        "It is full, yet says nothing the customer did not give.",
+        f"Business: {b.name}\n"
+        f"Kind of business: {b.primary_category or 'not stated'}\n"
+        f"Place: {place or 'not stated'}\n"
+        f"Stars given: {body.rating} of 5 ({mood})\n"
+        f"Services the customer used: {', '.join(picked) if picked else 'not specified'}\n"
+        f"Customer's own note: {body.notes.strip() or 'none'}\n"
+        f"{random.choice(OPENINGS)} Write the review in {language}. Return JSON {{\"text\": string}}.",
+        temperature=0.9)
+    text = str(out.get("text", "")).strip()[:900]
+    if not text:
+        raise HTTPException(502, "Could not write a suggestion. Please try again.")
+    return {"text": text}

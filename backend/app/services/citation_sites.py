@@ -92,6 +92,16 @@ def _unchecked(note: str) -> dict[str, Any]:
     return {"status": "unchecked", "found": None, "note": note}
 
 
+REFUSED = (401, 403, 405, 429, 999)  # the site turns automatic readers away (LinkedIn answers 999); the page itself is usually fine
+NO_AUTO_CHECKS = "This site doesn't allow automatic checks. Open the link, and if the details are right, press It is correct."
+_NOT_READ = (NO_AUTO_CHECKS, "The site did not let us read this page", "The site could not open this page just now")  # the second is the wording used before
+
+
+def only_says_not_read(note: str | None) -> bool:
+    """The note says nothing about the listing, only that we could not read its page."""
+    return (note or "").startswith(_NOT_READ)
+
+
 def _owner_dashboard(url: str) -> bool:
     """An account or management page: it needs the owner's sign-in and is not the public listing."""
     from urllib.parse import urlsplit
@@ -137,7 +147,7 @@ def check_listing(business: Any, url: str, page: tuple[int, str] | None = None, 
     if code in GONE:
         return {"status": "missing", "found": None, "note": f"The page answered with an error ({code}). Check the link."}
     if code >= 400:
-        return _unchecked(f"The site did not let us read this page (error {code}), so we cannot tell. Open the link and compare it yourself.")
+        return _unchecked(NO_AUTO_CHECKS if code in REFUSED else f"The site could not open this page just now (error {code}). Check again later, or open the link, and if the details are right, press It is correct.")
     meta = " ".join(re.findall(r"""<meta[^>]+(?:name|property)=["'](?:description|og:description|og:title|twitter:description)["'][^>]+content=["']([^"']*)["']""", html, re.I))
     text = unescape(re.sub(r"<[^>]+>", " ", html) + " " + meta)
     flat = re.sub(r"[^a-z0-9]", "", text.lower())

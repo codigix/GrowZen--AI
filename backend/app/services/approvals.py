@@ -55,6 +55,22 @@ def record(db: Session, task: AgentTask, actor: str, publish_at: datetime | None
                     approved_at=now, publish_at=publish_at, expires_at=max(publish_at or now, now) + GRACE, consent=CONSENT))
 
 
+def _differs(db: Session, task: AgentTask, rec: Approval) -> bool:
+    now_ = content(db, task)
+    if task.kind == "gbp_post" and not rec.payload.get("image_url"):
+        now_["image_url"] = None  # approved without a picture: the publisher adds one while sending
+    return _hash(now_) != rec.payload_hash
+
+
+def changed(db: Session, tasks: list[AgentTask]) -> set[int]:
+    """The ids of the approved items that are no longer what was approved: at their time they are held back for a new yes. The pages say so before that."""
+    waiting = [t for t in tasks if t.kind in KINDS and t.status == "scheduled"]
+    if not waiting:
+        return set()
+    latest = {r.task_id: r for r in db.scalars(select(Approval).where(Approval.task_id.in_([t.id for t in waiting])).order_by(Approval.id))}
+    return {t.id for t in waiting if t.id in latest and _differs(db, t, latest[t.id])}
+
+
 def problem(db: Session, task: AgentTask, scheduled: bool) -> str | None:
     """Why the approval no longer covers this item, or None. An item approved before records existed has none and is left as it was."""
     if task.kind not in KINDS:
@@ -63,10 +79,7 @@ def problem(db: Session, task: AgentTask, scheduled: bool) -> str | None:
     rec = db.scalar(select(Approval).where(Approval.task_id == task.id).order_by(Approval.id.desc()).limit(1))
     if rec is None:
         return None
-    now_ = content(db, task)
-    if task.kind == "gbp_post" and not rec.payload.get("image_url"):
-        now_["image_url"] = None  # approved without a picture: the publisher adds one while sending
-    if _hash(now_) != rec.payload_hash:
+    if _differs(db, task, rec):
         return "It was changed after it was approved, so it was not sent. Check it and approve again."
     expires = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
     if scheduled and datetime.now(timezone.utc) > expires:

@@ -203,6 +203,8 @@ app.include_router(outcomes_router, prefix=settings.api_prefix)
 app.include_router(watch_router, prefix=settings.api_prefix)
 
 from .routers import review_link  # noqa: E402
+from .routers import review_requests as review_requests_router  # noqa: E402
+from .routers import photo_requests as photo_requests_router  # noqa: E402
 from .routers import client_report  # noqa: E402
 from .routers import gbp_post_image  # noqa: E402
 from .routers import area_ranks  # noqa: E402
@@ -278,6 +280,9 @@ app.include_router(gbp_create.router, prefix=settings.api_prefix)
 from .routers import gbp_location  # noqa: E402
 app.include_router(gbp_location.router, prefix=settings.api_prefix)
 app.include_router(review_link.router, prefix=settings.api_prefix)
+app.include_router(review_requests_router.router, prefix=settings.api_prefix)
+app.include_router(photo_requests_router.router, prefix=settings.api_prefix)
+app.include_router(photo_requests_router.public_router, prefix=settings.api_prefix)
 app.include_router(maps_public.router, prefix=settings.api_prefix)
 app.include_router(gbp_audit_router.router, prefix=settings.api_prefix)
 app.include_router(indexing_router.router, prefix=settings.api_prefix)

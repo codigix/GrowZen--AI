@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import AgentTask, Business, Notification, Review
+from ..models import AgentTask, Business, Notification, Post, Review
 from . import autopilot
 from .activity import log
 
@@ -70,7 +70,11 @@ def _qualifies(db: Session, b: Business, t: AgentTask, since: datetime) -> bool:
     if Guard(db, b).risk(t)[0] != "low":
         return False  # high risk is always decided by a person
     if t.kind == "gbp_post":
-        return not SENSITIVE.search(str(d.get("body") or ""))
+        from . import picture_check, post_products
+        p = db.get(Post, d.get("post_id"))
+        if p is not None and p.image_url and p.ai_generated and not picture_check.passed(t, p):
+            return False  # nobody looked at its picture yet: the next round does
+        return not SENSITIVE.search(post_products.unproved(str(d.get("body") or ""), d))
     r = db.get(Review, d.get("review_id"))
     if r is not None and not plain_praise(r.body):
         return False
@@ -84,15 +88,18 @@ def _qualifies(db: Session, b: Business, t: AgentTask, since: datetime) -> bool:
                    for x in db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.kind == "review_reply", AgentTask.id != t.id)))
 
 
-def run(db: Session, b: Business, after: int) -> int:
-    """Approve the qualifying items drafted after `after`. A post still goes out only at its time, so it can be taken back until then."""
+def run(db: Session, b: Business, after: int, finished: list[int] | None = None) -> int:
+    """Approve the qualifying items drafted after `after`; or those of `finished`, posts of earlier days that are ready only now (post_care), when they were drafted after this was switched on. A post still goes out only at its time, so it can be taken back until then."""
     st = autopilot.settings(b)
     since = autopilot.parse_when(st.get("auto_since"))
     if since is None:
         return 0
+    from . import post_care
     actor = PREFIX + (st.get("auto_by") or "owner")
     done: dict[str, int] = {}
-    for t in list(db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.id > after, AgentTask.status == "pending", AgentTask.kind.in_(tuple(SETTING))).order_by(AgentTask.id))):
+    for t in list(db.scalars(select(AgentTask).where(AgentTask.business_id == b.id, AgentTask.id > after if finished is None else AgentTask.id.in_(finished), AgentTask.status == "pending", AgentTask.kind.in_(tuple(SETTING))).order_by(AgentTask.id))):
+        if finished is not None and not post_care.drafted_since(t, since):
+            continue
         if not allowed(b, t.kind) or not _qualifies(db, b, t, since):
             continue
         t.detail = {**(t.detail or {}), "auto": True}

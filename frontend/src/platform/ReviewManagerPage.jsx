@@ -3,11 +3,11 @@ import { useCrumb } from './crumbs';
 import AccessGate from './AccessGate';
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ReviewLinkCard } from './ReviewLink';
-import ReviewRequestsCard from './ReviewRequests';
+import GetReviews from './GetReviews';
+import ReviewLinkTab from './ReviewLinkTab';
 import { AutopilotPanel } from './AutopilotPanels';
-import { Star, Sparkles, Send, MessageCircle, Mail, Smartphone, Copy, ShieldCheck, Check, Pencil, RefreshCw, ExternalLink } from 'lucide-react';
-import { SeoShell, Card, Tabs, Badge, StatusPill, Button, Field, inputCls, areaCls, ErrorNote, useToast, useAction, useDoubleConfirm, SkStats, SkList, SkCard, refreshBusinesses, PageTools } from './SeoUi';
+import { Star, Sparkles, Send, MessageCircle, Copy, Check, Pencil, RefreshCw, ExternalLink } from 'lucide-react';
+import { SeoShell, Tabs, Badge, StatusPill, Button, areaCls, ErrorNote, useToast, useAction, useDoubleConfirm, SkStats, SkList, SkCard, refreshBusinesses, PageTools } from './SeoUi';
 import { api, useApi, fmtDate, fmtDateTime } from './seoApi';
 import Select from '../components/Select';
 
@@ -139,11 +139,10 @@ function MissingReviews({ b, gone, toast }) {
   );
 }
 
-function Reviews({ b, tab, onAsk }) {
+function Reviews({ b, onAsk }) {
   const rv = useApi(`/businesses/${b.id}/reviews`);
   const [toast, toastNode] = useToast();
   const [busy, error, run] = useAction();
-  const [form, setForm] = useState({ name: '', contact: '', channel: 'WhatsApp' });
   if (!rv.data) return rv.error ? <ErrorNote>{rv.error.message}</ErrorNote> : <div className="space-y-4"><SkStats labels={["Average rating", "Waiting for a reply", "Reply rate", "Low ratings unanswered"]} /><SkCard title="Reviews"><SkList rows={5} /></SkCard></div>;
   const { reviews, summary } = rv.data;
   const n = summary.count;
@@ -159,14 +158,9 @@ function Reviews({ b, tab, onAsk }) {
     toast(`Drafted ${undrafted.length} replies. Read each one, then post it.`);
   });
   const sync = () => run('sync', async () => { const r = await api(`/businesses/${b.id}/sync`, { method: 'POST' }); reload(); refreshBusinesses(); toast(`Synced: ${r.new_reviews} new review${r.new_reviews === 1 ? '' : 's'}`); });
-  const link = b.gbp_status?.review_url || (b.place_id ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(b.place_id)}` : '');
-  const message = `Hi ${form.name || ''}, thank you for visiting ${b.name}! Could you share your experience on Google? It takes 30 seconds: ${link || '[review link]'}`;
-  const phone = form.contact.replace(/\D/g, '');
-  const sendHref = form.channel === 'WhatsApp' ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${encodeURIComponent(message)}` : form.channel === 'SMS' ? `sms:${form.contact}?body=${encodeURIComponent(message)}` : `mailto:${form.contact}?subject=${encodeURIComponent(`How was your visit to ${b.name}?`)}&body=${encodeURIComponent(message)}`;
 
   return (
     <>
-      {tab === 'inbox' && (
         <div className="mt-3 space-y-4">
           <PageTools>
             {undrafted.length > 0 && <Button size="sm" variant="ai" icon={Sparkles} busy={busy === 'all'} onClick={draftAll}>Draft all ({undrafted.length})</Button>}
@@ -204,7 +198,7 @@ function Reviews({ b, tab, onAsk }) {
             <aside className="space-y-4">
               <section className="rounded-xl bg-indigo-50/70 p-4 ring-1 ring-indigo-100">
                 <h2 className="text-14 font-bold text-slate-900">Get more reviews</h2>
-                <p className="mt-1 text-12.5 text-slate-600">Share your link or QR code with every customer after their visit, in their own words and with no reward.</p>
+                <p className="mt-1 text-12.5 text-slate-600">Ask every customer once: WhatsApp opens with the message ready, and you see who has written.</p>
                 <Button className="mt-3" size="sm" variant="primary" icon={Send} onClick={onAsk}>Ask for a review</Button>
               </section>
               {summary.topics.length > 0 && (
@@ -222,30 +216,6 @@ function Reviews({ b, tab, onAsk }) {
             </aside>
           </div>
         </div>
-      )}
-
-      {tab === 'requests' && (
-        <ReviewLinkCard b={b}>
-          <ReviewRequestsCard b={b} />
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-          <Card title="Ask for a review" subtitle="Opens WhatsApp, SMS or email with the message ready to send">
-            <div className="space-y-3">
-              <Field label="Customer name"><input className={inputCls} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
-              <Field label="Phone or email"><input className={inputCls} value={form.contact} onChange={e => setForm({ ...form, contact: e.target.value })} /></Field>
-              <div className="grid grid-cols-3 gap-1">{[['WhatsApp', MessageCircle], ['SMS', Smartphone], ['Email', Mail]].map(([c, I]) => <button key={c} onClick={() => setForm({ ...form, channel: c })} className={`h-9 flex items-center justify-center gap-1.5 text-12 rounded border cursor-pointer ${form.channel === c ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-300 text-gray-700'}`}><I size={13} /> {c}</button>)}</div>
-              <div className="bg-success-soft rounded p-3 text-12 text-gray-800">{message}</div>
-              <a href={form.contact && link ? sendHref : undefined} target="_blank" rel="noreferrer" className={`h-8 w-full inline-flex items-center justify-center gap-1.5 rounded text-13 font-medium ${form.contact && link ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-gray-100 text-gray-400 pointer-events-none'}`}><Send size={13} /> Open {form.channel}</a>
-              {!link && <p className="text-12 text-amber-800">The review link needs the profile's Place ID: connect the Google profile first.</p>}
-            </div>
-          </Card>
-          <Card title="Review rules we enforce">
-            <ul className="text-12 text-gray-700 space-y-1.5">
-              {['Ask every customer, never only happy ones (no “review gating”)', 'No discounts or gifts for reviews', 'No AI-written reviews; AI only drafts your replies', 'Message customers only with consent (DPDP Act)'].map(t => <li key={t} className="flex gap-2"><ShieldCheck size={14} className="text-emerald-600 shrink-0 mt-px" />{t}</li>)}
-            </ul>
-          </Card>
-          </div>
-        </ReviewLinkCard>
-      )}
       {toastNode}
     </>
   );
@@ -253,15 +223,15 @@ function Reviews({ b, tab, onAsk }) {
 
 export default function ReviewManagerPage() {
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (['inbox', 'requests', 'automation'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
-  useCrumb({ inbox: 'Review inbox', requests: 'Review requests', automation: 'Auto replies' }[tab]);
+  const [tab, setTab] = useState(() => (['inbox', 'link', 'requests', 'automation'].includes(params.get('tab')) ? params.get('tab') : 'inbox'));
+  useCrumb({ inbox: 'Review inbox', link: 'Review link & QR', requests: 'Get reviews', automation: 'Auto replies' }[tab]);
   return (
     <SeoShell step="reviews" title="Reviews" subtitle="Reply to every review within 24 hours, ask every customer for one, and see what people talk about">
       {(b) => (
         <>
-          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'requests', label: 'Review requests' }, { id: 'automation', label: 'Auto replies' }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ id: 'inbox', label: 'Review inbox' }, { id: 'link', label: 'Review link & QR' }, { id: 'requests', label: 'Get reviews' }, { id: 'automation', label: 'Auto replies' }]} />
           {tab !== 'inbox' && <SyncNote business={b} problems />}
-          <AccessGate b={b} kind="gmb">{tab === 'automation' ? <AutopilotPanel bid={b.id} feature="replies" hideItems /> : <Reviews key={b.id} b={b} tab={tab} onAsk={() => { setTab('requests'); window.scrollTo({ top: 0 }); }} />}</AccessGate>
+          <AccessGate b={b} kind="gmb">{tab === 'automation' ? <AutopilotPanel bid={b.id} feature="replies" hideItems /> : tab === 'requests' ? <div className="mt-3"><GetReviews key={b.id} b={b} /></div> : tab === 'link' ? <div className="mt-3"><ReviewLinkTab key={b.id} b={b} /></div> : <Reviews key={b.id} b={b} onAsk={() => { setTab('requests'); window.scrollTo({ top: 0 }); }} />}</AccessGate>
         </>
       )}
     </SeoShell>

@@ -73,12 +73,9 @@ def is_public_address(url: str | None) -> bool:
 def picture_bytes(b: Business, p: Post) -> bytes:
     """The post's picture as JPEG: the one picked (read from this server or downloaded from where it is). Only a post without a picture gets one drawn from its own words:
     a person approved the picture they saw, so another one is never sent in its place."""
-    own = re.search(r"/public/gbp-post-image/upload/(\d+)/([0-9a-f]{24})\.jpg", p.image_url or "")
-    if own and int(own.group(1)) == int(b.id):  # a picture made or uploaded here: read it from this server's own storage
-        from . import featured_images as fi
-        f = fi.UPLOAD_ROOT / "post-pictures" / str(int(b.id)) / f"{own.group(2)}.jpg"
-        if f.is_file():
-            return f.read_bytes()
+    own = _own_file(b, p.image_url)
+    if own is not None and own.is_file():  # a picture made or uploaded here: read it from this server's own storage
+        return own.read_bytes()
     if p.image_url:
         from .net import site_client
         try:
@@ -91,6 +88,25 @@ def picture_bytes(b: Business, p: Post) -> bytes:
         raise HostError("The approved picture could not be read on this server, so the post was not sent with a different one. "
                         + ("It was made on another computer: open the post, draw or upload its picture again here and approve it." if own else "Open the post and choose its picture again."))
     return post_image.for_business(b, title=p.title, body=p.body, post_type=p.post_type, coupon=p.coupon_code, starts_on=p.starts_on, ends_on=p.ends_on, start_time=p.start_time)
+
+
+def _own_file(b: Business, url: str | None):
+    """Where a picture made or uploaded in this app is kept on the server that made it, or None for any other picture."""
+    own = re.search(r"/public/gbp-post-image/upload/(\d+)/([0-9a-f]{24})\.jpg", url or "")
+    if not own or int(own.group(1)) != int(b.id):
+        return None
+    from . import featured_images as fi
+    return fi.UPLOAD_ROOT / "post-pictures" / str(int(b.id)) / f"{own.group(2)}.jpg"
+
+
+def only_on_one_computer(b: Business, url: str | None) -> bool:
+    """A picture made on a computer without a public address: no other server can read it."""
+    return _own_file(b, url) is not None and not is_public_address(url)
+
+
+def on_other_server(b: Business, url: str | None) -> bool:
+    """Such a picture, and this is not the computer that has it."""
+    return only_on_one_computer(b, url) and not _own_file(b, url).is_file()
 
 
 def hosting_problem(db: Any, b: Business, image_url: str | None) -> str | None:
@@ -138,19 +154,6 @@ def source_url(db: Any, b: Business, p: Post) -> str:
         return hosted
     raise HostError("Google fetches a post's picture from a public web address. This server could not be reached from the internet for the picture (set PUBLIC_BASE_URL to this server's public https address) and no WordPress "
                     "website is connected to hold the picture. Publish from the live site, connect your WordPress website in Publishing Setup, or give the post a picture that is already on your website.")
-
-
-def pick_profile_photo(db: Any, b: Business) -> str | None:
-    """A photo already on the Google profile for a new AI-made post: one not used by the latest posts, preferring real work photos over the logo and cover."""
-    from sqlalchemy import select
-    media = (((b.gbp_status or {}).get("live") or {}).get("media")) or []
-    pool = [m for m in media if m.get("type") != "VIDEO" and m.get("url") and m.get("category") not in ("PROFILE", "LOGO", "COVER")]
-    pool = pool or [m for m in media if m.get("type") != "VIDEO" and m.get("url")]
-    if not pool:
-        return b.cover_photo or b.logo or None
-    used = {u for (u,) in db.execute(select(Post.image_url).where(Post.business_id == b.id).order_by(Post.id.desc()).limit(40)) if u}
-    fresh = [m for m in pool if m["url"] not in used]
-    return (fresh or pool)[0]["url"]
 
 
 def _is_profile_photo(url: str | None) -> bool:

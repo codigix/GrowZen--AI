@@ -278,7 +278,7 @@ def share_card(business: str, headline: str, host: str, photo: bytes | None = No
     for ln in lines:
         d.text((100, y), ln, font=f, fill=text)
         y += int(f.size * 1.2)
-    d.text((100, h - 120), pi.clean_text(business), font=pi._font(pi.FONTS_BOLD, 38), fill=accent)
+    d.text((100, h - 120), pi.clean_text(business), font=pi._font(pi.FONTS_BOLD, 38, pi.clean_text(business)), fill=accent)
     d.text((100, h - 70), host, font=pi._font(pi.FONTS_REG, 28), fill=text)
     out = BytesIO()
     img.save(out, "JPEG", quality=88)

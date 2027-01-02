@@ -46,12 +46,12 @@ export function PostCreator({ business, busy: wait, error, onCreate }) {
           <PostImg src={photo} alt="Your photo" className="h-16 w-16 rounded-lg object-cover ring-1 ring-slate-200" />
           <Button size="sm" icon={ImagePlus} busy={Boolean(uploading)} disabled={wait} onClick={() => fileRef.current?.click()}>{photo ? 'Change photo' : 'Add my photo'}</Button>
           {photo && <Button size="sm" variant="ghost" disabled={wait} onClick={() => setPhoto('')}>Remove photo</Button>}
-          {!photo && <span className="text-13 text-slate-600">Without a photo, one is drawn for you.</span>}
+          {!photo && <span className="text-13 text-slate-600">Without one, a photo from your website is used if it fits, or one is drawn.</span>}
           <FileInput inputRef={fileRef} onFile={f => run('up', async () => setPhoto(await uploadPhoto(business.id, f)))} />
         </div>
       </div>
       <ErrorNote>{uploadError || error}</ErrorNote>
-      {wait ? <p role="status" className="flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2.5 text-13 font-semibold text-indigo-900"><Loader2 size={16} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />{photo ? 'Writing the post about your photo.' : 'Writing the text, then drawing the picture. This takes about a minute. You can close this window.'}</p>
+      {wait ? <p role="status" className="flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2.5 text-13 font-semibold text-indigo-900"><Loader2 size={16} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />{photo ? 'Writing the post about your photo.' : 'Writing the text, then making the picture. This takes about a minute. You can close this window.'}</p>
         : <Button variant="primary" icon={Sparkles} disabled={(!topic.trim() && !photo) || Boolean(uploading)} onClick={() => onCreate({ topic, image_url: photo })}>Write the post</Button>}
       <p className="text-12.5 text-slate-600">It waits for your approval like every other post.</p>
     </div>

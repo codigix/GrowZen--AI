@@ -27,7 +27,7 @@ const quote = (xs) => xs.map(x => `“${x}”`).join(', ');
 
 /** The one thing to do next for a keyword: where it is offered first, then where it is talked about. */
 const nextStep = (r) => (!r.services ? ['Add it as a service', EDIT] : !r.posts ? ['Write a post about it', `/google-posts?topic=${encodeURIComponent(r.keyword)}`]
-  : !r.description ? ['Mention it in the description', EDIT] : !r.reviews ? ['Get reviews that mention it', '/reviews'] : null);
+  : !r.description ? ['Mention it in the description', EDIT] : !r.reviews ? ['Get more reviews', '/reviews?tab=requests'] : null);
 
 function Maps({ m }) {
   if (!m) return <span className="text-12.5 text-slate-500">Not checked</span>;
@@ -48,7 +48,7 @@ function Details({ r, web, onRemove }) {
     ['Description', r.description ? 'Has the words of this search' : `Missing ${asTyped(r.missing)}. Work it into a normal sentence, not a list of keywords.`, r.description, ['Edit description', EDIT]],
     ['Category', r.category ? 'Your categories match this search' : 'None of your categories matches. Change it only if another one describes you better.', r.category, ['Edit categories', EDIT]],
     ['Posts', r.posts ? `Used in ${plural(r.posts, 'post')}` : 'No post is about this yet', r.posts, ['Write a post', `/google-posts?topic=${encodeURIComponent(r.keyword)}`]],
-    ['Reviews', r.reviews ? `Mentioned in ${plural(r.reviews, 'review')}` : 'No customer mentions it yet. Ask customers to say what they came for, in their own words.', r.reviews, ['Open reviews', '/reviews']]
+    ['Reviews', r.reviews ? `Mentioned in ${plural(r.reviews, 'review')}` : 'No customer mentions it yet. It comes by itself with more reviews: Google does not allow asking for certain words.', r.reviews, ['Get more reviews', '/reviews?tab=requests']]
   ];
   return (
     <div className="px-4 pb-4 pt-1">

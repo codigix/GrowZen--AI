@@ -89,7 +89,7 @@ def test_a_round_skips_what_is_not_due_and_one_step_can_run_alone(project, clien
     engine.run(db, b)
     steps.clear()
     url = f"/api/v1/businesses/{project}/gmb-engine/start"
-    assert client.post(url, json={}).json()["plan"] == ["sync", "audit", "drafts"] + (["report"] if _now().day < 3 else [])
+    assert client.post(url, json={}).json()["plan"] == ["sync", "audit", "drafts", "ask"] + (["report"] if _now().day < 3 else [])
     _wait(client, project, lambda x: x.get("state") == "done")
     assert client.post(url, json={"step": "maps"}).json()["plan"] == ["maps"]
     _wait(client, project, lambda x: x.get("state") == "done" and x.get("plan") == ["maps"])
@@ -127,3 +127,7 @@ def test_the_feed_leaves_out_other_departments_and_names_what_happened(project, 
     rows = gmb_feed.feed(db, db.get(type(link(db, project)), project))
     assert [(r["tone"], r["title"], r["text"], r["by"]) for r in rows if r["title"] != "Post written"] == [
         ("bad", "Could not be sent: post", "Google refused the photo", None), ("ok", "Approved: post", "Post for Mon 04 Jan: Lehengas", "Asha")]
+    said = client.get(f"/api/v1/businesses/{project}/gmb-engine/feed")  # the History tab reads the same lines, further back
+    assert said.status_code == 200 and said.json() == rows
+    assert len(client.get(f"/api/v1/businesses/{project}/gmb-engine/feed?limit=1").json()) == 1
+    assert client.get(f"/api/v1/businesses/{project}/gmb-engine/feed?limit=5000").status_code == 422
